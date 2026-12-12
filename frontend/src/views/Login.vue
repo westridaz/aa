@@ -132,7 +132,10 @@ function oidcLogin() {
         <div class="form-row">
           <label>{{ t('Password') }}</label>
           <input v-model="password" type="password" autocomplete="current-password" required :readonly="needOtp" />
-          <router-link v-if="auth.resetEnabled && !needOtp" to="/forgot" class="forgot-link">{{ t('Forgot password?') }}</router-link>
+          <div v-if="!needOtp && (auth.signupEnabled || auth.resetEnabled)" class="login-aux">
+            <span v-if="auth.signupEnabled">{{ t('No account yet?') }} <router-link to="/register">{{ t('Create an account') }}</router-link></span>
+            <router-link v-if="auth.resetEnabled" to="/forgot" class="forgot-link">{{ t('Forgot password?') }}</router-link>
+          </div>
         </div>
         <div v-if="needOtp" class="form-row">
           <label for="otp">{{ t('Code from your authenticator app') }}</label>
@@ -145,8 +148,7 @@ function oidcLogin() {
         </button>
       </form>
 
-      <p v-if="auth.signupEnabled" class="signup-line">{{ t('No account yet?') }} <router-link to="/register">{{ t('Create an account') }}</router-link></p>
-
+      <div v-if="auth.guestEnabled" class="divider">{{ t('or') }}</div>
       <button v-if="auth.guestEnabled" type="button" class="btn guest-btn" :disabled="guestBusy" @click="continueAsGuest">{{ t('Continue as guest') }}</button>
 
       <template v-if="auth.oidcEnabled">

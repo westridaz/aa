@@ -995,7 +995,7 @@ button.chip.more:hover { color: var(--text); border-color: var(--text-muted); }
 .login-lists:not(.login-guide) .login-list-meta { padding-top: 10px; }
 
 /* Continue as guest */
-.guest-btn { width: 100%; margin-top: 10px; }
+.guest-btn { width: 100%; }
 .guest-note { margin: 6px 0 0; font-size: 12px; color: var(--text-muted); text-align: center; }
 .guest-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; margin-bottom: 18px; }
 .guest-stat { background: var(--card); border-radius: 12px; box-shadow: var(--shadow); padding: 16px 18px; }
@@ -1018,7 +1018,17 @@ button.chip.more:hover { color: var(--text); border-color: var(--text-muted); }
 .totp-qr svg { width: 100%; height: 100%; display: block; }
 
 /* Account pages */
-.forgot-link { display: block; text-align: right; margin-top: 6px; font-size: 12px; color: var(--green-dark); }
+.login-aux { display: flex; justify-content: space-between; align-items: baseline; gap: 4px 12px; flex-wrap: wrap; margin-top: 8px; font-size: 12px; color: var(--text-muted); }
+.login-aux a { color: var(--green-dark); }
+.login-aux span a { font-weight: 600; }
+.login-aux .forgot-link { margin-left: auto; }
 .signup-line { margin: 14px 0 0; text-align: center; font-size: 13px; color: var(--text-muted); }
 .signup-line a { color: var(--green-dark); font-weight: 600; }
 .hp { position: absolute; left: -9999px; width: 1px; height: 1px; opacity: 0; }
+/* Sign-in beside the protection lists: with every option on (sign-up, guest) keep the page on one screen */
+.login-wrap.split .login-card { padding: 22px 32px; }
+.login-wrap.split .login-icon { width: 44px; height: 44px; }
+.login-wrap.split .login-logo { margin-bottom: 6px; }
+.login-wrap.split .login-tools { margin-top: 14px; padding-top: 12px; }
+.login-wrap.split .login-card .divider { margin: 10px 0; }
+.login-wrap.split { padding-top: 12px; padding-bottom: 12px; }
