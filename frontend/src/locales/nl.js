@@ -1701,4 +1701,7 @@ export default {
   'No second copy yet. Add a place to send every backup to, for example your Synology.': 'Nog geen tweede kopie. Voeg een plek toe om elke back-up naartoe te sturen, bijvoorbeeld je Synology.',
   'Network share (SMB)': 'Netwerkshare (SMB)',
   'S3 bucket': 'S3-bucket',
+
+  // Verify copies
+  'Each copy is read back and compared with the original (SHA-256) before it counts as OK.': 'Elke kopie wordt teruggelezen en vergeleken met het origineel (SHA-256) voordat die als OK telt.',
 }

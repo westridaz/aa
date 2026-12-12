@@ -157,3 +157,29 @@ def test_smb_settings_validate_and_hide_the_password(client, admin_headers):
     assert r.status_code == 200 and "pw-secret" not in r.text
     d = r.json()["offsite"][0]
     assert d["smb"]["share"] == "backup" and d["smb"]["has_password"] and d["summary"] == "smb://10.0.40.10/backup/adguard-admin/development"
+
+
+def test_a_copy_is_read_back_and_compared(client, session, admin_headers, tmp_path, monkeypatch):
+    good = tmp_path / "good"
+    _add(client, admin_headers, _folder_body(good, name="Good"))
+    made = backup.create_backup("manual")
+    assert backup.offsite_copy(session, made["name"]) == []
+    import hashlib
+    assert hashlib.sha256((good / made["name"]).read_bytes()).hexdigest() == made["sha256"]
+
+    # a destination that damages what it stores
+    real_put = backup_offsite._Folder.put
+    bad = tmp_path / "bad"
+
+    def damaging_put(self, local, name):
+        real_put(self, local, name)
+        if self.dir == bad and name.endswith(".db.gz"):
+            with open(self.dir / name, "ab") as f:
+                f.write(b"junk")
+    monkeypatch.setattr(backup_offsite._Folder, "put", damaging_put)
+    _add(client, admin_headers, _folder_body(bad, name="Flaky"))
+    problems = backup.offsite_copy(session, made["name"])
+    assert [p["name"] for p in problems] == ["Flaky"] and "not identical" in problems[0]["error"]
+    assert not (bad / made["name"]).exists()                                   # the damaged copy was removed
+    status = {d["name"]: d for d in client.get("/api/backups", headers=admin_headers).json()["offsite"]}
+    assert status["Good"]["last_error"] is None and "not identical" in status["Flaky"]["last_error"]

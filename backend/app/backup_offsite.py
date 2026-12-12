@@ -10,6 +10,7 @@ failure is reported like any other backup failure. Passwords and keys are stored
 """
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import secrets
@@ -183,10 +184,23 @@ def active(session: Session) -> bool:
 # --------------------------------------------------------------------------- #
 # the destinations
 # --------------------------------------------------------------------------- #
+def _hash_stream(chunks) -> str:
+    h = hashlib.sha256()
+    for c in chunks:
+        h.update(c)
+    return h.hexdigest()
+
+
 class _Target:
     def put(self, local: Path, name: str) -> None: ...
     def names(self) -> list[str]: ...
     def delete(self, name: str) -> None: ...
+    def chunks(self, name: str):
+        """The stored file, read back piece by piece (so it can be checked against the original)."""
+        raise NotImplementedError
+
+    def sha256_of(self, name: str) -> str:
+        return _hash_stream(self.chunks(name))
 
     def test(self) -> None:
         tmp = Path(os.path.join(os.environ.get("TMPDIR", "/tmp"), _TEST_NAME))
@@ -227,6 +241,13 @@ class _Folder(_Target):
             (self.dir / name).unlink()
         except OSError as exc:
             raise OffsiteError(f"Could not remove {name}: {exc.strerror or exc}") from exc
+
+    def chunks(self, name):
+        try:
+            with open(self.dir / name, "rb") as f:
+                yield from iter(lambda: f.read(1024 * 1024), b"")
+        except OSError as exc:
+            raise OffsiteError(f"Could not read {name} back: {exc.strerror or exc}") from exc
 
 
 class _S3(_Target):
@@ -284,6 +305,13 @@ class _S3(_Target):
         except Exception as exc:
             raise self._wrap("Could not remove the file", exc) from exc
 
+    def chunks(self, name):
+        try:
+            body = self.client.get_object(Bucket=self.bucket, Key=self._key(name))["Body"]
+            yield from body.iter_chunks(1024 * 1024)
+        except Exception as exc:
+            raise self._wrap("Could not read the file back", exc) from exc
+
 
 class _Smb(_Target):
     def __init__(self, cfg: dict):
@@ -338,6 +366,14 @@ class _Smb(_Target):
         except Exception as exc:
             raise OffsiteError(f"Could not remove {name}: {exc}") from exc
 
+    def chunks(self, name):
+        c = self._client()
+        try:
+            with c.open_file(f"{self.base}\\{name}", mode="rb") as f:
+                yield from iter(lambda: f.read(1024 * 1024), b"")
+        except Exception as exc:
+            raise OffsiteError(f"Could not read {name} back: {exc}") from exc
+
 
 def target_for(cfg: dict) -> _Target:
     kind = cfg["kind"]
@@ -361,6 +397,13 @@ def test(cfg: dict) -> None:
 def _push_one(dest: dict, local: Path, name: str, name_re) -> None:
     target = target_for(dest)
     target.put(local, name)
+    want = hashlib.sha256(local.read_bytes()).hexdigest()
+    if target.sha256_of(name) != want:            # read it back: "copied" must mean "identical"
+        try:
+            target.delete(name)                   # never leave a damaged copy that looks like a backup
+        except OffsiteError:
+            pass
+        raise OffsiteError("The copy on the destination is not identical to the original (its SHA-256 differs). It was removed. Try again.")
     sums = local.with_name(local.name + ".sha256")
     if sums.is_file():                           # the checksum goes along, so the copy can be checked there too
         target.put(sums, name + ".sha256")

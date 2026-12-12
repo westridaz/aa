@@ -162,7 +162,7 @@ async function doRestore() {
           <button class="btn btn-sm btn-primary" :disabled="destinations.length >= 6" @click="openDest(null)">{{ t('+ Add destination') }}</button></div>
         <div class="card-body" style="padding:0">
           <p class="muted" style="margin:0;padding:16px 20px 4px">{{ t('The backup is always made and saved on this server first. Right after that, a copy is sent to each place below, so a broken disk or a lost server does not take your backups with it. If a copy fails, the backup on this server stays and you get an alert.') }}</p>
-          <p class="muted small" style="margin:0;padding:0 20px 12px">{{ t('A good rule is 3-2-1: three copies, on two kinds of storage, one of them somewhere else (another building or the cloud).') }}</p>
+          <p class="muted small" style="margin:0;padding:0 20px 12px">{{ t('A good rule is 3-2-1: three copies, on two kinds of storage, one of them somewhere else (another building or the cloud).') {{ t('Each copy is read back and compared with the original (SHA-256) before it counts as OK.') }}</p>
           <table v-if="destinations.length" class="dest-table">
             <thead><tr><th>{{ t('Name') }}</th><th>{{ t('Where') }}</th><th>{{ t('Keeps') }}</th><th>{{ t('Last copy') }}</th><th></th></tr></thead>
             <tbody>
