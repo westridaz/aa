@@ -15,13 +15,12 @@ const LANGS = [{ code: 'en', name: 'English' }, { code: 'nl', name: 'Nederlands'
 const fontLabel = (k) => FONTS.find((f) => f.key === k)?.label || k
 const sizeLabel = (k) => t(SIZES.find((s) => s.key === k)?.label || k)
 
-// "Try it on the whole site": the choices are applied everywhere right now, but not saved.
-const trying = ref(false)
+// Every choice is shown on the whole site straight away, but only saved when the form is saved.
 const resolved = (key) => { const v = val(key); return v === USE_DEFAULT || v === undefined || v === null ? props.defaults?.[key] : v }
 function sync() {
-  setPreview(trying.value ? Object.fromEntries(['font', 'font_size', 'time_format', 'date_format', 'timezone'].map((k) => [k, resolved(k)])) : null)
+  setPreview(Object.fromEntries(['font', 'font_size', 'time_format', 'date_format', 'timezone'].map((k) => [k, resolved(k)])))
 }
-watch([trying, () => props.modelValue], sync, { deep: true })
+watch(() => props.modelValue, sync, { deep: true, immediate: true })
 onBeforeUnmount(() => setPreview(null))
 
 function set(key, value) {
@@ -89,10 +88,7 @@ watch(sampleFont, async (k) => { sampleStack.value = await useFont(k) }, { immed
         <option v-if="personal" :value="USE_DEFAULT">{{ def('date_format', defaults.date_format) }}</option>
         <option v-for="d in DATE_FORMATS" :key="d" :value="d">{{ d }}</option>
       </select></div>
-    <div class="try-bar">
-      <button type="button" class="btn" :class="{ 'btn-primary': trying }" :aria-pressed="trying" @click="trying = !trying">{{ trying ? t('Stop previewing') : t('Preview on the whole site') }}</button>
-      <span class="hint">{{ trying ? t('The whole app now looks like this. Nothing is saved until you press Save.') : t('Try these choices everywhere before saving. Leaving this page switches it off.') }}</span>
-    </div>
+    <div v-if="!personal" class="try-bar hint">{{ t('Changes show on the whole site right away. Nothing is saved until you press Save.') }}</div>
     <div class="font-sample" :style="{ fontFamily: sampleStack, zoom: sampleSize.scale }" aria-live="polite">
       <div class="font-sample-title">{{ t('Preview') }}: {{ fontLabel(sampleFont) }}</div>
       <p>{{ t('The quick brown fox jumps over the lazy dog. 0123456789') }}</p>
