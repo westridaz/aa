@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuth } from '../stores/auth'
 import Icon from '../components/Icon.vue'
@@ -23,6 +23,7 @@ async function loadLists() {
   try { lists.value = (await api.get('/public/lists')).data } catch { /* keep what is shown */ }
 }
 const guide = ref({ columns: [], rows: [] })
+const hasAddress = computed(() => guide.value.rows.some((r) => r.list_url))
 async function loadGuide() {
   try { guide.value = (await api.get('/public/guide')).data } catch { /* keep what is shown */ }
 }
@@ -152,21 +153,24 @@ function oidcLogin() {
 
     <section v-if="guide.rows.length" class="login-lists login-guide" :aria-label="t('Which list suits you')">
       <table>
-        <thead><tr><th v-for="c in guide.columns" :key="c">{{ t(c) }}</th></tr></thead>
+        <thead><tr><th v-for="c in guide.columns" :key="c">{{ t(c) }}</th><th v-if="hasAddress">{{ t('Address') }}</th></tr></thead>
         <tbody>
           <tr v-for="r in guide.rows" :key="r.name">
             <td :data-label="t(guide.columns[0])" class="guide-name">
               <a v-if="r.url" :href="r.url" target="_blank" rel="noopener">{{ r.name }}</a>
               <template v-else>{{ r.name }}</template>
-              <div v-if="r.list_url" class="guide-copy">
-                <button type="button" class="btn btn-sm" :title="t('Copy address')" @click="copy({ url: r.list_url, slug: 'guide-' + r.name })">
-                  <Icon :name="copied === 'guide-' + r.name ? 'check' : 'copy'" :size="14" />{{ copied === 'guide-' + r.name ? t('Copied!') : t('Copy') }}
-                </button>
-              </div>
             </td>
             <td :data-label="t(guide.columns[1])" class="guide-rules">{{ r.list_domains == null ? '—' : num(r.list_domains) }}</td>
             <td :data-label="t(guide.columns[2])">{{ r.best_for }}</td>
             <td :data-label="t(guide.columns[3])">{{ r.risk }}</td>
+            <td v-if="hasAddress" :data-label="t('Address')" class="guide-addr">
+              <template v-if="r.list_url">
+                <button type="button" class="btn btn-sm" :title="t('Copy address')" @click="copy({ url: r.list_url, slug: 'guide-' + r.name })">
+                  <Icon :name="copied === 'guide-' + r.name ? 'check' : 'copy'" :size="14" />{{ copied === 'guide-' + r.name ? t('Copied!') : t('Copy') }}
+                </button>
+                <a class="btn btn-sm" :href="r.list_url" target="_blank" rel="noopener" :title="t('Open in a new tab')"><Icon name="external" :size="14" />{{ t('Open') }}</a>
+              </template>
+            </td>
           </tr>
         </tbody>
       </table>

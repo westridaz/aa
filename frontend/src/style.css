@@ -931,3 +931,23 @@ button.chip.more:hover { color: var(--text); border-color: var(--text-muted); }
 .guide-copy { margin-top: 6px; }
 .guide-copy .btn { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; }
 .login-guide th:first-child, .login-guide td:first-child { width: 120px; }
+
+/* Guide editor: one compact line per row */
+.guide-rename { margin-bottom: 12px; }
+.guide-rename summary { cursor: pointer; color: var(--text-muted); font-size: 13px; }
+.guide-rename .guide-cols { margin-top: 10px; }
+.guide-grid { display: grid; grid-template-columns: 190px 190px minmax(0, 1fr) minmax(0, 1fr) 96px; gap: 10px; align-items: start; }
+.guide-head { font-size: 13px; font-weight: 600; color: var(--text-muted); padding: 0 0 6px; border-bottom: 1px solid var(--border); }
+.guide-line { padding: 10px 0; border-bottom: 1px solid var(--border); }
+.guide-cell { display: grid; gap: 6px; min-width: 0; }
+.guide-cell textarea { min-height: 78px; resize: vertical; }
+.guide-actions { display: flex; gap: 4px; justify-content: flex-end; }
+@media (max-width: 1000px) {
+  .guide-head { display: none; }
+  .guide-grid { grid-template-columns: 1fr 1fr; }
+  .guide-actions { grid-column: 1 / -1; }
+}
+@media (max-width: 600px) { .guide-grid { grid-template-columns: 1fr; } }
+.login-guide .guide-addr { white-space: nowrap; width: 1%; }
+.login-guide .guide-addr .btn { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; margin-right: 6px; }
+@media (max-width: 700px) { .login-guide .guide-addr { width: auto; padding-top: 6px; } }

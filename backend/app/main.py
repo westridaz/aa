@@ -368,7 +368,7 @@ if STATIC_DIR.is_dir():
         # up at once; the hashed files under /assets never change and may be kept.
         fresh = {"Cache-Control": "no-cache"}
         if candidate.is_file() and candidate.is_relative_to(STATIC_DIR.resolve()):
-            return FileResponse(candidate, headers=fresh if candidate.suffix == ".html" else None)
+            return FileResponse(candidate, headers=fresh if candidate.suffix in (".html", ".js", ".webmanifest") else None)
         return FileResponse(index_file, headers=fresh)
 
 else:

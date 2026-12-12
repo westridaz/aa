@@ -17,4 +17,14 @@ if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('/sw.js').catch(() => {})
   })
+  // A new worker took over from an old one: load the page again once, so
+  // nobody keeps looking at the previous release.
+  if (navigator.serviceWorker.controller) {
+    let reloaded = false
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (reloaded) return
+      reloaded = true
+      location.reload()
+    })
+  }
 }

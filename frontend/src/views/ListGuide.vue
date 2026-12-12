@@ -4,7 +4,9 @@ import ListsNav from '../components/ListsNav.vue'
 import { ref, onMounted } from 'vue'
 import api from '../api'
 import { useAuth } from '../stores/auth'
-import { t } from '../i18n'
+import { t, localeTag } from '../i18n'
+
+const num = (n) => (n == null ? '—' : Number(n).toLocaleString(localeTag()))
 
 const auth = useAuth()
 const guide = ref(null)
@@ -59,33 +61,39 @@ async function save() {
         </label>
       </div>
       <div class="card-body">
-        <div class="guide-cols">
-          <div class="form-row" v-for="(c, i) in guide.columns" :key="i">
-            <label>{{ t('Column {n}', { n: i + 1 }) }}</label>
-            <input v-model="guide.columns[i]" maxlength="40" :disabled="!auth.isEditor" />
+        <details class="guide-rename">
+          <summary>{{ t('Rename the columns') }}</summary>
+          <div class="guide-cols">
+            <div class="form-row" v-for="(c, i) in guide.columns" :key="i">
+              <label>{{ t('Column {n}', { n: i + 1 }) }}</label>
+              <input v-model="guide.columns[i]" maxlength="40" :disabled="!auth.isEditor" />
+            </div>
           </div>
-        </div>
+        </details>
 
-        <div v-for="(r, i) in guide.rows" :key="i" class="guide-row">
-          <div class="guide-row-main">
-            <div class="form-row"><label>{{ guide.columns[0] }}</label><input v-model="r.name" maxlength="60" :disabled="!auth.isEditor" /></div>
-            <div class="form-row"><label>{{ t('Link (optional)') }}</label><input v-model="r.url" class="mono" placeholder="https://" :disabled="!auth.isEditor" /></div>
+        <div class="guide-grid guide-head" aria-hidden="true">
+          <span>{{ guide.columns[0] }}</span><span>{{ t('Our list (optional)') }} · {{ guide.columns[1] }}</span>
+          <span>{{ guide.columns[2] }}</span><span>{{ guide.columns[3] }}</span><span></span>
+        </div>
+        <div v-for="(r, i) in guide.rows" :key="i" class="guide-grid guide-line">
+          <div class="guide-cell">
+            <input v-model="r.name" maxlength="60" :placeholder="guide.columns[0]" :aria-label="guide.columns[0]" :disabled="!auth.isEditor" />
+            <input v-model="r.url" class="mono" :placeholder="t('Link (optional)')" :aria-label="t('Link (optional)')" :disabled="!auth.isEditor" />
           </div>
-          <div class="form-row">
-            <label>{{ t('Our list (optional)') }}</label>
-            <select v-model="r.list_id" :disabled="!auth.isEditor" @change="pickList(r)">
+          <div class="guide-cell">
+            <select v-model="r.list_id" :aria-label="t('Our list (optional)')" :disabled="!auth.isEditor" @change="pickList(r)">
               <option :value="null">{{ t('None') }}</option>
               <optgroup :label="t('Blocklists')"><option v-for="l in lists.filter((x) => x.kind === 'blocklist')" :key="l.id" :value="l.id">{{ l.name }}</option></optgroup>
               <optgroup :label="t('Allowlists')"><option v-for="l in lists.filter((x) => x.kind === 'allowlist')" :key="l.id" :value="l.id">{{ l.name }}</option></optgroup>
             </select>
-            <div class="hint">{{ t("The sign-in page adds a Copy button with this list's address under the name, and fills the rules column with its size.") }}</div>
+            <small v-if="r.list_id" class="muted">{{ num(r.list_domains) }} {{ t('rules') }}</small>
           </div>
-          <div class="form-row"><label>{{ guide.columns[2] }}</label><textarea v-model="r.best_for" rows="2" maxlength="500" :disabled="!auth.isEditor"></textarea></div>
-          <div class="form-row"><label>{{ guide.columns[3] }}</label><textarea v-model="r.risk" rows="2" maxlength="400" :disabled="!auth.isEditor"></textarea></div>
-          <div v-if="auth.isEditor" class="guide-row-actions">
+          <div class="guide-cell"><textarea v-model="r.best_for" rows="3" maxlength="500" :aria-label="guide.columns[2]" :disabled="!auth.isEditor"></textarea></div>
+          <div class="guide-cell"><textarea v-model="r.risk" rows="3" maxlength="400" :aria-label="guide.columns[3]" :disabled="!auth.isEditor"></textarea></div>
+          <div v-if="auth.isEditor" class="guide-actions">
             <button class="btn btn-sm" type="button" :disabled="i === 0" :aria-label="t('Move up')" @click="move(i, -1)">↑</button>
             <button class="btn btn-sm" type="button" :disabled="i === guide.rows.length - 1" :aria-label="t('Move down')" @click="move(i, 1)">↓</button>
-            <button class="btn btn-sm btn-danger" type="button" @click="remove(i)">{{ t('Remove') }}</button>
+            <button class="btn btn-sm btn-danger" type="button" :aria-label="t('Remove')" :title="t('Remove')" @click="remove(i)">✕</button>
           </div>
         </div>
         <div v-if="!guide.rows.length" class="empty">{{ t('No rows yet.') }}</div>
