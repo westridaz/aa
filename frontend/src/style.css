@@ -1164,3 +1164,4 @@ button.chip.more:hover { color: var(--text); border-color: var(--text-muted); }
 .dest-table td.actions { white-space: normal; text-align: right; }
 .dest-table td.actions .btn { margin: 2px 0 2px 4px; }
 .dest-table td.actions.tight { white-space: nowrap; }
+span.state-pill { cursor: default; }

@@ -163,10 +163,11 @@ async function doRestore() {
           <button class="btn btn-sm" @click="startRestore('upload')">{{ t('Restore from a file…') }}</button></div>
         <div class="card-body" style="padding:0">
           <table v-if="d.backups.length" class="dest-table">
-            <thead><tr><th>{{ t('Name') }}</th><th>{{ t('Where') }}</th><th>{{ t('Keeps') }}</th><th>{{ t('Made') }}</th><th>{{ t('Size') }}</th><th></th></tr></thead>
+            <thead><tr><th>{{ t('Name') }}</th><th>{{ t('Type') }}</th><th>{{ t('Where') }}</th><th>{{ t('Keeps') }}</th><th>{{ t('Made') }}</th><th>{{ t('Size') }}</th><th></th></tr></thead>
             <tbody>
               <tr v-for="b in paged.shown.value" :key="b.name">
-                <td><strong>{{ t('This host') }}</strong><div class="muted small">{{ kindLabel(b.kind) }}</div></td>
+                <td><strong>{{ t('This host') }}</strong></td>
+                <td><span class="state-pill" :class="b.kind === 'manual' ? 'is-off' : 'is-on'">{{ kindLabel(b.kind) }}</span></td>
                 <td class="dest-where">{{ d.folder }}</td>
                 <td :title="t('The newest {n} automatic backups are kept', { n: d.keep })">{{ t('{n} days', { n: d.keep }) }}</td>
                 <td><div class="when"><Icon name="clock" :size="13" />{{ when(b.created_at) }}</div></td>
