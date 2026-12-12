@@ -900,3 +900,7 @@ button.chip.more:hover { color: var(--text); border-color: var(--text-muted); }
 .daybar .up span { background: var(--green-dark); border-radius: 3px 3px 0 0; }
 .daybar .down span { background: var(--red); border-radius: 0 0 3px 3px; }
 .daybar small { text-align: center; font-size: 11px; color: var(--text-muted); white-space: nowrap; overflow: visible; }
+.health-tools { display: flex; gap: 10px; padding: 12px 16px; flex-wrap: wrap; }
+.health-tools .table-search { flex: 1 1 220px; max-width: 360px; margin: 0; }
+.health-tools select { flex: 0 0 auto; width: auto; min-width: 170px; }
+.health-pager { padding: 0 16px 12px; }

@@ -1262,4 +1262,7 @@ export default {
   'Not refreshed yet': 'Nog niet vernieuwd',
   'Switched off': 'Uitgeschakeld',
   'No sources yet.': 'Nog geen bronnen.',
+
+  // Source health filter
+  'All statuses': 'Alle statussen',
 }
