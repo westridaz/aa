@@ -1709,7 +1709,7 @@ export default {
   'Local backup': 'Lokale back-up',
   'Remote backup': 'Externe back-up',
   '{n} copies': '{n} kopieën',
-  'Copy to remote': 'Naar extern kopiëren',
+  'To remote': 'Naar extern',
 
   // Local and remote backup
 

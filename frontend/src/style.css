@@ -1163,5 +1163,10 @@ button.chip.more:hover { color: var(--text); border-color: var(--text-muted); }
 .dest-table td .dest-err { white-space: nowrap; }
 .dest-table td.actions { white-space: normal; text-align: right; }
 .dest-table td.actions .btn { margin: 2px 0 2px 4px; }
-.dest-table td.actions.tight { white-space: nowrap; }
+.dest-table td.actions.tight { white-space: normal; min-width: 150px; }
 span.state-pill { cursor: default; }
+.dest-table th, .dest-table td { padding-left: 10px; padding-right: 10px; }
+.dest-table th:first-child, .dest-table td:first-child { padding-left: 20px; }
+.dest-table th:last-child, .dest-table td:last-child { padding-right: 16px; }
+.dest-table td .dest-err { white-space: normal; max-width: 200px; overflow-wrap: anywhere; }
+.dest-table td.actions.tight { min-width: 0; }

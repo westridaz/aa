@@ -75,6 +75,7 @@ def test_every_enabled_destination_gets_the_backup_and_old_automatic_ones_go(cli
     assert not off.exists()                                                    # the paused one was left alone
     status = {d["name"]: d for d in client.get("/api/backups", headers=admin_headers).json()["offsite"]}
     assert status["NAS"]["last_ok_name"] == manual["name"] and status["Paused"]["last_ok_at"] is None
+    assert status["NAS"]["last_ok_size"] == manual["size"] and status["NAS"]["last_ok_sha"] == manual["sha256"]   # what the remote copy holds
 
 
 def test_one_failing_destination_does_not_stop_the_others(client, session, admin_headers, tmp_path):

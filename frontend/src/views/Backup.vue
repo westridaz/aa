@@ -171,9 +171,9 @@ async function doRestore() {
                 <td class="dest-where">{{ d.folder }}</td>
                 <td :title="t('The newest {n} automatic backups are kept', { n: d.keep })">{{ t('{n} days', { n: d.keep }) }}</td>
                 <td><div class="when"><Icon name="clock" :size="13" />{{ when(b.created_at) }}</div></td>
-                <td>{{ size(b.size) }}<div v-if="b.sha256" class="muted small sha" :title="'SHA-256 ' + b.sha256">SHA-256 {{ b.sha256.slice(0, 12) }}…</div></td>
+                <td>{{ size(b.size) }}<div v-if="b.sha256" class="muted small sha" :title="'SHA-256 ' + b.sha256">SHA-256 {{ b.sha256.slice(0, 10) }}…</div></td>
                 <td class="actions">
-                  <button v-if="destinations.some((x) => x.enabled)" class="btn btn-sm" :disabled="busy" @click="copyOff(b)">{{ t('Copy to remote') }}</button>
+                  <button v-if="destinations.some((x) => x.enabled)" class="btn btn-sm" :disabled="busy" @click="copyOff(b)">{{ t('To remote') }}</button>
                   <button class="btn btn-sm" :disabled="busy" @click="download(b)">{{ t('Download') }}</button>
                   <button class="btn btn-sm" :disabled="busy" @click="startRestore(b.name)">{{ t('Restore') }}</button>
                   <button class="btn btn-sm btn-danger" :disabled="busy" @click="remove(b)">{{ t('Delete') }}</button>
@@ -206,7 +206,7 @@ async function doRestore() {
           <button class="btn btn-sm btn-primary" :disabled="destinations.length >= 6" @click="openDest(null)">{{ t('+ Add destination') }}</button></div>
         <div class="card-body" style="padding:0">
           <table v-if="destinations.length" class="dest-table">
-            <thead><tr><th>{{ t('Name') }}</th><th>{{ t('Where') }}</th><th>{{ t('Keeps') }}</th><th>{{ t('Last copy') }}</th><th></th></tr></thead>
+            <thead><tr><th>{{ t('Name') }}</th><th>{{ t('Where') }}</th><th>{{ t('Keeps') }}</th><th>{{ t('Last copy') }}</th><th>{{ t('Size') }}</th><th></th></tr></thead>
             <tbody>
               <tr v-for="x in destinations" :key="x.id" :class="{ 'dest-off': !x.enabled }">
                 <td><strong>{{ x.name }}</strong><div class="muted small">{{ t(KIND_LABEL[x.kind]) }}</div></td>
@@ -218,6 +218,7 @@ async function doRestore() {
                   <template v-else-if="x.last_ok_at"><span class="state-pill is-on">{{ t('OK') }}</span><div class="muted small when"><Icon name="clock" :size="13" />{{ when(x.last_ok_at) }}</div></template>
                   <span v-else class="muted">{{ t('None yet') }}</span>
                 </td>
+                <td><template v-if="x.last_ok_size != null">{{ size(x.last_ok_size) }}<div v-if="x.last_ok_sha" class="muted small sha" :title="'SHA-256 ' + x.last_ok_sha">SHA-256 {{ x.last_ok_sha.slice(0, 10) }}…</div></template><span v-else class="muted">—</span></td>
                 <td class="actions tight">
                   <button class="btn btn-sm" :disabled="busy" @click="toggleDest(x)">{{ x.enabled ? t('Pause') : t('Resume') }}</button>
                   <button class="btn btn-sm" @click="openDest(x)">{{ t('Edit') }}</button>

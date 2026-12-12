@@ -311,7 +311,9 @@ def offsite_copy(session: Session, name: str, only: str | None = None) -> list[d
             cur.update(error=r["error"], error_at=now)
             logger.error("Off-server copy to %s failed: %s", r["name"], r["error"])
         else:
-            cur.update(ok_at=now, ok_name=name, error=None, error_at=None)
+            local = backup_dir() / name
+            cur.update(ok_at=now, ok_name=name, error=None, error_at=None,
+                       ok_size=local.stat().st_size if local.is_file() else None, ok_sha=stored_sum(local) if local.is_file() else None)
         status[r["id"]] = cur
     if results:
         _set_state(session, offsite=status)

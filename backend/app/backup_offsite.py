@@ -102,6 +102,7 @@ def view(d: dict, status: dict | None = None) -> dict:
         "smb": {"host": str(m.get("host", "")), "port": int(m.get("port") or 445), "share": str(m.get("share", "")), "path": str(m.get("path", "")),
                 "username": str(m.get("username", "")), "has_password": bool(m.get("password_enc"))},
         "last_ok_at": status.get("ok_at"), "last_ok_name": status.get("ok_name"),
+        "last_ok_size": status.get("ok_size"), "last_ok_sha": status.get("ok_sha"),
         "last_error": status.get("error"), "last_error_at": status.get("error_at"),
     }
     out["summary"] = summary(out)
