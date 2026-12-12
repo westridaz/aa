@@ -175,6 +175,9 @@ def render(session: Session, dl: DomainList) -> Iterator[str]:
     desc = " ".join(dl.description.split()) or f"Combined DNS {'allowlist' if allow else 'blocklist'}"
     yield f"! Title: {dl.name}\n"
     yield f"! Description: {desc}\n"
+    note = " ".join((dl.note or "").split())
+    if note:
+        yield f"! Note: {note}\n"
     yield f"! Sources: {len(keys)}{' + local entries' if local else ''}\n"
     yield f"! Last modified: {format_datetime(now)}\n"
     yield f"! Version: {now.strftime('%Y%m%d%H%M%S')}\n"

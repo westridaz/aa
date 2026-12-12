@@ -85,6 +85,7 @@ _ADDED_COLUMNS = {
     },
     "domainlist": {
         "show_on_login": "BOOLEAN DEFAULT 0",
+        "note": "TEXT DEFAULT ''",
     },
     "zone": {
         "vip": "TEXT",

@@ -71,9 +71,9 @@ function open(l) {
   copied.value = false
   formError.value = ''
   form.value = l
-    ? { name: l.name, slug: l.slug, description: l.description, source_ids: [...l.source_ids], include_local: l.include_local,
+    ? { name: l.name, slug: l.slug, description: l.description, note: l.note || '', source_ids: [...l.source_ids], include_local: l.include_local,
         where: where(l), zone_ids: [...(l.zone_ids || [])], server_id: l.server_id, show_on_login: !!l.show_on_login }
-    : { name: '', slug: '', description: '', source_ids: [], include_local: isAllow.value, where: 'off', zone_ids: [], server_id: null, show_on_login: false }
+    : { name: '', slug: '', description: '', note: '', source_ids: [], include_local: isAllow.value, where: 'off', zone_ids: [], server_id: null, show_on_login: false }
   show.value = true
 }
 function toggleSource(id) {
@@ -84,7 +84,7 @@ function toggleSource(id) {
 function body() {
   const w = form.value.where
   return {
-    name: form.value.name, description: form.value.description, source_ids: form.value.source_ids,
+    name: form.value.name, description: form.value.description, note: form.value.note, source_ids: form.value.source_ids,
     include_local: form.value.include_local,
     show_on_login: !!form.value.show_on_login,
     enabled: w !== 'off',
@@ -249,6 +249,8 @@ async function delLocal(e) { await api.delete(`/lists/local/${e.id}`); await loa
     <div v-if="formError" class="alert alert-error">{{ formError }}</div>
     <div class="form-row"><label>{{ t('Name') }}</label><input v-model="form.name" :disabled="!auth.isEditor" /></div>
     <div class="form-row"><label>{{ t('Description') }}</label><input v-model="form.description" :placeholder="t('Optional')" :disabled="!auth.isEditor" /></div>
+    <div class="form-row"><label>{{ t('Note') }}</label><input v-model="form.note" maxlength="500" :placeholder="t('Optional')" :disabled="!auth.isEditor" />
+      <div class="hint">{{ t('Added to the top of the list file as a "Note:" line, so anyone reading the file sees it.') }}</div></div>
     <div class="form-row"><label>{{ editing ? t('Address name') : t('Address name (optional)') }}</label>
       <input v-model="form.slug" :placeholder="editing ? '' : t('made from the name')" class="mono" :disabled="!auth.isEditor" />
       <div class="hint">{{ t('The list is served at /lists/<this>.txt. Left empty, it is made from the name.') }}
@@ -317,6 +319,7 @@ async function delLocal(e) { await api.delete(`/lists/local/${e.id}`); await loa
 
   <Modal v-if="details" :title="details.name" @close="details = null">
     <div class="form-row"><label>{{ t('Description') }}</label><div>{{ details.description || '—' }}</div></div>
+    <div v-if="details.note" class="form-row"><label>{{ t('Note') }}</label><div>{{ details.note }}</div></div>
     <div class="form-row"><label>{{ t('Rules') }}</label><div>{{ num(details.domains) }}</div></div>
     <div class="form-row"><label>{{ t('Feed URL') }}</label><div class="mono" style="overflow-wrap:anywhere">{{ details.url }}</div></div>
     <template #footer>

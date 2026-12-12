@@ -596,6 +596,8 @@ class DomainList(SQLModel, table=True):
     slug: str = Field(index=True, unique=True)
     name: str
     description: str = ""
+    # Shown as a "! Note:" line in the published file's header.
+    note: str = ""
     kind: FilterKind = Field(default=FilterKind.blocklist, index=True)
     source_ids: list[int] = Field(default_factory=list, sa_type=JSON)
     include_local: bool = False

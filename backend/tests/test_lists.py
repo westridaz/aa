@@ -433,3 +433,14 @@ def test_sign_in_page_lists_only_the_ones_marked_and_needs_no_login(client, edit
     assert set(rows[0]) == {"slug", "name", "kind", "url", "domains", "last_refresh", "next_refresh", "refresh_pending"}
     assert rows[0]["url"].endswith(f"/lists/{a['slug']}.txt")
     assert b["slug"] not in shown.text
+
+
+def test_a_note_appears_in_the_file_header_on_one_line(seeded, session):
+    store.write("politie", ["a.nl"])
+    block = session.exec(select(DomainList).where(DomainList.slug == "fraude-nl")).one()
+    assert "! Note:" not in "".join(lists_engine.render(session, block))
+    block.note = "Line one\n  line two"
+    session.add(block)
+    session.commit()
+    text = "".join(lists_engine.render(session, block))
+    assert "! Note: Line one line two\n! Sources:" in text

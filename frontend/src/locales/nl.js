@@ -1222,4 +1222,7 @@ export default {
   // Source chips
   'Show less': 'Minder tonen',
   '+{n} more': '+{n} meer',
+
+  // List note
+  'Added to the top of the list file as a "Note:" line, so anyone reading the file sees it.': 'Komt bovenaan het lijstbestand als regel "Note:", zodat iedereen die het bestand leest hem ziet.',
 }
