@@ -14,7 +14,7 @@ defineProps({ title: String, sub: String })
       <p class="login-sub">{{ sub || title }}</p>
       <slot />
       <div class="login-tools"><ThemeSwitch /><LangPicker up /></div>
-      <p v-if="brand.footer" class="login-footer">{{ brand.footer }}</p>
     </div>
+    <footer v-if="brand.footer" class="login-footer">{{ brand.footer }}</footer>
   </div>
 </template>

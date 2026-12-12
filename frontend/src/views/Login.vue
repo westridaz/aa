@@ -161,7 +161,6 @@ function oidcLogin() {
         <ThemeSwitch />
         <LangPicker up />
       </div>
-      <p v-if="brand.footer" class="login-footer">{{ brand.footer }}</p>
     </div>
 
     <section v-if="lists.length" class="login-lists" :aria-label="t('Protection lists')">
@@ -218,5 +217,6 @@ function oidcLogin() {
         </tbody>
       </table>
     </section>
+    <footer v-if="brand.footer" class="login-footer">{{ brand.footer }}</footer>
   </div>
 </template>
