@@ -1290,4 +1290,7 @@ export default {
   // Guide compact
   'Rename the columns': 'Kolommen hernoemen',
   'rules': 'regels',
+
+  // Guide single line
+  'Click a text box to see all of it.': 'Klik op een tekstvak om alles te zien.',
 }

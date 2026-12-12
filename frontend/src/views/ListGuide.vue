@@ -51,7 +51,6 @@ async function save() {
   <div class="content">
     <div v-if="error" class="alert alert-error" @click="error = ''">{{ error }}</div>
     <div v-if="msg" class="alert alert-success" @click="msg = ''">{{ msg }}</div>
-    <p class="muted" style="margin:0 0 16px">{{ t('A table under the protection lists on the sign-in page that helps people pick a list. Edit the wording, add rows, or switch it off.') }}</p>
 
     <div v-if="guide" class="card">
       <div class="card-header">
@@ -72,24 +71,19 @@ async function save() {
         </details>
 
         <div class="guide-grid guide-head" aria-hidden="true">
-          <span>{{ guide.columns[0] }}</span><span>{{ t('Our list (optional)') }} · {{ guide.columns[1] }}</span>
+          <span>{{ guide.columns[0] }}</span><span>{{ t('Our list (optional)') }}</span><span>{{ t('Link (optional)') }}</span>
           <span>{{ guide.columns[2] }}</span><span>{{ guide.columns[3] }}</span><span></span>
         </div>
         <div v-for="(r, i) in guide.rows" :key="i" class="guide-grid guide-line">
-          <div class="guide-cell">
-            <input v-model="r.name" maxlength="60" :placeholder="guide.columns[0]" :aria-label="guide.columns[0]" :disabled="!auth.isEditor" />
-            <input v-model="r.url" class="mono" :placeholder="t('Link (optional)')" :aria-label="t('Link (optional)')" :disabled="!auth.isEditor" />
-          </div>
-          <div class="guide-cell">
-            <select v-model="r.list_id" :aria-label="t('Our list (optional)')" :disabled="!auth.isEditor" @change="pickList(r)">
-              <option :value="null">{{ t('None') }}</option>
-              <optgroup :label="t('Blocklists')"><option v-for="l in lists.filter((x) => x.kind === 'blocklist')" :key="l.id" :value="l.id">{{ l.name }}</option></optgroup>
-              <optgroup :label="t('Allowlists')"><option v-for="l in lists.filter((x) => x.kind === 'allowlist')" :key="l.id" :value="l.id">{{ l.name }}</option></optgroup>
-            </select>
-            <small v-if="r.list_id" class="muted">{{ num(r.list_domains) }} {{ t('rules') }}</small>
-          </div>
-          <div class="guide-cell"><textarea v-model="r.best_for" rows="3" maxlength="500" :aria-label="guide.columns[2]" :disabled="!auth.isEditor"></textarea></div>
-          <div class="guide-cell"><textarea v-model="r.risk" rows="3" maxlength="400" :aria-label="guide.columns[3]" :disabled="!auth.isEditor"></textarea></div>
+          <input v-model="r.name" maxlength="60" :placeholder="guide.columns[0]" :aria-label="guide.columns[0]" :disabled="!auth.isEditor" />
+          <select v-model="r.list_id" :aria-label="t('Our list (optional)')" :title="r.list_id ? `${num(r.list_domains)} ${t('rules')}` : ''" :disabled="!auth.isEditor" @change="pickList(r)">
+            <option :value="null">{{ t('None') }}</option>
+            <optgroup :label="t('Blocklists')"><option v-for="l in lists.filter((x) => x.kind === 'blocklist')" :key="l.id" :value="l.id">{{ l.name }}</option></optgroup>
+            <optgroup :label="t('Allowlists')"><option v-for="l in lists.filter((x) => x.kind === 'allowlist')" :key="l.id" :value="l.id">{{ l.name }}</option></optgroup>
+          </select>
+          <input v-model="r.url" class="mono" placeholder="https://" :aria-label="t('Link (optional)')" :disabled="!auth.isEditor" />
+          <div class="guide-grow"><textarea v-model="r.best_for" rows="1" maxlength="500" :aria-label="guide.columns[2]" :disabled="!auth.isEditor"></textarea></div>
+          <div class="guide-grow"><textarea v-model="r.risk" rows="1" maxlength="400" :aria-label="guide.columns[3]" :disabled="!auth.isEditor"></textarea></div>
           <div v-if="auth.isEditor" class="guide-actions">
             <button class="btn btn-sm" type="button" :disabled="i === 0" :aria-label="t('Move up')" @click="move(i, -1)">↑</button>
             <button class="btn btn-sm" type="button" :disabled="i === guide.rows.length - 1" :aria-label="t('Move down')" @click="move(i, 1)">↓</button>
@@ -101,7 +95,9 @@ async function save() {
         <div v-if="auth.isEditor" class="flex" style="gap:8px;margin-top:14px">
           <button class="btn" type="button" @click="add">{{ t('+ Add row') }}</button>
           <button class="btn btn-primary" type="button" :disabled="saving" @click="save">{{ saving ? t('Saving…') : t('Save') }}</button>
+          <span class="muted" style="align-self:center;font-size:13px">{{ t('Click a text box to see all of it.') }}</span>
         </div>
+        <p class="muted" style="margin:12px 0 0;font-size:13px">{{ t('A table under the protection lists on the sign-in page that helps people pick a list. Edit the wording, add rows, or switch it off.') }}</p>
       </div>
     </div>
   </div>
