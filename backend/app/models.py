@@ -117,6 +117,7 @@ class User(SQLModel, table=True):
     username: str = Field(index=True, unique=True)
     email: Optional[str] = Field(default=None, index=True)
     display_name: Optional[str] = None
+    created_via: Optional[str] = None            # "signup" for accounts people made themselves
     # Optional second sign-in step (see totp.py). The secret is stored encrypted;
     # recovery codes are stored only as hashes and each works once.
     totp_secret: Optional[str] = None

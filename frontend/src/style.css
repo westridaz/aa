@@ -1032,3 +1032,13 @@ button.chip.more:hover { color: var(--text); border-color: var(--text-muted); }
 .login-wrap.split .login-tools { margin-top: 14px; padding-top: 12px; }
 .login-wrap.split .login-card .divider { margin: 10px 0; }
 .login-wrap.split { padding-top: 12px; padding-bottom: 12px; }
+
+/* Alerts card */
+.alerts-card { grid-column: 1 / -1; }
+.alert-events { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 6px 18px; }
+.alert-events label, .alert-switch { display: inline-flex; align-items: center; gap: 8px; font-weight: 400; }
+.alert-events input, .alert-switch input { width: auto; margin: 0; }
+.alert-log-row { display: flex; gap: 10px; align-items: baseline; font-size: 13px; padding: 4px 0; border-top: 1px solid var(--border); }
+.alert-log-row .dot { width: 8px; height: 8px; border-radius: 4px; flex: none; background: var(--blue); }
+.alert-log-row .dot.bad { background: var(--red); }
+.alert-log-row .dot.ok { background: var(--green-dark); }

@@ -50,6 +50,7 @@ if _IS_SQLITE:
 _ADDED_COLUMNS = {
     "user": {
         "display_name": "TEXT",
+        "created_via": "TEXT",
         "totp_secret": "TEXT",
         "totp_enabled": "BOOLEAN DEFAULT 0",
         "totp_recovery": "JSON",

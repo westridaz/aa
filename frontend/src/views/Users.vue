@@ -124,13 +124,13 @@ onMounted(load)
     </div>
     <div class="card">
       <table>
-        <thead><tr><th>{{ t('Username') }}</th><th>{{ t('Email') }}</th><th>{{ t('Role') }}</th><th>{{ t('Type') }}</th><th>{{ t('Two-step') }}</th><th>{{ t('Status') }}</th><th>{{ t('Created') }}</th><th></th></tr></thead>
+        <thead><tr><th>{{ t('Username') }}</th><th>{{ t('Email') }}</th><th>{{ t('Role') }}</th><th>{{ t('Signs in with') }}</th><th>{{ t('Two-step') }}</th><th>{{ t('Status') }}</th><th>{{ t('Created') }}</th><th></th></tr></thead>
         <tbody>
           <tr v-for="u in users" :key="u.id">
-            <td><strong>{{ u.username }}</strong><span v-if="u.id === auth.user?.id" class="muted"> ({{ t('you') }})</span></td>
+            <td><strong>{{ u.username }}</strong><span v-if="u.id === auth.user?.id" class="muted"> ({{ t('you') }})</span><span v-if="u.created_via === 'signup'" class="badge" style="margin-left:8px">{{ t('signed up') }}</span></td>
             <td class="muted">{{ u.email || '—' }}</td>
             <td><span class="badge" :class="`role-${u.role}`">{{ t(u.role) }}</span></td>
-            <td class="muted">{{ u.oidc_sub ? 'OIDC' : t('Local') }}</td>
+            <td class="muted">{{ u.oidc_sub ? t('Single sign-on') : t('Password') }}</td>
             <td><span v-if="u.totp_enabled" class="badge synced">{{ t('On') }}</span><span v-else class="muted">—</span></td>
             <td>
               <span v-if="u.is_active" class="badge synced">{{ t('active') }}</span>

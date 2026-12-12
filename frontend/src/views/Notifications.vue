@@ -3,7 +3,7 @@
 import { onMounted, ref } from 'vue'
 import api from '../api'
 import { useAuth } from '../stores/auth'
-import { t } from '../i18n'
+import { t, localeTag } from '../i18n'
 
 const auth = useAuth()
 const f = ref({ host: '', port: 587, security: 'starttls', username: '', password: '', from_address: '', from_name: 'AdGuard Admin', link_base: '' })
@@ -36,6 +36,31 @@ async function save() {
     msg.value = t('Mail settings saved')
   } catch (e) { error.value = e.response?.data?.detail || t('Save failed') } finally { saving.value = false }
 }
+
+// ---- alerts ----
+const al = ref({ enabled: false, recipients: '', events: {}, change_percent: 10, mail_ready: false, effective_recipients: [], event_labels: {}, log: [] })
+const alMsg = ref('')
+const alError = ref('')
+const alBusy = ref(false)
+async function loadAlerts() {
+  try { al.value = (await api.get('/notifications/alerts')).data } catch { /* admin only */ }
+}
+async function saveAlerts() {
+  alError.value = ''; alMsg.value = ''; alBusy.value = true
+  try {
+    const a = al.value
+    al.value = (await api.put('/notifications/alerts', { enabled: a.enabled, recipients: a.recipients, events: a.events, change_percent: Number(a.change_percent) })).data
+    alMsg.value = t('Alert settings saved')
+  } catch (e) { alError.value = e.response?.data?.detail || t('Save failed') } finally { alBusy.value = false }
+}
+async function sampleAlert() {
+  alError.value = ''; alMsg.value = ''; alBusy.value = true
+  try { const r = (await api.post('/notifications/alerts/sample')).data; alMsg.value = t('Sample alert sent to {to}', { to: r.sent_to.join(', ') }) }
+  catch (e) { alError.value = e.response?.data?.detail || t('Could not send') } finally { alBusy.value = false }
+}
+const utcMs = (d) => new Date(d.endsWith('Z') || d.includes('+') ? d : d + 'Z')
+const when = (d) => utcMs(d).toLocaleString(localeTag(), { dateStyle: 'short', timeStyle: 'short' })
+onMounted(loadAlerts)
 
 const to = ref(auth.user?.email || '')
 const testing = ref(false)
@@ -85,6 +110,35 @@ async function sendTest() {
           <button class="btn" type="submit" :disabled="testing || !configured || !to">{{ testing ? t('Sending…') : t('Send test email') }}</button>
         </form>
       </div>
+    </div>
+    <div class="card alerts-card">
+      <div class="card-header"><h2>{{ t('Mail alerts') }}</h2></div>
+      <form class="card-body" @submit.prevent="saveAlerts">
+        <p class="muted" style="margin-top:0">{{ t('One email per round when something needs attention, and once more when it is fixed. Short blips are ignored.') }}</p>
+        <div v-if="alError" class="alert alert-error">{{ alError }}</div>
+        <div v-if="alMsg" class="alert alert-success">{{ alMsg }}</div>
+        <div v-if="!al.mail_ready" class="alert alert-info">{{ t('Set up outgoing mail first.') }}</div>
+        <div class="form-row">
+          <label class="alert-switch"><input type="checkbox" v-model="al.enabled" :disabled="!al.mail_ready && !al.enabled" /> {{ t('Send alerts') }}</label>
+        </div>
+        <div class="form-row"><label for="al-to">{{ t('Send to') }}</label>
+          <textarea id="al-to" v-model="al.recipients" rows="2" :placeholder="al.effective_recipients.join(', ')"></textarea>
+          <div class="hint">{{ t('Separate addresses with commas. Empty means every active administrator with an email address.') }}</div></div>
+        <div class="form-row"><label>{{ t('Tell me when') }}</label>
+          <div class="alert-events">
+            <label v-for="(label, key) in al.event_labels" :key="key"><input type="checkbox" v-model="al.events[key]" /> {{ t(label) }}</label>
+          </div></div>
+        <div class="form-row"><label for="al-pct">{{ t('A change counts as big from (%)') }}</label>
+          <input id="al-pct" v-model="al.change_percent" type="number" min="1" max="100" style="max-width:120px" /></div>
+        <div class="flex" style="gap:8px;flex-wrap:wrap">
+          <button class="btn btn-primary" type="submit" :disabled="alBusy">{{ t('Save') }}</button>
+          <button class="btn" type="button" :disabled="alBusy || !al.mail_ready" @click="sampleAlert">{{ t('Send a sample alert') }}</button>
+        </div>
+        <div v-if="al.log.length" class="alert-log">
+          <div class="muted" style="margin:16px 0 6px">{{ t('Recently sent') }}</div>
+          <div v-for="(l, i) in al.log" :key="i" class="alert-log-row"><span class="dot" :class="l.level"></span><span class="muted">{{ when(l.at) }}</span><span>{{ l.text }}</span></div>
+        </div>
+      </form>
     </div>
   </div>
 </template>

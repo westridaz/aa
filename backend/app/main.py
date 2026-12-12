@@ -11,6 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlmodel import Session, func, select
 from starlette.middleware.sessions import SessionMiddleware
 
+from . import alerts
 from .config import config_problems, settings
 from .database import engine, init_db
 from .lists import engine as lists_engine
@@ -187,9 +188,11 @@ async def lifespan(app: FastAPI):
     sync_manager.start()
     update_manager.start()
     lists_task = asyncio.create_task(lists_engine.refresh_loop())
+    alerts_task = asyncio.create_task(alerts.alert_loop())
     logger.info("AdGuard Admin started")
     yield
     lists_task.cancel()
+    alerts_task.cancel()
     await update_manager.stop()
     await sync_manager.stop()
 

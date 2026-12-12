@@ -12,7 +12,7 @@ from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, status
 from pydantic import BaseModel
 from sqlmodel import func, select
 
-from .. import mail_templates, mailer
+from .. import alerts, mail_templates, mailer
 from ..deps import RequireAdmin, SessionDep
 from ..models import EmailToken, Role, User, utcnow
 from ..ratelimit import RateLimiter
@@ -131,7 +131,7 @@ def register(payload: RegisterIn, request: Request, session: SessionDep, backgro
         logger.info("Sign-up with an address that already has an account: %s", ip)
         return GENERIC_SIGNUP
 
-    user = User(username=name, email=email, display_name=display or None, role=Role.viewer, is_active=False,
+    user = User(username=name, email=email, display_name=display or None, role=Role.viewer, is_active=False, created_via="signup",
                 hashed_password=hash_password(payload.password))
     session.add(user)
     session.commit()
@@ -144,7 +144,7 @@ def register(payload: RegisterIn, request: Request, session: SessionDep, backgro
 
 
 @router.post("/activate")
-def activate(payload: TokenIn, session: SessionDep):
+def activate(payload: TokenIn, session: SessionDep, background: BackgroundTasks):
     user = _consume(session, payload.token, "activate")
     if user is None:
         raise HTTPException(status_code=400, detail="This link has expired or was already used")
@@ -152,6 +152,7 @@ def activate(payload: TokenIn, session: SessionDep):
     session.add(user)
     session.commit()
     logger.info("Account activated by email link: %s", user.username)
+    background.add_task(alerts.notify_signup, user.display_name or user.username, user.email)
     return {"username": user.username}
 
 

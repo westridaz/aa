@@ -79,3 +79,24 @@ def test_message(to: str) -> tuple[str, str, str]:
         "You asked for this test from System &rarr; Notifications.",
     )
     return subject, text, html
+
+
+_DOT = {"bad": "#d64545", "ok": "#1f7a4a", "info": "#3b82c4"}
+
+
+def alert_digest(items: list[tuple[str, str]], link: str, subject: str) -> tuple[str, str, str]:
+    """items: (level, text) with level bad / ok / info."""
+    text = subject + "\n\n" + "\n".join(f"- {t}" for _l, t in items) + f"\n\nOpen AdGuard Admin: {link}\n"
+    rows = "".join(
+        f'<tr><td style="vertical-align:top;padding:7px 10px 7px 0"><span style="display:inline-block;width:10px;height:10px;'
+        f'border-radius:5px;background:{_DOT.get(level, MUTED)}"></span></td>'
+        f'<td style="font-size:14px;line-height:1.5;padding:4px 0">{escape(msg)}</td></tr>'
+        for level, msg in items
+    )
+    intro = f'<table role="presentation" cellpadding="0" cellspacing="0" width="100%">{rows}</table>'
+    html = _layout(
+        "Heads up" if any(level == "bad" for level, _ in items) else "Update",
+        intro, ("Open AdGuard Admin", link),
+        "You get this because mail alerts are switched on in System &rarr; Notifications. An admin can change who receives them and what they cover there.",
+    )
+    return subject, text, html
