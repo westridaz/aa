@@ -158,7 +158,7 @@ async function doRestore() {
       </div>
 
       <div class="card">
-        <div class="card-header"><h2>{{ t('Copy off the server') }}</h2>
+        <div class="card-header"><h2>{{ t('Off-site copy') }}</h2>
           <button class="btn btn-sm btn-primary" :disabled="destinations.length >= 6" @click="openDest(null)">{{ t('+ Add destination') }}</button></div>
         <div class="card-body" style="padding:0">
           <p class="muted" style="margin:0;padding:16px 20px 4px">{{ t('The backup is always made and saved on this server first. Right after that, a copy is sent to each place below, so a broken disk or a lost server does not take your backups with it. If a copy fails, the backup on this server stays and you get an alert.') }}</p>
@@ -198,7 +198,7 @@ async function doRestore() {
               <tr v-for="b in paged.shown.value" :key="b.name">
                 <td>{{ when(b.created_at) }}</td><td>{{ kindLabel(b.kind) }}</td><td>{{ size(b.size) }}<div v-if="b.sha256" class="muted small sha" :title="'SHA-256 ' + b.sha256">SHA-256 {{ b.sha256.slice(0, 12) }}…</div></td>
                 <td class="actions">
-                  <button v-if="destinations.some((x) => x.enabled)" class="btn btn-sm" :disabled="busy" @click="copyOff(b)">{{ t('Copy off the server') }}</button>
+                  <button v-if="destinations.some((x) => x.enabled)" class="btn btn-sm" :disabled="busy" @click="copyOff(b)">{{ t('Off-site copy') }}</button>
                   <button class="btn btn-sm" :disabled="busy" @click="download(b)">{{ t('Download') }}</button>
                   <button class="btn btn-sm" :disabled="busy" @click="startRestore(b.name)">{{ t('Restore') }}</button>
                   <button class="btn btn-sm btn-danger" :disabled="busy" @click="remove(b)">{{ t('Delete') }}</button>
