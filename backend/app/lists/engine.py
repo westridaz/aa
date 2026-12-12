@@ -176,9 +176,9 @@ def note_lines(text: str | None) -> Iterator[str]:
         return
     first = True
     for para in note.split("\n"):
-        chunks = textwrap.wrap(para, width=76) or [""]
+        chunks = textwrap.wrap(para, width=72) or [""]
         for chunk in chunks:
-            yield (f"! Note: {chunk}" if first else f"!   {chunk}").rstrip() + "\n"
+            yield (f"! Note: {chunk}" if first else f"!       {chunk}").rstrip() + "\n"
             first = False
 
 

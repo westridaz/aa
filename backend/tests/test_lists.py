@@ -443,10 +443,10 @@ def test_a_note_appears_in_the_file_header_on_one_line(seeded, session):
     session.add(block)
     session.commit()
     text = "".join(lists_engine.render(session, block))
-    assert "! Note: Line one\n!   line two\n! Sources:" in text
+    assert "! Note: Line one\n!       line two\n! Sources:" in text
     block.note = "word " * 40
     session.add(block)
     session.commit()
     head = "".join(lists_engine.render(session, block)).split("! Sources:")[0]
-    assert all(len(ln) <= 90 for ln in head.splitlines() if ln.startswith("! Note") or ln.startswith("!   "))
-    assert head.count("\n!   word") >= 2
+    assert all(len(ln) <= 90 for ln in head.splitlines() if ln.startswith("! Note") or ln.startswith("!       "))
+    assert head.count("\n!       word") >= 2
