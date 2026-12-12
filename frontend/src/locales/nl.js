@@ -1679,4 +1679,7 @@ export default {
   'Free space': 'Vrije ruimte',
   'of {total}': 'van {total}',
   'Used by backups': 'Gebruikt door back-ups',
+
+  // Off-server order
+  'The backup is always made and saved on this server first. Right after that, a copy is sent to the place below, so a broken disk or a lost server does not take your backups with it. If the copy fails, the backup on this server stays and you get an alert.': 'De back-up wordt altijd eerst op deze server gemaakt en bewaard. Meteen daarna wordt een kopie naar de plek hieronder gestuurd, zodat een kapotte schijf of verloren server je back-ups niet meeneemt. Mislukt de kopie, dan blijft de back-up op deze server staan en krijg je een melding.',
 }

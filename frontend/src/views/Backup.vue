@@ -141,7 +141,7 @@ async function doRestore() {
       <div class="card">
         <div class="card-header"><h2>{{ t('Copy off the server') }}</h2></div>
         <form class="card-body" @submit.prevent="saveOff">
-          <p class="muted" style="margin-top:0">{{ t('Every backup is also copied to a second place, so a broken disk or a lost server does not take your backups with it.') }}</p>
+          <p class="muted" style="margin-top:0">{{ t('The backup is always made and saved on this server first. Right after that, a copy is sent to the place below, so a broken disk or a lost server does not take your backups with it. If the copy fails, the backup on this server stays and you get an alert.') }}</p>
           <div class="form-row"><label for="off-kind">{{ t('Where to') }}</label>
             <select id="off-kind" v-model="off.kind" style="max-width:520px">
               <option value="none">{{ t('Nowhere (only on this server)') }}</option>
