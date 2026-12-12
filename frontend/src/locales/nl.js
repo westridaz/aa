@@ -1598,4 +1598,8 @@ export default {
   'The quick brown fox jumps over the lazy dog. 0123456789': 'Een snelle bruine vos springt over de luie hond. 0123456789',
   '3 servers online · 1,284 queries blocked today · Last backup 03:00': '3 servers online · 1.284 queries vandaag geblokkeerd · Laatste back-up 03:00',
   'Online': 'Online',
+
+  // Tab order
+  'Drag to change the order': 'Sleep om de volgorde te wijzigen',
+  'Reset order': 'Volgorde herstellen',
 }

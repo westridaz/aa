@@ -1126,3 +1126,9 @@ button.chip.more:hover { color: var(--text); border-color: var(--text-muted); }
 .font-sample p { margin: 4px 0; }
 .font-sample-small { font-size: 13px; color: var(--text-muted); }
 .font-sample-row { display: flex; gap: 10px; align-items: center; margin-top: 8px; }
+
+/* reorderable section tabs */
+.tab.dragging { opacity: .45; }
+.tab.drop-here { box-shadow: inset 3px 0 0 var(--accent, #16a34a); }
+.tab-reset { margin-left: auto; background: none; border: 0; color: var(--text-muted); font: inherit; font-size: 13px; cursor: pointer; padding: 0 8px; }
+.tab-reset:hover { text-decoration: underline; color: var(--text); }
