@@ -86,5 +86,5 @@ export const personalState = computed(() => {
 export const brand = computed(() => ({
   name: defaults.value.brand_name || 'AdGuard Admin',
   tagline: defaults.value.tagline,
-  footer: defaults.value.footer,
+  footer: (defaults.value.footer || '').replaceAll('{year}', String(new Date().getFullYear())),   // {year} always shows the current year
 }))

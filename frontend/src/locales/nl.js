@@ -1616,4 +1616,7 @@ export default {
   // Footer
   'Footer': 'Voettekst',
   'Shown at the bottom of every page': 'Getoond onderaan elke pagina',
+
+  // Footer year
+  'Shown at the bottom of every page. Write {year} and it always shows the current year.': 'Getoond onderaan elke pagina. Schrijf {year} en daar staat altijd het huidige jaar.',
 }
