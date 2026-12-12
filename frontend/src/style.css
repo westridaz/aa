@@ -854,3 +854,10 @@ a.stat-tile:hover { background: var(--hover); }
 @media (min-width: 1100px) { .lb-members { flex-wrap: nowrap; } }
 .list-url { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .list-url .btn { display: inline-flex; align-items: center; gap: 6px; }
+
+/* Blocklists / Allowlists table: keep the name column readable when a list has many sources */
+td.c-host:has(> .list-url) { min-width: 260px; }
+td.c-host > .list-url { flex-wrap: nowrap; }
+.chip { max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+button.chip.more { cursor: pointer; font: inherit; font-size: 12px; font-weight: 600; background: transparent; border: 1px dashed var(--border); color: var(--text-muted); }
+button.chip.more:hover { color: var(--text); border-color: var(--text-muted); }

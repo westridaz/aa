@@ -1219,4 +1219,7 @@ export default {
 
   // Sign-in refresh
 
+  // Source chips
+  'Show less': 'Minder tonen',
+  '+{n} more': '+{n} meer',
 }

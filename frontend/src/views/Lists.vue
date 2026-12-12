@@ -120,6 +120,14 @@ async function toggle(l) {
 }
 const copiedId = ref(null)
 const details = ref(null)
+const SHOW = 5
+const expanded = ref(new Set())
+const chipIds = (l) => (expanded.value.has(l.id) ? l.source_ids : l.source_ids.slice(0, SHOW))
+function toggleChips(l) {
+  const n = new Set(expanded.value)
+  n.has(l.id) ? n.delete(l.id) : n.add(l.id)
+  expanded.value = n
+}
 async function copyRow(l) {
   try { await copyText(l.url); copiedId.value = l.id; setTimeout(() => { copiedId.value = null }, 1500) } catch { /* clipboard blocked */ }
 }
@@ -180,8 +188,11 @@ async function delLocal(e) { await api.delete(`/lists/local/${e.id}`); await loa
             </td>
             <td :data-label="t('Sources')">
               <div class="badges">
-                <span v-for="id in l.source_ids" :key="id" class="chip" :class="{ off: !sourceById(id)?.enabled }"
+                <span v-for="id in chipIds(l)" :key="id" class="chip" :class="{ off: !sourceById(id)?.enabled }"
                       :title="sourceById(id)?.enabled ? '' : t('This source is switched off')">{{ sourceById(id)?.name || '—' }}</span>
+                <button v-if="l.source_ids.length > SHOW" type="button" class="chip more" @click="toggleChips(l)">
+                  {{ expanded.has(l.id) ? t('Show less') : t('+{n} more', { n: l.source_ids.length - SHOW }) }}
+                </button>
                 <span v-if="l.include_local" class="chip mine">{{ t('my domains') }}</span>
                 <span v-if="!l.source_ids.length && !l.include_local" class="muted">{{ t('none') }}</span>
               </div>
