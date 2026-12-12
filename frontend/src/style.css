@@ -1055,3 +1055,5 @@ button.chip.more:hover { color: var(--text); border-color: var(--text-muted); }
 .backup-page .card-header { display: flex; align-items: center; justify-content: space-between; }
 @media (max-width: 900px) { .backup-grid { grid-template-columns: 1fr; } }
 .backup-page .alert-switch { display: flex; margin-bottom: 14px; }
+.backup-page .backup-pager { padding: 0 20px 14px; }
+.backup-page .backup-pager .pager { padding-top: 12px; }

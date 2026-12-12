@@ -37,7 +37,7 @@ NAME_RE = re.compile(r"^adguard-admin-(\d{8}-\d{6})-(auto|manual|pre-restore)\.d
 KEEP_PRE_RESTORE = 3
 MAX_RESTORE_BYTES = 4 * 1024**3
 REQUIRED_TABLES = {"user", "server", "appsetting"}
-DEFAULTS = {"enabled": True, "time": "03:00", "timezone": "UTC", "keep": 14}
+DEFAULTS = {"enabled": True, "time": "03:00", "timezone": "UTC", "keep": 10}
 _TIME_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 RETRY_AFTER_FAILURE = timedelta(minutes=30)
 

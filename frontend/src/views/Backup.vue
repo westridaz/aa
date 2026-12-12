@@ -5,11 +5,13 @@ import { useRouter } from 'vue-router'
 import api from '../api'
 import { useAuth } from '../stores/auth'
 import { t, localeTag } from '../i18n'
+import TablePager from '../components/TablePager.vue'
+import { usePaged } from '../utils/paged'
 
 const auth = useAuth()
 const router = useRouter()
-const d = ref({ supported: true, enabled: true, time: '03:00', timezone: 'UTC', keep: 14, saved: true, next_run: null, last_ok_at: null, last_error: null, folder: '', backups: [] })
-const form = ref({ enabled: true, time: '03:00', timezone: 'UTC', keep: 14 })
+const d = ref({ supported: true, enabled: true, time: '03:00', timezone: 'UTC', keep: 10, saved: true, next_run: null, last_ok_at: null, last_error: null, folder: '', backups: [] })
+const form = ref({ enabled: true, time: '03:00', timezone: 'UTC', keep: 10 })
 const loading = ref(true)
 const busy = ref(false)
 const msg = ref('')
@@ -18,6 +20,8 @@ const restoring = ref(null)        // a backup name, or 'upload'
 const word = ref('')
 const file = ref(null)
 
+const backups = computed(() => d.value.backups)
+const paged = usePaged(backups, () => '', 10)
 const zones = computed(() => (typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : ['UTC', 'Europe/Amsterdam']))
 const browserZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC' } catch { return 'UTC' } }
 
@@ -120,7 +124,7 @@ async function doRestore() {
           <table v-if="d.backups.length">
             <thead><tr><th>{{ t('Made') }}</th><th>{{ t('Kind') }}</th><th>{{ t('Size') }}</th><th></th></tr></thead>
             <tbody>
-              <tr v-for="b in d.backups" :key="b.name">
+              <tr v-for="b in paged.shown.value" :key="b.name">
                 <td>{{ when(b.created_at) }}</td><td>{{ kindLabel(b.kind) }}</td><td>{{ size(b.size) }}</td>
                 <td class="actions">
                   <button class="btn btn-sm" :disabled="busy" @click="download(b)">{{ t('Download') }}</button>
@@ -130,6 +134,7 @@ async function doRestore() {
               </tr>
             </tbody>
           </table>
+          <div v-if="d.backups.length" class="backup-pager"><TablePager v-model:page="paged.page.value" :pages="paged.pages.value" :total="paged.filtered.value.length" :size="paged.size" /></div>
           <p v-else class="muted" style="padding:16px 20px;margin:0">{{ t('No backups yet. The first one is made at the time above, or press “Back up now”.') }}</p>
         </div>
       </div>

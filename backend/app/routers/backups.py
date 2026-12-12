@@ -23,7 +23,7 @@ class SettingsIn(BaseModel):
     enabled: bool = True
     time: str = "03:00"
     timezone: str = "UTC"
-    keep: int = 14
+    keep: int = 10
 
 
 class RestoreIn(BaseModel):
