@@ -1,11 +1,12 @@
 <script setup>
 import { copyText } from '../utils/clipboard'
+import { fmtDateTime } from '../format'
 import { ref, computed, onMounted } from 'vue'
 import api from '../api'
 import { syncActivity, refreshSyncStatus } from '../syncActivity'
 import { useAuth } from '../stores/auth'
 import Modal from '../components/Modal.vue'
-import { t, localeTag } from '../i18n'
+import { t } from '../i18n'
 
 const auth = useAuth()
 const tokens = ref([])
@@ -88,7 +89,7 @@ async function remove(tok) {
   await load()
 }
 
-function fmt(d) { return d ? new Date(d).toLocaleString(localeTag()) : '—' }
+function fmt(d) { return d ? fmtDateTime(d) : '—' }
 
 onMounted(() => {
   load()

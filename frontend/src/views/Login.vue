@@ -1,11 +1,12 @@
 <script setup>
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { brand } from '../prefs'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuth } from '../stores/auth'
 import Icon from '../components/Icon.vue'
 import ThemeSwitch from '../components/ThemeSwitch.vue'
 import LangPicker from '../components/LangPicker.vue'
-import { t, localeTag } from '../i18n'
+import { t } from '../i18n'
 import api from '../api'
 import { copyText } from '../utils/clipboard'
 
@@ -117,8 +118,8 @@ function oidcLogin() {
 <template>
   <div class="login-wrap" :class="{ split: lists.length }">
     <div class="login-card">
-      <div class="login-logo"><img src="/icon.svg" class="login-icon" alt="AdGuard Admin" /></div>
-      <h1>AdGuard Admin</h1>
+      <div class="login-logo"><img src="/icon.svg" class="login-icon" :alt="brand.name" /></div>
+      <h1>{{ brand.name }}</h1>
       <p class="login-sub">{{ t('Sign in to manage your DNS fleet') }}</p>
 
       <div v-if="notice && !error" class="alert alert-success">{{ notice }}</div>
@@ -160,6 +161,7 @@ function oidcLogin() {
         <ThemeSwitch />
         <LangPicker up />
       </div>
+      <p v-if="brand.footer" class="login-footer">{{ brand.footer }}</p>
     </div>
 
     <section v-if="lists.length" class="login-lists" :aria-label="t('Protection lists')">

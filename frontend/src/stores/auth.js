@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import api from '../api'
+import { setDefaults } from '../prefs'
 
 export const useAuth = defineStore('auth', {
   state: () => ({
@@ -27,6 +28,7 @@ export const useAuth = defineStore('auth', {
         this.guestEnabled = !!data.guest_enabled
         this.signupEnabled = !!data.signup_enabled
         this.resetEnabled = !!data.reset_enabled
+        setDefaults(data.appearance)
       } catch { /* ignore */ }
     },
     setToken(token) {

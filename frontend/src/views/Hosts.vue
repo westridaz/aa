@@ -1,11 +1,12 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
+import { fmtDateTime } from '../format'
 import api from '../api'
 import { useAuth } from '../stores/auth'
 import Modal from '../components/Modal.vue'
 import ActionMenu from '../components/ActionMenu.vue'
 import ZoneBadge from '../components/ZoneBadge.vue'
-import { t, localeTag } from '../i18n'
+import { t } from '../i18n'
 
 const auth = useAuth()
 const agents = ref([])
@@ -85,7 +86,7 @@ function serviceState(a, name) {
   return s
 }
 
-function fmt(d) { return d ? new Date(d).toLocaleString(localeTag()) : '—' }
+function fmt(d) { return d ? fmtDateTime(d) : '—' }
 
 // ---- actions ---------------------------------------------------------------
 async function refresh(a) {

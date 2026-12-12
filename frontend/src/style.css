@@ -79,7 +79,9 @@
 
 * { box-sizing: border-box; }
 
-html { transition: background-color 0.2s ease, color 0.2s ease; }
+/* The font-size setting zooms the page; full-height parts need the screen height measured the same way. */
+:root { --zoom: 1; --vh100: calc(100vh / var(--zoom)); }
+html { transition: background-color 0.2s ease, color 0.2s ease; height: var(--vh100); }
 
 html, body, #app {
   margin: 0;
@@ -97,7 +99,7 @@ h1, h2, h3 { font-weight: 700; margin: 0; letter-spacing: -0.02em; }
 button, input, select, textarea { font-family: inherit; }
 
 /* ---------------- Layout ---------------- */
-.layout { display: flex; min-height: 100vh; }
+.layout { display: flex; min-height: var(--vh100); }
 .sidebar {
   width: var(--sidebar-w);
   background: var(--sidebar-bg);
@@ -105,7 +107,7 @@ button, input, select, textarea { font-family: inherit; }
   display: flex;
   flex-direction: column;
   position: fixed;
-  height: 100vh;
+  height: var(--vh100);
   z-index: 20;
   transition: width .18s ease;
 }
@@ -374,7 +376,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: non
 .modal-footer { padding: 16px 22px; border-top: 1px solid var(--border); display: flex; justify-content: flex-end; gap: 10px; }
 
 /* ---------------- Login ---------------- */
-.login-wrap { display: grid; place-items: center; min-height: 100vh; background: var(--bg); }
+.login-wrap { display: grid; place-items: center; min-height: var(--vh100); background: var(--bg); }
 .login-card { width: 380px; background: var(--card); border-radius: 12px; box-shadow: var(--shadow); padding: 36px; }
 .login-logo { display: flex; align-items: center; gap: 12px; justify-content: center; margin-bottom: 8px; }
 .login-logo .logo { width: 44px; height: 44px; border-radius: 10px; background: var(--green); color: #fff; display: grid; place-items: center; font-weight: 800; font-size: 22px; }
@@ -1087,3 +1089,13 @@ button.chip.more:hover { color: var(--text); border-color: var(--text-muted); }
 @media (max-width: 900px) { .notif-two { grid-template-columns: 1fr; } .channels-intro { flex-direction: column; align-items: flex-start; } }
 .drawer .form-grid2 { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 12px; }
 .drawer .form-grid2:nth-of-type(n+2) { grid-template-columns: 1fr 1fr; }
+
+/* Appearance */
+.appearance-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 4px 24px; }
+.seg-pills { display: inline-flex; gap: 4px; padding: 3px; background: var(--hover); border-radius: 9px; }
+.seg-pills button { border: 0; background: none; padding: 6px 14px; border-radius: 7px; font: inherit; color: var(--text-muted); cursor: pointer; }
+.seg-pills button.active { background: var(--card); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+.general-page > .card { margin-bottom: 20px; }
+.preview-line { margin-top: 6px; padding: 12px 14px; border: 1px dashed var(--border); border-radius: 10px; color: var(--text-muted); }
+.login-footer { margin-top: 18px; text-align: center; font-size: 13px; color: var(--text-muted); }
+.profile-wrap .profile-appearance { grid-column: 1 / -1; }

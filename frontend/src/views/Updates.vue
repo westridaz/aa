@@ -1,10 +1,11 @@
 <script setup>
 import { copyText } from '../utils/clipboard'
+import { fmtDateTime } from '../format'
 import { ref, computed, onMounted } from 'vue'
 import api from '../api'
 import { useAuth } from '../stores/auth'
 import ZoneBadge from '../components/ZoneBadge.vue'
-import { t, tn, localeTag } from '../i18n'
+import { t, tn } from '../i18n'
 
 const auth = useAuth()
 const data = ref(null)
@@ -128,7 +129,7 @@ function stateBadge(s) {
   return null
 }
 
-function fmt(d) { return d ? new Date(d).toLocaleString(localeTag()) : '—' }
+function fmt(d) { return d ? fmtDateTime(d) : '—' }
 
 onMounted(load)
 </script>

@@ -310,6 +310,9 @@ def put_guest_settings(payload: dict, user: RequireAdmin, session: SessionDep):
     return {"enabled": enabled, "show": show}
 
 
+from .general import get_appearance  # noqa: E402
+
+
 @router.get("/config")
 def auth_config(session: SessionDep):
     mail_ready = mailer.load(session).configured
@@ -321,6 +324,7 @@ def auth_config(session: SessionDep):
         "guest_enabled": guest_enabled(session),
         "signup_enabled": mailer.registration_enabled(session) and mail_ready,
         "reset_enabled": mail_ready,
+        "appearance": get_appearance(session),
     }
 
 

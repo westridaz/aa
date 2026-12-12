@@ -1,9 +1,10 @@
 <script setup>
 import { ref, onMounted } from 'vue'
+import { fmtDate } from '../format'
 import api from '../api'
 import { useAuth } from '../stores/auth'
 import Modal from '../components/Modal.vue'
-import { t, localeTag } from '../i18n'
+import { t } from '../i18n'
 
 const auth = useAuth()
 const users = ref([])
@@ -79,7 +80,7 @@ async function remove(u) {
   catch (e) { alert(e.response?.data?.detail || t('Delete failed')) }
 }
 
-function fmt(d) { return d ? new Date(d).toLocaleDateString(localeTag()) : '—' }
+function fmt(d) { return d ? fmtDate(d) : '—' }
 
 onMounted(load)
 </script>

@@ -1,7 +1,8 @@
 <script setup>
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+import { fmtDate, fmtTime } from '../format'
 import api from '../api'
-import { t, tn, localeTag } from '../i18n'
+import { t, tn } from '../i18n'
 
 const entries = ref([])
 const zones = ref([])
@@ -134,7 +135,7 @@ watch(search, () => { clearTimeout(debounce); debounce = setTimeout(load, 400) }
 function fmt(d) {
   if (!d) return '—'
   const dt = new Date(d)
-  return dt.toLocaleTimeString(localeTag()) + ' ' + dt.toLocaleDateString(localeTag())
+  return fmtTime(dt) + ' ' + fmtDate(dt)
 }
 
 onMounted(async () => { await loadFilters(); await load(); setLiveTimer() })

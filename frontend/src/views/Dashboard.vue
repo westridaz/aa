@@ -5,6 +5,7 @@
 // loads instantly and never waits on a slow server. Per-server detail and the
 // top lists live on the Traffic page.
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { fmtDateTime } from '../format'
 import api from '../api'
 import { useAuth } from '../stores/auth'
 import { syncActivity, onSyncSettled } from '../syncActivity'
@@ -129,7 +130,7 @@ function zoneCard(z) {
 }
 const num = (n) => (n == null ? '—' : Number(n).toLocaleString(localeTag()))
 const fixed = (n, d = 1) => (n == null ? '—' : Number(n).toFixed(d))
-function fmt(d) { return d ? new Date(d).toLocaleString(localeTag()) : '—' }
+function fmt(d) { return d ? fmtDateTime(d) : '—' }
 function ago(d) {
   if (!d) return '—'
   const s = Math.max(0, (Date.now() - new Date(d).getTime()) / 1000)
@@ -153,7 +154,7 @@ const tiles = computed(() => {
   list.push({ label: t('Blocked, last 24 h'), value: f ? f.blocked_pct + '%' : '—', link: '/traffic', icon: 'filtering' })
   return list
 })
-const updatedAt = computed(() => (stats.value ? new Date().toLocaleString(localeTag(), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : ''))
+const updatedAt = computed(() => (stats.value ? fmtDateTime(new Date(), { seconds: false }) : ''))
 </script>
 
 <template>

@@ -1,9 +1,12 @@
 <script setup>
 // Your own profile: what you may change about yourself. Username and role stay with the admins.
 import { computed, ref } from 'vue'
+import { fmtDate } from '../format'
 import api from '../api'
 import { useAuth } from '../stores/auth'
-import { t, localeTag } from '../i18n'
+import { t } from '../i18n'
+import AppearanceFields from '../components/AppearanceFields.vue'
+import { defaults, personalState, setPersonal } from '../prefs'
 
 const auth = useAuth()
 const me = computed(() => auth.user || {})
@@ -13,7 +16,7 @@ const msg = ref('')
 const error = ref('')
 
 const roleLabel = computed(() => ({ admin: t('Administrator'), editor: t('Editor'), viewer: t('Viewer') }[me.value.role] || me.value.role))
-const created = computed(() => (me.value.created_at ? new Date(me.value.created_at).toLocaleDateString(localeTag(), { dateStyle: 'long' }) : '—'))
+const created = computed(() => (me.value.created_at ? fmtDate(me.value.created_at) : '—'))
 const sso = computed(() => !!me.value.oidc_sub)
 
 async function saveProfile() {
@@ -24,6 +27,18 @@ async function saveProfile() {
     msg.value = t('Profile saved')
   } catch (e) { error.value = e.response?.data?.detail || t('Save failed') } finally { saving.value = false }
 }
+
+// Personal look and formats: kept in this browser; a missing value means "use the default".
+const mine = computed({
+  get: () => personalState.value,
+  set: (next) => {
+    for (const k of ['font', 'font_size', 'language', 'time_format', 'date_format', 'timezone']) {
+      const had = personalState.value[k]
+      const now = next[k] === undefined ? null : next[k]
+      if ((had === undefined ? null : had) !== now) setPersonal(k, now)
+    }
+  },
+})
 
 const pw = ref({ current: '', next: '', again: '' })
 const pwBusy = ref(false)
@@ -164,6 +179,13 @@ async function copyCodes() { try { await navigator.clipboard.writeText(tf.value.
       </div>
     </div>
 
+    </div>
+    <div class="card profile-appearance">
+      <div class="card-header"><h2>{{ t('Appearance') }}</h2></div>
+      <div class="card-body">
+        <p class="muted" style="margin-top:0">{{ t('Only changes how you see the app, in this browser. Choose "Default" to follow the setting your administrator chose.') }}</p>
+        <AppearanceFields v-model="mine" personal :defaults="defaults" />
+      </div>
     </div>
   </div>
 </template>

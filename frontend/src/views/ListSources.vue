@@ -1,5 +1,6 @@
 <script setup>
 import ListsNav from '../components/ListsNav.vue'
+import { fmtDateTime } from '../format'
 import TableSearch from '../components/TableSearch.vue'
 import TablePager from '../components/TablePager.vue'
 import { usePaged } from '../utils/paged'
@@ -22,7 +23,7 @@ const loading = ref(true)
 const busy = ref(0)
 
 const num = (n) => (n == null ? '—' : Number(n).toLocaleString(localeTag()))
-function fmt(d) { return d ? new Date(d).toLocaleString(localeTag()) : '—' }
+function fmt(d) { return d ? fmtDateTime(d) : '—' }
 function ago(d) {
   if (!d) return t('never')
   const s = Math.max(0, (Date.now() - new Date(d.endsWith('Z') || d.includes('+') ? d : d + 'Z').getTime()) / 1000)

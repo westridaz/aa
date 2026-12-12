@@ -34,6 +34,7 @@ from .routers import (
     metrics,
     notifications,
     backups,
+    general,
     provision,
     proxy,
     querylog,
@@ -275,6 +276,7 @@ app.include_router(auth.router)
 app.include_router(accounts.router)
 app.include_router(notifications.router)
 app.include_router(backups.router)
+app.include_router(general.router)
 app.include_router(users.router)
 app.include_router(zones.router)
 app.include_router(servers.router)

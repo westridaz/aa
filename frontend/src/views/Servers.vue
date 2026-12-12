@@ -1,5 +1,6 @@
 <script setup>
 import { copyText } from '../utils/clipboard'
+import { fmtDateTime } from '../format'
 import { ref, onMounted, onBeforeUnmount, computed } from 'vue'
 import api from '../api'
 import { syncActivity, serverActivity, onSyncSettled, refreshSyncStatus } from '../syncActivity'
@@ -7,7 +8,7 @@ import { useAuth } from '../stores/auth'
 import Modal from '../components/Modal.vue'
 import ActionMenu from '../components/ActionMenu.vue'
 import ZoneBadge from '../components/ZoneBadge.vue'
-import { t, tn, localeTag } from '../i18n'
+import { t, tn } from '../i18n'
 
 const auth = useAuth()
 const servers = ref([])
@@ -353,7 +354,7 @@ async function reinstall(s) {
   }
 }
 
-function fmt(d) { return d ? new Date(d).toLocaleString(localeTag()) : '—' }
+function fmt(d) { return d ? fmtDateTime(d) : '—' }
 
 let unsubscribe = null
 onMounted(() => {

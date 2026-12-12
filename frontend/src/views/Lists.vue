@@ -1,5 +1,6 @@
 <script setup>
 import { copyText } from '../utils/clipboard'
+import { fmtDateTime } from '../format'
 import ListsNav from '../components/ListsNav.vue'
 import TableSearch from '../components/TableSearch.vue'
 import TablePager from '../components/TablePager.vue'
@@ -121,7 +122,7 @@ async function toggle(l) {
 }
 const copiedId = ref(null)
 const utcMs = (d) => new Date(d.endsWith('Z') || d.includes('+') ? d : d + 'Z').getTime()
-const fmt = (d) => (d ? new Date(utcMs(d)).toLocaleString(localeTag()) : '—')
+const fmt = (d) => (d ? fmtDateTime(d) : '—')
 function ago(d) {
   const s = Math.max(0, (Date.now() - utcMs(d)) / 1000)
   return s < 90 ? t('just now') : s < 5400 ? t('{n} min ago', { n: Math.round(s / 60) }) : s < 129600 ? t('{n} h ago', { n: Math.round(s / 3600) }) : t('{n} d ago', { n: Math.round(s / 86400) })

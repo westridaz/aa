@@ -1,9 +1,10 @@
 <script setup>
 // System → Notifications: the channels that receive alerts (email or webhooks), each with the events it wants.
 import { onMounted, ref } from 'vue'
+import { fmtDateTime } from '../format'
 import api from '../api'
 import { useAuth } from '../stores/auth'
-import { t, localeTag } from '../i18n'
+import { t } from '../i18n'
 import Modal from '../components/Modal.vue'
 import Icon from '../components/Icon.vue'
 
@@ -19,8 +20,7 @@ async function loadChannels() {
 }
 onMounted(loadChannels)
 function take(d) { ov.value = d; pct.value = d.change_percent }
-const utcMs = (d) => new Date(d.endsWith('Z') || d.includes('+') ? d : d + 'Z')
-const when = (d) => utcMs(d).toLocaleString(localeTag(), { dateStyle: 'short', timeStyle: 'short' })
+const when = (d) => fmtDateTime(d, { seconds: false })
 
 const editing = ref(null)          // the channel object being edited, or {} for a new one
 const tab = ref('channel')

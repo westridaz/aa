@@ -1,5 +1,6 @@
 <script setup>
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+import { fmtDateTime, fmtTime } from '../format'
 import api from '../api'
 import { useAuth } from '../stores/auth'
 import Modal from '../components/Modal.vue'
@@ -105,7 +106,7 @@ function ownerOf(zone) {
 }
 function num(n) { return n == null ? '—' : Number(n).toLocaleString(localeTag()) }
 function fixed(n, d = 1) { return n == null ? '—' : Number(n).toFixed(d) }
-function fmt(d) { return d ? new Date(d).toLocaleString(localeTag()) : '—' }
+function fmt(d) { return d ? fmtDateTime(d) : '—' }
 
 // ---- detail panel: merge the stored snapshot with the fresh agent state ----
 function addrKey(address, port) {
@@ -513,7 +514,7 @@ onMounted(load)
         <div class="card-header">
           <h2>{{ t('{name} — backends', { name: selected.name }) }}</h2>
           <span class="muted" style="font-size:12px">
-            <template v-if="liveAt">{{ t('live') }} · {{ liveAt.toLocaleTimeString(localeTag()) }}</template>
+            <template v-if="liveAt">{{ t('live') }} · {{ fmtTime(liveAt) }}</template>
             <template v-else-if="liveError">{{ t('stored state · live read failed') }}</template>
             <template v-else>{{ t('loading live data…') }}</template>
           </span>

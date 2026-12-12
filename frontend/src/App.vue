@@ -1,5 +1,6 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { brand } from './prefs'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuth } from './stores/auth'
 import { fleet, startFleetPolling, stopFleetPolling } from './fleetStatus'
@@ -47,7 +48,7 @@ const allSections = computed(() => [
   { id: 'system', label: t('System'), icon: 'settings', items: [
     { to: '/updates', label: t('Updates') },
     ...(auth.isEditor ? [{ to: '/provision', label: t('Provisioning') }] : []),
-    ...(auth.isAdmin ? [{ to: '/users', label: t('Users') }, { to: '/notifications', label: t('Notifications') }, { to: '/backup', label: t('Backup & Recovery') }] : []),
+    ...(auth.isAdmin ? [{ to: '/general', label: t('General') }, { to: '/users', label: t('Users') }, { to: '/notifications', label: t('Notifications') }, { to: '/backup', label: t('Backup & Recovery') }] : []),
   ] },
 ])
 // A guest sees the Overview, the list pages and the list insights, nothing else.
@@ -101,6 +102,8 @@ function onDocClick(e) {
 }
 function onUserKey(e) { if (e.key === 'Escape') userMenu.value = false }
 onMounted(() => {
+  auth.loadConfig()                       // the look and branding are public, so they apply on every page
+
   document.addEventListener('keydown', onGlobalKey)
   document.addEventListener('click', onDocClick)
 })
@@ -159,7 +162,7 @@ function logout() {
     <header class="mobile-topbar">
       <button class="hamburger" :aria-label="t('Menu')" :aria-expanded="navOpen" @click="navOpen = !navOpen"><Icon name="menu" :size="22" /></button>
       <img src="/icon.svg" class="brand-icon" alt="" />
-      <span style="font-weight:700">AdGuard Admin</span>
+      <span style="font-weight:700">{{ brand.name }}</span>
     </header>
     <div v-if="navOpen" class="nav-overlay" @click="navOpen = false"></div>
 
@@ -167,8 +170,8 @@ function logout() {
       <div class="brand">
         <img src="/icon.svg" class="brand-icon" alt="" />
         <div class="brand-text">
-          <span class="brand-name">AdGuard Admin</span>
-          <span class="brand-sub">{{ t('DNS fleet manager') }}</span>
+          <span class="brand-name">{{ brand.name }}</span>
+          <span class="brand-sub">{{ brand.tagline || t('DNS fleet manager') }}</span>
         </div>
         <button class="icon-btn collapse-btn" type="button" :aria-label="collapsed ? t('Expand menu') : t('Collapse menu')"
                 :title="collapsed ? t('Expand menu') : t('Collapse menu')" @click="toggleCollapsed">
@@ -206,7 +209,7 @@ function logout() {
     <div class="main" :class="{ collapsed }">
       <header class="shell-top">
         <nav class="crumbs" :aria-label="t('Breadcrumb')">
-          <span class="crumb-root">AdGuard Admin</span>
+          <span class="crumb-root">{{ brand.name }}</span>
           <template v-if="current">
             <Icon name="chevron" :size="14" class="crumb-sep" />
             <span :class="{ 'crumb-current': current.items.length === 1 }">{{ current.label }}</span>

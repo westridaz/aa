@@ -1,10 +1,12 @@
 <script setup>
 // System → Backup & recovery: the daily backup, the list of backups, and restoring one.
 import { computed, onMounted, ref } from 'vue'
+import { fmtDateTime } from '../format'
+import { timeZone } from '../prefs'
 import { useRouter } from 'vue-router'
 import api from '../api'
 import { useAuth } from '../stores/auth'
-import { t, localeTag } from '../i18n'
+import { t } from '../i18n'
 import TablePager from '../components/TablePager.vue'
 import { usePaged } from '../utils/paged'
 
@@ -23,16 +25,14 @@ const file = ref(null)
 const backups = computed(() => d.value.backups)
 const paged = usePaged(backups, () => '', 10)
 const zones = computed(() => (typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : ['UTC', 'Europe/Amsterdam']))
-const browserZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC' } catch { return 'UTC' } }
 
-const utc = (s) => new Date(s.endsWith('Z') ? s : s + 'Z')
-const when = (s) => (s ? utc(s).toLocaleString(localeTag(), { dateStyle: 'medium', timeStyle: 'short' }) : '')
+const when = (s) => (s ? fmtDateTime(s, { seconds: false }) : '')
 const size = (n) => (n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB')
 const kindLabel = (k) => ({ auto: t('Automatic'), manual: t('Manual'), 'pre-restore': t('Before a restore') }[k] || k)
 
 function take(data) {
   d.value = data
-  form.value = { enabled: data.enabled, time: data.time, timezone: data.saved ? data.timezone : browserZone(), keep: data.keep }
+  form.value = { enabled: data.enabled, time: data.time, timezone: data.saved ? data.timezone : timeZone.value, keep: data.keep }
 }
 async function load() {
   try { take((await api.get('/backups')).data) }
