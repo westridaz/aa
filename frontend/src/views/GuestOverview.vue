@@ -8,6 +8,8 @@ import { t, localeTag } from '../i18n'
 const data = ref(null)
 const error = ref('')
 let timer = null
+const total = (kind) => (data.value?.lists || []).filter((l) => l.kind === kind).reduce((n, l) => n + (l.domains || 0), 0)
+const newest = () => (data.value?.lists || []).map((l) => l.last_refresh).filter(Boolean).sort().pop()
 const num = (n) => (n == null ? '—' : Number(n).toLocaleString(localeTag()))
 const utcMs = (d) => new Date(d.endsWith('Z') || d.includes('+') ? d : d + 'Z').getTime()
 function ago(d) {
@@ -28,7 +30,7 @@ onBeforeUnmount(() => clearInterval(timer))
   <div class="content">
     <div v-if="error" class="alert alert-error">{{ error }}</div>
     <template v-if="data">
-      <div v-if="data.backends || data.sources" class="guest-stats">
+      <div v-if="data.backends || data.sources || data.lists.length" class="guest-stats">
         <div v-if="data.backends" class="guest-stat">
           <div class="n">{{ data.backends.online }}/{{ data.backends.total }}</div>
           <div class="l">{{ t('DNS backends online') }}</div>
@@ -37,10 +39,24 @@ onBeforeUnmount(() => clearInterval(timer))
           <div class="n">{{ data.sources.total - data.sources.failing }}/{{ data.sources.total }}</div>
           <div class="l">{{ t('List sources healthy') }}</div>
         </div>
+        <template v-if="data.lists.length">
+          <div class="guest-stat">
+            <div class="n" style="color:var(--green-dark)">{{ num(total('blocklist')) }}</div>
+            <div class="l">{{ t('Blocking rules') }}</div>
+          </div>
+          <div class="guest-stat">
+            <div class="n" style="color:var(--blue)">{{ num(total('allowlist')) }}</div>
+            <div class="l">{{ t('Exception rules') }}</div>
+          </div>
+          <div class="guest-stat">
+            <div class="n">{{ ago(newest()) }}</div>
+            <div class="l">{{ t('Last list refresh') }}</div>
+          </div>
+        </template>
       </div>
       <div v-if="data.lists.length || (!data.backends && !data.sources)" class="card">
         <table class="stack">
-          <thead><tr><th>{{ t('List') }}</th><th>{{ t('Type') }}</th><th>{{ t('Rules') }}</th><th>{{ t('Last refresh') }}</th><th>{{ t('Added / removed') }}</th></tr></thead>
+          <thead><tr><th>{{ t('List') }}</th><th>{{ t('Type') }}</th><th>{{ t('Rules') }}</th><th>{{ t('Last refresh') }}</th><th>{{ t('Added / removed') }}</th><th>{{ t('Status') }}</th></tr></thead>
           <tbody>
             <tr v-for="l in data.lists" :key="l.name">
               <td><strong>{{ l.name }}</strong></td>
@@ -48,8 +64,9 @@ onBeforeUnmount(() => clearInterval(timer))
               <td>{{ num(l.domains) }}</td>
               <td>{{ ago(l.last_refresh) }}</td>
               <td><span v-if="l.added != null" class="delta"><span class="delta-add">+{{ num(l.added) }}</span> / <span class="delta-rem">−{{ num(l.removed) }}</span></span><span v-else class="muted">—</span></td>
+              <td><span class="badge" :class="l.in_use ? 'synced' : 'offline'">{{ l.in_use ? t('In use') : t('Not used') }}</span></td>
             </tr>
-            <tr v-if="!data.lists.length"><td colspan="5" class="empty">{{ t('No lists are in use yet.') }}</td></tr>
+            <tr v-if="!data.lists.length"><td colspan="6" class="empty">{{ t('No lists are in use yet.') }}</td></tr>
           </tbody>
         </table>
       </div>

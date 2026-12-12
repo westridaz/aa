@@ -1320,4 +1320,7 @@ export default {
   'Blocklists and allowlists': 'Blokkeer- en toestaanlijsten',
   'List sources': 'Lijstbronnen',
   'Insights → Lists': 'Inzichten → Lijsten',
+
+  // Guest overview
+  'Last list refresh': 'Laatste lijstverversing',
 }

@@ -31,7 +31,7 @@ def overview(_: GuestOrUser, session: SessionDep):
         } if show["sources"] else None,
         "lists": [
             {"name": r.name, "kind": r.kind, "domains": r.domains, "last_refresh": r.last_refresh,
-             "added": r.added, "removed": r.removed}
-            for r in (_read(session, d, True) for d in lists) if r.enabled
+             "added": r.added, "removed": r.removed, "in_use": r.enabled}
+            for r in (_read(session, d, True) for d in lists)
         ] if show["lists"] else [],
     }
