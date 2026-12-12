@@ -292,22 +292,30 @@ def prune(keep: int) -> int:
     return removed
 
 
-def offsite_copy(session: Session, name: str) -> str | None:
-    """Copy one local backup to the off-server destination, if there is one. Returns an error text, or None."""
+def offsite_status(session: Session) -> dict:
+    """How the last copy went, per destination id: {ok_at, ok_name, error, error_at}."""
+    st = get_state(session).get("offsite")
+    return st if isinstance(st, dict) else {}
+
+
+def offsite_copy(session: Session, name: str, only: str | None = None) -> list[dict]:
+    """Copy one local backup to every enabled off-server destination (or just `only`).
+    Returns the destinations that failed, as [{id, name, error}]; empty when all went well or none are set up."""
     from . import backup_offsite
-    try:
-        done = backup_offsite.push(session, backup_dir() / name, name, NAME_RE)
-    except backup_offsite.OffsiteError as exc:
-        _set_state(session, offsite_error=str(exc), offsite_error_at=_now_iso())
-        logger.error("Off-server copy failed: %s", exc)
-        return str(exc)
-    except Exception as exc:                       # a library error must not take the local backup down with it
-        logger.exception("Off-server copy failed")
-        _set_state(session, offsite_error=str(exc), offsite_error_at=_now_iso())
-        return str(exc)
-    if done:
-        _set_state(session, offsite_ok_at=_now_iso(), offsite_ok_name=name, offsite_error=None, offsite_error_at=None)
-    return None
+    results = backup_offsite.push_all(session, backup_dir() / name, name, NAME_RE, only)
+    status = dict(offsite_status(session))
+    now = _now_iso()
+    for r in results:
+        cur = dict(status.get(r["id"], {}))
+        if r["error"]:
+            cur.update(error=r["error"], error_at=now)
+            logger.error("Off-server copy to %s failed: %s", r["name"], r["error"])
+        else:
+            cur.update(ok_at=now, ok_name=name, error=None, error_at=None)
+        status[r["id"]] = cur
+    if results:
+        _set_state(session, offsite=status)
+    return [r for r in results if r["error"]]
 
 
 def delete_backup(name: str) -> None:
@@ -419,10 +427,11 @@ def run_scheduled(now: datetime | None = None) -> str | None:
             return None
         _set_state(session, last_day=local.date().isoformat(), last_ok_at=_now_iso(), last_ok_name=made["name"], last_error=None, last_error_at=None)
         from . import alerts
-        was_failing = bool(state.get("offsite_error"))
-        problem = offsite_copy(session, made["name"])
-        if problem and not was_failing:            # one message per run of failures
-            alerts.notify_backup_failed(f"The backup was made, but copying it off the server failed: {problem}")
+        was_failing = any(v.get("error") for v in offsite_status(session).values())
+        problems = offsite_copy(session, made["name"])
+        if problems and not was_failing:           # one message per run of failures
+            why = "; ".join(f"{p['name']}: {p['error']}" for p in problems)
+            alerts.notify_backup_failed(f"The backup was made, but copying it off the server failed: {why}")
         alerts.notify_backup_done(made["name"])
         return made["name"]
 

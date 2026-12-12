@@ -1682,4 +1682,23 @@ export default {
 
   // Off-server order
   'The backup is always made and saved on this server first. Right after that, a copy is sent to the place below, so a broken disk or a lost server does not take your backups with it. If the copy fails, the backup on this server stays and you get an alert.': 'De back-up wordt altijd eerst op deze server gemaakt en bewaard. Meteen daarna wordt een kopie naar de plek hieronder gestuurd, zodat een kapotte schijf of verloren server je back-ups niet meeneemt. Mislukt de kopie, dan blijft de back-up op deze server staan en krijg je een melding.',
+
+  // Backup destinations
+  '+ Add destination': '+ Destinatie toevoegen',
+  'Add destination': 'Destinatie toevoegen',
+  'Where': 'Waar',
+  'Keeps': 'Bewaart',
+  'Paused': 'Gepauzeerd',
+  'Failed': 'Mislukt',
+  'Pause': 'Pauzeren',
+  'Resume': 'Hervatten',
+  'Synology': 'Synology',
+  'Send backups here': 'Back-ups hierheen sturen',
+  'Destination saved': 'Destinatie opgeslagen',
+  'Remove the destination "{name}"? Copies already there are left alone.': 'De destinatie "{name}" verwijderen? Kopieën die er al staan blijven staan.',
+  'The backup is always made and saved on this server first. Right after that, a copy is sent to each place below, so a broken disk or a lost server does not take your backups with it. If a copy fails, the backup on this server stays and you get an alert.': 'De back-up wordt altijd eerst op deze server gemaakt en bewaard. Meteen daarna gaat er een kopie naar elke plek hieronder, zodat een kapotte schijf of verloren server je back-ups niet meeneemt. Mislukt een kopie, dan blijft de back-up op deze server staan en krijg je een melding.',
+  'A good rule is 3-2-1: three copies, on two kinds of storage, one of them somewhere else (another building or the cloud).': 'Een goede vuistregel is 3-2-1: drie kopieën, op twee soorten opslag, waarvan één ergens anders (ander gebouw of de cloud).',
+  'No second copy yet. Add a place to send every backup to, for example your Synology.': 'Nog geen tweede kopie. Voeg een plek toe om elke back-up naartoe te sturen, bijvoorbeeld je Synology.',
+  'Network share (SMB)': 'Netwerkshare (SMB)',
+  'S3 bucket': 'S3-bucket',
 }

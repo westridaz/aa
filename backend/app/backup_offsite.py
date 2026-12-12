@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 import os
+import secrets
 import shutil
 from pathlib import Path, PurePosixPath
 
@@ -23,7 +24,7 @@ from .security import decrypt_secret, encrypt_secret
 logger = logging.getLogger("adguard_admin.backup.offsite")
 
 KEY = "backup_offsite"
-KINDS = ("none", "folder", "s3", "smb")
+KINDS = ("folder", "s3", "smb")
 DEFAULT_KEEP = 30
 _TEST_NAME = ".adguard-admin-write-test"
 
@@ -33,86 +34,118 @@ class OffsiteError(Exception):
 
 
 # --------------------------------------------------------------------------- #
-# settings
+# settings: a list of destinations, so there can be more than one (3-2-1)
 # --------------------------------------------------------------------------- #
+MAX_DESTINATIONS = 6
+
+
 def _clean_path(value: str) -> str:
     parts = [p for p in (value or "").replace("\\", "/").split("/") if p and p not in (".", "..")]
     return "/".join(parts)
 
 
-def _raw(session: Session) -> dict:
+def _new_id() -> str:
+    return secrets.token_hex(4)
+
+
+def load(session: Session) -> list[dict]:
+    """The saved destinations, secrets still encrypted. The older single-destination form becomes one entry."""
     row = session.get(AppSetting, KEY)
-    return dict(row.value) if row and isinstance(row.value, dict) else {}
+    raw = row.value if row and isinstance(row.value, dict) else {}
+    if isinstance(raw.get("destinations"), list):
+        return [d for d in raw["destinations"] if isinstance(d, dict) and d.get("kind") in KINDS]
+    if raw.get("kind") in KINDS:          # saved by the first version of this feature
+        old = dict(raw)
+        old.update({"id": _new_id(), "name": DEFAULT_NAMES[raw["kind"]], "enabled": True})
+        return [old]
+    return []
 
 
-def get_config(session: Session) -> dict:
-    """What is saved, with secrets reduced to "is one set"."""
-    raw = _raw(session)
-    kind = raw.get("kind") if raw.get("kind") in KINDS else "none"
-    keep = raw.get("keep")
-    return {
-        "kind": kind,
-        "keep": keep if isinstance(keep, int) and 1 <= keep <= 3650 else DEFAULT_KEEP,
-        "folder": {"path": str(raw.get("folder", {}).get("path", ""))},
-        "s3": {
-            "endpoint": str(raw.get("s3", {}).get("endpoint", "")),
-            "region": str(raw.get("s3", {}).get("region", "")),
-            "bucket": str(raw.get("s3", {}).get("bucket", "")),
-            "prefix": str(raw.get("s3", {}).get("prefix", "")),
-            "access_key": str(raw.get("s3", {}).get("access_key", "")),
-            "path_style": bool(raw.get("s3", {}).get("path_style", False)),
-            "has_secret": bool(raw.get("s3", {}).get("secret_enc")),
-        },
-        "smb": {
-            "host": str(raw.get("smb", {}).get("host", "")),
-            "port": int(raw.get("smb", {}).get("port") or 445),
-            "share": str(raw.get("smb", {}).get("share", "")),
-            "path": str(raw.get("smb", {}).get("path", "")),
-            "username": str(raw.get("smb", {}).get("username", "")),
-            "has_password": bool(raw.get("smb", {}).get("password_enc")),
-        },
+def save(session: Session, dests: list[dict]) -> None:
+    row = session.get(AppSetting, KEY)
+    value = {"destinations": dests}
+    if row is None:
+        row = AppSetting(key=KEY, value=value)
+    else:
+        row.value = value
+    session.add(row)
+    session.commit()
+
+
+DEFAULT_NAMES = {"folder": "Folder", "s3": "S3 bucket", "smb": "Network share"}
+
+
+def summary(d: dict) -> str:
+    """One line saying where a destination points, without any secret."""
+    k = d["kind"]
+    if k == "folder":
+        return d["folder"]["path"]
+    if k == "s3":
+        s = d["s3"]
+        host = s["endpoint"].split("://", 1)[-1].rstrip("/") if s["endpoint"] else "AWS"
+        return f"s3://{s['bucket']}" + (f"/{s['prefix']}" if s["prefix"] else "") + f"  ({host})"
+    m = d["smb"]
+    return f"smb://{m['host']}/{m['share']}" + (f"/{m['path']}" if m["path"] else "")
+
+
+def view(d: dict, status: dict | None = None) -> dict:
+    """A destination as the UI gets it: secrets reduced to "is one set", plus how the last copy went."""
+    status = status or {}
+    s, m = d.get("s3", {}), d.get("smb", {})
+    out = {
+        "id": d["id"], "name": d.get("name") or DEFAULT_NAMES[d["kind"]], "enabled": bool(d.get("enabled", True)),
+        "kind": d["kind"], "keep": d.get("keep") if isinstance(d.get("keep"), int) else DEFAULT_KEEP,
+        "folder": {"path": str(d.get("folder", {}).get("path", ""))},
+        "s3": {"endpoint": str(s.get("endpoint", "")), "region": str(s.get("region", "")), "bucket": str(s.get("bucket", "")), "prefix": str(s.get("prefix", "")),
+               "access_key": str(s.get("access_key", "")), "path_style": bool(s.get("path_style", False)), "has_secret": bool(s.get("secret_enc"))},
+        "smb": {"host": str(m.get("host", "")), "port": int(m.get("port") or 445), "share": str(m.get("share", "")), "path": str(m.get("path", "")),
+                "username": str(m.get("username", "")), "has_password": bool(m.get("password_enc"))},
+        "last_ok_at": status.get("ok_at"), "last_ok_name": status.get("ok_name"),
+        "last_error": status.get("error"), "last_error_at": status.get("error_at"),
     }
+    out["summary"] = summary(out)
+    return out
 
 
-def merge_config(session: Session, data: dict) -> dict:
-    """Combine what the form sent with what is saved. A secret that is missing or None is kept."""
-    old = _raw(session)
-    kind = data.get("kind", "none")
+def build(old: dict | None, data: dict) -> dict:
+    """Validate what the form sent and combine it with the saved destination. A secret left empty is kept."""
+    old = old or {}
+    kind = data.get("kind")
     if kind not in KINDS:
         raise OffsiteError("Choose where to copy the backups")
-    new: dict = {"kind": kind, "keep": int(data.get("keep") or DEFAULT_KEEP)}
-    if not 1 <= new["keep"] <= 3650:
+    try:
+        keep = int(data.get("keep") or DEFAULT_KEEP)
+    except (TypeError, ValueError):
         raise OffsiteError("Keep between 1 and 3650 copies")
+    if not 1 <= keep <= 3650:
+        raise OffsiteError("Keep between 1 and 3650 copies")
+    name = str(data.get("name") or "").strip()[:40] or DEFAULT_NAMES[kind]
+    new: dict = {"id": old.get("id") or _new_id(), "name": name, "enabled": bool(data.get("enabled", True)), "kind": kind, "keep": keep}
 
     f = data.get("folder") or {}
     new["folder"] = {"path": str(f.get("path", "")).strip()}
 
-    s = data.get("s3") or {}
-    old_s = old.get("s3", {})
-    secret = s.get("secret_key")
+    sd = data.get("s3") or {}
+    old_s = old.get("s3", {}) if old.get("kind") == "s3" else {}
+    secret = sd.get("secret_key")
     new["s3"] = {
-        "endpoint": str(s.get("endpoint", "")).strip(),
-        "region": str(s.get("region", "")).strip(),
-        "bucket": str(s.get("bucket", "")).strip(),
-        "prefix": _clean_path(str(s.get("prefix", ""))),
-        "access_key": str(s.get("access_key", "")).strip(),
-        "path_style": bool(s.get("path_style", False)),
+        "endpoint": str(sd.get("endpoint", "")).strip(), "region": str(sd.get("region", "")).strip(),
+        "bucket": str(sd.get("bucket", "")).strip(), "prefix": _clean_path(str(sd.get("prefix", ""))),
+        "access_key": str(sd.get("access_key", "")).strip(), "path_style": bool(sd.get("path_style", False)),
         "secret_enc": encrypt_secret(secret) if secret else old_s.get("secret_enc", ""),
     }
 
-    m = data.get("smb") or {}
-    old_m = old.get("smb", {})
-    pw = m.get("password")
+    md = data.get("smb") or {}
+    old_m = old.get("smb", {}) if old.get("kind") == "smb" else {}
+    pw = md.get("password")
     try:
-        port = int(m.get("port") or 445)
+        port = int(md.get("port") or 445)
     except (TypeError, ValueError):
         raise OffsiteError("The SMB port must be a number")
     new["smb"] = {
-        "host": str(m.get("host", "")).strip(),
-        "port": port,
-        "share": str(m.get("share", "")).strip().strip("/\\"),
-        "path": _clean_path(str(m.get("path", ""))),
-        "username": str(m.get("username", "")).strip(),
+        "host": str(md.get("host", "")).strip(), "port": port,
+        "share": str(md.get("share", "")).strip().strip("/\\"), "path": _clean_path(str(md.get("path", ""))),
+        "username": str(md.get("username", "")).strip(),
         "password_enc": encrypt_secret(pw) if pw else old_m.get("password_enc", ""),
     }
     _validate(new)
@@ -143,18 +176,8 @@ def _validate(cfg: dict) -> None:
             raise OffsiteError("Enter the user name and the password")
 
 
-def save_config(session: Session, cfg: dict) -> None:
-    row = session.get(AppSetting, KEY)
-    if row is None:
-        row = AppSetting(key=KEY, value=cfg)
-    else:
-        row.value = cfg
-    session.add(row)
-    session.commit()
-
-
 def active(session: Session) -> bool:
-    return get_config(session)["kind"] != "none"
+    return any(d.get("enabled", True) for d in load(session))
 
 
 # --------------------------------------------------------------------------- #
@@ -335,18 +358,13 @@ def test(cfg: dict) -> None:
     target_for(cfg).test()
 
 
-def push(session: Session, local: Path, name: str, name_re) -> dict | None:
-    """Copy one finished backup, then trim old automatic copies. Returns None when no copy is set up."""
-    cfg = _raw(session)
-    if cfg.get("kind", "none") not in KINDS or cfg.get("kind", "none") == "none":
-        return None
-    target = target_for(cfg)                      # the stored form already holds the encrypted secrets
+def _push_one(dest: dict, local: Path, name: str, name_re) -> None:
+    target = target_for(dest)
     target.put(local, name)
     sums = local.with_name(local.name + ".sha256")
     if sums.is_file():                           # the checksum goes along, so the copy can be checked there too
         target.put(sums, name + ".sha256")
-    removed = 0
-    keep = get_config(session)["keep"]
+    keep = dest["keep"] if isinstance(dest.get("keep"), int) else DEFAULT_KEEP
     mine = sorted((n for n in target.names() if name_re.match(n) and n.endswith("-auto.db.gz")), reverse=True)
     for old in mine[keep:]:
         try:
@@ -355,14 +373,25 @@ def push(session: Session, local: Path, name: str, name_re) -> dict | None:
                 target.delete(old + ".sha256")
             except OffsiteError:
                 pass
-            removed += 1
         except OffsiteError:
             logger.warning("Could not trim the old off-server copy %s", old)
-    return {"name": name, "removed": removed}
 
 
-def listing(session: Session, name_re) -> list[str]:
-    cfg = _raw(session)
-    if cfg.get("kind", "none") == "none":
-        return []
-    return sorted((n for n in target_for(cfg).names() if name_re.match(n)), reverse=True)
+def push_all(session: Session, local: Path, name: str, name_re, only: str | None = None) -> list[dict]:
+    """Copy one finished backup to every enabled destination (or just `only`). Never raises:
+    each destination reports for itself, so one that is down does not stop the others."""
+    results = []
+    for d in load(session):
+        if only is not None and d["id"] != only:
+            continue
+        if only is None and not d.get("enabled", True):
+            continue
+        try:
+            _push_one(d, local, name, name_re)
+            results.append({"id": d["id"], "name": view(d)["name"], "error": None})
+        except OffsiteError as exc:
+            results.append({"id": d["id"], "name": view(d)["name"], "error": str(exc)})
+        except Exception as exc:                  # a library error must not take the backup down with it
+            logger.exception("Off-server copy to %s failed", d.get("name"))
+            results.append({"id": d["id"], "name": view(d)["name"], "error": str(exc)})
+    return results

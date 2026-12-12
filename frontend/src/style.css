@@ -1149,3 +1149,8 @@ button.chip.more:hover { color: var(--text); border-color: var(--text-muted); }
 .off-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 18px; }
 @media (max-width: 760px) { .off-grid { grid-template-columns: minmax(0, 1fr); } }
 .sha { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; }
+.dest-table { width: 100%; }
+.dest-table td { vertical-align: top; }
+.dest-where { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; word-break: break-all; }
+.dest-err { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dest-off td:not(.actions) { opacity: .6; }

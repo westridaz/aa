@@ -7,6 +7,7 @@ import { useRouter } from 'vue-router'
 import api from '../api'
 import { useAuth } from '../stores/auth'
 import { t } from '../i18n'
+import Modal from '../components/Modal.vue'
 import TablePager from '../components/TablePager.vue'
 import { usePaged } from '../utils/paged'
 
@@ -31,23 +32,41 @@ const bytes = (n) => (n > 1073741824 ? (n / 1073741824).toFixed(1) + ' GB' : n >
 const size = (n) => (n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB')
 const kindLabel = (k) => ({ auto: t('Automatic'), manual: t('Manual'), 'pre-restore': t('Before a restore') }[k] || k)
 
-// ---- the copy that leaves this server ----
-const off = ref({ kind: 'none', keep: 30, folder: { path: '' }, s3: { endpoint: '', region: '', bucket: '', prefix: '', access_key: '', secret_key: '', path_style: false, has_secret: false },
+// ---- the copies that leave this server (3-2-1: keep a second and third copy somewhere else) ----
+const blankDest = () => ({ id: null, name: '', enabled: true, kind: 'smb', keep: 30, folder: { path: '' },
+  s3: { endpoint: '', region: '', bucket: '', prefix: '', access_key: '', secret_key: '', path_style: false, has_secret: false },
   smb: { host: '', port: 445, share: '', path: '', username: '', password: '', has_password: false } })
-const offTest = ref('')
-function takeOff(o) {
-  off.value = { kind: o.kind, keep: o.keep, folder: { ...o.folder }, s3: { ...o.s3, secret_key: '' }, smb: { ...o.smb, password: '' } }
+const dest = ref(null)                 // the destination open in the panel, or null
+const destError = ref('')
+const destTest = ref('')
+const destBusy = ref(false)
+const destinations = computed(() => d.value.offsite || [])
+const KIND_LABEL = { smb: 'Network share (SMB)', folder: 'Folder', s3: 'S3 bucket' }
+function openDest(x) {
+  destError.value = ''; destTest.value = ''
+  dest.value = x ? { ...blankDest(), ...JSON.parse(JSON.stringify(x)), s3: { ...blankDest().s3, ...x.s3, secret_key: '' }, smb: { ...blankDest().smb, ...x.smb, password: '' } } : blankDest()
 }
-const offBody = () => ({ kind: off.value.kind, keep: Number(off.value.keep), folder: off.value.folder,
-  s3: { ...off.value.s3, secret_key: off.value.s3.secret_key || null },
-  smb: { ...off.value.smb, port: Number(off.value.smb.port) || 445, password: off.value.smb.password || null } })
-const saveOff = () => run(async () => { take((await api.put('/backups/offsite', offBody())).data) }, t('Off-server copy saved'))
-const testOff = () => run(async () => { offTest.value = ''; await api.post('/backups/offsite/test', offBody()); offTest.value = t('Works: a test file was written and removed again.') })
+const destBody = () => ({ id: dest.value.id, name: dest.value.name, enabled: dest.value.enabled, kind: dest.value.kind, keep: Number(dest.value.keep),
+  folder: dest.value.folder, s3: { ...dest.value.s3, secret_key: dest.value.s3.secret_key || null },
+  smb: { ...dest.value.smb, port: Number(dest.value.smb.port) || 445, password: dest.value.smb.password || null } })
+async function destCall(fn) {
+  destError.value = ''; destBusy.value = true
+  try { await fn() } catch (e) { destError.value = e.response?.data?.detail || t('Something went wrong') } finally { destBusy.value = false }
+}
+const saveDest = () => destCall(async () => {
+  const r = dest.value.id ? await api.put(`/backups/offsite/${dest.value.id}`, destBody()) : await api.post('/backups/offsite', destBody())
+  take(r.data); dest.value = null; msg.value = t('Destination saved')
+})
+const testDest = () => destCall(async () => { destTest.value = ''; await api.post('/backups/offsite/test', destBody()); destTest.value = t('Works: a test file was written and removed again.') })
+const toggleDest = (x) => run(async () => { take((await api.put(`/backups/offsite/${x.id}`, { ...x, s3: { ...x.s3, secret_key: null }, smb: { ...x.smb, password: null }, enabled: !x.enabled })).data) })
+const removeDest = (x) => {
+  if (!confirm(t('Remove the destination "{name}"? Copies already there are left alone.', { name: x.name }))) return
+  run(async () => { take((await api.delete(`/backups/offsite/${x.id}`)).data) })
+}
 const copyOff = (b) => run(async () => { take((await api.post(`/backups/${b.name}/offsite`)).data) }, t('Copied off the server'))
 
 function take(data) {
   d.value = data
-  if (data.offsite) takeOff(data.offsite)
   form.value = { enabled: data.enabled, time: data.time, timezone: data.saved ? data.timezone : timeZone.value, keep: data.keep }
 }
 async function load() {
@@ -65,7 +84,7 @@ const save = () => run(async () => { take((await api.put('/backups/settings', { 
 const backupNow = () => run(async () => {
   const r = (await api.post('/backups/run')).data
   take(r)
-  if (r.offsite_error) error.value = t('The backup was made, but copying it off the server failed: {why}', { why: r.offsite_error })
+  if (r.offsite_errors?.length) error.value = t('The backup was made, but copying it off the server failed: {why}', { why: r.offsite_errors.map((p) => `${p.name}: ${p.error}`).join('; ') })
 }, t('Backup made'))
 const remove = (b) => {
   if (!confirm(t('Delete this backup?'))) return
@@ -139,60 +158,34 @@ async function doRestore() {
       </div>
 
       <div class="card">
-        <div class="card-header"><h2>{{ t('Copy off the server') }}</h2></div>
-        <form class="card-body" @submit.prevent="saveOff">
-          <p class="muted" style="margin-top:0">{{ t('The backup is always made and saved on this server first. Right after that, a copy is sent to the place below, so a broken disk or a lost server does not take your backups with it. If the copy fails, the backup on this server stays and you get an alert.') }}</p>
-          <div class="form-row"><label for="off-kind">{{ t('Where to') }}</label>
-            <select id="off-kind" v-model="off.kind" style="max-width:520px">
-              <option value="none">{{ t('Nowhere (only on this server)') }}</option>
-              <option value="smb">{{ t('Network share (SMB): Synology, Windows, Samba') }}</option>
-              <option value="folder">{{ t('A folder (an NFS or other share mounted on the server)') }}</option>
-              <option value="s3">{{ t('S3 bucket (AWS, MinIO, Backblaze, Wasabi, R2 …)') }}</option>
-            </select></div>
-
-          <template v-if="off.kind === 'smb'">
-            <div class="hint" style="margin-bottom:10px">{{ t('On a Synology: turn on SMB in Control Panel → File Services, make a shared folder (for example "backups") and a user that may write to it. Enter that user here. Use a user made only for this.') }}</div>
-            <div class="off-grid">
-              <div class="form-row"><label for="smb-host">{{ t('Server') }}</label><input id="smb-host" v-model="off.smb.host" placeholder="synology.local or 10.0.10.5" autocomplete="off" /></div>
-              <div class="form-row"><label for="smb-share">{{ t('Shared folder') }}</label><input id="smb-share" v-model="off.smb.share" placeholder="backups" autocomplete="off" /></div>
-              <div class="form-row"><label for="smb-path">{{ t('Subfolder (optional)') }}</label><input id="smb-path" v-model="off.smb.path" placeholder="adguard-admin" autocomplete="off" /></div>
-              <div class="form-row"><label for="smb-port">{{ t('Port') }}</label><input id="smb-port" v-model="off.smb.port" type="number" min="1" max="65535" /></div>
-              <div class="form-row"><label for="smb-user">{{ t('User name') }}</label><input id="smb-user" v-model="off.smb.username" autocomplete="off" /></div>
-              <div class="form-row"><label for="smb-pw">{{ t('Password') }}</label><input id="smb-pw" v-model="off.smb.password" type="password" autocomplete="new-password" :placeholder="off.smb.has_password ? t('Saved. Leave empty to keep it.') : ''" /></div>
-            </div>
-          </template>
-
-          <template v-if="off.kind === 'folder'">
-            <div class="form-row"><label for="off-path">{{ t('Folder') }}</label><input id="off-path" v-model="off.folder.path" placeholder="/backups-offsite" autocomplete="off" style="max-width:420px" />
-              <div class="hint">{{ t('A path inside the container. With Docker, mount your NFS or network folder into it, for example "- /mnt/nas/adguard:/backups-offsite" under volumes.') }}</div></div>
-          </template>
-
-          <template v-if="off.kind === 's3'">
-            <div class="off-grid">
-              <div class="form-row"><label for="s3-bucket">{{ t('Bucket') }}</label><input id="s3-bucket" v-model="off.s3.bucket" autocomplete="off" /></div>
-              <div class="form-row"><label for="s3-prefix">{{ t('Folder in the bucket (optional)') }}</label><input id="s3-prefix" v-model="off.s3.prefix" placeholder="adguard-admin" autocomplete="off" /></div>
-              <div class="form-row"><label for="s3-ep">{{ t('Endpoint (leave empty for AWS)') }}</label><input id="s3-ep" v-model="off.s3.endpoint" placeholder="https://s3.eu-central-003.backblazeb2.com" autocomplete="off" /></div>
-              <div class="form-row"><label for="s3-region">{{ t('Region') }}</label><input id="s3-region" v-model="off.s3.region" placeholder="eu-central-1" autocomplete="off" /></div>
-              <div class="form-row"><label for="s3-ak">{{ t('Access key') }}</label><input id="s3-ak" v-model="off.s3.access_key" autocomplete="off" /></div>
-              <div class="form-row"><label for="s3-sk">{{ t('Secret key') }}</label><input id="s3-sk" v-model="off.s3.secret_key" type="password" autocomplete="new-password" :placeholder="off.s3.has_secret ? t('Saved. Leave empty to keep it.') : ''" /></div>
-            </div>
-            <label class="alert-switch"><input type="checkbox" v-model="off.s3.path_style" /> {{ t('Use path-style addresses (needed by MinIO and some others)') }}</label>
-          </template>
-
-          <div v-if="off.kind !== 'none'" class="form-row"><label for="off-keep">{{ t('How many automatic copies to keep there') }}</label>
-            <input id="off-keep" v-model="off.keep" type="number" min="1" max="3650" style="max-width:120px" />
-            <div class="hint">{{ t('Older automatic copies are removed from there. Manual ones are never removed.') }}</div></div>
-
-          <div v-if="offTest" class="alert alert-success">{{ offTest }}</div>
-          <div v-if="d.offsite && d.offsite.kind !== 'none'" class="backup-status" style="margin-bottom:12px">
-            <div><span class="muted">{{ t('Last copy') }}</span><strong>{{ d.offsite.last_ok_at ? when(d.offsite.last_ok_at) : t('None yet') }}</strong></div>
-            <div v-if="d.offsite.last_error" class="alert alert-error" style="margin:0">{{ t('The last copy failed: {why}', { why: d.offsite.last_error }) }}</div>
-          </div>
-          <div class="flex" style="gap:8px;flex-wrap:wrap">
-            <button class="btn btn-primary" type="submit" :disabled="busy">{{ t('Save') }}</button>
-            <button v-if="off.kind !== 'none'" class="btn" type="button" :disabled="busy" @click="testOff">{{ t('Test connection') }}</button>
-          </div>
-        </form>
+        <div class="card-header"><h2>{{ t('Copy off the server') }}</h2>
+          <button class="btn btn-sm btn-primary" :disabled="destinations.length >= 6" @click="openDest(null)">{{ t('+ Add destination') }}</button></div>
+        <div class="card-body" style="padding:0">
+          <p class="muted" style="margin:0;padding:16px 20px 4px">{{ t('The backup is always made and saved on this server first. Right after that, a copy is sent to each place below, so a broken disk or a lost server does not take your backups with it. If a copy fails, the backup on this server stays and you get an alert.') }}</p>
+          <p class="muted small" style="margin:0;padding:0 20px 12px">{{ t('A good rule is 3-2-1: three copies, on two kinds of storage, one of them somewhere else (another building or the cloud).') }}</p>
+          <table v-if="destinations.length" class="dest-table">
+            <thead><tr><th>{{ t('Name') }}</th><th>{{ t('Where') }}</th><th>{{ t('Keeps') }}</th><th>{{ t('Last copy') }}</th><th></th></tr></thead>
+            <tbody>
+              <tr v-for="x in destinations" :key="x.id" :class="{ 'dest-off': !x.enabled }">
+                <td><strong>{{ x.name }}</strong><div class="muted small">{{ t(KIND_LABEL[x.kind]) }}</div></td>
+                <td class="dest-where">{{ x.summary }}</td>
+                <td>{{ x.keep }}</td>
+                <td>
+                  <span v-if="!x.enabled" class="state-pill is-off">{{ t('Paused') }}</span>
+                  <template v-else-if="x.last_error"><span class="state-pill is-off">{{ t('Failed') }}</span><div class="muted small dest-err" :title="x.last_error">{{ x.last_error }}</div></template>
+                  <template v-else-if="x.last_ok_at"><span class="state-pill is-on">{{ t('OK') }}</span><div class="muted small">{{ when(x.last_ok_at) }}</div></template>
+                  <span v-else class="muted">{{ t('None yet') }}</span>
+                </td>
+                <td class="actions">
+                  <button class="btn btn-sm" :disabled="busy" @click="toggleDest(x)">{{ x.enabled ? t('Pause') : t('Resume') }}</button>
+                  <button class="btn btn-sm" @click="openDest(x)">{{ t('Edit') }}</button>
+                  <button class="btn btn-sm btn-danger" :disabled="busy" @click="removeDest(x)">{{ t('Remove') }}</button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <p v-else class="muted" style="padding:4px 20px 18px;margin:0">{{ t('No second copy yet. Add a place to send every backup to, for example your Synology.') }}</p>
+        </div>
       </div>
 
       <div class="card">
@@ -205,7 +198,7 @@ async function doRestore() {
               <tr v-for="b in paged.shown.value" :key="b.name">
                 <td>{{ when(b.created_at) }}</td><td>{{ kindLabel(b.kind) }}</td><td>{{ size(b.size) }}<div v-if="b.sha256" class="muted small sha" :title="'SHA-256 ' + b.sha256">SHA-256 {{ b.sha256.slice(0, 12) }}…</div></td>
                 <td class="actions">
-                  <button v-if="d.offsite && d.offsite.kind !== 'none'" class="btn btn-sm" :disabled="busy" @click="copyOff(b)">{{ t('Copy off the server') }}</button>
+                  <button v-if="destinations.some((x) => x.enabled)" class="btn btn-sm" :disabled="busy" @click="copyOff(b)">{{ t('Copy off the server') }}</button>
                   <button class="btn btn-sm" :disabled="busy" @click="download(b)">{{ t('Download') }}</button>
                   <button class="btn btn-sm" :disabled="busy" @click="startRestore(b.name)">{{ t('Restore') }}</button>
                   <button class="btn btn-sm btn-danger" :disabled="busy" @click="remove(b)">{{ t('Delete') }}</button>
@@ -235,4 +228,52 @@ async function doRestore() {
       </div>
     </template>
   </div>
+
+  <Modal v-if="dest" :title="dest.id ? t('Edit {name}', { name: dest.name }) : t('Add destination')" @close="dest = null">
+    <div v-if="destError" class="alert alert-error">{{ destError }}</div>
+    <div v-if="destTest" class="alert alert-success">{{ destTest }}</div>
+    <div class="form-row"><label for="dest-name">{{ t('Name') }}</label><input id="dest-name" v-model="dest.name" maxlength="40" :placeholder="t('Synology')" autocomplete="off" /></div>
+    <div class="form-row"><label for="dest-kind">{{ t('Where to') }}</label>
+      <select id="dest-kind" v-model="dest.kind">
+        <option value="smb">{{ t('Network share (SMB): Synology, Windows, Samba') }}</option>
+        <option value="folder">{{ t('A folder (an NFS or other share mounted on the server)') }}</option>
+        <option value="s3">{{ t('S3 bucket (AWS, MinIO, Backblaze, Wasabi, R2 …)') }}</option>
+      </select></div>
+
+    <template v-if="dest.kind === 'smb'">
+      <div class="hint" style="margin-bottom:10px">{{ t('On a Synology: turn on SMB in Control Panel → File Services, make a shared folder (for example "backups") and a user that may write to it. Enter that user here. Use a user made only for this.') }}</div>
+      <div class="form-row"><label for="smb-host">{{ t('Server') }}</label><input id="smb-host" v-model="dest.smb.host" placeholder="synology.local or 10.0.10.5" autocomplete="off" /></div>
+      <div class="form-row"><label for="smb-share">{{ t('Shared folder') }}</label><input id="smb-share" v-model="dest.smb.share" placeholder="backups" autocomplete="off" /></div>
+      <div class="form-row"><label for="smb-path">{{ t('Subfolder (optional)') }}</label><input id="smb-path" v-model="dest.smb.path" placeholder="adguard-admin" autocomplete="off" /></div>
+      <div class="form-row"><label for="smb-port">{{ t('Port') }}</label><input id="smb-port" v-model="dest.smb.port" type="number" min="1" max="65535" style="max-width:120px" /></div>
+      <div class="form-row"><label for="smb-user">{{ t('User name') }}</label><input id="smb-user" v-model="dest.smb.username" autocomplete="off" /></div>
+      <div class="form-row"><label for="smb-pw">{{ t('Password') }}</label><input id="smb-pw" v-model="dest.smb.password" type="password" autocomplete="new-password" :placeholder="dest.smb.has_password ? t('Saved. Leave empty to keep it.') : ''" /></div>
+    </template>
+
+    <template v-if="dest.kind === 'folder'">
+      <div class="form-row"><label for="off-path">{{ t('Folder') }}</label><input id="off-path" v-model="dest.folder.path" placeholder="/backups-offsite" autocomplete="off" />
+        <div class="hint">{{ t('A path inside the container. With Docker, mount your NFS or network folder into it, for example "- /mnt/nas/adguard:/backups-offsite" under volumes.') }}</div></div>
+    </template>
+
+    <template v-if="dest.kind === 's3'">
+      <div class="form-row"><label for="s3-bucket">{{ t('Bucket') }}</label><input id="s3-bucket" v-model="dest.s3.bucket" autocomplete="off" /></div>
+      <div class="form-row"><label for="s3-prefix">{{ t('Folder in the bucket (optional)') }}</label><input id="s3-prefix" v-model="dest.s3.prefix" placeholder="adguard-admin" autocomplete="off" /></div>
+      <div class="form-row"><label for="s3-ep">{{ t('Endpoint (leave empty for AWS)') }}</label><input id="s3-ep" v-model="dest.s3.endpoint" placeholder="https://s3.eu-central-003.backblazeb2.com" autocomplete="off" /></div>
+      <div class="form-row"><label for="s3-region">{{ t('Region') }}</label><input id="s3-region" v-model="dest.s3.region" placeholder="eu-central-1" autocomplete="off" /></div>
+      <div class="form-row"><label for="s3-ak">{{ t('Access key') }}</label><input id="s3-ak" v-model="dest.s3.access_key" autocomplete="off" /></div>
+      <div class="form-row"><label for="s3-sk">{{ t('Secret key') }}</label><input id="s3-sk" v-model="dest.s3.secret_key" type="password" autocomplete="new-password" :placeholder="dest.s3.has_secret ? t('Saved. Leave empty to keep it.') : ''" /></div>
+      <label class="alert-switch"><input type="checkbox" v-model="dest.s3.path_style" /> {{ t('Use path-style addresses (needed by MinIO and some others)') }}</label>
+    </template>
+
+    <div class="form-row"><label for="off-keep">{{ t('How many automatic copies to keep there') }}</label>
+      <input id="off-keep" v-model="dest.keep" type="number" min="1" max="3650" style="max-width:120px" />
+      <div class="hint">{{ t('Older automatic copies are removed from there. Manual ones are never removed.') }}</div></div>
+    <label class="alert-switch"><input type="checkbox" v-model="dest.enabled" /> {{ t('Send backups here') }}</label>
+
+    <template #footer>
+      <button class="btn" @click="dest = null">{{ t('Cancel') }}</button>
+      <button class="btn" :disabled="destBusy" @click="testDest">{{ t('Test connection') }}</button>
+      <button class="btn btn-primary" :disabled="destBusy" @click="saveDest">{{ t('Save') }}</button>
+    </template>
+  </Modal>
 </template>

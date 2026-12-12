@@ -50,7 +50,10 @@ class _SmbIn(BaseModel):
 
 
 class OffsiteIn(BaseModel):
-    kind: str = "none"
+    id: str | None = None                # when testing a saved destination with its saved password
+    name: str = ""
+    enabled: bool = True
+    kind: str = "smb"
     keep: int = backup_offsite.DEFAULT_KEEP
     folder: _FolderIn = _FolderIn()
     s3: _S3In = _S3In()
@@ -83,8 +86,7 @@ def _view(session) -> dict:
         "last_error_at": state.get("last_error_at"),
         "folder": str(backup.backup_dir()) if ok else None,
         "disk": backup.disk_space() if ok else None,
-        "offsite": {**backup_offsite.get_config(session), "last_ok_at": state.get("offsite_ok_at"), "last_ok_name": state.get("offsite_ok_name"),
-                    "last_error": state.get("offsite_error"), "last_error_at": state.get("offsite_error_at")},
+        "offsite": [backup_offsite.view(d, backup.offsite_status(session).get(d["id"])) for d in backup_offsite.load(session)],
         "backups": backup.list_backups() if ok else [],
     }
 
@@ -114,28 +116,59 @@ def run_now(admin: RequireAdmin, session: SessionDep):
     except backup.BackupError as exc:
         _fail(exc, 500)
     logger.warning("Manual backup by %s: %s", admin.username, made["name"])
-    problem = backup.offsite_copy(session, made["name"])
-    return {**_view(session), "made": made["name"], "offsite_error": problem}
+    problems = backup.offsite_copy(session, made["name"])
+    return {**_view(session), "made": made["name"], "offsite_errors": problems}
 
 
-@router.put("/offsite")
-def put_offsite(payload: OffsiteIn, admin: RequireAdmin, session: SessionDep):
+def _destination_or_404(session, dest_id: str) -> dict:
+    for d in backup_offsite.load(session):
+        if d["id"] == dest_id:
+            return d
+    raise HTTPException(status_code=404, detail="No such destination")
+
+
+@router.post("/offsite")
+def add_destination(payload: OffsiteIn, admin: RequireAdmin, session: SessionDep):
+    dests = backup_offsite.load(session)
+    if len(dests) >= backup_offsite.MAX_DESTINATIONS:
+        raise HTTPException(status_code=422, detail=f"At most {backup_offsite.MAX_DESTINATIONS} destinations")
     try:
-        cfg = backup_offsite.merge_config(session, payload.model_dump())
+        new = backup_offsite.build(None, payload.model_dump())
     except backup_offsite.OffsiteError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
-    backup_offsite.save_config(session, cfg)
-    logger.warning("Off-server backup copy set to %s by %s", cfg["kind"], admin.username)
+    backup_offsite.save(session, dests + [new])
+    logger.warning("Off-server destination %r (%s) added by %s", new["name"], new["kind"], admin.username)
+    return _view(session)
+
+
+@router.put("/offsite/{dest_id}")
+def edit_destination(dest_id: str, payload: OffsiteIn, admin: RequireAdmin, session: SessionDep):
+    old = _destination_or_404(session, dest_id)
+    try:
+        new = backup_offsite.build(old, payload.model_dump())
+    except backup_offsite.OffsiteError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    backup_offsite.save(session, [new if d["id"] == dest_id else d for d in backup_offsite.load(session)])
+    logger.warning("Off-server destination %r changed by %s", new["name"], admin.username)
+    return _view(session)
+
+
+@router.delete("/offsite/{dest_id}")
+def delete_destination(dest_id: str, admin: RequireAdmin, session: SessionDep):
+    gone = _destination_or_404(session, dest_id)
+    backup_offsite.save(session, [d for d in backup_offsite.load(session) if d["id"] != dest_id])
+    logger.warning("Off-server destination %r removed by %s", gone.get("name"), admin.username)
     return _view(session)
 
 
 @router.post("/offsite/test")
-def test_offsite(payload: OffsiteIn, admin: RequireAdmin, session: SessionDep):
-    """Try the destination as it is in the form (saved passwords are reused), without saving anything."""
+def test_destination(payload: OffsiteIn, admin: RequireAdmin, session: SessionDep):
+    """Try a destination as it is in the form (a saved password is reused when `id` is given), without saving."""
+    old = None
+    if payload.id:
+        old = _destination_or_404(session, payload.id)
     try:
-        cfg = backup_offsite.merge_config(session, payload.model_dump())
-        if cfg["kind"] == "none":
-            raise backup_offsite.OffsiteError("Choose where to copy the backups first")
+        cfg = backup_offsite.build(old, payload.model_dump())
         backup_offsite.test(cfg)
     except backup_offsite.OffsiteError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -143,16 +176,18 @@ def test_offsite(payload: OffsiteIn, admin: RequireAdmin, session: SessionDep):
 
 
 @router.post("/{name}/offsite")
-def copy_offsite(name: str, admin: RequireAdmin, session: SessionDep):
+def copy_offsite(name: str, admin: RequireAdmin, session: SessionDep, dest: str | None = None):
     try:
         backup.path_of(name)                       # only names this app made
     except backup.BackupError as exc:
         _fail(exc, 404)
-    if not backup_offsite.active(session):
+    if dest is not None:
+        _destination_or_404(session, dest)
+    elif not backup_offsite.active(session):
         raise HTTPException(status_code=400, detail="No off-server copy is set up")
-    problem = backup.offsite_copy(session, name)
-    if problem:
-        raise HTTPException(status_code=502, detail=problem)
+    problems = backup.offsite_copy(session, name, dest)
+    if problems:
+        raise HTTPException(status_code=502, detail="; ".join(f"{p['name']}: {p['error']}" for p in problems))
     return _view(session)
 
 
