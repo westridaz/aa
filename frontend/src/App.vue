@@ -14,7 +14,7 @@ const route = useRoute()
 const router = useRouter()
 const auth = useAuth()
 
-const showShell = computed(() => route.name !== 'login' && auth.isAuthenticated)
+const showShell = computed(() => !route.meta.public && auth.isAuthenticated)
 const navOpen = ref(false)
 // Close the mobile drawer on navigation.
 watch(() => route.fullPath, () => { navOpen.value = false })
@@ -47,7 +47,7 @@ const allSections = computed(() => [
   { id: 'system', label: t('System'), icon: 'settings', items: [
     { to: '/updates', label: t('Updates') },
     ...(auth.isEditor ? [{ to: '/provision', label: t('Provisioning') }] : []),
-    ...(auth.isAdmin ? [{ to: '/users', label: t('Users') }] : []),
+    ...(auth.isAdmin ? [{ to: '/users', label: t('Users') }, { to: '/notifications', label: t('Notifications') }] : []),
   ] },
 ])
 // A guest sees the Overview, the list pages and the list insights, nothing else.

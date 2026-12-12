@@ -56,6 +56,7 @@ class UserRead(BaseModel):
     display_name: Optional[str] = None
     role: Role
     totp_enabled: bool = False
+    pending_activation: bool = False
     is_active: bool
     oidc_sub: Optional[str]
     created_at: datetime

@@ -8,6 +8,8 @@ export const useAuth = defineStore('auth', {
     oidcEnabled: false,
     oidcLabel: 'Sign in with OIDC',
     guestEnabled: false,
+    signupEnabled: false,
+    resetEnabled: false,
     guestShow: { backends: true, lists: true, sources: true, insights: true },
   }),
   getters: {
@@ -23,6 +25,8 @@ export const useAuth = defineStore('auth', {
         this.oidcEnabled = data.oidc_enabled
         this.oidcLabel = data.oidc_label || this.oidcLabel
         this.guestEnabled = !!data.guest_enabled
+        this.signupEnabled = !!data.signup_enabled
+        this.resetEnabled = !!data.reset_enabled
       } catch { /* ignore */ }
     },
     setToken(token) {

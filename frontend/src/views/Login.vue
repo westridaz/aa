@@ -129,6 +129,7 @@ function oidcLogin() {
         <div class="form-row">
           <label>{{ t('Password') }}</label>
           <input v-model="password" type="password" autocomplete="current-password" required :readonly="needOtp" />
+          <router-link v-if="auth.resetEnabled && !needOtp" to="/forgot" class="forgot-link">{{ t('Forgot password?') }}</router-link>
         </div>
         <div v-if="needOtp" class="form-row">
           <label for="otp">{{ t('Code from your authenticator app') }}</label>
@@ -140,6 +141,8 @@ function oidcLogin() {
           <span>{{ t('Sign in') }}</span>
         </button>
       </form>
+
+      <p v-if="auth.signupEnabled" class="signup-line">{{ t('No account yet?') }} <router-link to="/register">{{ t('Create an account') }}</router-link></p>
 
       <button v-if="auth.guestEnabled" type="button" class="btn guest-btn" :disabled="guestBusy" @click="continueAsGuest">{{ t('Continue as guest') }}</button>
 

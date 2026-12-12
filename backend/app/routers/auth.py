@@ -15,7 +15,7 @@ from ..oidc import oauth, oidc_configured
 from ..ratelimit import RateLimiter
 from ..schemas import PasswordChange, ProfileUpdate, Token, TotpCode, TotpDisable, TotpPassword, UserRead
 from ..security import create_access_token, decrypt_secret, encrypt_secret, hash_password, verify_password
-from .. import totp
+from .. import mailer, totp
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -61,6 +61,11 @@ def _accept_second_step(session, user: User, code: str) -> bool:
     return False
 
 
+def _waiting_for_activation(session, user: User) -> bool:
+    from .accounts import has_pending_activation
+    return has_pending_activation(session, user.id)
+
+
 def _find_by_username(session, name: str) -> User | None:
     """Usernames are not case-sensitive at sign-in: "admin" and "Admin" are the same account.
 
@@ -99,6 +104,10 @@ def login(
             login_limiter.record_failure(key)
         logger.info("Failed login for username=%r from %s", form.username, ip)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect username or password")
+    if not user.is_active and user.hashed_password and _waiting_for_activation(session, user):
+        # Right password, but the activation link has not been used yet: say so instead of "disabled".
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail="Activate your account first: open the link in the email we sent you")
     if not user.is_active:
         # Counts as a failure: otherwise a disabled account is an unlimited
         # oracle for testing passwords.
@@ -303,12 +312,15 @@ def put_guest_settings(payload: dict, user: RequireAdmin, session: SessionDep):
 
 @router.get("/config")
 def auth_config(session: SessionDep):
+    mail_ready = mailer.load(session).configured
     """Public endpoint so the SPA can decide whether to show the OIDC button."""
     return {
         "oidc_enabled": oidc_configured(),
         "oidc_label": settings.oidc_button_label,
         "oidc_display_name": settings.oidc_display_name,
         "guest_enabled": guest_enabled(session),
+        "signup_enabled": mailer.registration_enabled(session) and mail_ready,
+        "reset_enabled": mail_ready,
     }
 
 

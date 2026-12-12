@@ -22,10 +22,20 @@ import Provision from './views/Provision.vue'
 import Updates from './views/Updates.vue'
 import Users from './views/Users.vue'
 import Home from './views/Home.vue'
+import Register from './views/Register.vue'
+import ForgotPassword from './views/ForgotPassword.vue'
+import ResetPassword from './views/ResetPassword.vue'
+import Activate from './views/Activate.vue'
+import Notifications from './views/Notifications.vue'
 import Profile from './views/Profile.vue'
 
 const routes = [
   { path: '/login', name: 'login', component: Login, meta: { public: true } },
+  { path: '/register', name: 'register', component: Register, meta: { public: true } },
+  { path: '/forgot', name: 'forgot', component: ForgotPassword, meta: { public: true } },
+  { path: '/reset', name: 'reset', component: ResetPassword, meta: { public: true } },
+  { path: '/activate', name: 'activate', component: Activate, meta: { public: true } },
+  { path: '/notifications', name: 'notifications', component: Notifications, meta: { admin: true } },
   { path: '/', name: 'dashboard', component: Home, meta: { guest: true } },
   { path: '/traffic', name: 'traffic', component: Traffic },
   { path: '/zones', name: 'zones', component: Zones },

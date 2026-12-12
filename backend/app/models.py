@@ -131,6 +131,19 @@ class User(SQLModel, table=True):
     created_at: datetime = Field(default_factory=utcnow)
 
 
+class EmailToken(SQLModel, table=True):
+    """A one-time link sent by mail: activating a new account or resetting a password.
+
+    Only a hash of the token is stored, so a copy of the database cannot be used to take over accounts."""
+    id: Optional[int] = Field(default=None, primary_key=True)
+    user_id: int = Field(index=True, foreign_key="user.id")
+    kind: str = Field(index=True)                      # "activate" | "reset"
+    token_hash: str = Field(index=True, unique=True)
+    expires_at: datetime
+    used_at: Optional[datetime] = None
+    created_at: datetime = Field(default_factory=utcnow)
+
+
 # --------------------------------------------------------------------------- #
 # Zones & Servers
 # --------------------------------------------------------------------------- #

@@ -18,6 +18,7 @@ from .deps import CurrentUser
 from .models import Agent, DNSRecord, LoadBalancer, Role, Server, SyncStatus, User, Zone
 from .oidc import oidc_configured
 from .routers import (
+    accounts,
     agents,
     auth,
     blocked_services,
@@ -30,6 +31,7 @@ from .routers import (
     loadbalancers,
     managed_clients,
     metrics,
+    notifications,
     provision,
     proxy,
     querylog,
@@ -264,6 +266,8 @@ async def ui_proxy_preflight(request: Request, call_next):
     return await call_next(request)
 
 app.include_router(auth.router)
+app.include_router(accounts.router)
+app.include_router(notifications.router)
 app.include_router(users.router)
 app.include_router(zones.router)
 app.include_router(servers.router)

@@ -18,7 +18,13 @@ router = APIRouter(prefix="/api/users", tags=["users"])
 
 @router.get("", response_model=list[UserRead])
 def list_users(_: RequireAdmin, session: SessionDep):
-    return session.exec(select(User)).all()
+    from .accounts import has_pending_activation
+    out = []
+    for u in session.exec(select(User)).all():
+        row = UserRead.model_validate(u)
+        row.pending_activation = (not u.is_active) and has_pending_activation(session, u.id)
+        out.append(row)
+    return out
 
 
 @router.post("", response_model=UserRead, status_code=status.HTTP_201_CREATED)
@@ -90,5 +96,8 @@ def delete_user(user_id: int, admin: RequireAdmin, session: SessionDep):
         raise HTTPException(status_code=404, detail="User not found")
     if user.id == admin.id:
         raise HTTPException(status_code=400, detail="You cannot delete yourself")
+    from ..models import EmailToken
+    for t in session.exec(select(EmailToken).where(EmailToken.user_id == user.id)).all():
+        session.delete(t)
     session.delete(user)
     session.commit()

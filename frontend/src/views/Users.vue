@@ -12,17 +12,26 @@ const editing = ref(null)
 const form = ref({})
 const error = ref('')
 
+const signupOn = ref(false)
+const mailReady = ref(false)
+const signupError = ref('')
 const guestOn = ref(false)
 const guestShow = ref({ backends: true, lists: true, sources: true, insights: true })
 const PARTS = [['backends', 'Backend status'], ['lists', 'Blocklists and allowlists'], ['sources', 'List sources'], ['insights', 'Insights → Lists']]
 const guestBusy = ref(false)
 async function load() {
   users.value = (await api.get('/users')).data
+  try { const r = (await api.get('/auth/registration-settings')).data; signupOn.value = r.enabled; mailReady.value = r.mail_ready } catch { /* admin only */ }
   try { const g = (await api.get('/auth/guest-settings')).data; guestOn.value = g.enabled; guestShow.value = g.show } catch { /* admin only */ }
 }
 async function setGuest(on) {
   guestBusy.value = true
   try { guestOn.value = (await api.put('/auth/guest-settings', { enabled: on })).data.enabled } finally { guestBusy.value = false }
+}
+async function setSignup(on) {
+  signupError.value = ''
+  try { const r = (await api.put('/auth/registration-settings', { enabled: on })).data; signupOn.value = r.enabled }
+  catch (e) { signupError.value = e.response?.data?.detail || t('Save failed') }
 }
 async function setPart(key, on) {
   guestBusy.value = true
@@ -84,6 +93,19 @@ onMounted(load)
     <div class="card" style="margin-bottom:18px">
       <div class="card-body flex" style="justify-content:space-between;gap:16px;align-items:center;flex-wrap:wrap">
         <div>
+          <strong>{{ t('Account sign-up') }}</strong>
+          <div class="muted">{{ t('Shows “Create an account” on the sign-in page. People confirm their email address with a link, then get read-only (Viewer) access. You can change their role here afterwards.') }}</div>
+          <div v-if="!mailReady" class="muted">{{ t('Needs outgoing mail first:') }} <router-link to="/notifications">{{ t('System → Notifications') }}</router-link></div>
+          <div v-if="signupError" class="alert alert-error" style="margin-top:8px">{{ signupError }}</div>
+        </div>
+        <button class="btn" :class="signupOn ? 'btn-primary' : ''" :disabled="!mailReady && !signupOn" role="switch" :aria-checked="signupOn" @click="setSignup(!signupOn)">
+          {{ signupOn ? t('On') : t('Off') }}
+        </button>
+      </div>
+    </div>
+    <div class="card" style="margin-bottom:18px">
+      <div class="card-body flex" style="justify-content:space-between;gap:16px;align-items:center;flex-wrap:wrap">
+        <div>
           <strong>{{ t('Guest access') }}</strong>
           <div class="muted">{{ t('Adds a “Continue as guest” button to the sign-in page. Guests can only look, never change anything. Their session ends after 4 hours.') }}</div>
         </div>
@@ -112,6 +134,7 @@ onMounted(load)
             <td><span v-if="u.totp_enabled" class="badge synced">{{ t('On') }}</span><span v-else class="muted">—</span></td>
             <td>
               <span v-if="u.is_active" class="badge synced">{{ t('active') }}</span>
+              <span v-else-if="u.pending_activation" class="badge">{{ t('waiting for activation') }}</span>
               <span v-else class="badge offline">{{ t('disabled') }}</span>
             </td>
             <td class="muted">{{ fmt(u.created_at) }}</td>
