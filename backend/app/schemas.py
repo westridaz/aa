@@ -967,6 +967,9 @@ class DomainListRead(BaseModel):
     url: str
     domains: Optional[int] = None
     note: str = ""
+    important: str = ""
+    warning: str = ""
+    caution: str = ""
     show_on_login: bool = False
 
 
@@ -987,6 +990,9 @@ class DomainListCreate(BaseModel):
     slug: Optional[str] = None
     description: str = ""
     note: str = ""
+    important: str = ""
+    warning: str = ""
+    caution: str = ""
     kind: FilterKind = FilterKind.blocklist
     source_ids: list[int] = []
     include_local: bool = False
@@ -1002,6 +1008,9 @@ class DomainListUpdate(BaseModel):
     slug: Optional[str] = None
     description: Optional[str] = None
     note: Optional[str] = None
+    important: Optional[str] = None
+    warning: Optional[str] = None
+    caution: Optional[str] = None
     source_ids: Optional[list[int]] = None
     include_local: Optional[bool] = None
     enabled: Optional[bool] = None

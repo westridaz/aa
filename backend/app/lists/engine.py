@@ -167,18 +167,23 @@ def clean_note(text: str | None) -> str:
     return "\n".join(lines).strip()[:1000]
 
 
-def note_lines(text: str | None) -> Iterator[str]:
-    """The `! Note:` header, wrapped so a long note stays readable in the file.
-    Every line is a comment, so AdGuard ignores the extra ones."""
+# Optional header lines an admin can add to a list, in the order they are written.
+NOTE_FIELDS = ("note", "important", "warning", "caution")
+
+
+def note_lines(label: str, text: str | None) -> Iterator[str]:
+    """One `! Label:` header, wrapped so a long text stays readable in the file,
+    with continuation lines indented under the first word. Every line is a
+    comment, so AdGuard ignores the extra ones. Nothing is written when empty."""
     import textwrap
     note = clean_note(text)
     if not note:
         return
+    head = f"! {label.capitalize()}: "
     first = True
     for para in note.split("\n"):
-        chunks = textwrap.wrap(para, width=72) or [""]
-        for chunk in chunks:
-            yield (f"! Note: {chunk}" if first else f"!       {chunk}").rstrip() + "\n"
+        for chunk in textwrap.wrap(para, width=80 - len(head)) or [""]:
+            yield ((head if first else "!" + " " * (len(head) - 1)) + chunk).rstrip() + "\n"
             first = False
 
 
@@ -196,7 +201,8 @@ def render(session: Session, dl: DomainList) -> Iterator[str]:
     desc = " ".join(dl.description.split()) or f"Combined DNS {'allowlist' if allow else 'blocklist'}"
     yield f"! Title: {dl.name}\n"
     yield f"! Description: {desc}\n"
-    yield from note_lines(dl.note)
+    for field in NOTE_FIELDS:
+        yield from note_lines(field, getattr(dl, field, ""))
     yield f"! Sources: {len(keys)}{' + local entries' if local else ''}\n"
     yield f"! Last modified: {format_datetime(now)}\n"
     yield f"! Version: {now.strftime('%Y%m%d%H%M%S')}\n"

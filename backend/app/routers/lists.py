@@ -61,7 +61,7 @@ def _read(session: Session, dl: DomainList, with_counts: bool) -> DomainListRead
     out = DomainListRead(
         id=dl.id, slug=dl.slug, name=dl.name, description=dl.description, kind=dl.kind,
         source_ids=dl.source_ids or [], include_local=dl.include_local, builtin=dl.builtin,
-        enabled=dl.enabled, note=dl.note or "", show_on_login=dl.show_on_login, scope=dl.scope, zone_ids=dl.zone_ids or [], server_id=dl.server_id,
+        enabled=dl.enabled, note=dl.note or "", important=dl.important or "", warning=dl.warning or "", caution=dl.caution or "", show_on_login=dl.show_on_login, scope=dl.scope, zone_ids=dl.zone_ids or [], server_id=dl.server_id,
         url=lists_engine.public_url(dl.slug),
     )
     if with_counts:
@@ -126,7 +126,8 @@ def create_list(payload: DomainListCreate, _: RequireEditor, session: SessionDep
     ids = _check_sources(session, payload.source_ids, payload.kind)
     dl = DomainList(
         slug=_slug_for(session, name, payload.slug), name=name, description=payload.description.strip()[:300],
-        note=lists_engine.clean_note(payload.note),
+        note=lists_engine.clean_note(payload.note), important=lists_engine.clean_note(payload.important),
+        warning=lists_engine.clean_note(payload.warning), caution=lists_engine.clean_note(payload.caution),
         kind=payload.kind, source_ids=ids, include_local=payload.include_local, enabled=payload.enabled,
         show_on_login=payload.show_on_login, scope=payload.scope, zone_ids=payload.zone_ids if payload.scope == ConfigScope.zone else [],
         server_id=payload.server_id if payload.scope == ConfigScope.server else None,
@@ -158,8 +159,9 @@ def update_list(list_id: int, payload: DomainListUpdate, _: RequireEditor, sessi
         dl.slug = _slug_for(session, dl.name, data["slug"], own_id=dl.id)
     if "description" in data:
         dl.description = (data["description"] or "").strip()[:300]
-    if "note" in data:
-        dl.note = lists_engine.clean_note(data["note"])
+    for field in lists_engine.NOTE_FIELDS:
+        if field in data:
+            setattr(dl, field, lists_engine.clean_note(data[field]))
     if "source_ids" in data:
         dl.source_ids = _check_sources(session, data["source_ids"], dl.kind)
     if "include_local" in data:

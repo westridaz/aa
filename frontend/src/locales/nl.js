@@ -1228,4 +1228,10 @@ export default {
 
   // List note wrap
   'Added to the top of the list file as a "Note:" line, wrapped to a readable width. Use a new line for a new paragraph.': 'Komt bovenaan het lijstbestand als regel "Note:", afgebroken op een leesbare breedte. Gebruik een nieuwe regel voor een nieuwe alinea.',
+
+  // List header fields
+  'Important': 'Belangrijk',
+  'Warning': 'Waarschuwing',
+  'Caution': 'Let op',
+  'Like the note, each one is added to the file header only when it is filled in.': 'Net als de notitie komt elk veld alleen in de bestandskop als het is ingevuld.',
 }

@@ -71,9 +71,9 @@ function open(l) {
   copied.value = false
   formError.value = ''
   form.value = l
-    ? { name: l.name, slug: l.slug, description: l.description, note: l.note || '', source_ids: [...l.source_ids], include_local: l.include_local,
+    ? { name: l.name, slug: l.slug, description: l.description, note: l.note || '', important: l.important || '', warning: l.warning || '', caution: l.caution || '', source_ids: [...l.source_ids], include_local: l.include_local,
         where: where(l), zone_ids: [...(l.zone_ids || [])], server_id: l.server_id, show_on_login: !!l.show_on_login }
-    : { name: '', slug: '', description: '', note: '', source_ids: [], include_local: isAllow.value, where: 'off', zone_ids: [], server_id: null, show_on_login: false }
+    : { name: '', slug: '', description: '', note: '', important: '', warning: '', caution: '', source_ids: [], include_local: isAllow.value, where: 'off', zone_ids: [], server_id: null, show_on_login: false }
   show.value = true
 }
 function toggleSource(id) {
@@ -84,7 +84,7 @@ function toggleSource(id) {
 function body() {
   const w = form.value.where
   return {
-    name: form.value.name, description: form.value.description, note: form.value.note, source_ids: form.value.source_ids,
+    name: form.value.name, description: form.value.description, note: form.value.note, important: form.value.important, warning: form.value.warning, caution: form.value.caution, source_ids: form.value.source_ids,
     include_local: form.value.include_local,
     show_on_login: !!form.value.show_on_login,
     enabled: w !== 'off',
@@ -251,6 +251,10 @@ async function delLocal(e) { await api.delete(`/lists/local/${e.id}`); await loa
     <div class="form-row"><label>{{ t('Description') }}</label><input v-model="form.description" :placeholder="t('Optional')" :disabled="!auth.isEditor" /></div>
     <div class="form-row"><label>{{ t('Note') }}</label><textarea v-model="form.note" rows="3" maxlength="1000" :placeholder="t('Optional')" :disabled="!auth.isEditor"></textarea>
       <div class="hint">{{ t('Added to the top of the list file as a "Note:" line, wrapped to a readable width. Use a new line for a new paragraph.') }}</div></div>
+    <div class="form-row"><label>{{ t('Important') }}</label><textarea v-model="form.important" rows="2" maxlength="1000" :placeholder="t('Optional')" :disabled="!auth.isEditor"></textarea></div>
+    <div class="form-row"><label>{{ t('Warning') }}</label><textarea v-model="form.warning" rows="2" maxlength="1000" :placeholder="t('Optional')" :disabled="!auth.isEditor"></textarea></div>
+    <div class="form-row"><label>{{ t('Caution') }}</label><textarea v-model="form.caution" rows="2" maxlength="1000" :placeholder="t('Optional')" :disabled="!auth.isEditor"></textarea>
+      <div class="hint">{{ t('Like the note, each one is added to the file header only when it is filled in.') }}</div></div>
     <div class="form-row"><label>{{ editing ? t('Address name') : t('Address name (optional)') }}</label>
       <input v-model="form.slug" :placeholder="editing ? '' : t('made from the name')" class="mono" :disabled="!auth.isEditor" />
       <div class="hint">{{ t('The list is served at /lists/<this>.txt. Left empty, it is made from the name.') }}
@@ -319,7 +323,9 @@ async function delLocal(e) { await api.delete(`/lists/local/${e.id}`); await loa
 
   <Modal v-if="details" :title="details.name" @close="details = null">
     <div class="form-row"><label>{{ t('Description') }}</label><div>{{ details.description || '—' }}</div></div>
-    <div v-if="details.note" class="form-row"><label>{{ t('Note') }}</label><div style="white-space:pre-line">{{ details.note }}</div></div>
+    <div v-for="f in ['note', 'important', 'warning', 'caution']" :key="f">
+      <div v-if="details[f]" class="form-row"><label>{{ t(f.charAt(0).toUpperCase() + f.slice(1)) }}</label><div style="white-space:pre-line">{{ details[f] }}</div></div>
+    </div>
     <div class="form-row"><label>{{ t('Rules') }}</label><div>{{ num(details.domains) }}</div></div>
     <div class="form-row"><label>{{ t('Feed URL') }}</label><div class="mono" style="overflow-wrap:anywhere">{{ details.url }}</div></div>
     <template #footer>

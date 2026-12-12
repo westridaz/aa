@@ -598,6 +598,9 @@ class DomainList(SQLModel, table=True):
     description: str = ""
     # Shown as a "! Note:" line in the published file's header.
     note: str = ""
+    important: str = ""
+    warning: str = ""
+    caution: str = ""
     kind: FilterKind = Field(default=FilterKind.blocklist, index=True)
     source_ids: list[int] = Field(default_factory=list, sa_type=JSON)
     include_local: bool = False

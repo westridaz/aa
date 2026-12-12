@@ -450,3 +450,15 @@ def test_a_note_appears_in_the_file_header_on_one_line(seeded, session):
     head = "".join(lists_engine.render(session, block)).split("! Sources:")[0]
     assert all(len(ln) <= 90 for ln in head.splitlines() if ln.startswith("! Note") or ln.startswith("!       "))
     assert head.count("\n!       word") >= 2
+
+
+def test_important_warning_and_caution_headers_only_when_filled(seeded, session):
+    store.write("politie", ["a.nl"])
+    block = session.exec(select(DomainList).where(DomainList.slug == "fraude-nl")).one()
+    block.warning = "Blocks a lot.\nCheck before use."
+    block.important = "Read me"
+    session.add(block)
+    session.commit()
+    text = "".join(lists_engine.render(session, block))
+    assert "! Important: Read me\n! Warning: Blocks a lot.\n!          Check before use.\n! Sources:" in text
+    assert "! Caution" not in text and "! Note" not in text
