@@ -188,8 +188,11 @@ async function delLocal(e) { await api.delete(`/lists/local/${e.id}`); await loa
             </td>
             <td :data-label="t('Sources')">
               <div class="badges">
-                <span v-for="id in chipIds(l)" :key="id" class="chip" :class="{ off: !sourceById(id)?.enabled }"
-                      :title="sourceById(id)?.enabled ? '' : t('This source is switched off')">{{ sourceById(id)?.name || '—' }}</span>
+                <template v-for="(id, i) in chipIds(l)" :key="id">
+                  <span class="chip" :class="{ off: !sourceById(id)?.enabled }"
+                        :title="sourceById(id)?.enabled ? '' : t('This source is switched off')">{{ sourceById(id)?.name || '—' }}</span>
+                  <span v-if="(i + 1) % 3 === 0 && i + 1 < chipIds(l).length" class="chip-break"></span>
+                </template>
                 <button v-if="l.source_ids.length > SHOW" type="button" class="chip more" @click="toggleChips(l)">
                   {{ expanded.has(l.id) ? t('Show less') : t('+{n} more', { n: l.source_ids.length - SHOW }) }}
                 </button>

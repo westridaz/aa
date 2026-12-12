@@ -865,3 +865,7 @@ button.chip.more:hover { color: var(--text); border-color: var(--text-muted); }
 /* Sign-in list tiles: what the last refresh added and removed */
 .delta-add { color: var(--green-dark); font-weight: 600; }
 .delta-rem { color: var(--red); font-weight: 600; }
+
+/* Lists table: three source chips to a row */
+.chip-break { flex-basis: 100%; height: 0; }
+.badges:has(> .chip-break) { display: flex; }
