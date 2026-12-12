@@ -38,12 +38,12 @@ const allSections = computed(() => [
     { to: '/load-balancers', label: t('Load Balancers') },
   ] },
   { id: 'dns', label: t('DNS'), icon: 'servers', items: [
-    { to: '/records', label: t('Records') },
-    { to: '/dns-settings', label: t('Upstreams') },
-    { to: '/filtering', label: t('Filtering') },
-    { to: '/settings', label: t('Settings') },
     { to: '/clients', label: t('Clients') },
+    { to: '/filtering', label: t('Filtering') },
     { to: '/lists', label: t('Lists') },
+    { to: '/records', label: t('Records') },
+    { to: '/settings', label: t('Settings') },
+    { to: '/dns-settings', label: t('Upstreams') },
   ] },
   { id: 'system', label: t('System'), icon: 'settings', items: [
     { to: '/updates', label: t('Updates') },
