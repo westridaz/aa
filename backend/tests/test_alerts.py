@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 import pytest
+from sqlmodel import select
 
 from app import alerts, mailer
-from app.models import ListEvent, ListSource, Role, Server, SourceKind, SyncStatus
+from app.models import AppSetting, ListEvent, ListSource, NotificationChannel, Role, Server, SourceKind, SyncStatus
 from tests.conftest import make_user
 
 
@@ -108,8 +109,7 @@ def test_recipients_fall_back_to_admins_with_an_email(session):
     v = make_user(session, "viewer", Role.viewer)
     v.email = "v@example.test"
     session.commit()
-    assert alerts.effective_recipients(session, _settings()) == ["boss@example.test"]
-    assert alerts.effective_recipients(session, _settings(recipients=["ops@example.test"])) == ["ops@example.test"]
+    assert alerts.admin_emails(session) == ["boss@example.test"]
 
 
 def test_parse_recipients():
@@ -120,50 +120,114 @@ def test_parse_recipients():
         alerts.parse_recipients(",".join(f"u{i}@example.test" for i in range(25)))
 
 
+def test_parse_urls():
+    assert alerts.parse_urls("discord://123/abc\n\n# note\nntfy://my-topic") == ["discord://123/abc", "ntfy://my-topic"]
+    for bad in ("", "nonsense", "bogus://x", "dbus://", "ftp"):
+        with pytest.raises(ValueError):
+            alerts.parse_urls(bad)
+
+
 MAIL = {"host": "smtp.example.test", "port": 587, "security": "starttls", "username": "", "password": None,
         "from_address": "admin@example.test", "from_name": "AA", "link_base": "https://aa.example.test"}
 
 
-def test_one_digest_per_round_and_nothing_when_off(client, admin_headers, session, monkeypatch):
-    sent = []
-    monkeypatch.setattr(mailer, "send_quietly", lambda cfg, to, subject, text, html=None: sent.append((to, subject, text)))
+def _email(**over):
+    return {"name": "Ops", "kind": "email", "enabled": True, "recipients": "ops@example.test", "urls": "", "events": {}, **over}
+
+
+def _hook(**over):
+    return {"name": "Phone", "kind": "webhook", "enabled": True, "recipients": "", "urls": "ntfy://my-topic", "events": {}, **over}
+
+
+def test_each_channel_gets_only_its_events_in_one_digest(client, admin_headers, session, monkeypatch):
+    mails, hooks = [], []
+    monkeypatch.setattr(mailer, "send_quietly", lambda cfg, to, subject, text, html=None: mails.append((to, text)))
+    monkeypatch.setattr(alerts, "send_webhooks", lambda urls, subject, items: hooks.append((urls, [i[1] for i in items])) or True)
     client.put("/api/notifications/mail", json=MAIL, headers=admin_headers)
     for n in ("dns-1", "dns-2"):
         _server(session, n, SyncStatus.offline)
-    # off by default: nothing happens however long it lasts
     for _ in range(alerts.DOWN_AFTER + 1):
-        assert alerts.run_check() == 0
-    assert sent == []
-    r = client.put("/api/notifications/alerts", json={"enabled": True, "recipients": "ops@example.test", "events": {}, "change_percent": 10}, headers=admin_headers)
-    assert r.status_code == 200 and r.json()["effective_recipients"] == ["ops@example.test"]
+        assert alerts.run_check() == 0                                     # no channel yet: nothing happens
+    assert client.post("/api/notifications/channels", json=_email(), headers=admin_headers).status_code == 200
+    only_recovery = {k: k == "backend_recovered" for k in alerts.EVENTS}
+    assert client.post("/api/notifications/channels", json=_hook(events=only_recovery), headers=admin_headers).status_code == 200
     for _ in range(alerts.DOWN_AFTER):
         alerts.run_check()
-    assert len(sent) == 1 and sent[0][0] == "ops@example.test"                     # two servers, one email
-    assert "dns-1" in sent[0][2] and "dns-2" in sent[0][2]
-    log = client.get("/api/notifications/alerts", headers=admin_headers).json()["log"]
-    assert len(log) == 2
+    assert len(mails) == 1 and mails[0][0] == "ops@example.test"            # two servers, one email
+    assert "dns-1" in mails[0][1] and "dns-2" in mails[0][1]
+    assert hooks == []                                                      # the webhook only wanted recoveries
+    for s in session.exec(select_servers()).all():
+        s.status = SyncStatus.online
+        session.add(s)
+    session.commit()
+    alerts.run_check()
+    assert [h[1] for h in hooks] == [["backend_recovered", "backend_recovered"]]
+    assert len(client.get("/api/notifications/channels", headers=admin_headers).json()["log"]) == 4
 
 
-def test_alert_settings_need_mail_and_an_admin(client, admin_headers, viewer_headers):
-    body = {"enabled": True, "recipients": "", "events": {}, "change_percent": 10}
-    assert client.put("/api/notifications/alerts", json=body, headers=viewer_headers).status_code == 403
-    assert client.put("/api/notifications/alerts", json=body, headers=admin_headers).status_code == 400   # no mail yet
+def select_servers():
+    return select(Server)
+
+
+def test_channel_api_validates_and_needs_an_admin(client, admin_headers, viewer_headers):
+    assert client.get("/api/notifications/channels", headers=viewer_headers).status_code == 403
+    assert client.post("/api/notifications/channels", json=_email(), headers=viewer_headers).status_code == 403
+    assert client.post("/api/notifications/channels", json=_email(), headers=admin_headers).status_code == 400      # no mail yet
     client.put("/api/notifications/mail", json=MAIL, headers=admin_headers)
-    bad = dict(body, recipients="nope")
-    assert client.put("/api/notifications/alerts", json=bad, headers=admin_headers).status_code == 422
-    assert client.put("/api/notifications/alerts", json=dict(body, change_percent=0), headers=admin_headers).status_code == 422
-    assert client.put("/api/notifications/alerts", json=body, headers=admin_headers).status_code == 200
+    for bad in (_email(name=" "), _email(recipients="nope"), _hook(urls=""), _hook(urls="bogus://x"), _hook(kind="pigeon")):
+        assert client.post("/api/notifications/channels", json=bad, headers=admin_headers).status_code == 422, bad
+    r = client.post("/api/notifications/channels", json=_hook(), headers=admin_headers).json()
+    ch = r["channels"][0]
+    assert ch["kind"] == "webhook" and ch["urls"] == "ntfy://my-topic" and ch["events"]["backup_done"] is False and ch["events"]["backend_down"] is True
+    edited = client.put(f"/api/notifications/channels/{ch['id']}", json=_hook(name="Renamed", enabled=False), headers=admin_headers).json()
+    assert edited["channels"][0]["name"] == "Renamed" and edited["channels"][0]["enabled"] is False
+    assert client.put("/api/notifications/alert-settings", json={"change_percent": 0}, headers=admin_headers).status_code == 422
+    assert client.put("/api/notifications/alert-settings", json={"change_percent": 25}, headers=admin_headers).json()["change_percent"] == 25
+    assert client.delete(f"/api/notifications/channels/{ch['id']}", headers=admin_headers).json()["channels"] == []
+    assert client.delete(f"/api/notifications/channels/{ch['id']}", headers=admin_headers).status_code == 404
 
 
-def test_sample_alert_and_signup_notice(client, admin_headers, session, monkeypatch):
+def test_webhook_urls_are_stored_encrypted(client, admin_headers, session):
+    client.post("/api/notifications/channels", json=_hook(urls="discord://1234567/secret-token-xyz"), headers=admin_headers)
+    row = session.exec(select(NotificationChannel)).first()
+    assert row.urls_enc and "secret-token-xyz" not in row.urls_enc
+
+
+def test_test_buttons(client, admin_headers, monkeypatch):
     sent = []
-    monkeypatch.setattr(mailer, "send", lambda cfg, to, subject, text, html=None: sent.append((to, subject)))
-    monkeypatch.setattr(mailer, "send_quietly", lambda cfg, to, subject, text, html=None: sent.append((to, subject)))
-    assert client.post("/api/notifications/alerts/sample", headers=admin_headers).status_code == 400   # no mail
+    monkeypatch.setattr(alerts, "send_webhooks", lambda urls, subject, items: sent.append(urls) or True)
+    monkeypatch.setattr(mailer, "send_quietly", lambda cfg, to, subject, text, html=None: sent.append(to))
+    assert client.post("/api/notifications/channels/test", json=_email(), headers=admin_headers).status_code == 400   # no mail
     client.put("/api/notifications/mail", json=MAIL, headers=admin_headers)
-    assert client.post("/api/notifications/alerts/sample", headers=admin_headers).status_code == 400   # no recipients
-    client.put("/api/notifications/alerts", json={"enabled": True, "recipients": "ops@example.test", "events": {}, "change_percent": 10}, headers=admin_headers)
-    assert client.post("/api/notifications/alerts/sample", headers=admin_headers).json()["sent_to"] == ["ops@example.test"]
+    assert client.post("/api/notifications/channels/test", json=_email(recipients="a@example.test, b@example.test"), headers=admin_headers).json()["ok"]
+    assert sent == ["a@example.test", "b@example.test"]
     sent.clear()
+    assert client.post("/api/notifications/channels/test", json=_hook(), headers=admin_headers).json()["ok"] and sent == [["ntfy://my-topic"]]
+    cid = client.post("/api/notifications/channels", json=_hook(), headers=admin_headers).json()["channels"][0]["id"]
+    sent.clear()
+    assert client.post(f"/api/notifications/channels/{cid}/test", headers=admin_headers).json()["ok"] and sent == [["ntfy://my-topic"]]
+    monkeypatch.setattr(alerts, "send_webhooks", lambda *a: False)
+    assert client.post(f"/api/notifications/channels/{cid}/test", headers=admin_headers).status_code == 400
+
+
+def test_signup_and_backup_notices_follow_the_channels(session, monkeypatch):
+    hooks = []
+    monkeypatch.setattr(alerts, "send_webhooks", lambda urls, subject, items: hooks.append([i[1] for i in items]) or True)
+    ch = NotificationChannel(name="Phone", kind="webhook", events={"signup": True, "backup_failed": True})
+    alerts.set_channel_urls(ch, ["ntfy://my-topic"])
+    session.add(ch)
+    session.commit()
     alerts.notify_signup("Pat", "pat@example.test")
-    assert sent and sent[0][0] == "ops@example.test"
+    alerts.notify_backup_done("x.db.gz")                                   # not asked for
+    alerts.notify_backup_failed("disk full")
+    assert hooks == [["signup"], ["backup_failed"]]
+
+
+def test_an_old_email_setup_becomes_a_channel_once(session):
+    session.add(AppSetting(key="alerts", value={"enabled": True, "recipients": ["ops@example.test"], "events": {"signup": False}, "change_percent": 15}))
+    session.commit()
+    alerts.migrate_legacy(session)
+    alerts.migrate_legacy(session)
+    rows = alerts.channels(session)
+    assert len(rows) == 1 and rows[0].recipients == ["ops@example.test"] and rows[0].events["signup"] is False
+    assert alerts.get_threshold(session) == 15

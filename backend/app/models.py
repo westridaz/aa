@@ -599,6 +599,18 @@ class ListSource(SQLModel, table=True):
     created_at: datetime = Field(default_factory=utcnow)
 
 
+class NotificationChannel(SQLModel, table=True):
+    """Where alerts go: an email list or a set of webhook URLs, and which events each one wants."""
+    id: Optional[int] = Field(default=None, primary_key=True)
+    name: str
+    kind: str = Field(default="email")                 # "email" | "webhook"
+    enabled: bool = True
+    recipients: list = Field(default_factory=list, sa_type=JSON)      # email: addresses; empty = every admin with an email
+    urls_enc: Optional[str] = None                      # webhook: the URLs, one encrypted JSON list (they carry tokens)
+    events: dict = Field(default_factory=dict, sa_type=JSON)
+    created_at: datetime = Field(default_factory=utcnow)
+
+
 class AppSetting(SQLModel, table=True):
     """Small app-wide values an admin edits in the UI (one JSON document per key)."""
     key: str = Field(primary_key=True)

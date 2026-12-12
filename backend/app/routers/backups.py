@@ -30,9 +30,9 @@ class RestoreIn(BaseModel):
     confirm: str = ""
 
 
-def _alert_setup() -> dict:
+def _alert_setup() -> list[dict]:
     with Session(engine) as s:
-        return alerts.get_settings(s)
+        return alerts.snapshot(s)
 
 
 def _fail(exc: backup.BackupError, code: int = 400):

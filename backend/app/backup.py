@@ -351,6 +351,8 @@ def run_scheduled(now: datetime | None = None) -> str | None:
                 alerts.notify_backup_failed(str(exc))
             return None
         _set_state(session, last_day=local.date().isoformat(), last_ok_at=_now_iso(), last_ok_name=made["name"], last_error=None, last_error_at=None)
+        from . import alerts
+        alerts.notify_backup_done(made["name"])
         return made["name"]
 
 

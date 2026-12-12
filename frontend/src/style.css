@@ -754,7 +754,7 @@ a.stat-tile:hover { background: var(--hover); }
   display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 600;
   background: var(--bg); border: 1px solid var(--border); color: var(--text); white-space: nowrap;
 }
-.chip.off { opacity: .55; text-decoration: line-through; }
+.chip.chip-off { opacity: .55; text-decoration: line-through; }
 .chip.mine { border-style: dashed; }
 .source-pick { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: var(--radius); max-height: 260px; overflow-y: auto; }
 .source-pick label { display: flex; align-items: center; gap: 10px; padding: 9px 12px; margin: 0; font-weight: 500; cursor: pointer; border-bottom: 1px solid var(--border); }
@@ -1057,3 +1057,30 @@ button.chip.more:hover { color: var(--text); border-color: var(--text-muted); }
 .backup-page .alert-switch { display: flex; margin-bottom: 14px; }
 .backup-page .backup-pager { padding: 0 20px 14px; }
 .backup-page .backup-pager .pager { padding-top: 12px; }
+
+/* Notification channels */
+.notif-page > .card, .notif-page > .alert { margin-bottom: 16px; }
+.channels-intro { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 18px 22px; }
+.channels-intro h2 { margin: 0 0 6px; display: flex; align-items: center; gap: 8px; font-size: 16px; }
+.channels-intro p { margin: 0; max-width: 760px; }
+.channel-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; margin-bottom: 16px; }
+.channel-grid .channel-card { margin: 0; padding: 16px 18px; display: grid; gap: 6px; }
+.channel-card.is-off { opacity: .7; }
+.channel-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.channel-sum { font-size: 13px; overflow-wrap: anywhere; }
+.channel-actions { display: flex; gap: 8px; margin-top: 8px; }
+.chip { border: 0; border-radius: 6px; padding: 3px 10px; font-size: 12px; font-weight: 600; cursor: pointer; }
+.chip.chip-on { background: var(--green-light); color: var(--green-dark); }
+.chip.chip-off { background: var(--hover); color: var(--text-muted); }
+.notif-two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 16px; align-items: start; }
+.notif-two .card { margin: 0; }
+.notif-sub { margin: 28px 0 12px; font-size: 18px; }
+.seg-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; background: var(--hover); border-radius: 10px; margin-bottom: 16px; }
+.seg-tabs button { border: 0; background: none; padding: 8px; border-radius: 8px; font: inherit; color: var(--text-muted); cursor: pointer; }
+.seg-tabs button.active { background: var(--card); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+.event-group { margin-bottom: 14px; }
+.event-group-head { display: flex; justify-content: space-between; margin-bottom: 6px; font-size: 14px; }
+.event-row { display: flex; align-items: center; gap: 10px; padding: 5px 0; font-weight: 400; }
+.event-row input { width: auto; margin: 0; }
+.drawer-footer { display: flex; gap: 8px; align-items: center; }
+@media (max-width: 900px) { .notif-two { grid-template-columns: 1fr; } .channels-intro { flex-direction: column; align-items: flex-start; } }

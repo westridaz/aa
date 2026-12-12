@@ -1,33 +1,40 @@
-"""Mail alerts: a backend that stays down, a list source that keeps failing, a list that changes a lot.
+"""Alerts: a backend that stays down, a list source that keeps failing, a list that changes a lot,
+backups, new accounts.
 
-A loop looks at the stored state once a minute and sends one digest per round, so a power cut that
-takes three servers down is one email, not three. An item has to stay wrong for a while before it
-is reported (so a restart does not page anyone), and is reported once, plus once when it recovers.
+A loop looks at the stored state once a minute and sends one digest per channel per round, so a power
+cut that takes three servers down is one message, not three. An item has to stay wrong for a while
+before it is reported (so a restart does not page anyone), and is reported once, plus once when it
+recovers. Where it goes is up to the notification channels an admin set up: each one is an email list
+or a set of webhook URLs (Apprise), and each picks the events it wants.
 """
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 from datetime import datetime, timezone
-from typing import Any
 
 from sqlmodel import Session, select
 
 from . import mail_templates, mailer
 from .database import engine
-from .models import AppSetting, ListEvent, ListSource, Role, Server, SyncStatus, User
+from .models import AppSetting, ListEvent, ListSource, NotificationChannel, Role, Server, SyncStatus, User
+from .security import decrypt_secret, encrypt_secret
 
 logger = logging.getLogger("adguard_admin.alerts")
 
-SETTINGS_KEY = "alerts"
+SETTINGS_KEY = "alerts"          # now only holds the list-change threshold (and, from older versions, a single email setup)
 STATE_KEY = "alert_state"
 LOG_KEY = "alert_log"
+MIGRATED_KEY = "alert_channels_migrated"
 CHECK_SECONDS = 60
 DOWN_AFTER = 3          # checks in a row before a backend counts as down (about 3 minutes)
 FAIL_AFTER = 10         # checks in a row before a source counts as failing (about 10 minutes)
 LOG_KEEP = 30
 MAX_RECIPIENTS = 20
+MAX_CHANNELS = 20
+MAX_URLS = 10
 
 EVENTS = {
     "backend_down": "A backend stops answering",
@@ -37,34 +44,37 @@ EVENTS = {
     "list_change": "A list source changes a lot at once",
     "signup": "Someone activates a new account",
     "backup_failed": "A scheduled backup fails",
+    "backup_done": "A scheduled backup succeeds",
     "backup_restored": "A backup is restored",
 }
-DEFAULTS: dict[str, Any] = {
-    "enabled": False,
-    "recipients": [],
-    "events": {k: True for k in EVENTS},
-    "change_percent": 10,
-}
+EVENT_GROUPS = [
+    ("Servers", ["backend_down", "backend_recovered"]),
+    ("Lists", ["source_failing", "source_recovered", "list_change"]),
+    ("Accounts", ["signup"]),
+    ("Backups", ["backup_failed", "backup_done", "backup_restored"]),
+]
+EVENT_DEFAULT_OFF = {"backup_done"}       # a daily "all fine" would only be noise unless asked for
+DEFAULT_PERCENT = 10
+BLOCKED_SCHEMES = {"dbus", "kde", "qt", "glib", "gnome", "macosx", "windows", "syslog", "xbmc", "kodi"}
 _EMAIL_RE = re.compile(r"^[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+$")
 
 
 # --------------------------------------------------------------------------- #
 # settings
 # --------------------------------------------------------------------------- #
-def get_settings(session: Session) -> dict:
+def _legacy(session: Session) -> dict:
     row = session.get(AppSetting, SETTINGS_KEY)
-    saved = row.value if row and isinstance(row.value, dict) else {}
-    events = {k: bool((saved.get("events") or {}).get(k, True)) for k in EVENTS}
-    pct = saved.get("change_percent", DEFAULTS["change_percent"])
-    return {
-        "enabled": bool(saved.get("enabled", False)),
-        "recipients": [r for r in saved.get("recipients", []) if isinstance(r, str)],
-        "events": events,
-        "change_percent": pct if isinstance(pct, int) and 1 <= pct <= 100 else DEFAULTS["change_percent"],
-    }
+    return dict(row.value) if row and isinstance(row.value, dict) else {}
 
 
-def save_settings(session: Session, data: dict) -> None:
+def get_threshold(session: Session) -> int:
+    pct = _legacy(session).get("change_percent", DEFAULT_PERCENT)
+    return pct if isinstance(pct, int) and 1 <= pct <= 100 else DEFAULT_PERCENT
+
+
+def set_threshold(session: Session, pct: int) -> None:
+    data = _legacy(session)
+    data["change_percent"] = pct
     row = session.get(AppSetting, SETTINGS_KEY)
     if row is None:
         row = AppSetting(key=SETTINGS_KEY, value=data)
@@ -72,6 +82,16 @@ def save_settings(session: Session, data: dict) -> None:
         row.value = data
     session.add(row)
     session.commit()
+
+
+def default_events() -> dict[str, bool]:
+    return {k: k not in EVENT_DEFAULT_OFF for k in EVENTS}
+
+
+def clean_events(raw: dict | None, fallback_on: bool = True) -> dict[str, bool]:
+    raw = raw or {}
+    base = default_events()
+    return {k: bool(raw[k]) if k in raw else (base[k] if fallback_on else False) for k in EVENTS}
 
 
 def parse_recipients(raw: str | list[str]) -> list[str]:
@@ -90,13 +110,73 @@ def parse_recipients(raw: str | list[str]) -> list[str]:
     return out
 
 
-def effective_recipients(session: Session, settings: dict | None = None) -> list[str]:
-    """The addresses that get alerts: the list an admin typed, or else every active admin with an email."""
-    s = settings or get_settings(session)
-    if s["recipients"]:
-        return s["recipients"]
+def parse_urls(raw: str | list[str]) -> list[str]:
+    """Webhook URLs, one per line; each must be something Apprise understands."""
+    import apprise
+
+    items = [u.strip() for u in (raw.splitlines() if isinstance(raw, str) else raw)]
+    items = [u for u in items if u and not u.startswith("#")]
+    if not items:
+        raise ValueError("Enter at least one webhook URL")
+    if len(items) > MAX_URLS:
+        raise ValueError(f"At most {MAX_URLS} URLs per channel")
+    out: list[str] = []
+    for u in items:
+        scheme = u.split(":", 1)[0].lower()
+        if len(u) > 2000 or "://" not in u or scheme in BLOCKED_SCHEMES:
+            raise ValueError(f"'{u[:60]}' is not a supported URL")
+        if not apprise.Apprise().add(u):
+            raise ValueError(f"'{u[:60]}' is not a URL any of the built-in channels understand")
+        out.append(u)
+    return out
+
+
+# --------------------------------------------------------------------------- #
+# channels
+# --------------------------------------------------------------------------- #
+def channel_urls(ch: NotificationChannel) -> list[str]:
+    raw = decrypt_secret(ch.urls_enc) if ch.urls_enc else None
+    try:
+        data = json.loads(raw) if raw else []
+    except ValueError:
+        return []
+    return [u for u in data if isinstance(u, str)]
+
+
+def set_channel_urls(ch: NotificationChannel, urls: list[str]) -> None:
+    ch.urls_enc = encrypt_secret(json.dumps(urls)) if urls else None
+
+
+def channels(session: Session) -> list[NotificationChannel]:
+    return list(session.exec(select(NotificationChannel).order_by(NotificationChannel.id)).all())
+
+
+def active_channels(session: Session) -> list[NotificationChannel]:
+    return [c for c in channels(session) if c.enabled]
+
+
+def snapshot(session: Session) -> list[dict]:
+    """The enabled channels as plain data, so they can still be used after the database is replaced."""
+    return [{"kind": c.kind, "recipients": list(c.recipients or []), "urls": channel_urls(c), "events": clean_events(c.events)}
+            for c in active_channels(session)]
+
+
+def admin_emails(session: Session) -> list[str]:
     rows = session.exec(select(User).where(User.role == Role.admin, User.is_active == True)).all()  # noqa: E712
     return [u.email for u in rows if u.email]
+
+
+def migrate_legacy(session: Session) -> None:
+    """Older versions had one email setup. Turn it into a channel once, so nothing stops working."""
+    if session.get(AppSetting, MIGRATED_KEY) is not None:
+        return
+    old = _legacy(session)
+    if old.get("enabled"):
+        ch = NotificationChannel(name="Email", kind="email", enabled=True, recipients=[r for r in old.get("recipients", []) if isinstance(r, str)],
+                                 events=clean_events(old.get("events")))
+        session.add(ch)
+    session.add(AppSetting(key=MIGRATED_KEY, value={"done": True}))
+    session.commit()
 
 
 def get_log(session: Session) -> list[dict]:
@@ -212,30 +292,71 @@ def _subject(items: list[tuple[str, str, str]]) -> str:
     return f"AdGuard Admin: {len(bad)} problem{'s' if len(bad) != 1 else ''}, {len(items)} updates" if bad else f"AdGuard Admin: {len(items)} updates"
 
 
-def deliver(session: Session, items: list[tuple[str, str, str]], settings: dict | None = None) -> int:
-    """Mail one digest to everyone who should get it. Returns how many addresses it went to."""
-    if not items:
-        return 0
+def send_webhooks(urls: list[str], subject: str, items: list[tuple[str, str, str]]) -> bool:
+    """Send one message to every URL. True when every one of them took it."""
+    import apprise
+
+    kind = apprise.NotifyType.FAILURE if any(i[0] == "bad" for i in items) else (apprise.NotifyType.SUCCESS if all(i[0] == "ok" for i in items) else apprise.NotifyType.INFO)
+    body = "\n".join(f"\u2022 {text}" for _l, _k, text in items) if len(items) > 1 else items[0][2]
+    ok = True
+    for u in urls:                      # one at a time, so a failing one is named in the log without its token
+        a = apprise.Apprise()
+        if not a.add(u):
+            ok = False
+            continue
+        try:
+            if not a.notify(title=subject, body=body, notify_type=kind):
+                logger.warning("A webhook (%s) did not accept the message", u.split(":", 1)[0])
+                ok = False
+        except Exception:
+            logger.warning("A webhook (%s) failed", u.split(":", 1)[0], exc_info=False)
+            ok = False
+    return ok
+
+
+def send_to_channel(session: Session, ch: dict, items: list[tuple[str, str, str]]) -> bool:
+    """Deliver items (already filtered) through one channel. True when it went out."""
+    subject = _subject(items)
+    if ch["kind"] == "webhook":
+        return send_webhooks(ch["urls"], subject, items)
     cfg = mailer.load(session)
-    to = effective_recipients(session, settings)
+    to = ch["recipients"] or admin_emails(session)
     if not cfg.configured or not to:
-        logger.warning("Alert not sent: %s", "mail is not set up" if not cfg.configured else "no recipients")
-        return 0
-    subject, text, html = mail_templates.alert_digest([(lvl, txt) for lvl, _k, txt in items], cfg.base_url, _subject(items))
+        logger.warning("Alert not sent by email: %s", "mail is not set up" if not cfg.configured else "no recipients")
+        return False
+    subject, text, html = mail_templates.alert_digest([(lvl, txt) for lvl, _k, txt in items], cfg.base_url, subject)
     for addr in to:
         mailer.send_quietly(cfg, addr, subject, text, html)
-    _append_log(session, items)
-    logger.info("Alert digest (%d items) sent to %d address(es)", len(items), len(to))
-    return len(to)
+    return True
+
+
+def deliver(session: Session, items: list[tuple[str, str, str]], chans: list[dict] | None = None) -> int:
+    """Send each enabled channel the part of items it asked for. Returns how many channels it went to."""
+    if not items:
+        return 0
+    chans = snapshot(session) if chans is None else chans
+    sent = 0
+    logged: list[tuple[str, str, str]] = []
+    for ch in chans:
+        mine = [i for i in items if ch["events"].get(i[1], False)]
+        if mine and send_to_channel(session, ch, mine):
+            sent += 1
+            logged += [i for i in mine if i not in logged]
+    if logged:
+        _append_log(session, logged)
+    logger.info("Alert digest (%d items) went to %d channel(s)", len(items), sent)
+    return sent
 
 
 def run_check() -> int:
     with Session(engine) as session:
-        settings = get_settings(session)
-        if not settings["enabled"]:
+        migrate_legacy(session)
+        chans = snapshot(session)
+        if not chans:
             return 0
-        items = collect(session, settings)
-        return deliver(session, items, settings)
+        wanted = {k: any(c["events"].get(k) for c in chans) for k in EVENTS}
+        items = collect(session, {"events": wanted, "change_percent": get_threshold(session)})
+        return deliver(session, items, chans)
 
 
 async def alert_loop() -> None:
@@ -250,26 +371,25 @@ async def alert_loop() -> None:
         await asyncio.sleep(CHECK_SECONDS)
 
 
+def _notify(item: tuple[str, str, str], chans: list[dict] | None = None) -> None:
+    with Session(engine) as session:
+        deliver(session, [item], chans)
+
+
 def notify_signup(user_name: str, email: str | None) -> None:
     """A new account has just been activated. Runs in a background task."""
-    with Session(engine) as session:
-        s = get_settings(session)
-        if s["enabled"] and s["events"]["signup"]:
-            deliver(session, [("info", "signup", f"{user_name}{' (' + email + ')' if email else ''} activated a new account (Viewer).")], s)
+    _notify(("info", "signup", f"{user_name}{' (' + email + ')' if email else ''} activated a new account (Viewer)."))
 
 
 def notify_backup_failed(reason: str) -> None:
-    """The scheduled backup did not work. Called from the backup loop (a worker thread)."""
-    with Session(engine) as session:
-        s = get_settings(session)
-        if s["enabled"] and s["events"]["backup_failed"]:
-            deliver(session, [("bad", "backup_failed", f"The scheduled backup failed: {reason}")], s)
+    _notify(("bad", "backup_failed", f"The scheduled backup failed: {reason}"))
 
 
-def notify_backup_restored(by: str, source: str, before: dict | None = None) -> None:
-    """The database was replaced by a backup. `before` is the alert setup from before the restore, so
-    an old backup that predates the alert settings cannot silence the very mail that reports it."""
-    with Session(engine) as session:
-        s = before or get_settings(session)
-        if s["enabled"] and s["events"].get("backup_restored", True):
-            deliver(session, [("info", "backup_restored", f"The database was restored from {source} by {by}.")], s)
+def notify_backup_done(name: str) -> None:
+    _notify(("ok", "backup_done", f"The scheduled backup {name} was made."))
+
+
+def notify_backup_restored(by: str, source: str, before: list[dict] | None = None) -> None:
+    """The database was replaced by a backup. `before` is the channel setup from before the restore, so
+    an old backup that predates the channels cannot silence the very message that reports it."""
+    _notify(("info", "backup_restored", f"The database was restored from {source} by {by}."), before)

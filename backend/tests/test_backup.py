@@ -143,8 +143,10 @@ def test_restore_needs_the_word_and_signals_by_mail(client, admin_headers, sessi
     mail = {"host": "smtp.example.test", "port": 587, "security": "starttls", "username": "", "password": None,
             "from_address": "a@example.test", "from_name": "AA", "link_base": ""}
     client.put("/api/notifications/mail", json=mail, headers=admin_headers)
-    client.put("/api/notifications/alerts", json={"enabled": True, "recipients": "ops@example.test", "events": {}, "change_percent": 10}, headers=admin_headers)
     name = client.post("/api/backups/run", headers=admin_headers).json()["made"]
+    # the channel is made AFTER the backup, so the restored data has none: the notice must still go out
+    ch = {"name": "Ops", "kind": "email", "enabled": True, "recipients": "ops@example.test", "urls": "", "events": {}}
+    assert client.post("/api/notifications/channels", json=ch, headers=admin_headers).status_code == 200
     assert client.post(f"/api/backups/{name}/restore", json={"confirm": "nope"}, headers=admin_headers).status_code == 422
     r = client.post(f"/api/backups/{name}/restore", json={"confirm": "restore"}, headers=admin_headers)
     assert r.status_code == 200, r.text
