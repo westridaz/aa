@@ -249,8 +249,8 @@ async function delLocal(e) { await api.delete(`/lists/local/${e.id}`); await loa
     <div v-if="formError" class="alert alert-error">{{ formError }}</div>
     <div class="form-row"><label>{{ t('Name') }}</label><input v-model="form.name" :disabled="!auth.isEditor" /></div>
     <div class="form-row"><label>{{ t('Description') }}</label><input v-model="form.description" :placeholder="t('Optional')" :disabled="!auth.isEditor" /></div>
-    <div class="form-row"><label>{{ t('Note') }}</label><input v-model="form.note" maxlength="500" :placeholder="t('Optional')" :disabled="!auth.isEditor" />
-      <div class="hint">{{ t('Added to the top of the list file as a "Note:" line, so anyone reading the file sees it.') }}</div></div>
+    <div class="form-row"><label>{{ t('Note') }}</label><textarea v-model="form.note" rows="3" maxlength="1000" :placeholder="t('Optional')" :disabled="!auth.isEditor"></textarea>
+      <div class="hint">{{ t('Added to the top of the list file as a "Note:" line, wrapped to a readable width. Use a new line for a new paragraph.') }}</div></div>
     <div class="form-row"><label>{{ editing ? t('Address name') : t('Address name (optional)') }}</label>
       <input v-model="form.slug" :placeholder="editing ? '' : t('made from the name')" class="mono" :disabled="!auth.isEditor" />
       <div class="hint">{{ t('The list is served at /lists/<this>.txt. Left empty, it is made from the name.') }}
@@ -319,7 +319,7 @@ async function delLocal(e) { await api.delete(`/lists/local/${e.id}`); await loa
 
   <Modal v-if="details" :title="details.name" @close="details = null">
     <div class="form-row"><label>{{ t('Description') }}</label><div>{{ details.description || '—' }}</div></div>
-    <div v-if="details.note" class="form-row"><label>{{ t('Note') }}</label><div>{{ details.note }}</div></div>
+    <div v-if="details.note" class="form-row"><label>{{ t('Note') }}</label><div style="white-space:pre-line">{{ details.note }}</div></div>
     <div class="form-row"><label>{{ t('Rules') }}</label><div>{{ num(details.domains) }}</div></div>
     <div class="form-row"><label>{{ t('Feed URL') }}</label><div class="mono" style="overflow-wrap:anywhere">{{ details.url }}</div></div>
     <template #footer>

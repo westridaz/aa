@@ -161,6 +161,27 @@ def _source_keys(session: Session, dl: DomainList) -> list[str]:
     return keys
 
 
+def clean_note(text: str | None) -> str:
+    """A note as stored: one thought per line, spaces tidied, no blank edges."""
+    lines = [" ".join(ln.split()) for ln in (text or "").splitlines()]
+    return "\n".join(lines).strip()[:1000]
+
+
+def note_lines(text: str | None) -> Iterator[str]:
+    """The `! Note:` header, wrapped so a long note stays readable in the file.
+    Every line is a comment, so AdGuard ignores the extra ones."""
+    import textwrap
+    note = clean_note(text)
+    if not note:
+        return
+    first = True
+    for para in note.split("\n"):
+        chunks = textwrap.wrap(para, width=76) or [""]
+        for chunk in chunks:
+            yield (f"! Note: {chunk}" if first else f"!   {chunk}").rstrip() + "\n"
+            first = False
+
+
 def render(session: Session, dl: DomainList) -> Iterator[str]:
     """The list as text in AdGuard filter syntax, line by line."""
     allow = dl.kind == FilterKind.allowlist
@@ -175,9 +196,7 @@ def render(session: Session, dl: DomainList) -> Iterator[str]:
     desc = " ".join(dl.description.split()) or f"Combined DNS {'allowlist' if allow else 'blocklist'}"
     yield f"! Title: {dl.name}\n"
     yield f"! Description: {desc}\n"
-    note = " ".join((dl.note or "").split())
-    if note:
-        yield f"! Note: {note}\n"
+    yield from note_lines(dl.note)
     yield f"! Sources: {len(keys)}{' + local entries' if local else ''}\n"
     yield f"! Last modified: {format_datetime(now)}\n"
     yield f"! Version: {now.strftime('%Y%m%d%H%M%S')}\n"

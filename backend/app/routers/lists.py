@@ -126,7 +126,7 @@ def create_list(payload: DomainListCreate, _: RequireEditor, session: SessionDep
     ids = _check_sources(session, payload.source_ids, payload.kind)
     dl = DomainList(
         slug=_slug_for(session, name, payload.slug), name=name, description=payload.description.strip()[:300],
-        note=" ".join(payload.note.split())[:500],
+        note=lists_engine.clean_note(payload.note),
         kind=payload.kind, source_ids=ids, include_local=payload.include_local, enabled=payload.enabled,
         show_on_login=payload.show_on_login, scope=payload.scope, zone_ids=payload.zone_ids if payload.scope == ConfigScope.zone else [],
         server_id=payload.server_id if payload.scope == ConfigScope.server else None,
@@ -159,7 +159,7 @@ def update_list(list_id: int, payload: DomainListUpdate, _: RequireEditor, sessi
     if "description" in data:
         dl.description = (data["description"] or "").strip()[:300]
     if "note" in data:
-        dl.note = " ".join((data["note"] or "").split())[:500]
+        dl.note = lists_engine.clean_note(data["note"])
     if "source_ids" in data:
         dl.source_ids = _check_sources(session, data["source_ids"], dl.kind)
     if "include_local" in data:

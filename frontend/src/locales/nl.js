@@ -1225,4 +1225,7 @@ export default {
 
   // List note
   'Added to the top of the list file as a "Note:" line, so anyone reading the file sees it.': 'Komt bovenaan het lijstbestand als regel "Note:", zodat iedereen die het bestand leest hem ziet.',
+
+  // List note wrap
+  'Added to the top of the list file as a "Note:" line, wrapped to a readable width. Use a new line for a new paragraph.': 'Komt bovenaan het lijstbestand als regel "Note:", afgebroken op een leesbare breedte. Gebruik een nieuwe regel voor een nieuwe alinea.',
 }
