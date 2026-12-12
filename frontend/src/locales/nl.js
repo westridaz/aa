@@ -1606,4 +1606,7 @@ export default {
   'Stop previewing': 'Voorbeeld stoppen',
   'The whole app now looks like this. Nothing is saved until you press Save.': 'De hele app ziet er nu zo uit. Er wordt niets opgeslagen tot je op Opslaan drukt.',
   'Try these choices everywhere before saving. Leaving this page switches it off.': 'Probeer deze keuzes overal uit voordat je opslaat. Als je deze pagina verlaat, gaat het uit.',
+
+  // Menu names
+  'Filter lists': 'Filterlijsten',
 }

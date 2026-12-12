@@ -40,7 +40,7 @@ const allSections = computed(() => [
   { id: 'dns', label: t('DNS'), icon: 'servers', items: [
     { to: '/clients', label: t('Clients') },
     { to: '/filtering', label: t('Filtering') },
-    { to: '/lists', label: t('Lists') },
+    { to: '/lists', label: t('Filter lists') },
     { to: '/records', label: t('Records') },
     { to: '/settings', label: t('Settings') },
     { to: '/dns-settings', label: t('Upstreams') },
