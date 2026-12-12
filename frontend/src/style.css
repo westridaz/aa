@@ -985,3 +985,11 @@ button.chip.more:hover { color: var(--text); border-color: var(--text-muted); }
 .login-guide { padding: 12px 24px; }
 .login-guide table { font-size: 13px; }
 .login-guide td { padding: 5px 14px 5px 0; line-height: 1.4; }
+/* Protection lists: let the tiles use the panel's height instead of leaving a gap below */
+.login-lists:not(.login-guide) { display: flex; flex-direction: column; }
+.login-lists:not(.login-guide) h2 { margin-bottom: 14px; }
+.login-lists:not(.login-guide) .login-list-grid { flex: 1; grid-auto-rows: 1fr; gap: 14px; }
+.login-lists:not(.login-guide) .login-list { display: flex; flex-direction: column; padding: 14px 16px; }
+.login-lists:not(.login-guide) .login-list-count { margin: auto 0; padding: 8px 0; }
+.login-lists:not(.login-guide) .login-list-n { font-size: 30px; }
+.login-lists:not(.login-guide) .login-list-meta { padding-top: 10px; }
