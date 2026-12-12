@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuth } from '../stores/auth'
 import Icon from '../components/Icon.vue'
@@ -20,16 +20,21 @@ const copied = ref('')
 
 // The lists an admin chose to show here. A failure just leaves the page as a plain sign-in.
 async function loadLists() {
-  try { lists.value = (await api.get('/public/lists')).data } catch { lists.value = [] }
+  try { lists.value = (await api.get('/public/lists')).data } catch { /* keep what is shown */ }
 }
 const num = (n) => Number(n || 0).toLocaleString()
+// Re-read the lists every minute (while the tab is visible) and tick the countdowns.
+const tick = ref(0)
+let poll = null
 const utc = (iso) => new Date(iso.endsWith('Z') || iso.includes('+') ? iso : iso + 'Z').getTime()
 const lastRefresh = (l) => {
+  tick.value
   if (!l.last_refresh) return '—'
   const s = Math.max(0, (Date.now() - utc(l.last_refresh)) / 1000)
   return s < 90 ? t('just now') : s < 5400 ? t('{n} min ago', { n: Math.round(s / 60) }) : s < 129600 ? t('{n} h ago', { n: Math.round(s / 3600) }) : t('{n} d ago', { n: Math.round(s / 86400) })
 }
 const nextRefresh = (l) => {
+  tick.value
   if (l.refresh_pending) return t('Soon')
   if (!l.next_refresh) return '—'
   const left = Math.round((utc(l.next_refresh) - Date.now()) / 60000)
@@ -41,8 +46,10 @@ async function copy(l) {
   try { await copyText(l.url); copied.value = l.slug; setTimeout(() => { copied.value = '' }, 1500) } catch { /* clipboard blocked */ }
 }
 
+onBeforeUnmount(() => clearInterval(poll))
 onMounted(async () => {
   loadLists()
+  poll = setInterval(() => { if (!document.hidden) { tick.value++; loadLists() } }, 60000)
   await auth.loadConfig()
   // Handle the token handed back by the OIDC callback via URL fragment.
   const hash = new URLSearchParams(location.hash.slice(1))
