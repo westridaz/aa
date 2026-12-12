@@ -48,6 +48,7 @@ if _IS_SQLITE:
 # Columns added after the first release. create_all() does not ALTER existing
 # tables, so we add any missing ones on startup (SQLite-friendly, no Alembic).
 _ADDED_COLUMNS = {
+    "user": {"display_name": "TEXT"},
     "server": {
         "tls_cert": "TEXT",
         "manage_upstreams": "BOOLEAN DEFAULT 0",
@@ -135,7 +136,7 @@ def _ensure_columns() -> None:
             have = {c["name"] for c in inspector.get_columns(table)}
             for col, coltype in columns.items():
                 if col not in have:
-                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col} {coltype}"))
+                    conn.execute(text(f'ALTER TABLE "{table}" ADD COLUMN {col} {coltype}'))
 
 
 def _backfill_zone_ids() -> None:

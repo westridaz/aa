@@ -9,12 +9,12 @@ from fastapi.security import OAuth2PasswordRequestForm
 from sqlmodel import func, select
 
 from ..config import settings
-from ..deps import GUEST_KEY, GUEST_SUBJECT, GuestOrUser, RequireAdmin, SessionDep, guest_enabled, guest_parts, GUEST_PARTS
+from ..deps import CurrentUser, GUEST_KEY, GUEST_SUBJECT, GuestOrUser, RequireAdmin, SessionDep, guest_enabled, guest_parts, GUEST_PARTS
 from ..models import AppSetting, Role, User
 from ..oidc import oauth, oidc_configured
 from ..ratelimit import RateLimiter
-from ..schemas import Token, UserRead
-from ..security import create_access_token, verify_password
+from ..schemas import PasswordChange, ProfileUpdate, Token, UserRead
+from ..security import create_access_token, hash_password, verify_password
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -93,6 +93,51 @@ def login(
 @router.get("/me", response_model=UserRead)
 def me(user: GuestOrUser):
     return user
+
+
+# --------------------------------------------------------------------------- #
+# Own profile: what people may change about themselves
+# --------------------------------------------------------------------------- #
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+PASSWORD_MIN = 8
+
+
+@router.patch("/profile", response_model=UserRead)
+def update_profile(payload: ProfileUpdate, user: CurrentUser, session: SessionDep):
+    data = payload.model_dump(exclude_unset=True)
+    if "display_name" in data:
+        name = (data["display_name"] or "").strip()
+        if len(name) > 60 or any(ord(c) < 32 for c in name):
+            raise HTTPException(status_code=422, detail="Display name must be at most 60 characters, on one line")
+        user.display_name = name or None
+    if "email" in data:
+        email = (data["email"] or "").strip()
+        if email and (len(email) > 254 or not _EMAIL_RE.match(email)):
+            raise HTTPException(status_code=422, detail="That does not look like an email address")
+        user.email = email or None
+    session.add(user)
+    session.commit()
+    session.refresh(user)
+    return user
+
+
+@router.post("/password", status_code=status.HTTP_204_NO_CONTENT)
+def change_password(payload: PasswordChange, request: Request, user: CurrentUser, session: SessionDep):
+    if not user.hashed_password:
+        raise HTTPException(status_code=400, detail="This account signs in through single sign-on and has no password here")
+    key = f"user:{user.username.lower()}"
+    retry_after = login_limiter.retry_after(key)
+    if retry_after:
+        raise HTTPException(status_code=429, detail="Too many attempts. Try again later.", headers={"Retry-After": str(retry_after)})
+    if not verify_password(payload.current_password, user.hashed_password):
+        login_limiter.record_failure(key)
+        raise HTTPException(status_code=400, detail="Your current password is not correct")
+    if len(payload.new_password) < PASSWORD_MIN:
+        raise HTTPException(status_code=422, detail=f"The new password must be at least {PASSWORD_MIN} characters")
+    user.hashed_password = hash_password(payload.new_password)
+    session.add(user)
+    session.commit()
+    logger.info("Password changed by %s", user.username)
 
 
 # --------------------------------------------------------------------------- #

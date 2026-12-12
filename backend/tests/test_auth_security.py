@@ -306,3 +306,37 @@ def test_admin_can_rename_a_user_but_not_onto_another_name(client, session, admi
     assert r.status_code == 409
     assert client.patch(f"/api/users/{admin_user.id}", json={"username": "  "}, headers=admin_headers).status_code == 422
     assert client.post("/api/users", json={"username": "TAKEN", "password": "pw-for-tests-123"}, headers=admin_headers).status_code == 409
+
+
+def test_profile_can_be_edited_by_the_user(client, session):
+    from tests.conftest import auth_headers, make_user
+    make_user(session, "pat", Role.viewer, "pw-for-tests-123")
+    h = auth_headers(client, "pat", "pw-for-tests-123")
+    r = client.patch("/api/auth/profile", json={"display_name": " Pat J ", "email": "pat@example.com"}, headers=h)
+    assert r.status_code == 200 and r.json()["display_name"] == "Pat J"
+    assert client.get("/api/auth/me", headers=h).json()["email"] == "pat@example.com"
+    assert client.patch("/api/auth/profile", json={"email": "nope"}, headers=h).status_code == 422
+    assert client.patch("/api/auth/profile", json={"display_name": "x" * 61}, headers=h).status_code == 422
+    # role and username cannot be changed here
+    client.patch("/api/auth/profile", json={"role": "admin", "username": "root"}, headers=h)
+    me = client.get("/api/auth/me", headers=h).json()
+    assert me["role"] == "viewer" and me["username"] == "pat"
+
+
+def test_password_change_needs_the_current_password(client, session):
+    from tests.conftest import auth_headers, make_user
+    make_user(session, "pat", Role.viewer, "pw-for-tests-123")
+    h = auth_headers(client, "pat", "pw-for-tests-123")
+    assert client.post("/api/auth/password", json={"current_password": "wrong", "new_password": "a-new-password-1"}, headers=h).status_code == 400
+    assert client.post("/api/auth/password", json={"current_password": "pw-for-tests-123", "new_password": "short"}, headers=h).status_code == 422
+    assert client.post("/api/auth/password", json={"current_password": "pw-for-tests-123", "new_password": "a-new-password-1"}, headers=h).status_code == 204
+    assert client.post("/api/auth/token", data={"username": "pat", "password": "a-new-password-1"}).status_code == 200
+    assert client.post("/api/auth/token", data={"username": "pat", "password": "pw-for-tests-123"}).status_code == 401
+
+
+def test_guest_cannot_use_the_profile(client, admin_headers):
+    client.put("/api/auth/guest-settings", json={"enabled": True}, headers=admin_headers)
+    g = client.post("/api/auth/guest").json()["access_token"]
+    h = {"Authorization": f"Bearer {g}"}
+    assert client.patch("/api/auth/profile", json={"display_name": "x"}, headers=h).status_code == 403
+    assert client.post("/api/auth/password", json={"current_password": "a", "new_password": "bbbbbbbbb"}, headers=h).status_code == 403

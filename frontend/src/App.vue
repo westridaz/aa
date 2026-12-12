@@ -93,6 +93,7 @@ const roleLabel = computed(() => {
   const r = auth.user?.role
   return { admin: t('Administrator'), editor: t('Editor'), viewer: t('Viewer'), guest: t('Read-only') }[r] || r
 })
+const shownName = computed(() => (auth.isGuest ? t('Guest') : auth.user?.display_name || auth.user?.username || ''))
 const userMenu = ref(false)
 const userBox = ref(null)
 function onDocClick(e) {
@@ -141,6 +142,11 @@ function openFailed() {
   router.push('/servers')
 }
 
+function openProfile() {
+  userMenu.value = false
+  router.push('/profile')
+}
+
 function logout() {
   auth.logout()
   router.push('/login')
@@ -182,12 +188,15 @@ function logout() {
             <button class="menu-item" type="button" role="menuitem" @click="logout"><Icon name="users" :size="16" /> {{ t('Sign in') }}</button>
             <button class="menu-item" type="button" role="menuitem" @click="logout"><Icon name="logout" :size="16" /> {{ t('Leave guest session') }}</button>
           </template>
-          <button v-else class="menu-item" type="button" role="menuitem" @click="logout"><Icon name="logout" :size="16" /> {{ t('Sign out') }}</button>
+          <template v-else>
+            <button class="menu-item" type="button" role="menuitem" @click="openProfile"><Icon name="users" :size="16" /> {{ t('Profile') }}</button>
+            <button class="menu-item" type="button" role="menuitem" @click="logout"><Icon name="logout" :size="16" /> {{ t('Sign out') }}</button>
+          </template>
         </div>
         <button class="user-card" type="button" :aria-expanded="userMenu" aria-haspopup="menu" @click="userMenu = !userMenu">
-          <span class="avatar">{{ (auth.user?.username || '?').slice(0, 1).toUpperCase() }}</span>
+          <span class="avatar">{{ (shownName || '?').slice(0, 1).toUpperCase() }}</span>
           <span class="user-text">
-            <span class="user">{{ auth.isGuest ? t('Guest') : auth.user?.username }}</span>
+            <span class="user">{{ shownName }}</span>
             <span class="role">{{ roleLabel }}</span>
           </span>
           <Icon name="chevron" :size="14" class="chev" />

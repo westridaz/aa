@@ -116,6 +116,7 @@ class User(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     username: str = Field(index=True, unique=True)
     email: Optional[str] = Field(default=None, index=True)
+    display_name: Optional[str] = None
     hashed_password: Optional[str] = None  # null for OIDC-only accounts
     role: Role = Field(default=Role.viewer)
     is_active: bool = True

@@ -22,6 +22,7 @@ import Provision from './views/Provision.vue'
 import Updates from './views/Updates.vue'
 import Users from './views/Users.vue'
 import Home from './views/Home.vue'
+import Profile from './views/Profile.vue'
 
 const routes = [
   { path: '/login', name: 'login', component: Login, meta: { public: true } },
@@ -46,6 +47,7 @@ const routes = [
   { path: '/query-log', name: 'query-log', component: QueryLog },
   { path: '/updates', name: 'updates', component: Updates },
   { path: '/provision', name: 'provision', component: Provision, meta: { editor: true } },
+  { path: '/profile', name: 'profile', component: Profile },
   { path: '/users', name: 'users', component: Users, meta: { admin: true } },
 ]
 

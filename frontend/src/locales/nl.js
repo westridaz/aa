@@ -1323,4 +1323,21 @@ export default {
 
   // Guest overview
   'Last list refresh': 'Laatste lijstverversing',
+
+  // Profile
+  'Profile': 'Profiel',
+  'About you': 'Over jou',
+  'Display name': 'Weergavenaam',
+  'Shown in the menu instead of your username.': 'Wordt in het menu getoond in plaats van je gebruikersnaam.',
+  'Signs in with': 'Meldt aan met',
+  'Single sign-on': 'Single sign-on',
+  'Member since': 'Lid sinds',
+  'Profile saved': 'Profiel opgeslagen',
+  'Change password': 'Wachtwoord wijzigen',
+  'Current password': 'Huidig wachtwoord',
+  'New password': 'Nieuw wachtwoord',
+  'New password again': 'Nieuw wachtwoord nogmaals',
+  'At least 8 characters.': 'Minimaal 8 tekens.',
+  'Password changed': 'Wachtwoord gewijzigd',
+  'The two new passwords are not the same': 'De twee nieuwe wachtwoorden zijn niet gelijk',
 }
