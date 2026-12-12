@@ -1602,4 +1602,10 @@ export default {
   // Tab order
   'Drag to change the order': 'Sleep om de volgorde te wijzigen',
   'Reset order': 'Volgorde herstellen',
+
+  // Whole-site preview
+  'Preview on the whole site': 'Voorbeeld op de hele site',
+  'Stop previewing': 'Voorbeeld stoppen',
+  'The whole app now looks like this. Nothing is saved until you press Save.': 'De hele app ziet er nu zo uit. Er wordt niets opgeslagen tot je op Opslaan drukt.',
+  'Try these choices everywhere before saving. Leaving this page switches it off.': 'Probeer deze keuzes overal uit voordat je opslaat. Als je deze pagina verlaat, gaat het uit.',
 }

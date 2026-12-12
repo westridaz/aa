@@ -1132,3 +1132,7 @@ button.chip.more:hover { color: var(--text); border-color: var(--text-muted); }
 .tab.drop-here { box-shadow: inset 3px 0 0 var(--accent, #16a34a); }
 .tab-reset { margin-left: auto; background: none; border: 0; color: var(--text-muted); font: inherit; font-size: 13px; cursor: pointer; padding: 0 8px; }
 .tab-reset:hover { text-decoration: underline; color: var(--text); }
+.appearance-grid .try-bar { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.crumbs { flex: 1 1 auto; overflow: hidden; }
+.crumbs > * { flex: 0 0 auto; }
+.crumbs .crumb-current { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }

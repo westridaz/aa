@@ -1,10 +1,10 @@
 <script setup>
 // The look-and-format choices, used on System → General (the defaults) and in a profile (personal).
 // `personal` adds a "Use the default" choice to each one.
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { t } from '../i18n'
 import { FONTS, useFont } from '../fonts'
-import { DATE_FORMATS, SIZES, browserZone } from '../prefs'
+import { DATE_FORMATS, SIZES, browserZone, setPreview } from '../prefs'
 
 const props = defineProps({ modelValue: Object, personal: Boolean, defaults: Object })
 const emit = defineEmits(['update:modelValue'])
@@ -14,6 +14,15 @@ const zones = computed(() => (typeof Intl.supportedValuesOf === 'function' ? Int
 const LANGS = [{ code: 'en', name: 'English' }, { code: 'nl', name: 'Nederlands' }]
 const fontLabel = (k) => FONTS.find((f) => f.key === k)?.label || k
 const sizeLabel = (k) => t(SIZES.find((s) => s.key === k)?.label || k)
+
+// "Try it on the whole site": the choices are applied everywhere right now, but not saved.
+const trying = ref(false)
+const resolved = (key) => { const v = val(key); return v === USE_DEFAULT || v === undefined || v === null ? props.defaults?.[key] : v }
+function sync() {
+  setPreview(trying.value ? Object.fromEntries(['font', 'font_size', 'time_format', 'date_format', 'timezone'].map((k) => [k, resolved(k)])) : null)
+}
+watch([trying, () => props.modelValue], sync, { deep: true })
+onBeforeUnmount(() => setPreview(null))
 
 function set(key, value) {
   emit('update:modelValue', { ...props.modelValue, [key]: value })
@@ -80,6 +89,10 @@ watch(sampleFont, async (k) => { sampleStack.value = await useFont(k) }, { immed
         <option v-if="personal" :value="USE_DEFAULT">{{ def('date_format', defaults.date_format) }}</option>
         <option v-for="d in DATE_FORMATS" :key="d" :value="d">{{ d }}</option>
       </select></div>
+    <div class="try-bar">
+      <button type="button" class="btn" :class="{ 'btn-primary': trying }" :aria-pressed="trying" @click="trying = !trying">{{ trying ? t('Stop previewing') : t('Preview on the whole site') }}</button>
+      <span class="hint">{{ trying ? t('The whole app now looks like this. Nothing is saved until you press Save.') : t('Try these choices everywhere before saving. Leaving this page switches it off.') }}</span>
+    </div>
     <div class="font-sample" :style="{ fontFamily: sampleStack, zoom: sampleSize.scale }" aria-live="polite">
       <div class="font-sample-title">{{ t('Preview') }}: {{ fontLabel(sampleFont) }}</div>
       <p>{{ t('The quick brown fox jumps over the lazy dog. 0123456789') }}</p>

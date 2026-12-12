@@ -27,9 +27,14 @@ export const defaults = ref({ ...BUILT_IN, ...(read('appearance_defaults') || {}
 const personal = ref(read('appearance_personal') || {})
 
 // What is in force: a personal choice if there is one, else the admin's default.
+// A try-out from the settings pages: shown on the whole site, never saved.
+export const preview = ref(null)
+export const setPreview = (values) => { preview.value = values }
+
 export const effective = computed(() => {
   const out = { ...defaults.value }
   for (const k of PERSONAL_KEYS) if (personal.value[k] !== undefined) out[k] = personal.value[k]
+  if (preview.value) for (const k of PERSONAL_KEYS) if (preview.value[k] !== undefined && preview.value[k] !== null) out[k] = preview.value[k]
   out.language = lang.value
   return out
 })
