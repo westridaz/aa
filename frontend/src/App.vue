@@ -46,9 +46,10 @@ const allSections = computed(() => [
     { to: '/dns-settings', label: t('Upstreams') },
   ] },
   { id: 'system', label: t('System'), icon: 'settings', items: [
-    { to: '/updates', label: t('Updates') },
+    ...(auth.isAdmin ? [{ to: '/general', label: t('General') }, { to: '/backup', label: t('Backup & Recovery') }, { to: '/notifications', label: t('Notifications') }] : []),
     ...(auth.isEditor ? [{ to: '/provision', label: t('Provisioning') }] : []),
-    ...(auth.isAdmin ? [{ to: '/general', label: t('General') }, { to: '/users', label: t('Users') }, { to: '/notifications', label: t('Notifications') }, { to: '/backup', label: t('Backup & Recovery') }] : []),
+    { to: '/updates', label: t('Updates') },
+    ...(auth.isAdmin ? [{ to: '/users', label: t('Users') }] : []),
   ] },
 ])
 // A guest sees the Overview, the list pages and the list insights, nothing else.
