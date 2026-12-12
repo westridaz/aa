@@ -14,6 +14,7 @@ class Role(str, Enum):
     admin = "admin"      # full control incl. user management
     editor = "editor"    # manage zones/servers/records, trigger sync
     viewer = "viewer"    # read-only
+    guest = "guest"      # anonymous visitor: a few read-only pages, no account row
 
 
 class RecordScope(str, Enum):

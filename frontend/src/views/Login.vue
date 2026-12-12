@@ -72,6 +72,18 @@ onMounted(async () => {
   }
 })
 
+const guestBusy = ref(false)
+async function continueAsGuest() {
+  error.value = ''
+  guestBusy.value = true
+  try {
+    await auth.loginAsGuest()
+    router.push('/')
+  } catch (e) {
+    error.value = e.response?.data?.detail || t('Login failed')
+  } finally { guestBusy.value = false }
+}
+
 async function submit() {
   error.value = ''
   loading.value = true
@@ -113,6 +125,8 @@ function oidcLogin() {
           <span>{{ t('Sign in') }}</span>
         </button>
       </form>
+
+      <button v-if="auth.guestEnabled" type="button" class="btn guest-btn" :disabled="guestBusy" @click="continueAsGuest">{{ t('Continue as guest') }}</button>
 
       <template v-if="auth.oidcEnabled">
         <div class="divider">{{ t('or') }}</div>

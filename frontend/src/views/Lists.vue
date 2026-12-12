@@ -43,11 +43,12 @@ const sourceById = (id) => sources.value.find((s) => s.id === id)
 
 async function load() {
   try {
-    const [l, s, z, v, e] = await Promise.all([
-      api.get('/lists', { params: { kind: props.kind } }), api.get('/lists/sources'),
-      api.get('/zones'), api.get('/servers'), api.get('/lists/local', { params: { kind: props.kind } }),
-    ])
-    lists.value = l.data; sources.value = s.data; zones.value = z.data; servers.value = v.data; local.value = e.data
+    const [l, s] = await Promise.all([api.get('/lists', { params: { kind: props.kind } }), api.get('/lists/sources')])
+    lists.value = l.data; sources.value = s.data
+    if (!auth.isGuest) {                // guests do not see where a list is used or the hand-added domains
+      const [z, v, e] = await Promise.all([api.get('/zones'), api.get('/servers'), api.get('/lists/local', { params: { kind: props.kind } })])
+      zones.value = z.data; servers.value = v.data; local.value = e.data
+    }
     error.value = ''
   } catch (e) { error.value = e.response?.data?.detail || t('Could not load lists') } finally { loading.value = false }
 }
@@ -165,7 +166,7 @@ async function delLocal(e) { await api.delete(`/lists/local/${e.id}`); await loa
   </div>
   <div class="content">
     <div v-if="error" class="alert alert-error" @click="error = ''">{{ error }}</div>
-    <p class="muted" style="margin-top:0">
+    <p v-if="!auth.isGuest" class="muted" style="margin-top:0">
       {{ isAllow
         ? t('Allowlists exempt domains from blocking.')
         : t('Blocklists are built from the sources on the Sources tab.') }}
@@ -216,6 +217,7 @@ async function delLocal(e) { await api.delete(`/lists/local/${e.id}`); await loa
             <td :data-label="t('Domains')">{{ num(l.domains) }}</td>
             <td :data-label="t('Applies to')">
               <span v-if="!l.enabled" class="muted">{{ t('Not used') }}</span>
+              <span v-else-if="auth.isGuest">{{ t('In use') }}</span>
               <span v-else-if="l.scope === 'global'">{{ t('All servers') }}</span>
               <span v-else-if="l.scope === 'server'">{{ serverName(l.server_id) }}</span>
               <span v-else class="zone-pills"><ZoneBadge v-for="id in l.zone_ids" :key="id" :id="id" :label="zoneName(id)" /></span>
@@ -235,7 +237,7 @@ async function delLocal(e) { await api.delete(`/lists/local/${e.id}`); await loa
     </div>
     <TablePager v-model:page="paged.page.value" :pages="paged.pages.value" :total="paged.filtered.value.length" :size="paged.size" />
 
-    <div class="card">
+    <div v-if="!auth.isGuest" class="card">
       <div class="card-header">
         <h2>{{ isAllow ? t('Domains I always allow') : t('Domains I always block') }}</h2>
         <span class="muted">{{ t('Added to every {noun} that includes “my domains”.', { noun }) }}</span>
@@ -277,7 +279,7 @@ async function delLocal(e) { await api.delete(`/lists/local/${e.id}`); await loa
         <template v-if="editing">{{ t('If you change it, servers get the new address on the next sync and the old address stops working.') }}</template>
         <template v-else>{{ t('Use the old name, for example fraude-all, to keep an address your servers already use.') }}</template></div></div>
 
-    <div class="form-row">
+    <div v-if="!auth.isGuest" class="form-row">
       <label>{{ t('Where it applies') }}</label>
       <div class="segmented" role="radiogroup" :aria-label="t('Where it applies')">
         <button v-for="o in [['off', t('Not used')], ['global', t('All servers')], ['zone', t('Zones')], ['server', t('One server')]]" :key="o[0]"

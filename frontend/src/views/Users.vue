@@ -12,7 +12,22 @@ const editing = ref(null)
 const form = ref({})
 const error = ref('')
 
-async function load() { users.value = (await api.get('/users')).data }
+const guestOn = ref(false)
+const guestShow = ref({ backends: true, lists: true, sources: true, insights: true })
+const PARTS = [['backends', 'Backend status'], ['lists', 'Blocklists and allowlists'], ['sources', 'List sources'], ['insights', 'Insights → Lists']]
+const guestBusy = ref(false)
+async function load() {
+  users.value = (await api.get('/users')).data
+  try { const g = (await api.get('/auth/guest-settings')).data; guestOn.value = g.enabled; guestShow.value = g.show } catch { /* admin only */ }
+}
+async function setGuest(on) {
+  guestBusy.value = true
+  try { guestOn.value = (await api.put('/auth/guest-settings', { enabled: on })).data.enabled } finally { guestBusy.value = false }
+}
+async function setPart(key, on) {
+  guestBusy.value = true
+  try { guestShow.value = (await api.put('/auth/guest-settings', { show: { [key]: on } })).data.show } finally { guestBusy.value = false }
+}
 
 function openCreate() {
   editing.value = null
@@ -59,6 +74,25 @@ onMounted(load)
     <button class="btn btn-primary" @click="openCreate">{{ t('+ Add user') }}</button>
   </div>
   <div class="content">
+    <div class="card" style="margin-bottom:18px">
+      <div class="card-body flex" style="justify-content:space-between;gap:16px;align-items:center;flex-wrap:wrap">
+        <div>
+          <strong>{{ t('Guest access') }}</strong>
+          <div class="muted">{{ t('Adds a “Continue as guest” button to the sign-in page. Guests can only look, never change anything. Their session ends after 4 hours.') }}</div>
+        </div>
+        <button class="btn" :class="guestOn ? 'btn-primary' : ''" :disabled="guestBusy" role="switch" :aria-checked="guestOn" @click="setGuest(!guestOn)">
+          {{ guestOn ? t('On') : t('Off') }}
+        </button>
+      </div>
+      <div class="card-body" style="border-top:1px solid var(--border)">
+        <div class="muted" style="margin-bottom:8px">{{ t('What guests can see') }}</div>
+        <div class="flex guest-parts" style="gap:8px 22px;flex-wrap:wrap">
+          <label v-for="p in PARTS" :key="p[0]">
+            <input type="checkbox" :checked="guestShow[p[0]]" :disabled="guestBusy" @change="setPart(p[0], $event.target.checked)" />{{ t(p[1]) }}
+          </label>
+        </div>
+      </div>
+    </div>
     <div class="card">
       <table>
         <thead><tr><th>{{ t('Username') }}</th><th>{{ t('Email') }}</th><th>{{ t('Role') }}</th><th>{{ t('Type') }}</th><th>{{ t('Status') }}</th><th>{{ t('Created') }}</th><th></th></tr></thead>

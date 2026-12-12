@@ -6,8 +6,11 @@ from fastapi.security import OAuth2PasswordBearer
 from sqlmodel import Session
 
 from .database import get_session
-from .models import Role, User
+from .models import AppSetting, Role, User
 from .security import decode_access_token
+
+GUEST_SUBJECT = "guest"
+GUEST_KEY = "guest_access"
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/token", auto_error=True)
 
@@ -31,7 +34,14 @@ def get_current_user(
     except jwt.PyJWTError:
         raise credentials_exc
 
-    user = session.get(User, int(user_id))
+    if user_id == GUEST_SUBJECT:
+        # A guest token is valid only on the few endpoints that ask for it with
+        # GuestOrUser. Everywhere else it is refused, so new endpoints stay closed.
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not available to guests")
+    try:
+        user = session.get(User, int(user_id))
+    except (TypeError, ValueError):
+        raise credentials_exc
     if user is None or not user.is_active:
         raise credentials_exc
     return user
@@ -39,8 +49,52 @@ def get_current_user(
 
 CurrentUser = Annotated[User, Depends(get_current_user)]
 
+
+def get_user_or_guest(
+    token: Annotated[str, Depends(oauth2_scheme)],
+    session: SessionDep,
+) -> User:
+    """Like get_current_user, but also accepts a guest token (never stored; role guest)."""
+    try:
+        payload = decode_access_token(token)
+    except jwt.PyJWTError:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Could not validate credentials",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    if payload.get("sub") == GUEST_SUBJECT and payload.get("role") == Role.guest.value:
+        if not guest_enabled(session):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Guest access is turned off")
+        return User(id=0, username="guest", role=Role.guest, is_active=True)
+    return get_current_user(token, session)
+
+
+GuestOrUser = Annotated[User, Depends(get_user_or_guest)]
+
+
+def guest_enabled(session: Session) -> bool:
+    row = session.get(AppSetting, GUEST_KEY)
+    return bool(row and isinstance(row.value, dict) and row.value.get("enabled"))
+
+
+GUEST_PARTS = ("backends", "lists", "sources", "insights")
+
+
+def guest_parts(session: Session) -> dict[str, bool]:
+    """Which parts a guest may see. Everything is on until an admin turns a part off."""
+    row = session.get(AppSetting, GUEST_KEY)
+    saved = row.value.get("show", {}) if row and isinstance(row.value, dict) else {}
+    return {p: bool(saved.get(p, True)) for p in GUEST_PARTS}
+
+
+def guest_gate(session: Session, user: User, part: str) -> None:
+    """Refuse a guest the part an admin switched off; other users pass."""
+    if user.role == Role.guest and not guest_parts(session)[part]:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not shown to guests")
+
 # Role hierarchy: admin > editor > viewer
-_ROLE_RANK = {Role.viewer: 0, Role.editor: 1, Role.admin: 2}
+_ROLE_RANK = {Role.guest: -1, Role.viewer: 0, Role.editor: 1, Role.admin: 2}
 
 
 def user_has_role(user: User, minimum: Role) -> bool:

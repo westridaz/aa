@@ -1296,4 +1296,28 @@ export default {
 
   // Theme schedule
   'Automatic: light 07:00–19:00, dark 19:00–07:00': 'Automatisch: licht 07:00–19:00, donker 19:00–07:00',
+
+  // Guest access
+  'Administrator': 'Beheerder',
+  'Editor': 'Bewerker',
+  'Viewer': 'Lezer',
+  'Read-only': 'Alleen lezen',
+  'Guest': 'Gast',
+  'Leave guest session': 'Gastsessie verlaten',
+  'Continue as guest': 'Doorgaan als gast',
+  'Read-only view: the protection lists and their status.': 'Alleen-lezen weergave: de beschermingslijsten en hun status.',
+  'In use': 'In gebruik',
+  'Guest access': 'Gasttoegang',
+  'Adds a “Continue as guest” button to the sign-in page. Guests can only look, never change anything. Their session ends after 4 hours.': 'Voegt een knop “Doorgaan als gast” toe aan de inlogpagina. Gasten kunnen alleen kijken en niets wijzigen. Hun sessie eindigt na 4 uur.',
+  'Could not load the overview': 'Kon het overzicht niet laden',
+  'DNS backends online': 'DNS-backends online',
+  'List sources healthy': 'Lijstbronnen in orde',
+  'No lists are in use yet.': 'Er zijn nog geen lijsten in gebruik.',
+
+  // Guest parts
+  'What guests can see': 'Wat gasten kunnen zien',
+  'Backend status': 'Backendstatus',
+  'Blocklists and allowlists': 'Blokkeer- en toestaanlijsten',
+  'List sources': 'Lijstbronnen',
+  'Insights → Lists': 'Inzichten → Lijsten',
 }

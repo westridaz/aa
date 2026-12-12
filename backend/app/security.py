@@ -29,8 +29,8 @@ def verify_password(password: str, hashed: str) -> bool:
 # --------------------------------------------------------------------------- #
 # JWT access tokens
 # --------------------------------------------------------------------------- #
-def create_access_token(subject: str, extra: Optional[dict[str, Any]] = None) -> str:
-    expire = datetime.now(timezone.utc) + timedelta(minutes=settings.access_token_expire_minutes)
+def create_access_token(subject: str, extra: Optional[dict[str, Any]] = None, minutes: Optional[int] = None) -> str:
+    expire = datetime.now(timezone.utc) + timedelta(minutes=settings.access_token_expire_minutes if minutes is None else minutes)
     payload: dict[str, Any] = {"sub": subject, "exp": expire, "iat": datetime.now(timezone.utc)}
     if extra:
         payload.update(extra)

@@ -23,6 +23,7 @@ from .routers import (
     blocked_services,
     filters,
     forward_zones,
+    guest,
     ha_compat,
     list_domains as list_domains_router,
     lists as lists_router,
@@ -277,6 +278,7 @@ app.include_router(filters.router)
 app.include_router(list_domains_router.router)
 app.include_router(lists_router.router)
 app.include_router(lists_router.public_router)
+app.include_router(guest.router)
 app.include_router(blocked_services.router)
 app.include_router(settings_profiles.router)
 app.include_router(managed_clients.router)

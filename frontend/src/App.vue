@@ -21,7 +21,7 @@ watch(() => route.fullPath, () => { navOpen.value = false })
 
 // Five sections in the menu. Each section's pages show as tabs above the page,
 // so the sidebar stays short however many pages the app has.
-const sections = computed(() => [
+const allSections = computed(() => [
   { id: 'overview', label: t('Overview'), icon: 'dashboard', items: [
     { to: '/', label: t('Overview') },
   ] },
@@ -50,6 +50,13 @@ const sections = computed(() => [
     ...(auth.isAdmin ? [{ to: '/users', label: t('Users') }] : []),
   ] },
 ])
+// A guest sees the Overview, the list pages and the list insights, nothing else.
+const guestPages = computed(() => ['/',
+  ...(auth.guestShow.insights ? ['/insights/lists'] : []),
+  ...(auth.guestShow.lists || auth.guestShow.sources ? ['/lists'] : [])])
+const sections = computed(() => (auth.isGuest
+  ? allSections.value.map((sec) => ({ ...sec, items: sec.items.filter((i) => guestPages.value.includes(i.to)) })).filter((sec) => sec.items.length)
+  : allSections.value))
 const isActive = (item) => (item.to === '/' ? route.path === '/' : route.path === item.to || route.path.startsWith(item.to + '/'))
 const current = computed(() => sections.value.find((sec) => sec.items.some(isActive)) || null)
 const currentItem = computed(() => current.value?.items.find(isActive) || null)
@@ -82,6 +89,10 @@ function onGlobalKey(e) {
   }
 }
 
+const roleLabel = computed(() => {
+  const r = auth.user?.role
+  return { admin: t('Administrator'), editor: t('Editor'), viewer: t('Viewer'), guest: t('Read-only') }[r] || r
+})
 const userMenu = ref(false)
 const userBox = ref(null)
 function onDocClick(e) {
@@ -97,7 +108,7 @@ onBeforeUnmount(() => {
   document.removeEventListener('click', onDocClick)
   stopFleetPolling()
 })
-watch(showShell, (on) => { if (on) startFleetPolling(); else stopFleetPolling() }, { immediate: true })
+watch([showShell, () => auth.isGuest], ([on, guest]) => { if (on && !guest) startFleetPolling(); else stopFleetPolling() }, { immediate: true })
 watch(() => route.path, () => { userMenu.value = false })
 
 // The "pushing changes" toast. Success fades on its own; a failure stays until
@@ -167,14 +178,17 @@ function logout() {
       </nav>
       <div class="sidebar-footer" ref="userBox" @keydown="onUserKey">
         <div v-if="userMenu" class="user-menu" role="menu">
-          <div class="user-menu-row"><span>{{ t('Theme') }}</span><ThemeSwitch /></div>
-          <button class="menu-item" type="button" role="menuitem" @click="logout"><Icon name="logout" :size="16" /> {{ t('Sign out') }}</button>
+          <template v-if="auth.isGuest">
+            <button class="menu-item" type="button" role="menuitem" @click="logout"><Icon name="users" :size="16" /> {{ t('Sign in') }}</button>
+            <button class="menu-item" type="button" role="menuitem" @click="logout"><Icon name="logout" :size="16" /> {{ t('Leave guest session') }}</button>
+          </template>
+          <button v-else class="menu-item" type="button" role="menuitem" @click="logout"><Icon name="logout" :size="16" /> {{ t('Sign out') }}</button>
         </div>
         <button class="user-card" type="button" :aria-expanded="userMenu" aria-haspopup="menu" @click="userMenu = !userMenu">
           <span class="avatar">{{ (auth.user?.username || '?').slice(0, 1).toUpperCase() }}</span>
           <span class="user-text">
-            <span class="user">{{ auth.user?.username }}</span>
-            <span class="role">{{ auth.user?.role }}</span>
+            <span class="user">{{ auth.isGuest ? t('Guest') : auth.user?.username }}</span>
+            <span class="role">{{ roleLabel }}</span>
           </span>
           <Icon name="chevron" :size="14" class="chev" />
         </button>
@@ -194,15 +208,15 @@ function logout() {
           </template>
         </nav>
         <div class="shell-tools">
-          <router-link to="/" class="status-pill" :class="status.kind" :title="t('Open the Overview')">
+          <router-link v-if="!auth.isGuest" to="/" class="status-pill" :class="status.kind" :title="t('Open the Overview')">
             <span class="status-dot" aria-hidden="true"></span>{{ status.text }}
           </router-link>
-          <button class="search-btn" type="button" @click="paletteOpen = true" :aria-label="t('Search pages')">
+          <button v-if="!auth.isGuest" class="search-btn" type="button" @click="paletteOpen = true" :aria-label="t('Search pages')">
             <Icon name="search" :size="16" /><span>{{ t('Search') }}</span><kbd>{{ isMac ? '⌘K' : 'Ctrl+K' }}</kbd>
           </button>
           <ThemeSwitch />
           <LangPicker />
-          <router-link to="/" class="bell" :aria-label="fleet.attention.length ? t('{n} items need attention', { n: fleet.attention.length }) : t('No alerts')" :title="t('Needs attention')">
+          <router-link v-if="!auth.isGuest" to="/" class="bell" :aria-label="fleet.attention.length ? t('{n} items need attention', { n: fleet.attention.length }) : t('No alerts')" :title="t('Needs attention')">
             <Icon name="bell" :size="18" />
             <span v-if="fleet.attention.length" class="bell-count" :class="{ crit: critical }">{{ fleet.attention.length }}</span>
           </router-link>

@@ -15,9 +15,9 @@ from fastapi.responses import StreamingResponse
 from sqlmodel import func, Session, select
 
 from ..database import engine as db_engine
-from ..deps import CurrentUser, RequireEditor, SessionDep
+from ..deps import CurrentUser, GuestOrUser, RequireEditor, SessionDep, guest_gate
 from ..lists import custom, engine as lists_engine, store
-from ..models import AppSetting, utcnow
+from ..models import AppSetting, Role, utcnow
 from ..models import (
     ConfigScope, DomainList, FilterKind, ListEvent, ListSource, LocalEntry, SourceKind,
 )
@@ -118,11 +118,16 @@ def _count(session: Session, dl: DomainList) -> int:
 # Lists
 # --------------------------------------------------------------------------- #
 @router.get("", response_model=list[DomainListRead])
-def list_lists(_: CurrentUser, session: SessionDep, kind: FilterKind | None = Query(default=None)):
+def list_lists(user: GuestOrUser, session: SessionDep, kind: FilterKind | None = Query(default=None)):
+    guest_gate(session, user, "lists")
     stmt = select(DomainList)
     if kind is not None:
         stmt = stmt.where(DomainList.kind == kind)
-    return [_read(session, d, True) for d in _ordered(session.exec(stmt).all())]
+    out = [_read(session, d, True) for d in _ordered(session.exec(stmt).all())]
+    if user.role == Role.guest:
+        for r in out:                    # which zones and servers use a list stays private
+            r.zone_ids, r.server_id = [], None
+    return out
 
 
 def _ordered(rows: list[DomainList]) -> list[DomainList]:
@@ -229,9 +234,10 @@ def _source_role(fmt: str) -> FilterKind:
 
 
 @router.get("/insights")
-def list_insights(_: CurrentUser, session: SessionDep, days: int = Query(default=14, ge=3, le=90),
+def list_insights(user: GuestOrUser, session: SessionDep, days: int = Query(default=14, ge=3, le=90),
                   list_id: int | None = None):
     """Numbers and series for the Insights → Lists page, from the refresh history."""
+    guest_gate(session, user, "insights")
     now = utcnow().replace(tzinfo=None)      # the database keeps naive UTC
     today = now.replace(hour=0, minute=0, second=0, microsecond=0)
     day_starts = [today - timedelta(days=days - 1 - i) for i in range(days)]
@@ -301,7 +307,8 @@ def list_insights(_: CurrentUser, session: SessionDep, days: int = Query(default
             state = "ok"
         health.append({
             "id": s.id, "name": s.name, "role": s.role.value, "state": state, "interval_hours": s.interval_hours,
-            "domains": s.domain_count, "last_ok_at": s.last_ok_at, "last_error": s.last_error,
+            "domains": s.domain_count, "last_ok_at": s.last_ok_at,
+            "last_error": ("Last fetch failed" if user.role == Role.guest else s.last_error) if s.last_error else s.last_error,
             "failures_7d": fails.get(s.id, 0),
         })
     order = {"failing": 0, "stale": 1, "new": 2, "ok": 3, "off": 4}
@@ -322,8 +329,16 @@ def list_insights(_: CurrentUser, session: SessionDep, days: int = Query(default
 
 
 @router.get("/sources", response_model=list[ListSourceRead])
-def list_sources(_: CurrentUser, session: SessionDep):
-    return session.exec(select(ListSource).order_by(func.lower(ListSource.name), ListSource.id)).all()
+def list_sources(user: GuestOrUser, session: SessionDep):
+    guest_gate(session, user, "sources")
+    rows = session.exec(select(ListSource).order_by(func.lower(ListSource.name), ListSource.id)).all()
+    if user.role != Role.guest:
+        return rows
+    out = [ListSourceRead.model_validate(r) for r in rows]
+    for r in out:                        # error text can name internal hosts
+        if r.last_error:
+            r.last_error = "Last fetch failed"
+    return out
 
 
 @router.post("/sources", response_model=ListSourceRead, status_code=status.HTTP_201_CREATED)
@@ -416,10 +431,18 @@ async def refresh_now(source_id: int, _: RequireEditor, session: SessionDep):
 
 
 @router.get("/sources/{source_id}/events", response_model=list[ListEventRead])
-def source_events(source_id: int, _: CurrentUser, session: SessionDep, limit: int = Query(default=30, ge=1, le=200)):
-    return session.exec(
+def source_events(source_id: int, user: GuestOrUser, session: SessionDep, limit: int = Query(default=30, ge=1, le=200)):
+    guest_gate(session, user, "sources")
+    rows = session.exec(
         select(ListEvent).where(ListEvent.source_id == source_id).order_by(ListEvent.at.desc()).limit(limit)
     ).all()
+    if user.role != Role.guest:
+        return rows
+    out = [ListEventRead.model_validate(r) for r in rows]
+    for r in out:
+        if not r.ok:
+            r.message = "Fetch failed"
+    return out
 
 
 # --------------------------------------------------------------------------- #
@@ -557,7 +580,8 @@ def _clean_guide(payload: GuideWrite) -> dict:
 
 
 @router.get("/guide", response_model=GuideRead)
-def get_guide(_: CurrentUser, session: SessionDep):
+def get_guide(user: GuestOrUser, session: SessionDep):
+    guest_gate(session, user, "lists")
     return _guide(session)
 
 

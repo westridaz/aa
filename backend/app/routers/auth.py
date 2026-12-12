@@ -9,8 +9,8 @@ from fastapi.security import OAuth2PasswordRequestForm
 from sqlmodel import select
 
 from ..config import settings
-from ..deps import CurrentUser, SessionDep
-from ..models import Role, User
+from ..deps import GUEST_KEY, GUEST_SUBJECT, GuestOrUser, RequireAdmin, SessionDep, guest_enabled, guest_parts, GUEST_PARTS
+from ..models import AppSetting, Role, User
 from ..oidc import oauth, oidc_configured
 from ..ratelimit import RateLimiter
 from ..schemas import Token, UserRead
@@ -79,17 +79,75 @@ def login(
 
 
 @router.get("/me", response_model=UserRead)
-def me(user: CurrentUser):
+def me(user: GuestOrUser):
     return user
 
 
+# --------------------------------------------------------------------------- #
+# Guest access: off until an admin turns it on. A guest has no account; the
+# token carries role "guest" and only endpoints that take GuestOrUser accept it.
+# --------------------------------------------------------------------------- #
+GUEST_TOKEN_MINUTES = 4 * 60
+guest_limiter = RateLimiter(max_attempts=40, window_seconds=600, lockout_seconds=600)
+
+
+@router.post("/guest", response_model=Token)
+def guest_login(request: Request, session: SessionDep):
+    ip = client_ip(request)
+    key = f"guest:{ip}"
+    retry_after = guest_limiter.retry_after(key)
+    if retry_after:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many requests. Try again later.",
+            headers={"Retry-After": str(retry_after)},
+        )
+    if not guest_enabled(session):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Guest access is turned off")
+    guest_limiter.record_failure(key)      # every sign-in counts, so one address cannot mint tokens in a loop
+    logger.info("Guest sign-in from %s", ip)
+    token = create_access_token(GUEST_SUBJECT, {"role": Role.guest.value, "username": "guest"}, minutes=GUEST_TOKEN_MINUTES)
+    return Token(access_token=token)
+
+
+@router.get("/guest-access")
+def my_guest_access(_: GuestOrUser, session: SessionDep):
+    """The parts a guest may see, so the UI can hide the rest."""
+    return guest_parts(session)
+
+
+@router.get("/guest-settings")
+def get_guest_settings(_: RequireAdmin, session: SessionDep):
+    return {"enabled": guest_enabled(session), "show": guest_parts(session)}
+
+
+@router.put("/guest-settings")
+def put_guest_settings(payload: dict, user: RequireAdmin, session: SessionDep):
+    enabled = bool(payload.get("enabled", guest_enabled(session)))
+    show = guest_parts(session)
+    sent = payload.get("show")
+    if isinstance(sent, dict):
+        show.update({p: bool(sent[p]) for p in GUEST_PARTS if p in sent})
+    value = {"enabled": enabled, "show": show}
+    row = session.get(AppSetting, GUEST_KEY)
+    if row is None:
+        row = AppSetting(key=GUEST_KEY, value=value)
+    else:
+        row.value = value
+    session.add(row)
+    session.commit()
+    logger.warning("Guest access %s by %s", "enabled" if enabled else "disabled", user.username)
+    return {"enabled": enabled, "show": show}
+
+
 @router.get("/config")
-def auth_config():
+def auth_config(session: SessionDep):
     """Public endpoint so the SPA can decide whether to show the OIDC button."""
     return {
         "oidc_enabled": oidc_configured(),
         "oidc_label": settings.oidc_button_label,
         "oidc_display_name": settings.oidc_display_name,
+        "guest_enabled": guest_enabled(session),
     }
 
 

@@ -7,9 +7,12 @@ export const useAuth = defineStore('auth', {
     user: null,
     oidcEnabled: false,
     oidcLabel: 'Sign in with OIDC',
+    guestEnabled: false,
+    guestShow: { backends: true, lists: true, sources: true, insights: true },
   }),
   getters: {
     isAuthenticated: (s) => !!s.token,
+    isGuest: (s) => s.user?.role === 'guest',
     isAdmin: (s) => s.user?.role === 'admin',
     isEditor: (s) => s.user?.role === 'admin' || s.user?.role === 'editor',
   },
@@ -19,6 +22,7 @@ export const useAuth = defineStore('auth', {
         const { data } = await api.get('/auth/config')
         this.oidcEnabled = data.oidc_enabled
         this.oidcLabel = data.oidc_label || this.oidcLabel
+        this.guestEnabled = !!data.guest_enabled
       } catch { /* ignore */ }
     },
     setToken(token) {
@@ -31,9 +35,17 @@ export const useAuth = defineStore('auth', {
       this.setToken(data.access_token)
       await this.fetchMe()
     },
+    async loginAsGuest() {
+      const { data } = await api.post('/auth/guest')
+      this.setToken(data.access_token)
+      await this.fetchMe()
+    },
     async fetchMe() {
       const { data } = await api.get('/auth/me')
       this.user = data
+      if (data.role === 'guest') {
+        try { this.guestShow = (await api.get('/auth/guest-access')).data } catch { /* keep defaults */ }
+      }
       return data
     },
     logout() {

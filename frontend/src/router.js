@@ -3,7 +3,6 @@ import { useAuth } from './stores/auth'
 
 import Login from './views/Login.vue'
 import ListDomains from './views/ListDomains.vue'
-import Dashboard from './views/Dashboard.vue'
 import Traffic from './views/Traffic.vue'
 import InsightsLists from './views/InsightsLists.vue'
 import ListGuide from './views/ListGuide.vue'
@@ -22,10 +21,11 @@ import QueryLog from './views/QueryLog.vue'
 import Provision from './views/Provision.vue'
 import Updates from './views/Updates.vue'
 import Users from './views/Users.vue'
+import Home from './views/Home.vue'
 
 const routes = [
   { path: '/login', name: 'login', component: Login, meta: { public: true } },
-  { path: '/', name: 'dashboard', component: Dashboard },
+  { path: '/', name: 'dashboard', component: Home, meta: { guest: true } },
   { path: '/traffic', name: 'traffic', component: Traffic },
   { path: '/zones', name: 'zones', component: Zones },
   { path: '/hosts', name: 'hosts', component: Hosts },
@@ -35,14 +35,14 @@ const routes = [
   { path: '/dns-settings', name: 'dns-settings', component: DnsSettings },
   { path: '/filtering', name: 'filtering', component: Filtering },
   { path: '/lists', redirect: '/lists/blocklists' },
-  { path: '/lists/blocklists', name: 'lists-blocklists', component: Lists, props: { kind: 'blocklist' } },
-  { path: '/lists/allowlists', name: 'lists-allowlists', component: Lists, props: { kind: 'allowlist' } },
+  { path: '/lists/blocklists', name: 'lists-blocklists', component: Lists, props: { kind: 'blocklist' }, meta: { guest: true } },
+  { path: '/lists/allowlists', name: 'lists-allowlists', component: Lists, props: { kind: 'allowlist' }, meta: { guest: true } },
   { path: '/lists/domains', name: 'lists-domains', component: ListDomains },
   { path: '/lists/guide', name: 'lists-guide', component: ListGuide },
-  { path: '/lists/sources', name: 'lists-sources', component: ListSources },
+  { path: '/lists/sources', name: 'lists-sources', component: ListSources, meta: { guest: true } },
   { path: '/settings', name: 'settings', component: ServerSettings },
   { path: '/clients', name: 'clients', component: Clients },
-  { path: '/insights/lists', name: 'insights-lists', component: InsightsLists },
+  { path: '/insights/lists', name: 'insights-lists', component: InsightsLists, meta: { guest: true } },
   { path: '/query-log', name: 'query-log', component: QueryLog },
   { path: '/updates', name: 'updates', component: Updates },
   { path: '/provision', name: 'provision', component: Provision, meta: { editor: true } },
@@ -57,6 +57,11 @@ router.beforeEach(async (to) => {
   if (!auth.token) return { name: 'login' }
   if (!auth.user) {
     try { await auth.fetchMe() } catch { return { name: 'login' } }
+  }
+  if (auth.isGuest) {
+    const g = auth.guestShow
+    const ok = to.meta.guest && !(to.path.startsWith('/lists/sources') && !g.sources) && !(/^\/lists\/(block|allow)lists/.test(to.path) && !g.lists) && !(to.path === '/insights/lists' && !g.insights)
+    if (!ok) return { name: 'dashboard' }
   }
   if (to.meta.admin && !auth.isAdmin) return { name: 'dashboard' }
   if (to.meta.editor && !auth.isEditor) return { name: 'dashboard' }
