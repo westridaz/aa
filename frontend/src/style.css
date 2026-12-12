@@ -1069,9 +1069,10 @@ button.chip.more:hover { color: var(--text); border-color: var(--text-muted); }
 .channel-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .channel-sum { font-size: 13px; overflow-wrap: anywhere; }
 .channel-actions { display: flex; gap: 8px; margin-top: 8px; }
-.chip { border: 0; border-radius: 6px; padding: 3px 10px; font-size: 12px; font-weight: 600; cursor: pointer; }
-.chip.chip-on { background: var(--green-light); color: var(--green-dark); }
-.chip.chip-off { background: var(--hover); color: var(--text-muted); }
+.state-pill { border: 0; border-radius: 6px; padding: 3px 10px; font-size: 12px; font-weight: 600; cursor: pointer; }
+.state-pill.is-on { background: var(--green-light); color: var(--green-dark); }
+.state-pill.is-off { background: var(--hover); color: var(--text-muted); }
+.drawer .alert-switch { display: flex; margin: 0 0 14px; }
 .notif-two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 16px; align-items: start; }
 .notif-two .card { margin: 0; }
 .notif-sub { margin: 28px 0 12px; font-size: 18px; }
@@ -1084,3 +1085,5 @@ button.chip.more:hover { color: var(--text); border-color: var(--text-muted); }
 .event-row input { width: auto; margin: 0; }
 .drawer-footer { display: flex; gap: 8px; align-items: center; }
 @media (max-width: 900px) { .notif-two { grid-template-columns: 1fr; } .channels-intro { flex-direction: column; align-items: flex-start; } }
+.drawer .form-grid2 { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 12px; }
+.drawer .form-grid2:nth-of-type(n+2) { grid-template-columns: 1fr 1fr; }

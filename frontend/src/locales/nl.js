@@ -1527,4 +1527,14 @@ export default {
   // Retention
   'Retention: how many automatic backups to keep': 'Bewaartermijn: hoeveel automatische back-ups bewaren',
   'When there are more, the oldest automatic ones are removed. Manual backups and the safety copies from restores are kept (the last 3 of those).': 'Als er meer zijn, worden de oudste automatische verwijderd. Handmatige back-ups blijven staan, en van de veiligheidskopieën bij een herstel de laatste 3.',
+
+  // Mail per channel
+  'Needs an email channel for account emails first:': 'Eerst een e-mailkanaal voor accountmails nodig:',
+  'Mail server (SMTP host)': 'Mailserver (SMTP-host)',
+  'Certificates are always checked.': 'Certificaten worden altijd gecontroleerd.',
+  'App password or token': 'App-wachtwoord of token',
+  'Also send account emails through this server (sign-up links and password resets)': 'Verstuur ook accountmails via deze server (aanmeldlinks en wachtwoordherstel)',
+  'Server: {host}': 'Server: {host}',
+  'account emails': 'accountmails',
+  'No channels yet. Add one to get alerts when a backend stops answering, a list source fails, a backup fails and more. To let people sign up and reset their password by email, add an email channel and tick the account emails option.': 'Nog geen kanalen. Voeg er een toe om meldingen te krijgen als een backend niet meer reageert, een lijstbron faalt, een back-up mislukt en meer. Wil je dat mensen zich kunnen aanmelden en hun wachtwoord per e-mail herstellen, voeg dan een e-mailkanaal toe en vink de optie voor accountmails aan.',
 }

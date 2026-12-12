@@ -1,5 +1,5 @@
 <script setup>
-// System → Notifications: channels that receive alerts (email or webhooks), and the outgoing mail server.
+// System → Notifications: the channels that receive alerts (email or webhooks), each with the events it wants.
 import { onMounted, ref } from 'vue'
 import api from '../api'
 import { useAuth } from '../stores/auth'
@@ -8,39 +8,8 @@ import Modal from '../components/Modal.vue'
 import Icon from '../components/Icon.vue'
 
 const auth = useAuth()
-const f = ref({ host: '', port: 587, security: 'starttls', username: '', password: '', from_address: '', from_name: 'AdGuard Admin', link_base: '' })
-const hasPassword = ref(false)
-const configured = ref(false)
-const loading = ref(true)
-const saving = ref(false)
-const msg = ref('')
-const error = ref('')
-
-async function load() {
-  try {
-    const d = (await api.get('/notifications/mail')).data
-    f.value = { host: d.host, port: d.port, security: d.security, username: d.username, password: '', from_address: d.from_address, from_name: d.from_name, link_base: d.link_base }
-    hasPassword.value = d.has_password; configured.value = d.configured
-  } catch (e) { error.value = e.response?.data?.detail || t('Could not load the mail settings') } finally { loading.value = false }
-}
-onMounted(() => { load(); loadChannels() })
-
-function onSecurity() { f.value.port = { starttls: 587, ssl: 465, none: 25 }[f.value.security] || f.value.port }
-
-async function save() {
-  error.value = ''; msg.value = ''; saving.value = true
-  try {
-    const body = { ...f.value, port: Number(f.value.port) }
-    if (!body.password) body.password = null          // empty keeps the saved password
-    const d = (await api.put('/notifications/mail', body)).data
-    hasPassword.value = d.has_password; configured.value = d.configured; f.value.password = ''
-    await auth.loadConfig()
-    msg.value = t('Mail settings saved')
-  } catch (e) { error.value = e.response?.data?.detail || t('Save failed') } finally { saving.value = false }
-}
-
 // ---- channels ----
-const ov = ref({ channels: [], mail_ready: false, admin_emails: [], event_labels: {}, event_groups: [], change_percent: 10, log: [] })
+const ov = ref({ channels: [], admin_emails: [], event_labels: {}, event_groups: [], change_percent: 10, log: [] })
 const chMsg = ref('')
 const chError = ref('')
 const busy = ref(false)
@@ -48,6 +17,7 @@ const pct = ref(10)
 async function loadChannels() {
   try { take((await api.get('/notifications/channels')).data) } catch (e) { chError.value = e.response?.data?.detail || t('Could not load the channels') }
 }
+onMounted(loadChannels)
 function take(d) { ov.value = d; pct.value = d.change_percent }
 const utcMs = (d) => new Date(d.endsWith('Z') || d.includes('+') ? d : d + 'Z')
 const when = (d) => utcMs(d).toLocaleString(localeTag(), { dateStyle: 'short', timeStyle: 'short' })
@@ -62,23 +32,29 @@ const defaultEvents = () => Object.fromEntries(allEvents().map((k) => [k, k !== 
 function openChannel(c) {
   editing.value = c || {}
   tab.value = 'channel'; formError.value = ''; formMsg.value = ''
+  const mail = { host: '', port: 587, security: 'starttls', username: '', password: '', from_address: '', from_name: 'AdGuard Admin', link_base: '', account_mail: !ov.value.channels.some((x) => x.account_mail) }
+  hasPassword.value = !!(c && c.has_password)
   form.value = c
-    ? { name: c.name, kind: c.kind, enabled: c.enabled, recipients: c.recipients, urls: c.urls, events: { ...c.events } }
-    : { name: '', kind: ov.value.mail_ready ? 'email' : 'webhook', enabled: true, recipients: '', urls: '', events: defaultEvents() }
+    ? { id: c.id, name: c.name, kind: c.kind, enabled: c.enabled, recipients: c.recipients, urls: c.urls, events: { ...c.events },
+        host: c.host, port: c.port, security: c.security, username: c.username, password: '', from_address: c.from_address, from_name: c.from_name, link_base: c.link_base, account_mail: c.account_mail }
+    : { name: '', kind: 'email', enabled: true, recipients: '', urls: '', events: defaultEvents(), ...mail }
 }
+const hasPassword = ref(false)
+function onSecurity() { form.value.port = { starttls: 587, ssl: 465, none: 25 }[form.value.security] || form.value.port }
+const payload = () => ({ ...form.value, port: Number(form.value.port), password: form.value.password ? form.value.password : null })
 const closeChannel = () => { editing.value = null }
 const eventCount = (c) => Object.values(c.events).filter(Boolean).length
 function setGroup(g, on) { g.events.forEach((k) => { form.value.events[k] = on }) }
 async function saveChannel() {
   formError.value = ''; busy.value = true
   try {
-    const r = editing.value.id ? await api.put(`/notifications/channels/${editing.value.id}`, form.value) : await api.post('/notifications/channels', form.value)
-    take(r.data); closeChannel(); chMsg.value = t('Channel saved')
+    const r = editing.value.id ? await api.put(`/notifications/channels/${editing.value.id}`, payload()) : await api.post('/notifications/channels', payload())
+    take(r.data); closeChannel(); chMsg.value = t('Channel saved'); auth.loadConfig()
   } catch (e) { formError.value = e.response?.data?.detail || t('Save failed'); tab.value = 'channel' } finally { busy.value = false }
 }
 async function testForm() {
   formError.value = ''; formMsg.value = ''; busy.value = true
-  try { await api.post('/notifications/channels/test', form.value); formMsg.value = t('Test message sent') }
+  try { await api.post('/notifications/channels/test', payload()); formMsg.value = t('Test message sent') }
   catch (e) { formError.value = e.response?.data?.detail || t('Could not send') } finally { busy.value = false }
 }
 async function testSaved(c) {
@@ -100,15 +76,6 @@ async function saveThreshold() {
   try { take((await api.put('/notifications/alert-settings', { change_percent: Number(pct.value) })).data); chMsg.value = t('Saved') } catch (e) { chError.value = e.response?.data?.detail || t('Save failed') }
 }
 
-const to = ref(auth.user?.email || '')
-const testing = ref(false)
-const testMsg = ref('')
-const testError = ref('')
-async function sendTest() {
-  testMsg.value = ''; testError.value = ''; testing.value = true
-  try { await api.post('/notifications/test', { to: to.value }); testMsg.value = t('Test email sent to {to}', { to: to.value }) }
-  catch (e) { testError.value = e.response?.data?.detail || t('Could not send') } finally { testing.value = false }
-}
 </script>
 
 <template>
@@ -128,12 +95,13 @@ async function sendTest() {
       <div v-for="c in ov.channels" :key="c.id" class="card channel-card" :class="{ 'is-off': !c.enabled }">
         <div class="channel-top">
           <strong>{{ c.name }}</strong>
-          <button class="chip" :class="c.enabled ? 'chip-on' : 'chip-off'" :title="t('Switch on or off')" @click="toggle(c)">{{ c.enabled ? t('ON') : t('OFF') }}</button>
+          <button class="state-pill" :class="c.enabled ? 'is-on' : 'is-off'" :title="t('Switch on or off')" @click="toggle(c)">{{ c.enabled ? t('ON') : t('OFF') }}</button>
         </div>
         <div class="muted channel-sum">
           <template v-if="c.kind === 'email'">{{ c.recipients ? t('Email: {to}', { to: c.recipients }) : t('Email: every administrator with an address') }}</template>
           <template v-else>{{ t('Webhook: {n} URL(s)', { n: c.url_count }) }}</template>
         </div>
+        <div v-if="c.kind === 'email'" class="muted channel-sum">{{ t('Server: {host}', { host: c.host }) }}<span v-if="c.account_mail" class="badge" style="margin-left:8px">{{ t('account emails') }}</span></div>
         <div class="muted channel-sum">{{ t('{n} of {total} events', { n: eventCount(c), total: Object.keys(c.events).length }) }}</div>
         <div class="channel-actions">
           <button class="btn btn-sm" :disabled="busy" @click="testSaved(c)">{{ t('Test') }}</button>
@@ -142,7 +110,7 @@ async function sendTest() {
         </div>
       </div>
     </div>
-    <div v-else class="card"><p class="muted" style="margin:0;padding:18px 20px">{{ t('No channels yet. Add one to get alerts when a backend stops answering, a list source fails, a backup fails and more.') }}</p></div>
+    <div v-else class="card"><p class="muted" style="margin:0;padding:18px 20px">{{ t('No channels yet. Add one to get alerts when a backend stops answering, a list source fails, a backup fails and more. To let people sign up and reset their password by email, add an email channel and tick the account emails option.') }}</p></div>
 
     <div class="notif-two">
       <div class="card">
@@ -162,44 +130,6 @@ async function sendTest() {
       </div>
     </div>
 
-    <h2 class="notif-sub">{{ t('Mail server') }}</h2>
-    <div class="profile-wrap" style="padding:0">
-    <div class="card">
-      <div class="card-header"><h2>{{ t('Outgoing mail') }}</h2></div>
-      <form class="card-body" @submit.prevent="save">
-        <p class="muted" style="margin-top:0">{{ t('Used for account activation links, password resets and email channels. Certificates are always checked.') }}</p>
-        <div v-if="error" class="alert alert-error">{{ error }}</div>
-        <div v-if="msg" class="alert alert-success">{{ msg }}</div>
-        <div class="form-row"><label for="m-host">{{ t('Mail server') }}</label><input id="m-host" v-model="f.host" placeholder="smtp.example.com" autocomplete="off" /></div>
-        <div class="form-row"><label for="m-sec">{{ t('Connection') }}</label>
-          <select id="m-sec" v-model="f.security" @change="onSecurity">
-            <option value="starttls">STARTTLS (587)</option><option value="ssl">SSL/TLS (465)</option><option value="none">{{ t('None, plain (25)') }}</option>
-          </select></div>
-        <div class="form-row"><label for="m-port">{{ t('Port') }}</label><input id="m-port" v-model="f.port" type="number" min="1" max="65535" /></div>
-        <div class="form-row"><label for="m-user">{{ t('Username') }}</label><input id="m-user" v-model="f.username" autocomplete="off" /></div>
-        <div class="form-row"><label for="m-pw">{{ t('Password') }}</label>
-          <input id="m-pw" v-model="f.password" type="password" autocomplete="new-password" :placeholder="hasPassword ? t('Saved. Type to replace it.') : ''" /></div>
-        <div class="form-row"><label for="m-from">{{ t('From address') }}</label><input id="m-from" v-model="f.from_address" type="email" placeholder="adguard@example.com" /></div>
-        <div class="form-row"><label for="m-name">{{ t('From name') }}</label><input id="m-name" v-model="f.from_name" maxlength="60" /></div>
-        <div class="form-row"><label for="m-link">{{ t('Address used in email links') }}</label><input id="m-link" v-model="f.link_base" placeholder="https://aa.example.com" />
-          <div class="hint">{{ t('Where the buttons in emails point to. Leave empty to use the address set when the app was installed.') }}</div></div>
-        <button class="btn btn-primary" type="submit" :disabled="saving">{{ saving ? t('Saving…') : t('Save') }}</button>
-      </form>
-    </div>
-
-    <div class="profile-col">
-      <div class="card">
-        <div class="card-header"><h2>{{ t('Send a test email') }}</h2></div>
-        <form class="card-body" @submit.prevent="sendTest">
-          <div v-if="testError" class="alert alert-error">{{ testError }}</div>
-          <div v-if="testMsg" class="alert alert-success">{{ testMsg }}</div>
-          <p v-if="!configured" class="muted" style="margin-top:0">{{ t('Save the settings first.') }}</p>
-          <div class="form-row"><label for="t-to">{{ t('Send to') }}</label><input id="t-to" v-model="to" type="email" required /></div>
-          <button class="btn" type="submit" :disabled="testing || !configured || !to">{{ testing ? t('Sending…') : t('Send test email') }}</button>
-        </form>
-      </div>
-    </div>
-    </div>
   </div>
 
   <Modal v-if="editing" :title="editing.id ? t('Edit channel') : t('Add notification channel')" @close="closeChannel">
@@ -217,10 +147,30 @@ async function sendTest() {
       <label class="alert-switch"><input type="checkbox" v-model="form.enabled" /> {{ t('Enabled') }}</label>
 
       <template v-if="form.kind === 'email'">
-        <div v-if="!ov.mail_ready" class="alert alert-info">{{ t('Set up the mail server below first.') }}</div>
+        <div class="form-grid2">
+          <div class="form-row"><label for="c-host">{{ t('Mail server (SMTP host)') }}</label><input id="c-host" v-model="form.host" placeholder="smtp.example.com" autocomplete="off" /></div>
+          <div class="form-row"><label for="c-port">{{ t('Port') }}</label><input id="c-port" v-model="form.port" type="number" min="1" max="65535" /></div>
+        </div>
+        <div class="form-row"><label for="c-sec">{{ t('Connection') }}</label>
+          <select id="c-sec" v-model="form.security" @change="onSecurity">
+            <option value="starttls">STARTTLS (587)</option><option value="ssl">SSL/TLS (465)</option><option value="none">{{ t('None, plain (25)') }}</option>
+          </select>
+          <div class="hint">{{ t('Certificates are always checked.') }}</div></div>
+        <div class="form-grid2">
+          <div class="form-row"><label for="c-user">{{ t('Username') }}</label><input id="c-user" v-model="form.username" autocomplete="off" placeholder="user@example.com" /></div>
+          <div class="form-row"><label for="c-pw">{{ t('Password') }}</label>
+            <input id="c-pw" v-model="form.password" type="password" autocomplete="new-password" :placeholder="hasPassword ? t('Saved. Type to replace it.') : t('App password or token')" /></div>
+        </div>
+        <div class="form-grid2">
+          <div class="form-row"><label for="c-from">{{ t('From address') }}</label><input id="c-from" v-model="form.from_address" type="email" placeholder="alerts@example.com" /></div>
+          <div class="form-row"><label for="c-fname">{{ t('From name') }}</label><input id="c-fname" v-model="form.from_name" maxlength="60" /></div>
+        </div>
         <div class="form-row"><label for="c-to">{{ t('Recipients (comma-separated)') }}</label>
           <textarea id="c-to" v-model="form.recipients" rows="2" placeholder="admin@example.com, ops@example.com"></textarea>
           <div class="hint">{{ t('Leave empty to use every active administrator with an email address.') }}</div></div>
+        <div class="form-row"><label for="c-link">{{ t('Address used in email links') }}</label><input id="c-link" v-model="form.link_base" placeholder="https://aa.example.com" />
+          <div class="hint">{{ t('Where the buttons in emails point to. Leave empty to use the address set when the app was installed.') }}</div></div>
+        <label class="alert-switch"><input type="checkbox" v-model="form.account_mail" /> {{ t('Also send account emails through this server (sign-up links and password resets)') }}</label>
       </template>
       <template v-else>
         <div class="form-row"><label for="c-urls">{{ t('Webhook URLs (one per line)') }}</label>

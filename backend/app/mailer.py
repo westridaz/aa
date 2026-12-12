@@ -13,10 +13,10 @@ from email.message import EmailMessage
 from email.utils import formataddr, make_msgid
 from typing import Optional
 
-from sqlmodel import Session
+from sqlmodel import Session, select
 
 from .config import settings
-from .models import AppSetting
+from .models import AppSetting, NotificationChannel
 from .security import decrypt_secret, encrypt_secret
 
 logger = logging.getLogger("adguard_admin.mail")
@@ -50,9 +50,9 @@ class MailConfig:
         return (self.link_base or settings.public_base_url).rstrip("/")
 
 
-def load(session: Session) -> MailConfig:
-    row = session.get(AppSetting, MAIL_KEY)
-    v = row.value if row and isinstance(row.value, dict) else {}
+def from_dict(v: dict) -> MailConfig:
+    """Mail settings as kept on a channel (the password is stored encrypted)."""
+    v = v if isinstance(v, dict) else {}
     return MailConfig(
         host=v.get("host", ""), port=int(v.get("port") or 587),
         security=v.get("security") if v.get("security") in SECURITY_MODES else "starttls",
@@ -62,21 +62,28 @@ def load(session: Session) -> MailConfig:
     )
 
 
-def save(session: Session, data: dict, keep_password: bool) -> None:
+def from_channel(ch: NotificationChannel) -> MailConfig:
+    return from_dict(ch.smtp)
+
+
+def load(session: Session) -> MailConfig:
+    """The mail server for account emails (activation, password reset): the email channel marked for it.
+    Older installs kept one global setting instead; it is used until it has been moved onto a channel."""
+    for ch in session.exec(select(NotificationChannel).where(NotificationChannel.account_mail == True)).all():  # noqa: E712
+        cfg = from_channel(ch)
+        if cfg.configured:
+            return cfg
     row = session.get(AppSetting, MAIL_KEY)
-    old = row.value if row and isinstance(row.value, dict) else {}
-    value = {
-        "host": data["host"], "port": data["port"], "security": data["security"],
-        "username": data["username"], "from_address": data["from_address"],
-        "from_name": data["from_name"], "link_base": data["link_base"],
-        "password_enc": old.get("password_enc") if keep_password else encrypt_secret(data.get("password") or ""),
+    return from_dict(row.value if row and isinstance(row.value, dict) else {})
+
+
+def smtp_value(data: dict, old: dict | None, keep_password: bool) -> dict:
+    """What to store on a channel for the given settings; the password stays encrypted."""
+    return {
+        "host": data["host"], "port": data["port"], "security": data["security"], "username": data["username"],
+        "from_address": data["from_address"], "from_name": data["from_name"], "link_base": data["link_base"],
+        "password_enc": (old or {}).get("password_enc") if keep_password else encrypt_secret(data.get("password") or ""),
     }
-    if row is None:
-        row = AppSetting(key=MAIL_KEY, value=value)
-    else:
-        row.value = value
-    session.add(row)
-    session.commit()
 
 
 def registration_enabled(session: Session) -> bool:

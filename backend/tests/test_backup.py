@@ -140,12 +140,10 @@ def test_api_is_admin_only_and_round_trips(client, admin_headers, viewer_headers
 def test_restore_needs_the_word_and_signals_by_mail(client, admin_headers, session, monkeypatch):
     sent = []
     monkeypatch.setattr(mailer, "send_quietly", lambda cfg, to, subject, text, html=None: sent.append((to, subject, text)))
-    mail = {"host": "smtp.example.test", "port": 587, "security": "starttls", "username": "", "password": None,
-            "from_address": "a@example.test", "from_name": "AA", "link_base": ""}
-    client.put("/api/notifications/mail", json=mail, headers=admin_headers)
     name = client.post("/api/backups/run", headers=admin_headers).json()["made"]
     # the channel is made AFTER the backup, so the restored data has none: the notice must still go out
-    ch = {"name": "Ops", "kind": "email", "enabled": True, "recipients": "ops@example.test", "urls": "", "events": {}}
+    ch = {"name": "Ops", "kind": "email", "enabled": True, "recipients": "ops@example.test", "urls": "", "events": {},
+          "host": "smtp.example.test", "port": 587, "security": "starttls", "from_address": "a@example.test"}
     assert client.post("/api/notifications/channels", json=ch, headers=admin_headers).status_code == 200
     assert client.post(f"/api/backups/{name}/restore", json={"confirm": "nope"}, headers=admin_headers).status_code == 422
     r = client.post(f"/api/backups/{name}/restore", json={"confirm": "restore"}, headers=admin_headers)

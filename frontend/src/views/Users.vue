@@ -95,7 +95,7 @@ onMounted(load)
         <div>
           <strong>{{ t('Account sign-up') }}</strong>
           <div class="muted">{{ t('Shows “Create an account” on the sign-in page. People confirm their email address with a link, then get read-only (Viewer) access. You can change their role here afterwards.') }}</div>
-          <div v-if="!mailReady" class="muted">{{ t('Needs outgoing mail first:') }} <router-link to="/notifications">{{ t('System → Notifications') }}</router-link></div>
+          <div v-if="!mailReady" class="muted">{{ t('Needs an email channel for account emails first:') }} <router-link to="/notifications">{{ t('System → Notifications') }}</router-link></div>
           <div v-if="signupError" class="alert alert-error" style="margin-top:8px">{{ signupError }}</div>
         </div>
         <button class="btn" :class="signupOn ? 'btn-primary' : ''" :disabled="!mailReady && !signupOn" role="switch" :aria-checked="signupOn" @click="setSignup(!signupOn)">

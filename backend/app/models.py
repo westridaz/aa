@@ -607,6 +607,8 @@ class NotificationChannel(SQLModel, table=True):
     enabled: bool = True
     recipients: list = Field(default_factory=list, sa_type=JSON)      # email: addresses; empty = every admin with an email
     urls_enc: Optional[str] = None                      # webhook: the URLs, one encrypted JSON list (they carry tokens)
+    smtp: dict = Field(default_factory=dict, sa_type=JSON)            # email: the mail server this channel sends through
+    account_mail: bool = False                          # email: also the server for activation and password-reset mails
     events: dict = Field(default_factory=dict, sa_type=JSON)
     created_at: datetime = Field(default_factory=utcnow)
 

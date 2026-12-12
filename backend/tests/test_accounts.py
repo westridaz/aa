@@ -29,8 +29,13 @@ def outbox(monkeypatch):
     return sent
 
 
+def _channel(**over):
+    return {"name": "Mail", "kind": "email", "enabled": False, "recipients": "", "urls": "", "events": {},
+            "account_mail": True, **MAIL, **over}
+
+
 def _setup_mail(client, h):
-    assert client.put("/api/notifications/mail", json=MAIL, headers=h).status_code == 200
+    assert client.post("/api/notifications/channels", json=_channel(), headers=h).status_code == 200
 
 
 def _open_signup(client, h):
@@ -57,8 +62,8 @@ def test_signup_is_closed_until_an_admin_opens_it(client, admin_headers):
 
 def test_only_admins_change_the_switches(client, viewer_headers):
     assert client.put("/api/auth/registration-settings", json={"enabled": True}, headers=viewer_headers).status_code == 403
-    assert client.put("/api/notifications/mail", json=MAIL, headers=viewer_headers).status_code == 403
-    assert client.post("/api/notifications/test", json={"to": "a@b.test"}, headers=viewer_headers).status_code == 403
+    assert client.post("/api/notifications/channels", json=_channel(), headers=viewer_headers).status_code == 403
+    assert client.post("/api/notifications/channels/test", json=_channel(), headers=viewer_headers).status_code == 403
 
 
 def test_signup_activation_and_default_role(client, admin_headers, outbox):
@@ -154,18 +159,46 @@ def test_reset_cannot_activate_an_unactivated_account(client, admin_headers, ses
 
 def test_mail_settings_keep_the_password_and_hide_it(client, admin_headers):
     _setup_mail(client, admin_headers)
-    again = dict(MAIL, password=None, host="smtp2.example.test")
-    r = client.put("/api/notifications/mail", json=again, headers=admin_headers).json()
-    assert r["has_password"] is True and "password" not in r and r["host"] == "smtp2.example.test"
-    assert mailer.load.__name__ == "load"
+    cid = client.get("/api/notifications/channels", headers=admin_headers).json()["channels"][0]["id"]
+    again = _channel(password=None, host="smtp2.example.test")
+    ch = client.put(f"/api/notifications/channels/{cid}", json=again, headers=admin_headers).json()["channels"][0]
+    assert ch["has_password"] is True and "password" not in ch and ch["host"] == "smtp2.example.test"
+
+
+def test_only_one_channel_sends_account_mail(client, admin_headers):
+    _setup_mail(client, admin_headers)
+    r = client.post("/api/notifications/channels", json=_channel(name="Second", host="other.example.test"), headers=admin_headers).json()
+    flags = {c["name"]: c["account_mail"] for c in r["channels"]}
+    assert flags == {"Mail": False, "Second": True}
+    assert client.post("/api/notifications/channels", json={"name": "Hook", "kind": "webhook", "urls": "ntfy://x", "account_mail": True}, headers=admin_headers).status_code == 422
+
+
+def test_an_email_channel_needs_a_mail_server(client, admin_headers):
+    assert client.post("/api/notifications/channels", json=_channel(host=""), headers=admin_headers).status_code == 422
+    assert client.post("/api/notifications/channels", json=_channel(from_address="nope"), headers=admin_headers).status_code == 422
+    assert client.post("/api/notifications/channels", json=_channel(port=70000), headers=admin_headers).status_code == 422
 
 
 def test_test_mail_reports_errors(client, admin_headers, monkeypatch):
-    _setup_mail(client, admin_headers)
-
     def boom(*a, **k):
         raise mailer.MailError("The mail server refused the username or password")
     monkeypatch.setattr(mailer, "send", boom)
-    r = client.post("/api/notifications/test", json={"to": "a@example.test"}, headers=admin_headers)
+    r = client.post("/api/notifications/channels/test", json=_channel(recipients="a@example.test"), headers=admin_headers)
     assert r.status_code == 400 and "refused" in r.json()["detail"]
-    assert client.post("/api/notifications/test", json={"to": "a@b.test, c@d.test"}, headers=admin_headers).status_code == 422
+    assert client.post("/api/notifications/channels/test", json=_channel(recipients="a@b.test, nope"), headers=admin_headers).status_code == 422
+
+
+def test_an_old_global_mail_setup_moves_onto_a_channel(session):
+    from app import alerts
+    from app.models import AppSetting
+    from app.security import encrypt_secret
+    session.add(AppSetting(key="mail", value={"host": "smtp.old.test", "port": 465, "security": "ssl", "username": "u", "password_enc": encrypt_secret("pw"),
+                                                "from_address": "a@old.test", "from_name": "AA", "link_base": ""}))
+    session.commit()
+    assert mailer.load(session).host == "smtp.old.test"            # still works before it is moved
+    alerts.migrate(session)
+    alerts.migrate(session)
+    rows = alerts.channels(session)
+    assert len(rows) == 1 and rows[0].account_mail and rows[0].enabled is False
+    cfg = mailer.load(session)
+    assert cfg.host == "smtp.old.test" and cfg.password == "pw" and session.get(AppSetting, "mail") is None

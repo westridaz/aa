@@ -132,7 +132,7 @@ MAIL = {"host": "smtp.example.test", "port": 587, "security": "starttls", "usern
 
 
 def _email(**over):
-    return {"name": "Ops", "kind": "email", "enabled": True, "recipients": "ops@example.test", "urls": "", "events": {}, **over}
+    return {"name": "Ops", "kind": "email", "enabled": True, "recipients": "ops@example.test", "urls": "", "events": {}, **MAIL, **over}
 
 
 def _hook(**over):
@@ -143,7 +143,6 @@ def test_each_channel_gets_only_its_events_in_one_digest(client, admin_headers, 
     mails, hooks = [], []
     monkeypatch.setattr(mailer, "send_quietly", lambda cfg, to, subject, text, html=None: mails.append((to, text)))
     monkeypatch.setattr(alerts, "send_webhooks", lambda urls, subject, items: hooks.append((urls, [i[1] for i in items])) or True)
-    client.put("/api/notifications/mail", json=MAIL, headers=admin_headers)
     for n in ("dns-1", "dns-2"):
         _server(session, n, SyncStatus.offline)
     for _ in range(alerts.DOWN_AFTER + 1):
@@ -172,8 +171,6 @@ def select_servers():
 def test_channel_api_validates_and_needs_an_admin(client, admin_headers, viewer_headers):
     assert client.get("/api/notifications/channels", headers=viewer_headers).status_code == 403
     assert client.post("/api/notifications/channels", json=_email(), headers=viewer_headers).status_code == 403
-    assert client.post("/api/notifications/channels", json=_email(), headers=admin_headers).status_code == 400      # no mail yet
-    client.put("/api/notifications/mail", json=MAIL, headers=admin_headers)
     for bad in (_email(name=" "), _email(recipients="nope"), _hook(urls=""), _hook(urls="bogus://x"), _hook(kind="pigeon")):
         assert client.post("/api/notifications/channels", json=bad, headers=admin_headers).status_code == 422, bad
     r = client.post("/api/notifications/channels", json=_hook(), headers=admin_headers).json()
@@ -197,8 +194,8 @@ def test_test_buttons(client, admin_headers, monkeypatch):
     sent = []
     monkeypatch.setattr(alerts, "send_webhooks", lambda urls, subject, items: sent.append(urls) or True)
     monkeypatch.setattr(mailer, "send_quietly", lambda cfg, to, subject, text, html=None: sent.append(to))
-    assert client.post("/api/notifications/channels/test", json=_email(), headers=admin_headers).status_code == 400   # no mail
-    client.put("/api/notifications/mail", json=MAIL, headers=admin_headers)
+    monkeypatch.setattr(mailer, "send", lambda cfg, to, subject, text, html=None: sent.append(to))
+    assert client.post("/api/notifications/channels/test", json=_email(host=""), headers=admin_headers).status_code == 422   # no mail server
     assert client.post("/api/notifications/channels/test", json=_email(recipients="a@example.test, b@example.test"), headers=admin_headers).json()["ok"]
     assert sent == ["a@example.test", "b@example.test"]
     sent.clear()

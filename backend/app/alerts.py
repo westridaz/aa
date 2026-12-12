@@ -157,13 +157,43 @@ def active_channels(session: Session) -> list[NotificationChannel]:
 
 def snapshot(session: Session) -> list[dict]:
     """The enabled channels as plain data, so they can still be used after the database is replaced."""
-    return [{"kind": c.kind, "recipients": list(c.recipients or []), "urls": channel_urls(c), "events": clean_events(c.events)}
+    return [{"kind": c.kind, "recipients": list(c.recipients or []), "urls": channel_urls(c), "events": clean_events(c.events),
+             "mail": mailer.from_channel(c) if c.kind == "email" else None}
             for c in active_channels(session)]
 
 
 def admin_emails(session: Session) -> list[str]:
     rows = session.exec(select(User).where(User.role == Role.admin, User.is_active == True)).all()  # noqa: E712
     return [u.email for u in rows if u.email]
+
+
+def migrate(session: Session) -> None:
+    migrate_legacy(session)
+    migrate_mail(session)
+
+
+def migrate_mail(session: Session) -> None:
+    """Older versions had one mail server for the whole app. It now lives on the email channels: copy it to
+    each one that has none, and mark one of them for account emails, so nothing stops working."""
+    if session.get(AppSetting, "mail_moved") is not None:
+        return
+    row = session.get(AppSetting, mailer.MAIL_KEY)
+    if row is not None and isinstance(row.value, dict) and row.value.get("host") and row.value.get("from_address"):
+        old = dict(row.value)
+        emails = [c for c in channels(session) if c.kind == "email"]
+        if not emails:
+            ch = NotificationChannel(name="Email", kind="email", enabled=False, recipients=[], events=clean_events(None))
+            session.add(ch)
+            emails = [ch]
+        for c in emails:
+            if not mailer.from_channel(c).configured:
+                c.smtp = dict(old)
+        first = next((c for c in emails if c.enabled), emails[0])
+        first.account_mail = True
+        session.add_all(emails)
+        session.delete(row)
+    session.add(AppSetting(key="mail_moved", value={"done": True}))
+    session.commit()
 
 
 def migrate_legacy(session: Session) -> None:
@@ -314,19 +344,20 @@ def send_webhooks(urls: list[str], subject: str, items: list[tuple[str, str, str
     return ok
 
 
-def send_to_channel(session: Session, ch: dict, items: list[tuple[str, str, str]]) -> bool:
-    """Deliver items (already filtered) through one channel. True when it went out."""
+def send_to_channel(session: Session, ch: dict, items: list[tuple[str, str, str]], strict: bool = False) -> bool:
+    """Deliver items (already filtered) through one channel. True when it went out.
+    With strict, a mail problem is raised (so a test can say why) instead of only being logged."""
     subject = _subject(items)
     if ch["kind"] == "webhook":
         return send_webhooks(ch["urls"], subject, items)
-    cfg = mailer.load(session)
+    cfg = ch.get("mail") or mailer.MailConfig()
     to = ch["recipients"] or admin_emails(session)
     if not cfg.configured or not to:
         logger.warning("Alert not sent by email: %s", "mail is not set up" if not cfg.configured else "no recipients")
         return False
     subject, text, html = mail_templates.alert_digest([(lvl, txt) for lvl, _k, txt in items], cfg.base_url, subject)
     for addr in to:
-        mailer.send_quietly(cfg, addr, subject, text, html)
+        (mailer.send if strict else mailer.send_quietly)(cfg, addr, subject, text, html)
     return True
 
 
@@ -350,7 +381,7 @@ def deliver(session: Session, items: list[tuple[str, str, str]], chans: list[dic
 
 def run_check() -> int:
     with Session(engine) as session:
-        migrate_legacy(session)
+        migrate(session)
         chans = snapshot(session)
         if not chans:
             return 0

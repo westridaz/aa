@@ -48,6 +48,10 @@ if _IS_SQLITE:
 # Columns added after the first release. create_all() does not ALTER existing
 # tables, so we add any missing ones on startup (SQLite-friendly, no Alembic).
 _ADDED_COLUMNS = {
+    "notificationchannel": {
+        "smtp": "JSON",
+        "account_mail": "BOOLEAN DEFAULT 0",
+    },
     "user": {
         "display_name": "TEXT",
         "created_via": "TEXT",
