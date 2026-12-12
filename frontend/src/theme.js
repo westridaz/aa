@@ -1,13 +1,10 @@
 import { ref } from 'vue'
 
 const KEY = 'theme'
-// `theme` is what is on screen (light or dark); `themePref` is the choice,
-// which can also be "system" (follow the operating system) or "auto"
-// (light from 07:00 to 19:00, dark otherwise, by the device's clock).
+// `theme` is what is on screen (light or dark); `themePref` is the choice: "light", "dark" or
+// "auto" (light from 07:00 to 19:00, dark otherwise, by the device's clock).
 export const theme = ref('light')
-export const themePref = ref('system')
-
-const mq = typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null
+export const themePref = ref('auto')
 
 export const AUTO_LIGHT_FROM = 7
 export const AUTO_DARK_FROM = 19
@@ -17,8 +14,7 @@ const byClock = () => {
 }
 
 function apply() {
-  const t = themePref.value === 'system' ? (mq && mq.matches ? 'dark' : 'light')
-    : themePref.value === 'auto' ? byClock() : themePref.value
+  const t = themePref.value === 'auto' ? byClock() : themePref.value
   document.documentElement.setAttribute('data-theme', t)
   theme.value = t
   const meta = document.querySelector('meta[name="theme-color"]')
@@ -28,9 +24,8 @@ function apply() {
 export function initTheme() {
   let saved = null
   try { saved = localStorage.getItem(KEY) } catch { /* private mode */ }
-  themePref.value = ['system', 'auto', 'light', 'dark'].includes(saved) ? saved : 'system'
+  themePref.value = saved === 'light' || saved === 'dark' ? saved : 'auto'   // an older "system" choice becomes automatic
   apply()
-  if (mq && mq.addEventListener) mq.addEventListener('change', () => { if (themePref.value === 'system') apply() })
   // The schedule switches by itself: check the clock every minute and when the tab comes back.
   setInterval(() => { if (themePref.value === 'auto') apply() }, 60000)
   document.addEventListener('visibilitychange', () => { if (!document.hidden && themePref.value === 'auto') apply() })
