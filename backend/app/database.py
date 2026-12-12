@@ -55,6 +55,9 @@ _ADDED_COLUMNS = {
     "user": {
         "display_name": "TEXT",
         "created_via": "TEXT",
+        "avatar_color": "TEXT",
+        "last_login_at": "DATETIME",
+        "token_version": "INTEGER DEFAULT 0",
         "totp_secret": "TEXT",
         "totp_enabled": "BOOLEAN DEFAULT 0",
         "totp_recovery": "JSON",

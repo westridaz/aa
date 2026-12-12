@@ -118,6 +118,9 @@ class User(SQLModel, table=True):
     email: Optional[str] = Field(default=None, index=True)
     display_name: Optional[str] = None
     created_via: Optional[str] = None            # "signup" for accounts people made themselves
+    avatar_color: Optional[str] = None           # one of the profile colours; None means the default green
+    last_login_at: Optional[datetime] = None
+    token_version: int = 0                       # raised to sign the account out everywhere at once
     # Optional second sign-in step (see totp.py). The secret is stored encrypted;
     # recovery codes are stored only as hashes and each works once.
     totp_secret: Optional[str] = None
@@ -130,6 +133,10 @@ class User(SQLModel, table=True):
     # Subject claim from the OIDC provider; links the external identity.
     oidc_sub: Optional[str] = Field(default=None, index=True, unique=True)
     created_at: datetime = Field(default_factory=utcnow)
+
+    @property
+    def recovery_codes_left(self) -> int:
+        return len(self.totp_recovery or [])
 
 
 class EmailToken(SQLModel, table=True):

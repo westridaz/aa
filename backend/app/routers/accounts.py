@@ -194,6 +194,7 @@ def reset(payload: ResetIn, session: SessionDep):
     if user is None or not user.is_active:
         raise HTTPException(status_code=400, detail="This link has expired or was already used")
     user.hashed_password = hash_password(payload.new_password)
+    user.token_version = (user.token_version or 0) + 1
     session.add(user)
     # Any other reset link still outstanding for this account dies with this one.
     for t in session.exec(select(EmailToken).where(EmailToken.user_id == user.id, EmailToken.kind == "reset",

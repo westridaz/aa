@@ -197,7 +197,7 @@ function logout() {
           </template>
         </div>
         <button class="user-card" type="button" :aria-expanded="userMenu" aria-haspopup="menu" @click="userMenu = !userMenu">
-          <span class="avatar">{{ (shownName || '?').slice(0, 1).toUpperCase() }}</span>
+          <span class="avatar" :class="'av-' + (auth.user?.avatar_color || 'green')">{{ (shownName || '?').slice(0, 1).toUpperCase() }}</span>
           <span class="user-text">
             <span class="user">{{ shownName }}</span>
             <span class="role">{{ roleLabel }}</span>

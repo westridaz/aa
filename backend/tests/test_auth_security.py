@@ -329,7 +329,7 @@ def test_password_change_needs_the_current_password(client, session):
     h = auth_headers(client, "pat", "pw-for-tests-123")
     assert client.post("/api/auth/password", json={"current_password": "wrong", "new_password": "a-new-password-1"}, headers=h).status_code == 400
     assert client.post("/api/auth/password", json={"current_password": "pw-for-tests-123", "new_password": "short"}, headers=h).status_code == 422
-    assert client.post("/api/auth/password", json={"current_password": "pw-for-tests-123", "new_password": "a-new-password-1"}, headers=h).status_code == 204
+    assert client.post("/api/auth/password", json={"current_password": "pw-for-tests-123", "new_password": "a-new-password-1"}, headers=h).status_code == 200
     assert client.post("/api/auth/token", data={"username": "pat", "password": "a-new-password-1"}).status_code == 200
     assert client.post("/api/auth/token", data={"username": "pat", "password": "pw-for-tests-123"}).status_code == 401
 
@@ -340,3 +340,33 @@ def test_guest_cannot_use_the_profile(client, admin_headers):
     h = {"Authorization": f"Bearer {g}"}
     assert client.patch("/api/auth/profile", json={"display_name": "x"}, headers=h).status_code == 403
     assert client.post("/api/auth/password", json={"current_password": "a", "new_password": "bbbbbbbbb"}, headers=h).status_code == 403
+
+
+def test_profile_colour_last_sign_in_and_signing_out_everywhere(client, session):
+    from tests.conftest import auth_headers, make_user
+    from app.models import Role
+    make_user(session, "colourful", Role.viewer)
+    first = auth_headers(client, "colourful", "pw-for-tests-123")
+    second = auth_headers(client, "colourful", "pw-for-tests-123")       # another device
+    me = client.get("/api/auth/me", headers=first).json()
+    assert me["last_login_at"] and me["avatar_color"] is None and me["recovery_codes_left"] == 0
+    assert client.patch("/api/auth/profile", json={"avatar_color": "magenta"}, headers=first).status_code == 422
+    assert client.patch("/api/auth/profile", json={"avatar_color": "teal"}, headers=first).json()["avatar_color"] == "teal"
+    assert client.patch("/api/auth/profile", json={"avatar_color": None}, headers=first).json()["avatar_color"] is None
+    # sign out everywhere: the other device stops working, this one carries on with a fresh token
+    fresh = client.post("/api/auth/sessions/revoke", headers=first).json()["access_token"]
+    assert client.get("/api/auth/me", headers=second).status_code == 401
+    assert client.get("/api/auth/me", headers=first).status_code == 401
+    assert client.get("/api/auth/me", headers={"Authorization": f"Bearer {fresh}"}).status_code == 200
+
+
+def test_changing_the_password_signs_the_other_devices_out(client, session):
+    from tests.conftest import auth_headers, make_user
+    from app.models import Role
+    make_user(session, "mover", Role.viewer)
+    here = auth_headers(client, "mover", "pw-for-tests-123")
+    there = auth_headers(client, "mover", "pw-for-tests-123")
+    r = client.post("/api/auth/password", json={"current_password": "pw-for-tests-123", "new_password": "a-new-password-1"}, headers=here)
+    assert r.status_code == 200
+    assert client.get("/api/auth/me", headers=there).status_code == 401
+    assert client.get("/api/auth/me", headers={"Authorization": f"Bearer {r.json()['access_token']}"}).status_code == 200

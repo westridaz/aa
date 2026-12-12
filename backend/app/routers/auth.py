@@ -10,7 +10,7 @@ from sqlmodel import func, select
 
 from ..config import settings
 from ..deps import CurrentUser, GUEST_KEY, GUEST_SUBJECT, GuestOrUser, RequireAdmin, SessionDep, guest_enabled, guest_parts, GUEST_PARTS
-from ..models import AppSetting, Role, User
+from ..models import AppSetting, Role, User, utcnow
 from ..oidc import oauth, oidc_configured
 from ..ratelimit import RateLimiter
 from ..schemas import PasswordChange, ProfileUpdate, Token, TotpCode, TotpDisable, TotpPassword, UserRead
@@ -132,8 +132,14 @@ def login(
 
     for key in keys:
         login_limiter.record_success(key)
-    token = create_access_token(str(user.id), {"role": user.role.value, "username": user.username})
-    return Token(access_token=token)
+    user.last_login_at = utcnow()
+    session.add(user)
+    session.commit()
+    return Token(access_token=_token_for(user))
+
+
+def _token_for(user: User) -> str:
+    return create_access_token(str(user.id), {"role": user.role.value, "username": user.username, "tv": user.token_version or 0})
 
 
 @router.get("/me", response_model=UserRead)
@@ -146,6 +152,7 @@ def me(user: GuestOrUser):
 # --------------------------------------------------------------------------- #
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 PASSWORD_MIN = 8
+AVATAR_COLORS = ("green", "blue", "purple", "pink", "orange", "teal", "red", "slate")
 
 
 @router.patch("/profile", response_model=UserRead)
@@ -161,13 +168,18 @@ def update_profile(payload: ProfileUpdate, user: CurrentUser, session: SessionDe
         if email and (len(email) > 254 or not _EMAIL_RE.match(email)):
             raise HTTPException(status_code=422, detail="That does not look like an email address")
         user.email = email or None
+    if "avatar_color" in data:
+        color = data["avatar_color"]
+        if color not in (None, "") and color not in AVATAR_COLORS:
+            raise HTTPException(status_code=422, detail="Choose one of the colours shown")
+        user.avatar_color = color or None
     session.add(user)
     session.commit()
     session.refresh(user)
     return user
 
 
-@router.post("/password", status_code=status.HTTP_204_NO_CONTENT)
+@router.post("/password")
 def change_password(payload: PasswordChange, request: Request, user: CurrentUser, session: SessionDep):
     if not user.hashed_password:
         raise HTTPException(status_code=400, detail="This account signs in through single sign-on and has no password here")
@@ -181,9 +193,21 @@ def change_password(payload: PasswordChange, request: Request, user: CurrentUser
     if len(payload.new_password) < PASSWORD_MIN:
         raise HTTPException(status_code=422, detail=f"The new password must be at least {PASSWORD_MIN} characters")
     user.hashed_password = hash_password(payload.new_password)
+    user.token_version = (user.token_version or 0) + 1          # every other session signs out
     session.add(user)
     session.commit()
     logger.info("Password changed by %s", user.username)
+    return Token(access_token=_token_for(user))                 # this one stays signed in
+
+
+@router.post("/sessions/revoke")
+def sign_out_everywhere(user: CurrentUser, session: SessionDep):
+    """Sign out every device, this one excepted (it gets a fresh token)."""
+    user.token_version = (user.token_version or 0) + 1
+    session.add(user)
+    session.commit()
+    logger.warning("%s signed out of all devices", user.username)
+    return Token(access_token=_token_for(user))
 
 
 # --------------------------------------------------------------------------- #
@@ -233,6 +257,23 @@ def totp_enable(payload: TotpCode, user: CurrentUser, session: SessionDep):
     session.add(user)
     session.commit()
     logger.warning("Two-step sign-in turned on for %s", user.username)
+    return {"recovery_codes": codes}
+
+
+@router.post("/totp/recovery")
+def totp_new_recovery_codes(payload: TotpDisable, user: CurrentUser, session: SessionDep):
+    """Replace the recovery codes with a fresh set (the old ones stop working)."""
+    _check_password(user, payload.password)
+    if not user.totp_enabled:
+        raise HTTPException(status_code=400, detail="Two-step sign-in is not on")
+    if not _accept_second_step(session, user, payload.code):
+        login_limiter.record_failure(f"user:{user.username.lower()}")
+        raise HTTPException(status_code=400, detail="That code is not correct")
+    codes = totp.new_recovery_codes()
+    user.totp_recovery = [totp.hash_recovery(c) for c in codes]
+    session.add(user)
+    session.commit()
+    logger.warning("New recovery codes made for %s", user.username)
     return {"recovery_codes": codes}
 
 
@@ -460,6 +501,9 @@ async def oidc_callback(request: Request, session: SessionDep):
     if not user.is_active:
         raise HTTPException(status_code=403, detail="Account disabled")
 
-    access = create_access_token(str(user.id), {"role": user.role.value, "username": user.username})
+    user.last_login_at = utcnow()
+    session.add(user)
+    session.commit()
+    access = _token_for(user)
     # Hand the token to the SPA via fragment so it never hits server logs.
     return RedirectResponse(url=f"{settings.frontend_url}/login#token={access}")

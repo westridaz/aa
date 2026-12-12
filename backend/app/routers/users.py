@@ -54,6 +54,7 @@ def update_user(user_id: int, payload: UserUpdate, admin: RequireAdmin, session:
     data = payload.model_dump(exclude_unset=True)
     if "password" in data and data["password"]:
         user.hashed_password = hash_password(data.pop("password"))
+        user.token_version = (user.token_version or 0) + 1
     else:
         data.pop("password", None)
     # Guard against an admin locking themselves out.

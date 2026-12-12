@@ -1570,4 +1570,32 @@ export default {
   'Appearance saved': 'Weergave opgeslagen',
   'Could not load the settings': 'De instellingen konden niet worden geladen',
   'Only changes how you see the app, in this browser. Choose "Default" to follow the setting your administrator chose.': 'Verandert alleen hoe jij de app ziet, in deze browser. Kies "Standaard" om de instelling van je beheerder te volgen.',
+
+  // Profile polish
+  'Green': 'Groen',
+  'Blue': 'Blauw',
+  'Purple': 'Paars',
+  'Pink': 'Roze',
+  'Orange': 'Oranje',
+  'Teal': 'Groenblauw',
+  'Red': 'Rood',
+  'Slate': 'Leisteen',
+  'Last sign-in': 'Laatste aanmelding',
+  'No email address yet': 'Nog geen e-mailadres',
+  'Avatar colour': 'Kleur van je avatar',
+  'Password changed. Your other devices were signed out.': 'Wachtwoord gewijzigd. Je andere apparaten zijn afgemeld.',
+  'Signed out everywhere else.': 'Overal elders afgemeld.',
+  'Recovery codes left: {n}': 'Herstelcodes over: {n}',
+  'New recovery codes…': 'Nieuwe herstelcodes…',
+  'Enter your password and a current code to make a fresh set. The old codes stop working.': 'Vul je wachtwoord en een huidige code in om een nieuwe set te maken. De oude codes werken dan niet meer.',
+  'Make new codes': 'Nieuwe codes maken',
+  'Sessions': 'Sessies',
+  'Signed in somewhere you no longer use? This signs out every other device. You stay signed in here.': 'Ergens aangemeld dat je niet meer gebruikt? Hiermee meld je elk ander apparaat af. Hier blijf je aangemeld.',
+  'Sign out everywhere else': 'Overal elders afmelden',
+
+  // Font preview
+  'Preview': 'Voorbeeld',
+  'The quick brown fox jumps over the lazy dog. 0123456789': 'Een snelle bruine vos springt over de luie hond. 0123456789',
+  '3 servers online · 1,284 queries blocked today · Last backup 03:00': '3 servers online · 1.284 queries vandaag geblokkeerd · Laatste back-up 03:00',
+  'Online': 'Online',
 }

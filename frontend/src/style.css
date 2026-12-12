@@ -1099,3 +1099,30 @@ button.chip.more:hover { color: var(--text); border-color: var(--text-muted); }
 .preview-line { margin-top: 6px; padding: 12px 14px; border: 1px dashed var(--border); border-radius: 10px; color: var(--text-muted); }
 .login-footer { margin-top: 18px; text-align: center; font-size: 13px; color: var(--text-muted); }
 .profile-wrap .profile-appearance { grid-column: 1 / -1; }
+
+/* profile: header, avatar colours, sessions */
+.profile-wrap .profile-hero { grid-column: 1 / -1; display: flex; align-items: center; gap: 20px; padding: 20px 22px; flex-wrap: wrap; }
+.profile-hero .hero-main { flex: 1; min-width: 220px; display: grid; gap: 4px; }
+.hero-name { font-size: 20px; font-weight: 700; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.hero-meta { display: flex; gap: 6px 18px; flex-wrap: wrap; font-size: 13px; color: var(--text-muted); margin-top: 2px; }
+.avatar-xl { width: 64px; height: 64px; font-size: 26px; border: 0; color: #fff; }
+.swatches { display: flex; gap: 8px; flex-wrap: wrap; }
+.swatch { width: 24px; height: 24px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; padding: 0; color: #fff; }
+.swatch.on { outline: 2px solid var(--text); outline-offset: 2px; }
+.swatch:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.av-green { background: #16a34a; color: #fff; }
+.av-blue { background: #2563eb; color: #fff; }
+.av-purple { background: #7c3aed; color: #fff; }
+.av-pink { background: #db2777; color: #fff; }
+.av-orange { background: #ea580c; color: #fff; }
+.av-teal { background: #0d9488; color: #fff; }
+.av-red { background: #dc2626; color: #fff; }
+.av-slate { background: #475569; color: #fff; }
+.user-card .avatar[class*="av-"] { border: 0; }
+
+/* live font preview */
+.appearance-grid .font-sample { grid-column: 1 / -1; border: 1px dashed var(--border); border-radius: 12px; padding: 14px 16px; background: var(--bg); }
+.font-sample-title { font-weight: 700; margin-bottom: 6px; }
+.font-sample p { margin: 4px 0; }
+.font-sample-small { font-size: 13px; color: var(--text-muted); }
+.font-sample-row { display: flex; gap: 10px; align-items: center; margin-top: 8px; }

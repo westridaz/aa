@@ -1,9 +1,9 @@
 <script setup>
 // The look-and-format choices, used on System → General (the defaults) and in a profile (personal).
 // `personal` adds a "Use the default" choice to each one.
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { t } from '../i18n'
-import { FONTS } from '../fonts'
+import { FONTS, useFont } from '../fonts'
 import { DATE_FORMATS, SIZES, browserZone } from '../prefs'
 
 const props = defineProps({ modelValue: Object, personal: Boolean, defaults: Object })
@@ -22,6 +22,19 @@ function set(key, value) {
 const val = (key) => (props.personal ? (props.modelValue[key] === undefined || props.modelValue[key] === null ? USE_DEFAULT : props.modelValue[key]) : props.modelValue[key])
 const pick = (key, v) => set(key, props.personal && v === USE_DEFAULT ? null : v)
 const def = (key, text) => (props.personal ? t('Default ({value})', { value: text }) : text)
+
+// Live sample: shows the chosen font and size right here, before anything is saved.
+const sampleFont = computed(() => {
+  const v = val('font')
+  return v === USE_DEFAULT ? props.defaults?.font : v
+})
+const sampleSize = computed(() => {
+  const v = val('font_size')
+  return SIZES.find((x) => x.key === (v === USE_DEFAULT ? props.defaults?.font_size : v)) || SIZES[2]
+})
+const sampleStack = ref('')
+watch(sampleFont, async (k) => { sampleStack.value = await useFont(k) }, { immediate: true })
+
 </script>
 
 <template>
@@ -67,5 +80,11 @@ const def = (key, text) => (props.personal ? t('Default ({value})', { value: tex
         <option v-if="personal" :value="USE_DEFAULT">{{ def('date_format', defaults.date_format) }}</option>
         <option v-for="d in DATE_FORMATS" :key="d" :value="d">{{ d }}</option>
       </select></div>
+    <div class="font-sample" :style="{ fontFamily: sampleStack, zoom: sampleSize.scale }" aria-live="polite">
+      <div class="font-sample-title">{{ t('Preview') }}: {{ fontLabel(sampleFont) }}</div>
+      <p>{{ t('The quick brown fox jumps over the lazy dog. 0123456789') }}</p>
+      <p class="font-sample-small">{{ t('3 servers online · 1,284 queries blocked today · Last backup 03:00') }}</p>
+      <div class="font-sample-row"><span class="btn btn-primary">{{ t('Save') }}</span><span class="state-pill is-on">{{ t('Online') }}</span></div>
+    </div>
   </div>
 </template>

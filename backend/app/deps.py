@@ -44,6 +44,8 @@ def get_current_user(
         raise credentials_exc
     if user is None or not user.is_active:
         raise credentials_exc
+    if int(payload.get("tv", 0)) != (user.token_version or 0):
+        raise credentials_exc               # signed out everywhere (or the password changed) since this token was made
     return user
 
 

@@ -1,7 +1,7 @@
 <script setup>
 // Your own profile: what you may change about yourself. Username and role stay with the admins.
 import { computed, ref } from 'vue'
-import { fmtDate } from '../format'
+import { fmtDate, fmtDateTime } from '../format'
 import api from '../api'
 import { useAuth } from '../stores/auth'
 import { t } from '../i18n'
@@ -18,6 +18,13 @@ const error = ref('')
 const roleLabel = computed(() => ({ admin: t('Administrator'), editor: t('Editor'), viewer: t('Viewer') }[me.value.role] || me.value.role))
 const created = computed(() => (me.value.created_at ? fmtDate(me.value.created_at) : '—'))
 const sso = computed(() => !!me.value.oidc_sub)
+const lastSignIn = computed(() => (me.value.last_login_at ? fmtDateTime(me.value.last_login_at) : '—'))
+const shown = computed(() => me.value.display_name || me.value.username || '?')
+const COLORS = ['green', 'blue', 'purple', 'pink', 'orange', 'teal', 'red', 'slate']
+const colorLabel = (c) => ({ green: t('Green'), blue: t('Blue'), purple: t('Purple'), pink: t('Pink'), orange: t('Orange'), teal: t('Teal'), red: t('Red'), slate: t('Slate') }[c])
+async function pickColor(c) {
+  try { auth.user = (await api.patch('/auth/profile', { avatar_color: c })).data } catch { /* keep the old colour */ }
+}
 
 async function saveProfile() {
   error.value = ''; msg.value = ''; saving.value = true
@@ -49,10 +56,23 @@ async function changePassword() {
   if (pw.value.next !== pw.value.again) { pwError.value = t('The two new passwords are not the same'); return }
   pwBusy.value = true
   try {
-    await api.post('/auth/password', { current_password: pw.value.current, new_password: pw.value.next })
+    const { data } = await api.post('/auth/password', { current_password: pw.value.current, new_password: pw.value.next })
+    auth.setToken(data.access_token)      // this device stays signed in; the others do not
     pw.value = { current: '', next: '', again: '' }
-    pwMsg.value = t('Password changed')
+    pwMsg.value = t('Password changed. Your other devices were signed out.')
   } catch (e) { pwError.value = e.response?.data?.detail || t('Save failed') } finally { pwBusy.value = false }
+}
+
+// ---- sessions ----
+const revoking = ref(false)
+const revokeMsg = ref('')
+async function signOutEverywhere() {
+  revoking.value = true; revokeMsg.value = ''
+  try {
+    const { data } = await api.post('/auth/sessions/revoke')
+    auth.setToken(data.access_token)
+    revokeMsg.value = t('Signed out everywhere else.')
+  } catch (e) { revokeMsg.value = e.response?.data?.detail || t('Save failed') } finally { revoking.value = false }
 }
 
 // ---- two-step sign-in ----
@@ -81,6 +101,14 @@ async function tfDisable() {
     await auth.fetchMe()
   } catch (e) { tf.value.error = e.response?.data?.detail || t('Save failed') } finally { tf.value.busy = false }
 }
+async function tfNewCodes() {
+  tf.value.error = ''; tf.value.busy = true
+  try {
+    tf.value.codes = (await api.post('/auth/totp/recovery', { password: tf.value.password, code: tf.value.code })).data.recovery_codes
+    tf.value.stage = 'codes'; tf.value.password = ''; tf.value.code = ''
+    await auth.fetchMe()
+  } catch (e) { tf.value.error = e.response?.data?.detail || t('Save failed') } finally { tf.value.busy = false }
+}
 function tfCancel() { tf.value = { stage: 'idle', password: '', setup: null, code: '', codes: [], error: '', busy: false } }
 async function copyCodes() { try { await navigator.clipboard.writeText(tf.value.codes.join('\n')) } catch { /* clipboard blocked */ } }
 </script>
@@ -88,6 +116,20 @@ async function copyCodes() { try { await navigator.clipboard.writeText(tf.value.
 <template>
   <div class="topbar"><h1>{{ t('Profile') }}</h1></div>
   <div class="content profile-wrap">
+    <div class="card profile-hero">
+      <span class="avatar avatar-xl" :class="'av-' + (me.avatar_color || 'green')">{{ shown.slice(0, 1).toUpperCase() }}</span>
+      <div class="hero-main">
+        <div class="hero-name">{{ shown }} <span class="state-pill is-on">{{ roleLabel }}</span></div>
+        <div class="muted">{{ me.email || t('No email address yet') }}</div>
+        <div class="hero-meta">
+          <span>{{ t('Member since') }} {{ created }}</span>
+          <span>{{ t('Last sign-in') }} {{ lastSignIn }}</span>
+        </div>
+      </div>
+      <div class="swatches" role="radiogroup" :aria-label="t('Avatar colour')">
+        <button v-for="c in COLORS" :key="c" type="button" role="radio" class="swatch" :class="['av-' + c, { on: (me.avatar_color || 'green') === c }]" :aria-checked="(me.avatar_color || 'green') === c" :title="colorLabel(c)" @click="pickColor(c)"></button>
+      </div>
+    </div>
     <div class="profile-col">
     <div class="card">
       <div class="card-header"><h2>{{ t('About you') }}</h2></div>
@@ -105,9 +147,7 @@ async function copyCodes() { try { await navigator.clipboard.writeText(tf.value.
         </div>
         <dl class="profile-facts">
           <div><dt>{{ t('Username') }}</dt><dd>{{ me.username }}</dd></div>
-          <div><dt>{{ t('Role') }}</dt><dd>{{ roleLabel }}</dd></div>
           <div><dt>{{ t('Signs in with') }}</dt><dd>{{ sso ? t('Single sign-on') : t('Password') }}</dd></div>
-          <div><dt>{{ t('Member since') }}</dt><dd>{{ created }}</dd></div>
         </dl>
         <button class="btn btn-primary" type="submit" :disabled="saving">{{ saving ? t('Saving…') : t('Save') }}</button>
       </form>
@@ -125,9 +165,16 @@ async function copyCodes() { try { await navigator.clipboard.writeText(tf.value.
         <button class="btn btn-primary" type="submit" :disabled="pwBusy || !pw.current || !pw.next">{{ pwBusy ? t('Saving…') : t('Change password') }}</button>
       </form>
     </div>
-    </div>
-    <div v-if="!sso" class="profile-col">
     <div class="card">
+      <div class="card-header"><h2>{{ t('Appearance') }}</h2></div>
+      <div class="card-body">
+        <p class="muted" style="margin-top:0">{{ t('Only changes how you see the app, in this browser. Choose "Default" to follow the setting your administrator chose.') }}</p>
+        <AppearanceFields v-model="mine" personal :defaults="defaults" />
+      </div>
+    </div>
+    </div>
+    <div class="profile-col">
+    <div v-if="!sso" class="card">
       <div class="card-header"><h2>{{ t('Two-step sign-in') }}</h2></div>
       <div class="card-body">
         <div v-if="tf.error" class="alert alert-error">{{ tf.error }}</div>
@@ -156,6 +203,18 @@ async function copyCodes() { try { await navigator.clipboard.writeText(tf.value.
           </form>
         </template>
 
+        <template v-else-if="tf.stage === 'new'">
+          <p>{{ t('Enter your password and a current code to make a fresh set. The old codes stop working.') }}</p>
+          <form @submit.prevent="tfNewCodes">
+            <div class="form-row"><label for="tf-pw2">{{ t('Password') }}</label><input id="tf-pw2" v-model="tf.password" type="password" autocomplete="current-password" /></div>
+            <div class="form-row"><label for="tf-c3">{{ t('Code') }}</label><input id="tf-c3" v-model="tf.code" autocomplete="one-time-code" /></div>
+            <div class="flex" style="gap:8px">
+              <button class="btn btn-primary" type="submit" :disabled="tf.busy || !tf.password || !tf.code">{{ t('Make new codes') }}</button>
+              <button class="btn" type="button" @click="tfCancel">{{ t('Cancel') }}</button>
+            </div>
+          </form>
+        </template>
+
         <template v-else-if="tf.stage === 'off'">
           <p>{{ t('Enter your password and a current code (or a recovery code) to turn it off.') }}</p>
           <form @submit.prevent="tfDisable">
@@ -174,18 +233,25 @@ async function copyCodes() { try { await navigator.clipboard.writeText(tf.value.
             <div class="form-row"><label for="tf-start">{{ t('Your password') }}</label><input id="tf-start" v-model="tf.password" type="password" autocomplete="current-password" /></div>
             <button class="btn btn-primary" type="submit" :disabled="tf.busy || !tf.password">{{ t('Set up') }}</button>
           </form>
-          <button v-else class="btn" type="button" @click="tf.stage = 'off'">{{ t('Turn off…') }}</button>
+          <template v-else>
+            <p class="hint" style="margin-top:0">{{ t('Recovery codes left: {n}', { n: me.recovery_codes_left }) }}</p>
+            <div class="flex" style="gap:8px">
+              <button class="btn" type="button" @click="tf.stage = 'new'">{{ t('New recovery codes…') }}</button>
+              <button class="btn" type="button" @click="tf.stage = 'off'">{{ t('Turn off…') }}</button>
+            </div>
+          </template>
         </template>
       </div>
     </div>
 
-    </div>
-    <div class="card profile-appearance">
-      <div class="card-header"><h2>{{ t('Appearance') }}</h2></div>
+    <div class="card">
+      <div class="card-header"><h2>{{ t('Sessions') }}</h2></div>
       <div class="card-body">
-        <p class="muted" style="margin-top:0">{{ t('Only changes how you see the app, in this browser. Choose "Default" to follow the setting your administrator chose.') }}</p>
-        <AppearanceFields v-model="mine" personal :defaults="defaults" />
+        <p class="muted" style="margin-top:0">{{ t('Signed in somewhere you no longer use? This signs out every other device. You stay signed in here.') }}</p>
+        <div v-if="revokeMsg" class="alert alert-success">{{ revokeMsg }}</div>
+        <button class="btn" type="button" :disabled="revoking" @click="signOutEverywhere">{{ t('Sign out everywhere else') }}</button>
       </div>
+    </div>
     </div>
   </div>
 </template>

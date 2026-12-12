@@ -101,3 +101,18 @@ def test_the_secret_is_stored_encrypted(client, session):
     session.expire_all()
     row = session.exec(select(User).where(User.username == "pat")).one()
     assert row.totp_secret and secret not in row.totp_secret
+
+
+
+def test_new_recovery_codes_replace_the_old_ones(client, session):
+    make_user(session, "pat", Role.viewer, PW)
+    h = auth_headers(client, "pat", PW)
+    secret, old = _turn_on(client, h)
+    assert client.get("/api/auth/me", headers=h).json()["recovery_codes_left"] == 10
+    assert client.post("/api/auth/totp/recovery", json={"password": PW, "code": "000000"}, headers=h).status_code == 400
+    r = client.post("/api/auth/totp/recovery", json={"password": PW, "code": _code(secret, 1)}, headers=h)
+    assert r.status_code == 200 and len(r.json()["recovery_codes"]) == 10
+    new = r.json()["recovery_codes"]
+    assert client.post("/api/auth/token", data={"username": "pat", "password": PW, "otp": old[0]}).status_code == 401
+    assert client.post("/api/auth/token", data={"username": "pat", "password": PW, "otp": new[0]}).status_code == 200
+    assert client.get("/api/auth/me", headers=h).json()["recovery_codes_left"] == 9

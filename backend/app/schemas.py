@@ -55,6 +55,9 @@ class UserRead(BaseModel):
     email: Optional[str]
     display_name: Optional[str] = None
     created_via: Optional[str] = None
+    avatar_color: Optional[str] = None
+    last_login_at: Optional[datetime] = None
+    recovery_codes_left: int = 0
     role: Role
     totp_enabled: bool = False
     pending_activation: bool = False
@@ -68,6 +71,7 @@ class UserRead(BaseModel):
 class ProfileUpdate(BaseModel):
     display_name: Optional[str] = None
     email: Optional[str] = None
+    avatar_color: Optional[str] = None
 
 
 class TotpPassword(BaseModel):
