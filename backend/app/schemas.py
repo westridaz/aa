@@ -966,6 +966,9 @@ class DomainListRead(BaseModel):
     server_id: Optional[int]
     url: str
     domains: Optional[int] = None
+    last_refresh: Optional[datetime] = None
+    added: Optional[int] = None
+    removed: Optional[int] = None
     note: str = ""
     important: str = ""
     warning: str = ""

@@ -57,6 +57,32 @@ def _slug_for(session: Session, name: str, wanted: str | None = None, own_id: in
     return slug
 
 
+def _refresh_info(session: Session, dl: DomainList) -> dict:
+    """When the sources of a list last refreshed, when they next will, and what
+    the latest refresh of each added and removed (summed)."""
+    srcs = session.exec(select(ListSource).where(ListSource.id.in_(dl.source_ids or [0]))).all()
+    refreshed = [s.last_ok_at for s in srcs if s.last_ok_at]
+    added = removed = None
+    for s in srcs:
+        ev = session.exec(
+            select(ListEvent).where(ListEvent.source_id == s.id, ListEvent.ok == True)  # noqa: E712
+            .order_by(ListEvent.at.desc()).limit(1)
+        ).first()
+        if ev is not None and ev.added is not None:
+            added = (added or 0) + ev.added
+            removed = (removed or 0) + (ev.removed or 0)
+    # Same rule the Sources tab uses: a failing source is retried after 5 minutes.
+    due = [
+        s.last_attempt_at + timedelta(hours=5 / 60 if s.last_error else max(1, s.interval_hours))
+        for s in srcs if s.enabled and s.last_attempt_at
+    ]
+    return dict(
+        last_refresh=max(refreshed, default=None), next_refresh=min(due, default=None),
+        added=added, removed=removed,
+        refresh_pending=any(s.enabled and not s.last_attempt_at for s in srcs),
+    )
+
+
 def _read(session: Session, dl: DomainList, with_counts: bool) -> DomainListRead:
     out = DomainListRead(
         id=dl.id, slug=dl.slug, name=dl.name, description=dl.description, kind=dl.kind,
@@ -66,6 +92,8 @@ def _read(session: Session, dl: DomainList, with_counts: bool) -> DomainListRead
     )
     if with_counts:
         out.domains = _count(session, dl)
+        info = _refresh_info(session, dl)
+        out.last_refresh, out.added, out.removed = info["last_refresh"], info["added"], info["removed"]
     return out
 
 
@@ -363,28 +391,10 @@ def public_lists(session: SessionDep):
     it carries nothing beyond what the list file itself already tells."""
     out = []
     for dl in _ordered(session.exec(select(DomainList).where(DomainList.show_on_login == True)).all()):  # noqa: E712
-        srcs = session.exec(select(ListSource).where(ListSource.id.in_(dl.source_ids or [0]))).all()
-        refreshed = [s.last_ok_at for s in srcs if s.last_ok_at]
-        # What the most recent successful refresh of each source changed, summed.
-        added = removed = None
-        for s in srcs:
-            ev = session.exec(
-                select(ListEvent).where(ListEvent.source_id == s.id, ListEvent.ok == True)  # noqa: E712
-                .order_by(ListEvent.at.desc()).limit(1)
-            ).first()
-            if ev is not None and ev.added is not None:
-                added = (added or 0) + ev.added
-                removed = (removed or 0) + (ev.removed or 0)
-        # Same rule the Sources tab uses: a failing source is retried after 5 minutes.
-        due = [
-            s.last_attempt_at + timedelta(hours=5 / 60 if s.last_error else max(1, s.interval_hours))
-            for s in srcs if s.enabled and s.last_attempt_at
-        ]
+        info = _refresh_info(session, dl)
         out.append(PublicListRead(
             slug=dl.slug, name=dl.name, kind=dl.kind, url=lists_engine.public_url(dl.slug),
-            domains=_count(session, dl), last_refresh=max(refreshed, default=None),
-            next_refresh=min(due, default=None), added=added, removed=removed,
-            refresh_pending=any(s.enabled and not s.last_attempt_at for s in srcs),
+            domains=_count(session, dl), **info,
         ))
     return out
 

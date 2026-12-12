@@ -119,6 +119,12 @@ async function toggle(l) {
   catch (e) { error.value = e.response?.data?.detail || t('Could not change the list') }
 }
 const copiedId = ref(null)
+const utcMs = (d) => new Date(d.endsWith('Z') || d.includes('+') ? d : d + 'Z').getTime()
+const fmt = (d) => (d ? new Date(utcMs(d)).toLocaleString(localeTag()) : '—')
+function ago(d) {
+  const s = Math.max(0, (Date.now() - utcMs(d)) / 1000)
+  return s < 90 ? t('just now') : s < 5400 ? t('{n} min ago', { n: Math.round(s / 60) }) : s < 129600 ? t('{n} h ago', { n: Math.round(s / 3600) }) : t('{n} d ago', { n: Math.round(s / 86400) })
+}
 const details = ref(null)
 const SHOW = 5
 const expanded = ref(new Set())
@@ -167,8 +173,8 @@ async function delLocal(e) { await api.delete(`/lists/local/${e.id}`); await loa
     </p>
 
     <div class="card" style="margin-bottom:24px">
-      <table class="stack">
-        <thead><tr><th>{{ t('List') }}</th><th>{{ t('Sources') }}</th><th>{{ t('Domains') }}</th><th>{{ t('Applies to') }}</th><th></th></tr></thead>
+      <table class="stack lists-table">
+        <thead><tr><th>{{ t('List') }}</th><th>{{ t('Sources') }}</th><th>{{ t('Last refresh') }}</th><th>{{ t('Domains') }}</th><th>{{ t('Applies to') }}</th><th></th></tr></thead>
         <tbody>
           <tr v-for="l in paged.shown.value" :key="l.id">
             <td class="c-host" :data-label="t('List')">
@@ -199,6 +205,13 @@ async function delLocal(e) { await api.delete(`/lists/local/${e.id}`); await loa
                 <span v-if="l.include_local" class="chip mine">{{ t('my domains') }}</span>
                 <span v-if="!l.source_ids.length && !l.include_local" class="muted">{{ t('none') }}</span>
               </div>
+            </td>
+            <td :data-label="t('Last refresh')">
+              <template v-if="l.last_refresh">
+                <span :title="fmt(l.last_refresh)">{{ ago(l.last_refresh) }}</span>
+                <div v-if="l.added != null" class="delta"><span class="delta-add">+{{ num(l.added) }}</span> / <span class="delta-rem">−{{ num(l.removed) }}</span></div>
+              </template>
+              <span v-else class="muted">—</span>
             </td>
             <td :data-label="t('Domains')">{{ num(l.domains) }}</td>
             <td :data-label="t('Applies to')">
