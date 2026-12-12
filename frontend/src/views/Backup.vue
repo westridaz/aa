@@ -76,7 +76,7 @@ async function doRestore() {
 </script>
 
 <template>
-  <div class="topbar"><h1>{{ t('Backup & recovery') }}</h1></div>
+  <div class="topbar"><h1>{{ t('Backup & Recovery') }}</h1></div>
   <div class="content backup-page">
     <div v-if="error" class="alert alert-error">{{ error }}</div>
     <div v-if="msg" class="alert alert-success">{{ msg }}</div>

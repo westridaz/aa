@@ -1446,7 +1446,7 @@ export default {
   'signed up': 'aangemeld',
 
   // Backup
-  'Backup & recovery': 'Back-up en herstel',
+  'Backup & Recovery': 'Back-up en herstel',
   'Daily backup': 'Dagelijkse back-up',
   'Saves your users, servers, zones, lists and settings. The app keeps running while it works.': 'Bewaart je gebruikers, servers, zones, lijsten en instellingen. De app blijft draaien terwijl dit gebeurt.',
   'Back up every day': 'Elke dag een back-up maken',
