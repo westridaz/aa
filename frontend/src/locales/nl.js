@@ -1649,7 +1649,7 @@ export default {
   'Works: a test file was written and removed again.': 'Werkt: er is een testbestand geschreven en weer verwijderd.',
   'Copied off the server': 'Naar buiten de server gekopieerd',
   'The backup was made, but copying it off the server failed: {why}': 'De back-up is gemaakt, maar kopiëren naar buiten de server is mislukt: {why}',
-  'Off-site copy': 'Off-site kopie',
+  
   'Every backup is also copied to a second place, so a broken disk or a lost server does not take your backups with it.': 'Elke back-up wordt ook naar een tweede plek gekopieerd, zodat een kapotte schijf of verloren server je back-ups niet meeneemt.',
   'Where to': 'Waarheen',
   'Nowhere (only on this server)': 'Nergens (alleen op deze server)',
@@ -1704,4 +1704,16 @@ export default {
 
   // Verify copies
   'Each copy is read back and compared with the original (SHA-256) before it counts as OK.': 'Elke kopie wordt teruggelezen en vergeleken met het origineel (SHA-256) voordat die als OK telt.',
+
+  // Local and remote backup
+  'Local backup': 'Lokale back-up',
+  'Remote backup': 'Externe back-up',
+  '{n} copies': '{n} kopieën',
+  'Copy to remote': 'Naar extern kopiëren',
+
+  // Local and remote backup
+
+  // Keeps
+  '{n} days': '{n} dagen',
+  'The newest {n} automatic backups are kept': 'De nieuwste {n} automatische back-ups blijven bewaard',
 }

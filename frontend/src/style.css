@@ -1151,6 +1151,16 @@ button.chip.more:hover { color: var(--text); border-color: var(--text-muted); }
 .sha { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; }
 .dest-table { width: 100%; }
 .dest-table td { vertical-align: top; }
-.dest-where { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; word-break: break-all; }
+.dest-where { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+.dest-where.long { white-space: normal; overflow-wrap: anywhere; min-width: 200px; }
 .dest-err { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dest-off td:not(.actions) { opacity: .6; }
+.local-files { border-top: 1px solid var(--border); }
+.when { display: inline-flex; align-items: center; gap: 6px; }
+.dest-table td .when { white-space: nowrap; }
+
+.dest-table td { white-space: nowrap; }
+.dest-table td .dest-err { white-space: nowrap; }
+.dest-table td.actions { white-space: normal; text-align: right; }
+.dest-table td.actions .btn { margin: 2px 0 2px 4px; }
+.dest-table td.actions.tight { white-space: nowrap; }

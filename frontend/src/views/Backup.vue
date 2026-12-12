@@ -7,6 +7,7 @@ import { useRouter } from 'vue-router'
 import api from '../api'
 import { useAuth } from '../stores/auth'
 import { t } from '../i18n'
+import Icon from '../components/Icon.vue'
 import Modal from '../components/Modal.vue'
 import TablePager from '../components/TablePager.vue'
 import { usePaged } from '../utils/paged'
@@ -158,47 +159,20 @@ async function doRestore() {
       </div>
 
       <div class="card">
-        <div class="card-header"><h2>{{ t('Off-site copy') }}</h2>
-          <button class="btn btn-sm btn-primary" :disabled="destinations.length >= 6" @click="openDest(null)">{{ t('+ Add destination') }}</button></div>
-        <div class="card-body" style="padding:0">
-          <p class="muted" style="margin:0;padding:16px 20px 4px">{{ t('The backup is always made and saved on this server first. Right after that, a copy is sent to each place below, so a broken disk or a lost server does not take your backups with it. If a copy fails, the backup on this server stays and you get an alert.') }}</p>
-          <p class="muted small" style="margin:0;padding:0 20px 12px">{{ t('A good rule is 3-2-1: three copies, on two kinds of storage, one of them somewhere else (another building or the cloud).') }} {{ t('Each copy is read back and compared with the original (SHA-256) before it counts as OK.') }}</p>
-          <table v-if="destinations.length" class="dest-table">
-            <thead><tr><th>{{ t('Name') }}</th><th>{{ t('Where') }}</th><th>{{ t('Keeps') }}</th><th>{{ t('Last copy') }}</th><th></th></tr></thead>
-            <tbody>
-              <tr v-for="x in destinations" :key="x.id" :class="{ 'dest-off': !x.enabled }">
-                <td><strong>{{ x.name }}</strong><div class="muted small">{{ t(KIND_LABEL[x.kind]) }}</div></td>
-                <td class="dest-where">{{ x.summary }}</td>
-                <td>{{ x.keep }}</td>
-                <td>
-                  <span v-if="!x.enabled" class="state-pill is-off">{{ t('Paused') }}</span>
-                  <template v-else-if="x.last_error"><span class="state-pill is-off">{{ t('Failed') }}</span><div class="muted small dest-err" :title="x.last_error">{{ x.last_error }}</div></template>
-                  <template v-else-if="x.last_ok_at"><span class="state-pill is-on">{{ t('OK') }}</span><div class="muted small">{{ when(x.last_ok_at) }}</div></template>
-                  <span v-else class="muted">{{ t('None yet') }}</span>
-                </td>
-                <td class="actions">
-                  <button class="btn btn-sm" :disabled="busy" @click="toggleDest(x)">{{ x.enabled ? t('Pause') : t('Resume') }}</button>
-                  <button class="btn btn-sm" @click="openDest(x)">{{ t('Edit') }}</button>
-                  <button class="btn btn-sm btn-danger" :disabled="busy" @click="removeDest(x)">{{ t('Remove') }}</button>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-          <p v-else class="muted" style="padding:4px 20px 18px;margin:0">{{ t('No second copy yet. Add a place to send every backup to, for example your Synology.') }}</p>
-        </div>
-      </div>
-
-      <div class="card">
-        <div class="card-header"><h2>{{ t('Saved backups') }}</h2>
+        <div class="card-header"><h2>{{ t('Local backup') }}</h2>
           <button class="btn btn-sm" @click="startRestore('upload')">{{ t('Restore from a file…') }}</button></div>
         <div class="card-body" style="padding:0">
-          <table v-if="d.backups.length">
-            <thead><tr><th>{{ t('Made') }}</th><th>{{ t('Kind') }}</th><th>{{ t('Size') }}</th><th></th></tr></thead>
+          <table v-if="d.backups.length" class="dest-table">
+            <thead><tr><th>{{ t('Name') }}</th><th>{{ t('Where') }}</th><th>{{ t('Keeps') }}</th><th>{{ t('Made') }}</th><th>{{ t('Size') }}</th><th></th></tr></thead>
             <tbody>
               <tr v-for="b in paged.shown.value" :key="b.name">
-                <td>{{ when(b.created_at) }}</td><td>{{ kindLabel(b.kind) }}</td><td>{{ size(b.size) }}<div v-if="b.sha256" class="muted small sha" :title="'SHA-256 ' + b.sha256">SHA-256 {{ b.sha256.slice(0, 12) }}…</div></td>
+                <td><strong>{{ t('This host') }}</strong><div class="muted small">{{ kindLabel(b.kind) }}</div></td>
+                <td class="dest-where">{{ d.folder }}</td>
+                <td :title="t('The newest {n} automatic backups are kept', { n: d.keep })">{{ t('{n} days', { n: d.keep }) }}</td>
+                <td><div class="when"><Icon name="clock" :size="13" />{{ when(b.created_at) }}</div></td>
+                <td>{{ size(b.size) }}<div v-if="b.sha256" class="muted small sha" :title="'SHA-256 ' + b.sha256">SHA-256 {{ b.sha256.slice(0, 12) }}…</div></td>
                 <td class="actions">
-                  <button v-if="destinations.some((x) => x.enabled)" class="btn btn-sm" :disabled="busy" @click="copyOff(b)">{{ t('Off-site copy') }}</button>
+                  <button v-if="destinations.some((x) => x.enabled)" class="btn btn-sm" :disabled="busy" @click="copyOff(b)">{{ t('Copy to remote') }}</button>
                   <button class="btn btn-sm" :disabled="busy" @click="download(b)">{{ t('Download') }}</button>
                   <button class="btn btn-sm" :disabled="busy" @click="startRestore(b.name)">{{ t('Restore') }}</button>
                   <button class="btn btn-sm btn-danger" :disabled="busy" @click="remove(b)">{{ t('Delete') }}</button>
@@ -226,6 +200,35 @@ async function doRestore() {
           </div>
         </form>
       </div>
+      <div class="card">
+        <div class="card-header"><h2>{{ t('Remote backup') }}</h2>
+          <button class="btn btn-sm btn-primary" :disabled="destinations.length >= 6" @click="openDest(null)">{{ t('+ Add destination') }}</button></div>
+        <div class="card-body" style="padding:0">
+          <table v-if="destinations.length" class="dest-table">
+            <thead><tr><th>{{ t('Name') }}</th><th>{{ t('Where') }}</th><th>{{ t('Keeps') }}</th><th>{{ t('Last copy') }}</th><th></th></tr></thead>
+            <tbody>
+              <tr v-for="x in destinations" :key="x.id" :class="{ 'dest-off': !x.enabled }">
+                <td><strong>{{ x.name }}</strong><div class="muted small">{{ t(KIND_LABEL[x.kind]) }}</div></td>
+                <td class="dest-where long">{{ x.summary }}</td>
+                <td>{{ t('{n} days', { n: x.keep }) }}</td>
+                <td>
+                  <span v-if="!x.enabled" class="state-pill is-off">{{ t('Paused') }}</span>
+                  <template v-else-if="x.last_error"><span class="state-pill is-off">{{ t('Failed') }}</span><div class="muted small dest-err" :title="x.last_error">{{ x.last_error }}</div></template>
+                  <template v-else-if="x.last_ok_at"><span class="state-pill is-on">{{ t('OK') }}</span><div class="muted small when"><Icon name="clock" :size="13" />{{ when(x.last_ok_at) }}</div></template>
+                  <span v-else class="muted">{{ t('None yet') }}</span>
+                </td>
+                <td class="actions tight">
+                  <button class="btn btn-sm" :disabled="busy" @click="toggleDest(x)">{{ x.enabled ? t('Pause') : t('Resume') }}</button>
+                  <button class="btn btn-sm" @click="openDest(x)">{{ t('Edit') }}</button>
+                  <button class="btn btn-sm btn-danger" :disabled="busy" @click="removeDest(x)">{{ t('Remove') }}</button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <p v-else class="muted" style="padding:4px 20px 18px;margin:0">{{ t('No second copy yet. Add a place to send every backup to, for example your Synology.') }}</p>
+        </div>
+      </div>
+
     </template>
   </div>
 
