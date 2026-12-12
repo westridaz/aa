@@ -1,3 +1,5 @@
+import logging
+
 from fastapi import APIRouter, HTTPException, status
 from sqlmodel import func, select
 
@@ -64,6 +66,21 @@ def update_user(user_id: int, payload: UserUpdate, admin: RequireAdmin, session:
     session.commit()
     session.refresh(user)
     return user
+
+
+@router.post("/{user_id}/totp-reset", status_code=status.HTTP_204_NO_CONTENT)
+def reset_totp(user_id: int, admin: RequireAdmin, session: SessionDep):
+    """For someone who lost their phone and their recovery codes."""
+    user = session.get(User, user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    user.totp_enabled = False
+    user.totp_secret = None
+    user.totp_recovery = []
+    user.totp_last_step = 0
+    session.add(user)
+    session.commit()
+    logging.getLogger("adguard_admin.users").warning("Two-step sign-in reset for %s by %s", user.username, admin.username)
 
 
 @router.delete("/{user_id}", status_code=status.HTTP_204_NO_CONTENT)

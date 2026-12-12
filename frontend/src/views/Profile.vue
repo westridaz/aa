@@ -39,11 +39,41 @@ async function changePassword() {
     pwMsg.value = t('Password changed')
   } catch (e) { pwError.value = e.response?.data?.detail || t('Save failed') } finally { pwBusy.value = false }
 }
+
+// ---- two-step sign-in ----
+const tf = ref({ stage: 'idle', password: '', setup: null, code: '', codes: [], error: '', busy: false })
+const on = computed(() => !!me.value.totp_enabled)
+async function tfStart() {
+  tf.value.error = ''; tf.value.busy = true
+  try {
+    tf.value.setup = (await api.post('/auth/totp/setup', { password: tf.value.password })).data
+    tf.value.stage = 'scan'; tf.value.password = ''
+  } catch (e) { tf.value.error = e.response?.data?.detail || t('Save failed') } finally { tf.value.busy = false }
+}
+async function tfEnable() {
+  tf.value.error = ''; tf.value.busy = true
+  try {
+    tf.value.codes = (await api.post('/auth/totp/enable', { code: tf.value.code })).data.recovery_codes
+    tf.value.stage = 'codes'; tf.value.code = ''; tf.value.setup = null
+    await auth.fetchMe()
+  } catch (e) { tf.value.error = e.response?.data?.detail || t('Save failed') } finally { tf.value.busy = false }
+}
+async function tfDisable() {
+  tf.value.error = ''; tf.value.busy = true
+  try {
+    await api.post('/auth/totp/disable', { password: tf.value.password, code: tf.value.code })
+    tf.value = { stage: 'idle', password: '', setup: null, code: '', codes: [], error: '', busy: false }
+    await auth.fetchMe()
+  } catch (e) { tf.value.error = e.response?.data?.detail || t('Save failed') } finally { tf.value.busy = false }
+}
+function tfCancel() { tf.value = { stage: 'idle', password: '', setup: null, code: '', codes: [], error: '', busy: false } }
+async function copyCodes() { try { await navigator.clipboard.writeText(tf.value.codes.join('\n')) } catch { /* clipboard blocked */ } }
 </script>
 
 <template>
   <div class="topbar"><h1>{{ t('Profile') }}</h1></div>
   <div class="content profile-wrap">
+    <div class="profile-col">
     <div class="card">
       <div class="card-header"><h2>{{ t('About you') }}</h2></div>
       <form class="card-body" @submit.prevent="saveProfile">
@@ -79,6 +109,61 @@ async function changePassword() {
         <div class="form-row"><label for="pw-again">{{ t('New password again') }}</label><input id="pw-again" v-model="pw.again" type="password" autocomplete="new-password" /></div>
         <button class="btn btn-primary" type="submit" :disabled="pwBusy || !pw.current || !pw.next">{{ pwBusy ? t('Saving…') : t('Change password') }}</button>
       </form>
+    </div>
+    </div>
+    <div v-if="!sso" class="profile-col">
+    <div class="card">
+      <div class="card-header"><h2>{{ t('Two-step sign-in') }}</h2></div>
+      <div class="card-body">
+        <div v-if="tf.error" class="alert alert-error">{{ tf.error }}</div>
+
+        <template v-if="tf.stage === 'codes'">
+          <div class="alert alert-success">{{ t('Two-step sign-in is on.') }}</div>
+          <p>{{ t('Save these recovery codes somewhere safe. Each works once if you lose your phone. They are not shown again.') }}</p>
+          <pre class="recovery-codes">{{ tf.codes.join('\n') }}</pre>
+          <div class="flex" style="gap:8px">
+            <button class="btn" type="button" @click="copyCodes">{{ t('Copy') }}</button>
+            <button class="btn btn-primary" type="button" @click="tfCancel">{{ t('I have saved them') }}</button>
+          </div>
+        </template>
+
+        <template v-else-if="tf.stage === 'scan'">
+          <p>{{ t('Scan this with an authenticator app (Google Authenticator, Aegis, 1Password, Microsoft Authenticator), then enter the 6-digit code it shows.') }}</p>
+          <div class="totp-qr" v-html="tf.setup.qr"></div>
+          <div class="hint">{{ t('Cannot scan? Enter this key in the app:') }} <code>{{ tf.setup.secret }}</code></div>
+          <form class="form-row" style="margin-top:12px" @submit.prevent="tfEnable">
+            <label for="tf-code">{{ t('Code') }}</label>
+            <input id="tf-code" v-model="tf.code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" />
+            <div class="flex" style="gap:8px;margin-top:10px">
+              <button class="btn btn-primary" type="submit" :disabled="tf.busy || !tf.code">{{ t('Turn on') }}</button>
+              <button class="btn" type="button" @click="tfCancel">{{ t('Cancel') }}</button>
+            </div>
+          </form>
+        </template>
+
+        <template v-else-if="tf.stage === 'off'">
+          <p>{{ t('Enter your password and a current code (or a recovery code) to turn it off.') }}</p>
+          <form @submit.prevent="tfDisable">
+            <div class="form-row"><label for="tf-pw">{{ t('Password') }}</label><input id="tf-pw" v-model="tf.password" type="password" autocomplete="current-password" /></div>
+            <div class="form-row"><label for="tf-c2">{{ t('Code') }}</label><input id="tf-c2" v-model="tf.code" autocomplete="one-time-code" /></div>
+            <div class="flex" style="gap:8px">
+              <button class="btn btn-danger" type="submit" :disabled="tf.busy || !tf.password || !tf.code">{{ t('Turn off') }}</button>
+              <button class="btn" type="button" @click="tfCancel">{{ t('Cancel') }}</button>
+            </div>
+          </form>
+        </template>
+
+        <template v-else>
+          <p class="muted" style="margin-top:0">{{ on ? t('On. You are asked for a code from your authenticator app when you sign in.') : t('Off. Add a code from an authenticator app to your sign-in for extra safety.') }}</p>
+          <form v-if="!on" @submit.prevent="tfStart">
+            <div class="form-row"><label for="tf-start">{{ t('Your password') }}</label><input id="tf-start" v-model="tf.password" type="password" autocomplete="current-password" /></div>
+            <button class="btn btn-primary" type="submit" :disabled="tf.busy || !tf.password">{{ t('Set up') }}</button>
+          </form>
+          <button v-else class="btn" type="button" @click="tf.stage = 'off'">{{ t('Turn off…') }}</button>
+        </template>
+      </div>
+    </div>
+
     </div>
   </div>
 </template>

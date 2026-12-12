@@ -29,8 +29,9 @@ export const useAuth = defineStore('auth', {
       this.token = token
       localStorage.setItem('token', token)
     },
-    async login(username, password) {
+    async login(username, password, otp) {
       const body = new URLSearchParams({ username, password })
+      if (otp) body.set('otp', otp)
       const { data } = await api.post('/auth/token', body)
       this.setToken(data.access_token)
       await this.fetchMe()

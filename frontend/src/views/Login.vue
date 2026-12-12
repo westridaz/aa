@@ -72,6 +72,8 @@ onMounted(async () => {
   }
 })
 
+const otp = ref('')
+const needOtp = ref(false)
 const guestBusy = ref(false)
 async function continueAsGuest() {
   error.value = ''
@@ -88,10 +90,18 @@ async function submit() {
   error.value = ''
   loading.value = true
   try {
-    await auth.login(username.value, password.value)
+    await auth.login(username.value, password.value, needOtp.value ? otp.value : '')
     router.push('/')
   } catch (e) {
-    error.value = e.response?.data?.detail || t('Login failed')
+    if (e.response?.headers?.['x-otp-required']) {
+      // Password accepted; the account has a second step. Ask for the code instead of failing.
+      const first = !needOtp.value
+      needOtp.value = true
+      error.value = first ? '' : t('That code is not correct')
+      otp.value = ''
+    } else {
+      error.value = e.response?.data?.detail || t('Login failed')
+    }
   } finally {
     loading.value = false
   }
@@ -114,11 +124,16 @@ function oidcLogin() {
       <form @submit.prevent="submit">
         <div class="form-row">
           <label>{{ t('Username') }}</label>
-          <input v-model="username" autocomplete="username" required />
+          <input v-model="username" autocomplete="username" required :readonly="needOtp" />
         </div>
         <div class="form-row">
           <label>{{ t('Password') }}</label>
-          <input v-model="password" type="password" autocomplete="current-password" required />
+          <input v-model="password" type="password" autocomplete="current-password" required :readonly="needOtp" />
+        </div>
+        <div v-if="needOtp" class="form-row">
+          <label for="otp">{{ t('Code from your authenticator app') }}</label>
+          <input id="otp" v-model="otp" inputmode="numeric" autocomplete="one-time-code" autofocus required />
+          <div class="hint">{{ t('Lost your phone? Use one of your recovery codes instead.') }}</div>
         </div>
         <button class="btn btn-primary" style="width:100%" :disabled="loading">
           <span v-if="loading" class="spinner"></span>

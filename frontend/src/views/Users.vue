@@ -58,6 +58,12 @@ async function save() {
   } catch (e) { error.value = e.response?.data?.detail || t('Save failed') }
 }
 
+async function resetTotp() {
+  if (!confirm(t('Turn off two-step sign-in for "{name}"?', { name: editing.value.username }))) return
+  try { await api.post(`/users/${editing.value.id}/totp-reset`); showModal.value = false; await load() }
+  catch (e) { error.value = e.response?.data?.detail || t('Save failed') }
+}
+
 async function remove(u) {
   if (!confirm(t('Delete user "{name}"?', { name: u.username }))) return
   try { await api.delete(`/users/${u.id}`); await load() }
@@ -96,13 +102,14 @@ onMounted(load)
     </div>
     <div class="card">
       <table>
-        <thead><tr><th>{{ t('Username') }}</th><th>{{ t('Email') }}</th><th>{{ t('Role') }}</th><th>{{ t('Type') }}</th><th>{{ t('Status') }}</th><th>{{ t('Created') }}</th><th></th></tr></thead>
+        <thead><tr><th>{{ t('Username') }}</th><th>{{ t('Email') }}</th><th>{{ t('Role') }}</th><th>{{ t('Type') }}</th><th>{{ t('Two-step') }}</th><th>{{ t('Status') }}</th><th>{{ t('Created') }}</th><th></th></tr></thead>
         <tbody>
           <tr v-for="u in users" :key="u.id">
             <td><strong>{{ u.username }}</strong><span v-if="u.id === auth.user?.id" class="muted"> ({{ t('you') }})</span></td>
             <td class="muted">{{ u.email || '—' }}</td>
             <td><span class="badge" :class="`role-${u.role}`">{{ t(u.role) }}</span></td>
             <td class="muted">{{ u.oidc_sub ? 'OIDC' : t('Local') }}</td>
+            <td><span v-if="u.totp_enabled" class="badge synced">{{ t('On') }}</span><span v-else class="muted">—</span></td>
             <td>
               <span v-if="u.is_active" class="badge synced">{{ t('active') }}</span>
               <span v-else class="badge offline">{{ t('disabled') }}</span>
@@ -143,6 +150,11 @@ onMounted(load)
     <div v-if="editing" class="form-row checkbox-row">
       <input type="checkbox" id="active" v-model="form.is_active" />
       <label for="active" style="margin:0">{{ t('Active') }}</label>
+    </div>
+    <div v-if="editing && editing.totp_enabled" class="form-row">
+      <label>{{ t('Two-step sign-in') }}</label>
+      <button class="btn btn-sm" type="button" @click="resetTotp">{{ t('Reset two-step sign-in') }}</button>
+      <div class="hint">{{ t('For someone who lost their phone and recovery codes. They can set it up again afterwards.') }}</div>
     </div>
     <template #footer>
       <button class="btn" @click="showModal = false">{{ t('Cancel') }}</button>

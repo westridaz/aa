@@ -3,7 +3,7 @@ import re
 from typing import Annotated
 
 from authlib.integrations.starlette_client import OAuthError
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, Form, HTTPException, Request, status
 from fastapi.responses import RedirectResponse
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlmodel import func, select
@@ -13,8 +13,9 @@ from ..deps import CurrentUser, GUEST_KEY, GUEST_SUBJECT, GuestOrUser, RequireAd
 from ..models import AppSetting, Role, User
 from ..oidc import oauth, oidc_configured
 from ..ratelimit import RateLimiter
-from ..schemas import PasswordChange, ProfileUpdate, Token, UserRead
-from ..security import create_access_token, hash_password, verify_password
+from ..schemas import PasswordChange, ProfileUpdate, Token, TotpCode, TotpDisable, TotpPassword, UserRead
+from ..security import create_access_token, decrypt_secret, encrypt_secret, hash_password, verify_password
+from .. import totp
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -40,6 +41,26 @@ def client_ip(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
+def _accept_second_step(session, user: User, code: str) -> bool:
+    """An authenticator code, or one of the one-time recovery codes."""
+    secret = decrypt_secret(user.totp_secret) if user.totp_secret else None
+    if secret:
+        step = totp.verify(secret, code, user.totp_last_step)
+        if step is not None:
+            user.totp_last_step = step
+            session.add(user)
+            session.commit()
+            return True
+    hashed = totp.hash_recovery(code)
+    if hashed in (user.totp_recovery or []):
+        user.totp_recovery = [h for h in user.totp_recovery if h != hashed]
+        session.add(user)
+        session.commit()
+        logger.warning("Recovery code used by %s (%d left)", user.username, len(user.totp_recovery))
+        return True
+    return False
+
+
 def _find_by_username(session, name: str) -> User | None:
     """Usernames are not case-sensitive at sign-in: "admin" and "Admin" are the same account.
 
@@ -57,6 +78,7 @@ def login(
     request: Request,
     form: Annotated[OAuth2PasswordRequestForm, Depends()],
     session: SessionDep,
+    otp: Annotated[str | None, Form()] = None,
 ):
     ip = client_ip(request)
     keys = [f"ip:{ip}", f"user:{form.username.lower()}"]
@@ -83,6 +105,21 @@ def login(
         for key in keys:
             login_limiter.record_failure(key)
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account disabled")
+
+    if user.totp_enabled:
+        if not otp or not otp.strip():
+            # The password was right, so say that a code is needed (the form then asks for it).
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Two-step code required",
+                headers={"X-OTP-Required": "true"},
+            )
+        if not _accept_second_step(session, user, otp):
+            for key in keys:
+                login_limiter.record_failure(key)
+            logger.info("Failed two-step code for username=%r from %s", user.username, ip)
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="That code is not correct",
+                                headers={"X-OTP-Required": "true"})
 
     for key in keys:
         login_limiter.record_success(key)
@@ -138,6 +175,73 @@ def change_password(payload: PasswordChange, request: Request, user: CurrentUser
     session.add(user)
     session.commit()
     logger.info("Password changed by %s", user.username)
+
+
+# --------------------------------------------------------------------------- #
+# Two-step sign-in (authenticator app). Optional, per account.
+# --------------------------------------------------------------------------- #
+def _check_password(user: User, password: str) -> None:
+    if not user.hashed_password:
+        raise HTTPException(status_code=400, detail="This account signs in through single sign-on; use the second step there")
+    key = f"user:{user.username.lower()}"
+    retry_after = login_limiter.retry_after(key)
+    if retry_after:
+        raise HTTPException(status_code=429, detail="Too many attempts. Try again later.", headers={"Retry-After": str(retry_after)})
+    if not verify_password(password, user.hashed_password):
+        login_limiter.record_failure(key)
+        raise HTTPException(status_code=400, detail="Your password is not correct")
+
+
+@router.post("/totp/setup")
+def totp_setup(payload: TotpPassword, user: CurrentUser, session: SessionDep):
+    _check_password(user, payload.password)
+    if user.totp_enabled:
+        raise HTTPException(status_code=400, detail="Two-step sign-in is already on")
+    secret = totp.new_secret()
+    user.totp_secret = encrypt_secret(secret)        # not active until a code from the app has been confirmed
+    session.add(user)
+    session.commit()
+    uri = totp.provisioning_uri(secret, user.username)
+    return {"secret": secret, "uri": uri, "qr": totp.qr_svg(uri)}
+
+
+@router.post("/totp/enable")
+def totp_enable(payload: TotpCode, user: CurrentUser, session: SessionDep):
+    secret = decrypt_secret(user.totp_secret) if user.totp_secret else None
+    if user.totp_enabled or not secret:
+        raise HTTPException(status_code=400, detail="Start the setup first")
+    key = f"user:{user.username.lower()}"
+    if login_limiter.retry_after(key):
+        raise HTTPException(status_code=429, detail="Too many attempts. Try again later.")
+    step = totp.verify(secret, payload.code, 0)
+    if step is None:
+        login_limiter.record_failure(key)
+        raise HTTPException(status_code=400, detail="That code is not correct")
+    codes = totp.new_recovery_codes()
+    user.totp_enabled = True
+    user.totp_last_step = step
+    user.totp_recovery = [totp.hash_recovery(c) for c in codes]
+    session.add(user)
+    session.commit()
+    logger.warning("Two-step sign-in turned on for %s", user.username)
+    return {"recovery_codes": codes}
+
+
+@router.post("/totp/disable", status_code=status.HTTP_204_NO_CONTENT)
+def totp_disable(payload: TotpDisable, user: CurrentUser, session: SessionDep):
+    _check_password(user, payload.password)
+    if not user.totp_enabled:
+        raise HTTPException(status_code=400, detail="Two-step sign-in is not on")
+    if not _accept_second_step(session, user, payload.code):
+        login_limiter.record_failure(f"user:{user.username.lower()}")
+        raise HTTPException(status_code=400, detail="That code is not correct")
+    user.totp_enabled = False
+    user.totp_secret = None
+    user.totp_recovery = []
+    user.totp_last_step = 0
+    session.add(user)
+    session.commit()
+    logger.warning("Two-step sign-in turned off for %s", user.username)
 
 
 # --------------------------------------------------------------------------- #

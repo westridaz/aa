@@ -117,6 +117,12 @@ class User(SQLModel, table=True):
     username: str = Field(index=True, unique=True)
     email: Optional[str] = Field(default=None, index=True)
     display_name: Optional[str] = None
+    # Optional second sign-in step (see totp.py). The secret is stored encrypted;
+    # recovery codes are stored only as hashes and each works once.
+    totp_secret: Optional[str] = None
+    totp_enabled: bool = False
+    totp_recovery: list = Field(default_factory=list, sa_type=JSON)
+    totp_last_step: int = 0
     hashed_password: Optional[str] = None  # null for OIDC-only accounts
     role: Role = Field(default=Role.viewer)
     is_active: bool = True
