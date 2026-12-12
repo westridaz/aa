@@ -55,45 +55,9 @@ const allSections = computed(() => [
 const guestPages = computed(() => ['/',
   ...(auth.guestShow.insights ? ['/insights/lists'] : []),
   ...(auth.guestShow.lists || auth.guestShow.sources ? ['/lists'] : [])])
-// Your own order of the pages in each section, kept in this browser. Pages missing from it keep their place at the end.
-let savedOrder = {}
-try { savedOrder = JSON.parse(localStorage.getItem('nav-order') || '{}') || {} } catch { /* ignore */ }
-const navOrder = ref(savedOrder)
-function ordered(sec) {
-  const want = navOrder.value[sec.id]
-  if (!want) return sec
-  const rank = (i) => { const k = want.indexOf(i.to); return k < 0 ? 1000 + sec.items.indexOf(i) : k }
-  return { ...sec, items: [...sec.items].sort((a, b) => rank(a) - rank(b)) }
-}
-function saveOrder() { try { localStorage.setItem('nav-order', JSON.stringify(navOrder.value)) } catch { /* ignore */ } }
-function moveTab(from, to) {
-  const sec = current.value
-  if (!sec || from === to) return
-  const list = sec.items.map((i) => i.to)
-  const a = list.indexOf(from); const b = list.indexOf(to)
-  if (a < 0 || b < 0) return
-  list.splice(b, 0, list.splice(a, 1)[0])
-  navOrder.value = { ...navOrder.value, [sec.id]: list }
-  saveOrder()
-}
-function nudgeTab(item, dir, ev) {
-  const sec = current.value
-  const list = sec.items.map((i) => i.to)
-  const at = list.indexOf(item.to) + dir
-  if (at < 0 || at >= list.length) return
-  moveTab(item.to, list[at])
-  ev.currentTarget.focus()
-}
-function resetOrder() {
-  const { [current.value.id]: _drop, ...rest } = navOrder.value
-  navOrder.value = rest
-  saveOrder()
-}
-const dragging = ref('')
-const dragOver = ref('')
 const sections = computed(() => (auth.isGuest
   ? allSections.value.map((sec) => ({ ...sec, items: sec.items.filter((i) => guestPages.value.includes(i.to)) })).filter((sec) => sec.items.length)
-  : allSections.value.map(ordered)))
+  : allSections.value))
 const isActive = (item) => (item.to === '/' ? route.path === '/' : route.path === item.to || route.path.startsWith(item.to + '/'))
 const current = computed(() => sections.value.find((sec) => sec.items.some(isActive)) || null)
 const currentItem = computed(() => current.value?.items.find(isActive) || null)
@@ -271,12 +235,7 @@ function logout() {
         </div>
       </header>
       <nav v-if="current && current.items.length > 1" class="tabs" :aria-label="t('Section pages')">
-        <router-link v-for="item in current.items" :key="item.to" :to="item.to" class="tab" :class="{ active: isActive(item), dragging: dragging === item.to, 'drop-here': dragOver === item.to && dragging && dragging !== item.to }"
-          :draggable="!auth.isGuest" :title="auth.isGuest ? '' : t('Drag to change the order')"
-          @dragstart="dragging = item.to" @dragend="dragging = ''; dragOver = ''" @dragover.prevent="dragOver = item.to"
-          @drop.prevent="moveTab(dragging, item.to); dragging = ''; dragOver = ''"
-          @keydown.alt.left.prevent="nudgeTab(item, -1, $event)" @keydown.alt.right.prevent="nudgeTab(item, 1, $event)">{{ item.label }}</router-link>
-        <button v-if="navOrder[current.id]" class="tab-reset" type="button" @click="resetOrder">{{ t('Reset order') }}</button>
+        <router-link v-for="item in current.items" :key="item.to" :to="item.to" class="tab" :class="{ active: isActive(item) }">{{ item.label }}</router-link>
       </nav>
       <router-view />
     </div>

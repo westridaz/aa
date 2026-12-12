@@ -1600,8 +1600,6 @@ export default {
   'Online': 'Online',
 
   // Tab order
-  'Drag to change the order': 'Sleep om de volgorde te wijzigen',
-  'Reset order': 'Volgorde herstellen',
 
   // Whole-site preview
   'Preview on the whole site': 'Voorbeeld op de hele site',
