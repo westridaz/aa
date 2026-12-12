@@ -17,12 +17,12 @@ from sqlmodel import func, Session, select
 from ..database import engine as db_engine
 from ..deps import CurrentUser, RequireEditor, SessionDep
 from ..lists import custom, engine as lists_engine, store
-from ..models import utcnow
+from ..models import AppSetting, utcnow
 from ..models import (
     ConfigScope, DomainList, FilterKind, ListEvent, ListSource, LocalEntry, SourceKind,
 )
 from ..schemas import (
-    DomainListCreate, DomainListRead, DomainListUpdate, ListEventRead, ListSourceCreate, ListSourceRead, PublicListRead,
+    DomainListCreate, DomainListRead, DomainListUpdate, GuideRead, GuideWrite, ListEventRead, ListSourceCreate, ListSourceRead, PublicListRead,
     ListSourceUpdate, LocalEntryCreate, LocalEntryRead,
 )
 from ..validators import ValidationError, validate_display_name, validate_domain
@@ -491,6 +491,81 @@ def public_lists(session: SessionDep):
             domains=_count(session, dl), **info,
         ))
     return out
+
+
+# --------------------------------------------------------------------------- #
+# The guide table on the sign-in page (which list suits whom)
+# --------------------------------------------------------------------------- #
+GUIDE_KEY = "login_guide"
+_H = "https://github.com/hagezi/dns-blocklists/blob/main/README.md"
+DEFAULT_GUIDE = {
+    "enabled": True,
+    "columns": ["Version", "Best for", "Risk of breakage"],
+    "rows": [
+        {"name": "Light", "url": f"{_H}#light",
+         "best_for": "Anywhere Normal doesn't fit: an ad blocker that can't handle big lists, or a setting where even Normal's low risk is too much",
+         "risk": "Minimal. Built to avoid restrictions almost entirely"},
+        {"name": "Normal", "url": f"{_H}#normal",
+         "best_for": "The default for unattended setups with no admin around to unblock things",
+         "risk": "Low. Restrictions are rare and usually minor"},
+        {"name": "Pro", "url": f"{_H}#pro",
+         "best_for": "The go-to default: setups with an admin nearby who can unblock things if needed",
+         "risk": "Low to moderate. Restrictions are uncommon and easy to work around"},
+        {"name": "Pro++", "url": f"{_H}#proplus",
+         "best_for": "Experienced users with an admin available",
+         "risk": "Moderate. Might include some false positives that limit functionality"},
+        {"name": "Ultimate", "url": f"{_H}#ultimate",
+         "best_for": "Very experienced users with an admin available",
+         "risk": "High. Deliberately blocks some popular trackers, which can limit app or website functionality"},
+    ],
+}
+
+
+def _guide(session: Session) -> dict:
+    row = session.get(AppSetting, GUIDE_KEY)
+    return row.value if row is not None and row.value else DEFAULT_GUIDE
+
+
+def _clean_guide(payload: GuideWrite) -> dict:
+    def one(v: str, n: int) -> str:
+        return " ".join((v or "").split())[:n]
+
+    rows = []
+    for r in payload.rows[:20]:
+        url = (r.url or "").strip()
+        if url and not re.match(r"^https?://\S+$", url):
+            raise HTTPException(status_code=400, detail=f"link for “{one(r.name, 60)}” must start with http:// or https://")
+        if not one(r.name, 60):
+            continue
+        rows.append({"name": one(r.name, 60), "url": url[:400], "best_for": one(r.best_for, 500), "risk": one(r.risk, 400)})
+    cols = [one(c, 40) for c in payload.columns[:3]]
+    cols += DEFAULT_GUIDE["columns"][len(cols):]
+    return {"enabled": payload.enabled, "columns": [c or d for c, d in zip(cols, DEFAULT_GUIDE["columns"])], "rows": rows}
+
+
+@router.get("/guide", response_model=GuideRead)
+def get_guide(_: CurrentUser, session: SessionDep):
+    return _guide(session)
+
+
+@router.put("/guide", response_model=GuideRead)
+def put_guide(payload: GuideWrite, _: RequireEditor, session: SessionDep):
+    value = _clean_guide(payload)
+    row = session.get(AppSetting, GUIDE_KEY)
+    if row is None:
+        row = AppSetting(key=GUIDE_KEY, value=value)
+    else:
+        row.value = value
+    session.add(row)
+    session.commit()
+    return value
+
+
+@public_router.get("/api/public/guide", response_model=GuideRead, include_in_schema=False)
+def public_guide(session: SessionDep):
+    """The table shown under the lists on the sign-in page; empty when switched off."""
+    g = _guide(session)
+    return g if g.get("enabled") else {**g, "rows": []}
 
 
 @public_router.get("/lists/{slug}.txt", include_in_schema=False)

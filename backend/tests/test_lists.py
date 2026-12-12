@@ -489,3 +489,23 @@ def test_insights_summarise_history_and_source_health(client, seeded, session, e
     assert states[a.id]["state"] == "ok"
     assert states[b.id]["state"] == "stale" and states[b.id]["failures_7d"] == 1
     assert data["health"][0]["state"] in ("failing", "stale")          # trouble sorts first
+
+
+def test_login_guide_has_defaults_and_can_be_edited(client, session, editor_headers):
+    first = client.get("/api/public/guide").json()                      # no login needed
+    assert [r["name"] for r in first["rows"]][:2] == ["Light", "Normal"]
+    assert first["columns"] == ["Version", "Best for", "Risk of breakage"]
+    body = {"enabled": True, "columns": ["Edition", "", "Risk"], "rows": [
+        {"name": "  Mine ", "url": "https://example.com/x", "best_for": "Me\n and you", "risk": "None"},
+        {"name": "", "url": "", "best_for": "dropped", "risk": ""},
+    ]}
+    r = client.put("/api/lists/guide", json=body, headers=editor_headers)
+    assert r.status_code == 200
+    got = client.get("/api/public/guide").json()
+    assert got["columns"] == ["Edition", "Best for", "Risk"]
+    assert got["rows"] == [{"name": "Mine", "url": "https://example.com/x", "best_for": "Me and you", "risk": "None"}]
+    bad = {**body, "rows": [{"name": "X", "url": "javascript:alert(1)", "best_for": "", "risk": ""}]}
+    assert client.put("/api/lists/guide", json=bad, headers=editor_headers).status_code == 400
+    off = client.put("/api/lists/guide", json={**body, "enabled": False}, headers=editor_headers)
+    assert off.status_code == 200 and client.get("/api/public/guide").json()["rows"] == []
+    assert client.put("/api/lists/guide", json=body).status_code in (401, 403)

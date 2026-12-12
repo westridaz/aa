@@ -577,6 +577,12 @@ class ListSource(SQLModel, table=True):
     created_at: datetime = Field(default_factory=utcnow)
 
 
+class AppSetting(SQLModel, table=True):
+    """Small app-wide values an admin edits in the UI (one JSON document per key)."""
+    key: str = Field(primary_key=True)
+    value: dict = Field(default_factory=dict, sa_type=JSON)
+
+
 class ListEvent(SQLModel, table=True):
     """One refresh of one source: what changed, or why it failed."""
     id: Optional[int] = Field(default=None, primary_key=True)

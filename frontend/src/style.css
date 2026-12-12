@@ -904,3 +904,26 @@ button.chip.more:hover { color: var(--text); border-color: var(--text-muted); }
 .health-tools .table-search { flex: 1 1 220px; max-width: 360px; margin: 0; }
 .health-tools select { flex: 0 0 auto; width: auto; min-width: 170px; }
 .health-pager { padding: 0 16px 12px; }
+
+/* Sign-in: the "which list suits you" table under the panels */
+.login-guide { grid-column: 1 / -1; width: min(100%, 1228px); }
+.login-guide table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.login-guide th { text-align: left; font-size: 13px; color: var(--text-muted); font-weight: 600; padding: 0 14px 10px 0; }
+.login-guide td { padding: 12px 14px 12px 0; border-top: 1px solid var(--border); vertical-align: top; line-height: 1.45; }
+.login-guide th:first-child, .login-guide td:first-child { width: 110px; white-space: nowrap; }
+.login-guide th:nth-child(2) { width: 48%; }
+.guide-name a { font-weight: 600; color: var(--green-dark); text-decoration: none; }
+.guide-name a:hover { text-decoration: underline; }
+@media (max-width: 700px) {
+  .login-guide thead { display: none; }
+  .login-guide tr { display: block; border-top: 1px solid var(--border); padding: 10px 0; }
+  .login-guide td { display: block; border: 0; padding: 2px 0; width: auto !important; white-space: normal !important; }
+  .login-guide td[data-label]:not(.guide-name)::before { content: attr(data-label) ": "; color: var(--text-muted); }
+}
+
+/* Lists → Guide editor */
+.guide-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 8px; }
+.guide-row { border: 1px solid var(--border); border-radius: 10px; padding: 14px 14px 4px; margin-top: 12px; }
+.guide-row-main { display: grid; grid-template-columns: minmax(120px, 220px) 1fr; gap: 12px; }
+.guide-row-actions { display: flex; gap: 6px; justify-content: flex-end; margin: -4px 0 10px; }
+@media (max-width: 700px) { .guide-row-main { grid-template-columns: 1fr; } }

@@ -1265,4 +1265,21 @@ export default {
 
   // Source health filter
   'All statuses': 'Alle statussen',
+
+  // Guide
+  'Could not load the guide': 'Kon de gids niet laden',
+  'Saved. The sign-in page shows it now.': 'Opgeslagen. De inlogpagina toont het nu.',
+  'Guide': 'Gids',
+  'A table under the protection lists on the sign-in page that helps people pick a list. Edit the wording, add rows, or switch it off.': 'Een tabel onder de beveiligingslijsten op de inlogpagina die helpt bij het kiezen van een lijst. Pas de tekst aan, voeg rijen toe of zet hem uit.',
+  'Sign-in table': 'Tabel op de inlogpagina',
+  'Show on the sign-in page': 'Tonen op de inlogpagina',
+  'Column {n}': 'Kolom {n}',
+  'Link (optional)': 'Link (optioneel)',
+  'Move up': 'Omhoog',
+  'Move down': 'Omlaag',
+  'No rows yet.': 'Nog geen rijen.',
+  '+ Add row': '+ Rij toevoegen',
+  'Which list suits you': 'Welke lijst past bij jou',
+  'Best for': 'Het meest geschikt voor',
+  'Risk of breakage': 'Kans op problemen',
 }

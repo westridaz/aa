@@ -22,6 +22,10 @@ const copied = ref('')
 async function loadLists() {
   try { lists.value = (await api.get('/public/lists')).data } catch { /* keep what is shown */ }
 }
+const guide = ref({ columns: [], rows: [] })
+async function loadGuide() {
+  try { guide.value = (await api.get('/public/guide')).data } catch { /* keep what is shown */ }
+}
 const num = (n) => Number(n || 0).toLocaleString()
 // Re-read the lists every minute (while the tab is visible) and tick the countdowns.
 const tick = ref(0)
@@ -49,7 +53,8 @@ async function copy(l) {
 onBeforeUnmount(() => clearInterval(poll))
 onMounted(async () => {
   loadLists()
-  poll = setInterval(() => { if (!document.hidden) { tick.value++; loadLists() } }, 60000)
+  loadGuide()
+  poll = setInterval(() => { if (!document.hidden) { tick.value++; loadLists(); loadGuide() } }, 60000)
   await auth.loadConfig()
   // Handle the token handed back by the OIDC callback via URL fragment.
   const hash = new URLSearchParams(location.hash.slice(1))
@@ -143,6 +148,22 @@ function oidcLogin() {
           </dl>
         </article>
       </div>
+    </section>
+
+    <section v-if="guide.rows.length" class="login-lists login-guide" :aria-label="t('Which list suits you')">
+      <table>
+        <thead><tr><th v-for="c in guide.columns" :key="c">{{ t(c) }}</th></tr></thead>
+        <tbody>
+          <tr v-for="r in guide.rows" :key="r.name">
+            <td :data-label="t(guide.columns[0])" class="guide-name">
+              <a v-if="r.url" :href="r.url" target="_blank" rel="noopener">{{ r.name }}</a>
+              <template v-else>{{ r.name }}</template>
+            </td>
+            <td :data-label="t(guide.columns[1])">{{ r.best_for }}</td>
+            <td :data-label="t(guide.columns[2])">{{ r.risk }}</td>
+          </tr>
+        </tbody>
+      </table>
     </section>
   </div>
 </template>

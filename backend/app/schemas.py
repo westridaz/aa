@@ -1039,3 +1039,22 @@ class LocalEntryCreate(BaseModel):
     kind: FilterKind = FilterKind.blocklist
     domain: str
     note: str = ""
+
+
+class GuideRow(BaseModel):
+    name: str = ""
+    url: str = ""
+    best_for: str = ""
+    risk: str = ""
+
+
+class GuideRead(BaseModel):
+    enabled: bool = True
+    columns: list[str]
+    rows: list[GuideRow]
+
+
+class GuideWrite(BaseModel):
+    enabled: bool = True
+    columns: list[str] = []
+    rows: list[GuideRow] = []

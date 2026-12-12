@@ -6,6 +6,7 @@ import ListDomains from './views/ListDomains.vue'
 import Dashboard from './views/Dashboard.vue'
 import Traffic from './views/Traffic.vue'
 import InsightsLists from './views/InsightsLists.vue'
+import ListGuide from './views/ListGuide.vue'
 import Zones from './views/Zones.vue'
 import Hosts from './views/Hosts.vue'
 import Servers from './views/Servers.vue'
@@ -37,6 +38,7 @@ const routes = [
   { path: '/lists/blocklists', name: 'lists-blocklists', component: Lists, props: { kind: 'blocklist' } },
   { path: '/lists/allowlists', name: 'lists-allowlists', component: Lists, props: { kind: 'allowlist' } },
   { path: '/lists/domains', name: 'lists-domains', component: ListDomains },
+  { path: '/lists/guide', name: 'lists-guide', component: ListGuide },
   { path: '/lists/sources', name: 'lists-sources', component: ListSources },
   { path: '/settings', name: 'settings', component: ServerSettings },
   { path: '/clients', name: 'clients', component: Clients },

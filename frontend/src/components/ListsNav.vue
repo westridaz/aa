@@ -5,6 +5,7 @@ const pages = [
   { to: '/lists/allowlists', label: 'Allowlists' },
   { to: '/lists/sources', label: 'Sources' },
   { to: '/lists/domains', label: 'Domains' },
+  { to: '/lists/guide', label: 'Guide' },
 ]
 </script>
 

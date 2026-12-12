@@ -1,0 +1,83 @@
+<script setup>
+// Guide: the "which list suits you" table shown under the lists on the sign-in page.
+import ListsNav from '../components/ListsNav.vue'
+import { ref, onMounted } from 'vue'
+import api from '../api'
+import { useAuth } from '../stores/auth'
+import { t } from '../i18n'
+
+const auth = useAuth()
+const guide = ref(null)
+const error = ref('')
+const msg = ref('')
+const saving = ref(false)
+
+async function load() {
+  try { guide.value = (await api.get('/lists/guide')).data; error.value = '' }
+  catch (e) { error.value = e.response?.data?.detail || t('Could not load the guide') }
+}
+onMounted(load)
+
+const add = () => guide.value.rows.push({ name: '', url: '', best_for: '', risk: '' })
+const remove = (i) => guide.value.rows.splice(i, 1)
+function move(i, d) {
+  const rows = guide.value.rows
+  const j = i + d
+  if (j < 0 || j >= rows.length) return
+  ;[rows[i], rows[j]] = [rows[j], rows[i]]
+}
+async function save() {
+  saving.value = true; error.value = ''; msg.value = ''
+  try {
+    guide.value = (await api.put('/lists/guide', guide.value)).data
+    msg.value = t('Saved. The sign-in page shows it now.')
+  } catch (e) { error.value = e.response?.data?.detail || t('Save failed') } finally { saving.value = false }
+}
+</script>
+
+<template>
+  <ListsNav />
+  <div class="topbar"><h1>{{ t('Guide') }}</h1></div>
+  <div class="content">
+    <div v-if="error" class="alert alert-error" @click="error = ''">{{ error }}</div>
+    <div v-if="msg" class="alert alert-success" @click="msg = ''">{{ msg }}</div>
+    <p class="muted" style="margin:0 0 16px">{{ t('A table under the protection lists on the sign-in page that helps people pick a list. Edit the wording, add rows, or switch it off.') }}</p>
+
+    <div v-if="guide" class="card">
+      <div class="card-header">
+        <h2>{{ t('Sign-in table') }}</h2>
+        <label class="checkbox-row" style="font-weight:500;margin:0">
+          <input type="checkbox" v-model="guide.enabled" :disabled="!auth.isEditor" /> {{ t('Show on the sign-in page') }}
+        </label>
+      </div>
+      <div class="card-body">
+        <div class="guide-cols">
+          <div class="form-row" v-for="(c, i) in guide.columns" :key="i">
+            <label>{{ t('Column {n}', { n: i + 1 }) }}</label>
+            <input v-model="guide.columns[i]" maxlength="40" :disabled="!auth.isEditor" />
+          </div>
+        </div>
+
+        <div v-for="(r, i) in guide.rows" :key="i" class="guide-row">
+          <div class="guide-row-main">
+            <div class="form-row"><label>{{ guide.columns[0] }}</label><input v-model="r.name" maxlength="60" :disabled="!auth.isEditor" /></div>
+            <div class="form-row"><label>{{ t('Link (optional)') }}</label><input v-model="r.url" class="mono" placeholder="https://" :disabled="!auth.isEditor" /></div>
+          </div>
+          <div class="form-row"><label>{{ guide.columns[1] }}</label><textarea v-model="r.best_for" rows="2" maxlength="500" :disabled="!auth.isEditor"></textarea></div>
+          <div class="form-row"><label>{{ guide.columns[2] }}</label><textarea v-model="r.risk" rows="2" maxlength="400" :disabled="!auth.isEditor"></textarea></div>
+          <div v-if="auth.isEditor" class="guide-row-actions">
+            <button class="btn btn-sm" type="button" :disabled="i === 0" :aria-label="t('Move up')" @click="move(i, -1)">↑</button>
+            <button class="btn btn-sm" type="button" :disabled="i === guide.rows.length - 1" :aria-label="t('Move down')" @click="move(i, 1)">↓</button>
+            <button class="btn btn-sm btn-danger" type="button" @click="remove(i)">{{ t('Remove') }}</button>
+          </div>
+        </div>
+        <div v-if="!guide.rows.length" class="empty">{{ t('No rows yet.') }}</div>
+
+        <div v-if="auth.isEditor" class="flex" style="gap:8px;margin-top:14px">
+          <button class="btn" type="button" @click="add">{{ t('+ Add row') }}</button>
+          <button class="btn btn-primary" type="button" :disabled="saving" @click="save">{{ saving ? t('Saving…') : t('Save') }}</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>
