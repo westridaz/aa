@@ -344,7 +344,12 @@ def _serve(slug: str) -> StreamingResponse:
     with Session(db_engine) as session:
         if session.exec(select(DomainList).where(DomainList.slug == slug)).first() is None:
             raise HTTPException(status_code=404, detail="no such list")
-    return StreamingResponse(body(), media_type="text/plain; charset=utf-8", headers={"Cache-Control": "no-cache"})
+    return StreamingResponse(body(), media_type="text/plain; charset=utf-8", headers={
+        # Built fresh on every request: tell browsers and any CDN in front not to keep a copy.
+        "Cache-Control": "no-store, max-age=0",
+        "CDN-Cache-Control": "no-store",
+        "Cloudflare-CDN-Cache-Control": "no-store",
+    })
 
 
 @public_router.get("/api/public/lists", response_model=list[PublicListRead], include_in_schema=False)
