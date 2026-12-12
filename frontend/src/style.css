@@ -798,20 +798,22 @@ a.stat-tile:hover { background: var(--hover); }
 .login-wrap.split .login-tools { margin-top: auto; }
 .login-wrap.split .login-card > :nth-last-child(2) { margin-bottom: 22px; }
 .login-list-actions .btn { display: inline-flex; align-items: center; gap: 6px; }
-.login-lists { background: var(--card); border-radius: 12px; box-shadow: var(--shadow); padding: 24px; }
-.login-lists h2 { font-size: 16px; margin: 0 0 16px; }
-.login-list-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.login-lists { background: var(--card); border-radius: 12px; box-shadow: var(--shadow); padding: 20px 24px; }
+.login-lists h2 { font-size: 16px; margin: 0 0 12px; }
+.login-list-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 @media (max-width: 560px) { .login-list-grid { grid-template-columns: minmax(0, 1fr); } }
-.login-list { border: 1px solid var(--border); border-radius: 10px; padding: 16px; background: var(--hover); min-width: 0; }
-.login-list h3 { font-size: 13px; font-weight: 600; margin: 0 0 6px; overflow-wrap: anywhere; }
-.login-list-n { font-size: 30px; font-weight: 700; line-height: 1.1; color: var(--green-dark); font-variant-numeric: tabular-nums; }
+.login-list { border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; background: var(--hover); min-width: 0; }
+.login-list-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.login-list h3 { font-size: 13px; font-weight: 600; margin: 0; overflow-wrap: anywhere; min-width: 0; }
+.login-list-actions { display: flex; gap: 6px; flex: none; }
+.login-list-count { display: flex; align-items: baseline; gap: 8px; margin: 8px 0 10px; flex-wrap: wrap; }
+.login-list-n { font-size: 26px; font-weight: 700; line-height: 1.1; color: var(--green-dark); font-variant-numeric: tabular-nums; }
 .login-list-n.allow { color: var(--blue); }
-.login-list-what { font-size: 12px; color: var(--text-muted); margin: 2px 0 12px; }
-.login-list-actions { display: flex; gap: 8px; margin-bottom: 12px; }
-.login-list-meta { margin: 0; border-top: 1px solid var(--border); font-size: 12px; }
-.login-list-meta > div { display: flex; justify-content: space-between; gap: 8px; padding: 7px 0 0; }
-.login-list-meta dt { color: var(--text-muted); }
-.login-list-meta dd { margin: 0; font-variant-numeric: tabular-nums; }
+.login-list-what { font-size: 12px; color: var(--text-muted); }
+.login-list-meta { margin: 0; border-top: 1px solid var(--border); padding-top: 8px; display: grid; grid-template-columns: repeat(3, auto); gap: 6px 12px; justify-content: space-between; font-size: 12px; }
+.login-list-meta dt { color: var(--text-muted); font-size: 11px; }
+.login-list-meta dd { margin: 1px 0 0; font-variant-numeric: tabular-nums; white-space: nowrap; }
+@media (max-width: 420px) { .login-list-meta { grid-template-columns: 1fr 1fr; } }
 @media (max-width: 900px) {
   .login-wrap.split { grid-template-columns: minmax(0, 440px); align-items: start; }
 }
@@ -965,3 +967,21 @@ button.chip.more:hover { color: var(--text); border-color: var(--text-muted); }
   .guide-grow textarea:focus { height: 96px; }
 }
 @media (max-width: 600px) { .guide-grid { grid-template-columns: 1fr; } }
+
+.login-guide { padding: 16px 24px; }
+.login-guide td { padding: 8px 14px 8px 0; }
+.login-guide th { padding-bottom: 8px; }
+.login-wrap.split { padding: 20px 20px; gap: 16px 24px; }
+.login-wrap.split .login-card { padding: 28px 32px; }
+
+/* Sign-in: a little tighter so it fits one screen */
+.login-wrap.split .login-sub { margin-bottom: 14px; }
+.login-wrap.split .login-card .form-row { margin-bottom: 10px; }
+.login-wrap.split .login-card > :nth-last-child(2) { margin-bottom: 14px; }
+.login-wrap.split .login-card .divider { margin: 14px 0; }
+.login-guide td { padding: 6px 14px 6px 0; }
+.login-guide .guide-addr .btn { padding-top: 3px; padding-bottom: 3px; }
+.login-wrap.split { padding-top: 14px; padding-bottom: 14px; row-gap: 12px; }
+.login-guide { padding: 12px 24px; }
+.login-guide table { font-size: 13px; }
+.login-guide td { padding: 5px 14px 5px 0; line-height: 1.4; }

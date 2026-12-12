@@ -1293,4 +1293,7 @@ export default {
 
   // Guide single line
   'Click a text box to see all of it.': 'Klik op een tekstvak om alles te zien.',
+
+  // Theme schedule
+  'Automatic: light 07:00–19:00, dark 19:00–07:00': 'Automatisch: licht 07:00–19:00, donker 19:00–07:00',
 }

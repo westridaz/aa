@@ -4,6 +4,7 @@ import Icon from './Icon.vue'
 import { t } from '../i18n'
 const options = [
   { value: 'system', icon: 'monitor', label: 'Follow system theme' },
+  { value: 'auto', icon: 'clock', label: 'Automatic: light 07:00–19:00, dark 19:00–07:00' },
   { value: 'light', icon: 'sun', label: 'Light theme' },
   { value: 'dark', icon: 'moon', label: 'Dark theme' },
 ]
