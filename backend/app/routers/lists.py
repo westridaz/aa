@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+from datetime import timedelta
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
@@ -353,16 +354,17 @@ def public_lists(session: SessionDep):
     out = []
     for dl in _ordered(session.exec(select(DomainList).where(DomainList.show_on_login == True)).all()):  # noqa: E712
         srcs = session.exec(select(ListSource).where(ListSource.id.in_(dl.source_ids or [0]))).all()
-        changed = session.exec(
-            select(func.max(ListEvent.at)).where(
-                ListEvent.source_id.in_([s.id for s in srcs] or [0]), ListEvent.ok == True,  # noqa: E712
-                (ListEvent.added > 0) | (ListEvent.removed > 0),
-            )
-        ).one()
-        attempts = [s.last_attempt_at for s in srcs if s.last_attempt_at]
+        refreshed = [s.last_ok_at for s in srcs if s.last_ok_at]
+        # Same rule the Sources tab uses: a failing source is retried after 5 minutes.
+        due = [
+            s.last_attempt_at + timedelta(hours=5 / 60 if s.last_error else max(1, s.interval_hours))
+            for s in srcs if s.enabled and s.last_attempt_at
+        ]
         out.append(PublicListRead(
             slug=dl.slug, name=dl.name, kind=dl.kind, url=lists_engine.public_url(dl.slug),
-            domains=_count(session, dl), last_updated=changed, last_checked=max(attempts, default=None),
+            domains=_count(session, dl), last_refresh=max(refreshed, default=None),
+            next_refresh=min(due, default=None),
+            refresh_pending=any(s.enabled and not s.last_attempt_at for s in srcs),
         ))
     return out
 

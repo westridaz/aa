@@ -23,10 +23,19 @@ async function loadLists() {
   try { lists.value = (await api.get('/public/lists')).data } catch { lists.value = [] }
 }
 const num = (n) => Number(n || 0).toLocaleString()
-const when = (iso) => {
-  if (!iso) return '—'
-  const d = new Date(iso.endsWith('Z') || iso.includes('+') ? iso : iso + 'Z')
-  return d.toLocaleString(localeTag(), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+const utc = (iso) => new Date(iso.endsWith('Z') || iso.includes('+') ? iso : iso + 'Z').getTime()
+const lastRefresh = (l) => {
+  if (!l.last_refresh) return '—'
+  const s = Math.max(0, (Date.now() - utc(l.last_refresh)) / 1000)
+  return s < 90 ? t('just now') : s < 5400 ? t('{n} min ago', { n: Math.round(s / 60) }) : s < 129600 ? t('{n} h ago', { n: Math.round(s / 3600) }) : t('{n} d ago', { n: Math.round(s / 86400) })
+}
+const nextRefresh = (l) => {
+  if (l.refresh_pending) return t('Soon')
+  if (!l.next_refresh) return '—'
+  const left = Math.round((utc(l.next_refresh) - Date.now()) / 60000)
+  if (left <= 0) return t('Due now')
+  const h = Math.floor(left / 60), m = left % 60
+  return h ? `${h} h ${m} min` : `${m} min`
 }
 async function copy(l) {
   try { await copyText(l.url); copied.value = l.slug; setTimeout(() => { copied.value = '' }, 1500) } catch { /* clipboard blocked */ }
@@ -119,8 +128,8 @@ function oidcLogin() {
             </a>
           </div>
           <dl class="login-list-meta">
-            <div><dt>{{ t('Last updated') }}</dt><dd>{{ when(l.last_updated) }}</dd></div>
-            <div><dt>{{ t('Last checked') }}</dt><dd>{{ when(l.last_checked) }}</dd></div>
+            <div><dt>{{ t('Last refresh') }}</dt><dd>{{ lastRefresh(l) }}</dd></div>
+            <div><dt>{{ t('Next refresh') }}</dt><dd>{{ nextRefresh(l) }}</dd></div>
           </dl>
         </article>
       </div>

@@ -976,8 +976,9 @@ class PublicListRead(BaseModel):
     kind: FilterKind
     url: str
     domains: int
-    last_updated: Optional[datetime] = None
-    last_checked: Optional[datetime] = None
+    last_refresh: Optional[datetime] = None
+    next_refresh: Optional[datetime] = None
+    refresh_pending: bool = False
 
 
 class DomainListCreate(BaseModel):

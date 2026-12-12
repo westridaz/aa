@@ -1216,4 +1216,7 @@ export default {
   '; the host appears under': '; de host verschijnt onder',
   'and its roles converge over the next sync passes.': 'en zijn rollen komen in de volgende sync-rondes op orde.',
   'Generate command': 'Commando genereren',
+
+  // Sign-in refresh
+
 }
