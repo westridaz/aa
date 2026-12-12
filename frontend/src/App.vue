@@ -36,7 +36,6 @@ const allSections = computed(() => [
     { to: '/hosts', label: t('Hosts') },
     { to: '/servers', label: t('Servers') },
     { to: '/load-balancers', label: t('Load Balancers') },
-    { to: '/lists', label: t('Lists') },
   ] },
   { id: 'dns', label: t('DNS'), icon: 'servers', items: [
     { to: '/records', label: t('Records') },
@@ -44,6 +43,7 @@ const allSections = computed(() => [
     { to: '/filtering', label: t('Filtering') },
     { to: '/settings', label: t('Settings') },
     { to: '/clients', label: t('Clients') },
+    { to: '/lists', label: t('Lists') },
   ] },
   { id: 'system', label: t('System'), icon: 'settings', items: [
     { to: '/updates', label: t('Updates') },
