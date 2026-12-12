@@ -239,6 +239,7 @@ function logout() {
         <router-link v-for="item in current.items" :key="item.to" :to="item.to" class="tab" :class="{ active: isActive(item) }">{{ item.label }}</router-link>
       </nav>
       <router-view />
+      <footer v-if="brand.footer" class="site-footer">{{ brand.footer }}</footer>
     </div>
     <CommandPalette :open="paletteOpen" :items="paletteItems" @close="paletteOpen = false" />
     <div v-if="syncToast" class="sync-toast" :class="syncToast.kind" role="status" aria-live="polite">

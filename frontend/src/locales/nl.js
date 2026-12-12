@@ -1612,4 +1612,8 @@ export default {
 
   // Live preview
   'Changes show on the whole site right away. Nothing is saved until you press Save.': 'Wijzigingen zijn meteen op de hele site te zien. Er wordt niets opgeslagen tot je op Opslaan drukt.',
+
+  // Footer
+  'Footer': 'Voettekst',
+  'Shown at the bottom of every page': 'Getoond onderaan elke pagina',
 }
