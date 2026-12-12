@@ -4,9 +4,12 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import api from '../api'
 import SeriesChart from '../components/SeriesChart.vue'
+import TableSearch from '../components/TableSearch.vue'
+import TablePager from '../components/TablePager.vue'
+import { usePaged } from '../utils/paged'
 import { t, localeTag } from '../i18n'
 
-const days = ref(14)
+const days = ref(7)
 const listId = ref(null)
 const data = ref(null)
 const loading = ref(true)
@@ -50,6 +53,8 @@ const sizeW = (n) => Math.max(3, (Math.log10(Math.max(1, n)) / Math.log10(Math.m
 const sizes = computed(() => [...(data.value?.sizes || [])].sort((a, b) => b.domains - a.domains))
 
 const STATE = { ok: ['synced', 'OK'], failing: ['error', 'Failing'], stale: ['drift', 'Stale'], new: ['offline', 'Not refreshed yet'], off: ['offline', 'Switched off'] }
+const health = computed(() => data.value?.health || [])
+const paged = usePaged(health, (h) => `${h.name} ${h.state} ${h.last_error || ''}`, 8)
 const problems = computed(() => (data.value?.health || []).filter((h) => h.state === 'failing' || h.state === 'stale').length)
 </script>
 
@@ -60,7 +65,7 @@ const problems = computed(() => (data.value?.health || []).filter((h) => h.state
       <select v-model.number="days">
         <option :value="7">{{ t('7 days') }}</option>
         <option :value="14">{{ t('14 days') }}</option>
-        <option :value="30">{{ t('30 days') }}</option>
+                <option :value="30">{{ t('30 days') }}</option>
         <option :value="90">{{ t('90 days') }}</option>
       </select>
     </div>
@@ -134,10 +139,11 @@ const problems = computed(() => (data.value?.health || []).filter((h) => h.state
           <h2>{{ t('Source health') }}</h2>
           <span :class="problems ? 'badge error' : 'badge synced'">{{ problems ? t('{n} need attention', { n: problems }) : t('All sources healthy') }}</span>
         </div>
+        <TableSearch v-model="paged.query.value" :total="health.length" :placeholder="t('Search sources')" />
         <table class="stack">
           <thead><tr><th>{{ t('Source') }}</th><th>{{ t('Status') }}</th><th>{{ t('Domains') }}</th><th>{{ t('Last refresh') }}</th><th>{{ t('Failures, 7 days') }}</th></tr></thead>
           <tbody>
-            <tr v-for="h in data.health" :key="h.id">
+            <tr v-for="h in paged.shown.value" :key="h.id">
               <td :data-label="t('Source')"><strong>{{ h.name }}</strong></td>
               <td :data-label="t('Status')">
                 <span class="badge" :class="STATE[h.state][0]">{{ t(STATE[h.state][1]) }}</span>
@@ -147,9 +153,11 @@ const problems = computed(() => (data.value?.health || []).filter((h) => h.state
               <td :data-label="t('Last refresh')">{{ ago(h.last_ok_at) }}</td>
               <td :data-label="t('Failures, 7 days')">{{ h.failures_7d || '—' }}</td>
             </tr>
-            <tr v-if="!data.health.length"><td colspan="5" class="empty">{{ t('No sources yet.') }}</td></tr>
+            <tr v-if="!health.length"><td colspan="5" class="empty">{{ t('No sources yet.') }}</td></tr>
+            <tr v-else-if="!paged.filtered.value.length"><td colspan="5" class="empty">{{ t('Nothing matches “{query}”.', { query: paged.query.value }) }}</td></tr>
           </tbody>
         </table>
+        <TablePager v-model:page="paged.page.value" :pages="paged.pages.value" :total="paged.filtered.value.length" :size="paged.size" />
       </div>
     </template>
   </div>
