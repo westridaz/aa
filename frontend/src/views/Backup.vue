@@ -94,9 +94,9 @@ async function doRestore() {
             <div class="form-row"><label for="bk-tz">{{ t('Time zone') }}</label>
               <input id="bk-tz" v-model="form.timezone" list="bk-zones" required />
               <datalist id="bk-zones"><option v-for="z in zones" :key="z" :value="z" /></datalist></div>
-            <div class="form-row"><label for="bk-keep">{{ t('Keep the last') }}</label>
+            <div class="form-row"><label for="bk-keep">{{ t('Retention: how many automatic backups to keep') }}</label>
               <input id="bk-keep" v-model="form.keep" type="number" min="1" max="365" style="max-width:120px" />
-              <div class="hint">{{ t('automatic backups. Older ones are removed. Manual backups are never removed.') }}</div></div>
+              <div class="hint">{{ t('When there are more, the oldest automatic ones are removed. Manual backups and the safety copies from restores are kept (the last 3 of those).') }}</div></div>
             <div class="flex" style="gap:8px;flex-wrap:wrap">
               <button class="btn btn-primary" type="submit" :disabled="busy">{{ t('Save') }}</button>
               <button class="btn" type="button" :disabled="busy" @click="backupNow">{{ t('Back up now') }}</button>

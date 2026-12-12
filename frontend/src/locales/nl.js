@@ -1523,4 +1523,8 @@ export default {
   'Could not load the channels': 'De kanalen konden niet worden geladen',
   'A scheduled backup succeeds': 'Een geplande back-up lukt',
   'Saved': 'Opgeslagen',
+
+  // Retention
+  'Retention: how many automatic backups to keep': 'Bewaartermijn: hoeveel automatische back-ups bewaren',
+  'When there are more, the oldest automatic ones are removed. Manual backups and the safety copies from restores are kept (the last 3 of those).': 'Als er meer zijn, worden de oudste automatische verwijderd. Handmatige back-ups blijven staan, en van de veiligheidskopieën bij een herstel de laatste 3.',
 }
