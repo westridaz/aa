@@ -342,6 +342,13 @@ if STATIC_DIR.is_dir():
     if assets_dir.is_dir():
         app.mount("/assets", StaticFiles(directory=assets_dir), name="assets")
 
+        @app.middleware("http")
+        async def _cache_assets(request, call_next):
+            response = await call_next(request)
+            if request.url.path.startswith("/assets/") and response.status_code == 200:
+                response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+            return response
+
     index_file = STATIC_DIR / "index.html"
 
     @app.get("/{full_path:path}", include_in_schema=False)
@@ -357,9 +364,12 @@ if STATIC_DIR.is_dir():
         # Serve a real static file if it exists (favicon, etc.), guarding against
         # path traversal; otherwise fall back to index.html for client-side routes.
         candidate = (STATIC_DIR / full_path).resolve()
+        # The page itself must be re-checked on every load, so a new release shows
+        # up at once; the hashed files under /assets never change and may be kept.
+        fresh = {"Cache-Control": "no-cache"}
         if candidate.is_file() and candidate.is_relative_to(STATIC_DIR.resolve()):
-            return FileResponse(candidate)
-        return FileResponse(index_file)
+            return FileResponse(candidate, headers=fresh if candidate.suffix == ".html" else None)
+        return FileResponse(index_file, headers=fresh)
 
 else:
     logger.info("No static/ directory found — running API-only (frontend served separately).")

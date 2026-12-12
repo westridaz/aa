@@ -911,7 +911,8 @@ button.chip.more:hover { color: var(--text); border-color: var(--text-muted); }
 .login-guide th { text-align: left; font-size: 13px; color: var(--text-muted); font-weight: 600; padding: 0 14px 10px 0; }
 .login-guide td { padding: 12px 14px 12px 0; border-top: 1px solid var(--border); vertical-align: top; line-height: 1.45; }
 .login-guide th:first-child, .login-guide td:first-child { width: 110px; white-space: nowrap; }
-.login-guide th:nth-child(2) { width: 48%; }
+.login-guide th:nth-child(3) { width: 42%; }
+.guide-rules { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .guide-name a { font-weight: 600; color: var(--green-dark); text-decoration: none; }
 .guide-name a:hover { text-decoration: underline; }
 @media (max-width: 700px) {
@@ -927,3 +928,6 @@ button.chip.more:hover { color: var(--text); border-color: var(--text-muted); }
 .guide-row-main { display: grid; grid-template-columns: minmax(120px, 220px) 1fr; gap: 12px; }
 .guide-row-actions { display: flex; gap: 6px; justify-content: flex-end; margin: -4px 0 10px; }
 @media (max-width: 700px) { .guide-row-main { grid-template-columns: 1fr; } }
+.guide-copy { margin-top: 6px; }
+.guide-copy .btn { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; }
+.login-guide th:first-child, .login-guide td:first-child { width: 120px; }

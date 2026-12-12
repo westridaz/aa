@@ -8,6 +8,7 @@ import { t } from '../i18n'
 
 const auth = useAuth()
 const guide = ref(null)
+const lists = ref([])
 const error = ref('')
 const msg = ref('')
 const saving = ref(false)
@@ -16,9 +17,16 @@ async function load() {
   try { guide.value = (await api.get('/lists/guide')).data; error.value = '' }
   catch (e) { error.value = e.response?.data?.detail || t('Could not load the guide') }
 }
-onMounted(load)
+onMounted(async () => {
+  load()
+  try { lists.value = (await api.get('/lists')).data } catch { /* the picker stays empty */ }
+})
+const pickList = (r) => {
+  const l = lists.value.find((x) => x.id === r.list_id)
+  if (l && !r.name.trim()) r.name = l.name
+}
 
-const add = () => guide.value.rows.push({ name: '', url: '', best_for: '', risk: '' })
+const add = () => guide.value.rows.push({ name: '', url: '', best_for: '', risk: '', list_id: null })
 const remove = (i) => guide.value.rows.splice(i, 1)
 function move(i, d) {
   const rows = guide.value.rows
@@ -63,8 +71,17 @@ async function save() {
             <div class="form-row"><label>{{ guide.columns[0] }}</label><input v-model="r.name" maxlength="60" :disabled="!auth.isEditor" /></div>
             <div class="form-row"><label>{{ t('Link (optional)') }}</label><input v-model="r.url" class="mono" placeholder="https://" :disabled="!auth.isEditor" /></div>
           </div>
-          <div class="form-row"><label>{{ guide.columns[1] }}</label><textarea v-model="r.best_for" rows="2" maxlength="500" :disabled="!auth.isEditor"></textarea></div>
-          <div class="form-row"><label>{{ guide.columns[2] }}</label><textarea v-model="r.risk" rows="2" maxlength="400" :disabled="!auth.isEditor"></textarea></div>
+          <div class="form-row">
+            <label>{{ t('Our list (optional)') }}</label>
+            <select v-model="r.list_id" :disabled="!auth.isEditor" @change="pickList(r)">
+              <option :value="null">{{ t('None') }}</option>
+              <optgroup :label="t('Blocklists')"><option v-for="l in lists.filter((x) => x.kind === 'blocklist')" :key="l.id" :value="l.id">{{ l.name }}</option></optgroup>
+              <optgroup :label="t('Allowlists')"><option v-for="l in lists.filter((x) => x.kind === 'allowlist')" :key="l.id" :value="l.id">{{ l.name }}</option></optgroup>
+            </select>
+            <div class="hint">{{ t("The sign-in page adds a Copy button with this list's address under the name, and fills the rules column with its size.") }}</div>
+          </div>
+          <div class="form-row"><label>{{ guide.columns[2] }}</label><textarea v-model="r.best_for" rows="2" maxlength="500" :disabled="!auth.isEditor"></textarea></div>
+          <div class="form-row"><label>{{ guide.columns[3] }}</label><textarea v-model="r.risk" rows="2" maxlength="400" :disabled="!auth.isEditor"></textarea></div>
           <div v-if="auth.isEditor" class="guide-row-actions">
             <button class="btn btn-sm" type="button" :disabled="i === 0" :aria-label="t('Move up')" @click="move(i, -1)">↑</button>
             <button class="btn btn-sm" type="button" :disabled="i === guide.rows.length - 1" :aria-label="t('Move down')" @click="move(i, 1)">↓</button>

@@ -491,21 +491,29 @@ def test_insights_summarise_history_and_source_health(client, seeded, session, e
     assert data["health"][0]["state"] in ("failing", "stale")          # trouble sorts first
 
 
-def test_login_guide_has_defaults_and_can_be_edited(client, session, editor_headers):
+def test_login_guide_has_defaults_and_can_be_edited(client, seeded, session, editor_headers):
     first = client.get("/api/public/guide").json()                      # no login needed
     assert [r["name"] for r in first["rows"]][:2] == ["Light", "Normal"]
-    assert first["columns"] == ["Version", "Best for", "Risk of breakage"]
-    body = {"enabled": True, "columns": ["Edition", "", "Risk"], "rows": [
+    assert first["columns"] == ["Version", "Rules", "Best for", "Risk of breakage"]
+    body = {"enabled": True, "columns": ["Edition", "", "", "Risk"], "rows": [
         {"name": "  Mine ", "url": "https://example.com/x", "best_for": "Me\n and you", "risk": "None"},
         {"name": "", "url": "", "best_for": "dropped", "risk": ""},
     ]}
     r = client.put("/api/lists/guide", json=body, headers=editor_headers)
     assert r.status_code == 200
     got = client.get("/api/public/guide").json()
-    assert got["columns"] == ["Edition", "Best for", "Risk"]
-    assert got["rows"] == [{"name": "Mine", "url": "https://example.com/x", "best_for": "Me and you", "risk": "None"}]
+    assert got["columns"] == ["Edition", "Rules", "Best for", "Risk"]
+    assert got["rows"] == [{"name": "Mine", "url": "https://example.com/x", "best_for": "Me and you", "risk": "None",
+                            "list_id": None, "list_url": None, "list_name": None, "list_domains": None}]
     bad = {**body, "rows": [{"name": "X", "url": "javascript:alert(1)", "best_for": "", "risk": ""}]}
     assert client.put("/api/lists/guide", json=bad, headers=editor_headers).status_code == 400
+    block = session.exec(select(DomainList)).first()
+    withlist = {**body, "rows": [{"name": "L", "url": "", "best_for": "", "risk": "", "list_id": block.id},
+                                 {"name": "Gone", "url": "", "best_for": "", "risk": "", "list_id": 99999}]}
+    got = client.put("/api/lists/guide", json=withlist, headers=editor_headers).json()
+    assert got["rows"][0]["list_url"].endswith(f"/lists/{block.slug}.txt") and got["rows"][0]["list_name"] == block.name
+    assert isinstance(got["rows"][0]["list_domains"], int)
+    assert got["rows"][1]["list_id"] is None and got["rows"][1]["list_url"] is None      # a deleted list just drops off
     off = client.put("/api/lists/guide", json={**body, "enabled": False}, headers=editor_headers)
     assert off.status_code == 200 and client.get("/api/public/guide").json()["rows"] == []
     assert client.put("/api/lists/guide", json=body).status_code in (401, 403)

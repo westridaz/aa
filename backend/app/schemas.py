@@ -1046,12 +1046,19 @@ class GuideRow(BaseModel):
     url: str = ""
     best_for: str = ""
     risk: str = ""
+    list_id: Optional[int] = None      # one of this app's lists, shown with its own address
+
+
+class GuideRowRead(GuideRow):
+    list_url: Optional[str] = None     # filled in from the list, so it follows renames
+    list_name: Optional[str] = None
+    list_domains: Optional[int] = None
 
 
 class GuideRead(BaseModel):
     enabled: bool = True
     columns: list[str]
-    rows: list[GuideRow]
+    rows: list[GuideRowRead]
 
 
 class GuideWrite(BaseModel):

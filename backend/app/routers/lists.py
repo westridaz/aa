@@ -500,7 +500,7 @@ GUIDE_KEY = "login_guide"
 _H = "https://github.com/hagezi/dns-blocklists/blob/main/README.md"
 DEFAULT_GUIDE = {
     "enabled": True,
-    "columns": ["Version", "Best for", "Risk of breakage"],
+    "columns": ["Version", "Rules", "Best for", "Risk of breakage"],
     "rows": [
         {"name": "Light", "url": f"{_H}#light",
          "best_for": "Anywhere Normal doesn't fit: an ad blocker that can't handle big lists, or a setting where even Normal's low risk is too much",
@@ -523,7 +523,19 @@ DEFAULT_GUIDE = {
 
 def _guide(session: Session) -> dict:
     row = session.get(AppSetting, GUIDE_KEY)
-    return row.value if row is not None and row.value else DEFAULT_GUIDE
+    g = row.value if row is not None and row.value else DEFAULT_GUIDE
+    cols = list(g.get("columns", []))
+    if len(cols) == 3:        # saved before the Rules column existed
+        cols.insert(1, "Rules")
+    g = {**g, "columns": cols}
+    lists = {d.id: d for d in session.exec(select(DomainList)).all()}
+    rows = []
+    for r in g.get("rows", []):
+        dl = lists.get(r.get("list_id"))
+        rows.append({**r, "list_id": dl.id if dl else None,
+                     "list_url": lists_engine.public_url(dl.slug) if dl else None, "list_name": dl.name if dl else None,
+                     "list_domains": _count(session, dl) if dl else None})
+    return {**g, "rows": rows}
 
 
 def _clean_guide(payload: GuideWrite) -> dict:
@@ -537,8 +549,9 @@ def _clean_guide(payload: GuideWrite) -> dict:
             raise HTTPException(status_code=400, detail=f"link for “{one(r.name, 60)}” must start with http:// or https://")
         if not one(r.name, 60):
             continue
-        rows.append({"name": one(r.name, 60), "url": url[:400], "best_for": one(r.best_for, 500), "risk": one(r.risk, 400)})
-    cols = [one(c, 40) for c in payload.columns[:3]]
+        rows.append({"name": one(r.name, 60), "url": url[:400], "best_for": one(r.best_for, 500), "risk": one(r.risk, 400),
+                     "list_id": r.list_id})
+    cols = [one(c, 40) for c in payload.columns[:4]]
     cols += DEFAULT_GUIDE["columns"][len(cols):]
     return {"enabled": payload.enabled, "columns": [c or d for c, d in zip(cols, DEFAULT_GUIDE["columns"])], "rows": rows}
 
@@ -558,7 +571,7 @@ def put_guide(payload: GuideWrite, _: RequireEditor, session: SessionDep):
         row.value = value
     session.add(row)
     session.commit()
-    return value
+    return _guide(session)
 
 
 @public_router.get("/api/public/guide", response_model=GuideRead, include_in_schema=False)

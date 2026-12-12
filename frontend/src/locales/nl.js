@@ -1282,4 +1282,8 @@ export default {
   'Which list suits you': 'Welke lijst past bij jou',
   'Best for': 'Het meest geschikt voor',
   'Risk of breakage': 'Kans op problemen',
+
+  // Guide list picker
+  'Our list (optional)': 'Onze lijst (optioneel)',
+  'The sign-in page adds a Copy button with this list\'s address under the name, and fills the rules column with its size.': 'De inlogpagina zet een knop Kopiëren met het adres van deze lijst onder de naam en vult de kolom met regels met de grootte.',
 }
