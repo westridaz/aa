@@ -69,6 +69,7 @@ class UserCreate(BaseModel):
 
 
 class UserUpdate(BaseModel):
+    username: Optional[str] = None
     email: Optional[str] = None
     role: Optional[Role] = None
     is_active: Optional[bool] = None

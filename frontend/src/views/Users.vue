@@ -37,7 +37,7 @@ function openCreate() {
 }
 function openEdit(u) {
   editing.value = u
-  form.value = { email: u.email || '', role: u.role, is_active: u.is_active, password: '' }
+  form.value = { username: u.username, email: u.email || '', role: u.role, is_active: u.is_active, password: '' }
   error.value = ''
   showModal.value = true
 }
@@ -49,6 +49,7 @@ async function save() {
       const payload = { ...form.value }
       if (!payload.password) delete payload.password
       await api.patch(`/users/${editing.value.id}`, payload)
+      if (editing.value.id === auth.user?.id) await auth.fetchMe()      // the name in the sidebar
     } else {
       await api.post('/users', form.value)
     }
@@ -119,7 +120,7 @@ onMounted(load)
 
   <Modal v-if="showModal" :title="editing ? t('Edit {name}', { name: editing.username }) : t('Add user')" @close="showModal = false">
     <div v-if="error" class="alert alert-error">{{ error }}</div>
-    <div v-if="!editing" class="form-row">
+    <div class="form-row">
       <label>{{ t('Username') }}</label>
       <input v-model="form.username" autocomplete="off" />
     </div>

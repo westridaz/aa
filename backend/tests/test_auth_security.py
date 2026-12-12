@@ -286,3 +286,23 @@ def test_auth_config_reports_the_configured_provider_name(client, monkeypatch):
 def test_blank_provider_name_falls_back_to_a_generic_label(monkeypatch, name):
     monkeypatch.setattr(settings, "oidc_display_name", name)
     assert settings.oidc_button_label == "Sign in with SSO"
+
+
+def test_username_is_not_case_sensitive_at_sign_in(client, session):
+    from tests.conftest import make_user
+    make_user(session, "Admin", password="pw-for-tests-123")
+    for name in ("Admin", "admin", "ADMIN", " admin "):
+        r = client.post("/api/auth/token", data={"username": name, "password": "pw-for-tests-123"})
+        assert r.status_code == 200, name
+    assert client.post("/api/auth/token", data={"username": "admin", "password": "wrong"}).status_code == 401
+
+
+def test_admin_can_rename_a_user_but_not_onto_another_name(client, session, admin_headers, admin_user):
+    from tests.conftest import make_user
+    make_user(session, "Taken", password="pw-for-tests-123")
+    r = client.patch(f"/api/users/{admin_user.id}", json={"username": "Admin"}, headers=admin_headers)
+    assert r.status_code == 200 and r.json()["username"] == "Admin"
+    r = client.patch(f"/api/users/{admin_user.id}", json={"username": "taken"}, headers=admin_headers)
+    assert r.status_code == 409
+    assert client.patch(f"/api/users/{admin_user.id}", json={"username": "  "}, headers=admin_headers).status_code == 422
+    assert client.post("/api/users", json={"username": "TAKEN", "password": "pw-for-tests-123"}, headers=admin_headers).status_code == 409

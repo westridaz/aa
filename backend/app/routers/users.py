@@ -1,10 +1,15 @@
 from fastapi import APIRouter, HTTPException, status
-from sqlmodel import select
+from sqlmodel import func, select
 
 from ..deps import RequireAdmin, SessionDep
 from ..models import User
 from ..schemas import UserCreate, UserRead, UserUpdate
 from ..security import hash_password
+
+def _taken(session, name: str, except_id: int | None = None) -> bool:
+    rows = session.exec(select(User).where(func.lower(User.username) == name.lower())).all()
+    return any(r.id != except_id for r in rows)
+
 
 router = APIRouter(prefix="/api/users", tags=["users"])
 
@@ -16,10 +21,13 @@ def list_users(_: RequireAdmin, session: SessionDep):
 
 @router.post("", response_model=UserRead, status_code=status.HTTP_201_CREATED)
 def create_user(payload: UserCreate, _: RequireAdmin, session: SessionDep):
-    if session.exec(select(User).where(User.username == payload.username)).first():
+    name = payload.username.strip()
+    if not name:
+        raise HTTPException(status_code=422, detail="Username is required")
+    if _taken(session, name):
         raise HTTPException(status_code=409, detail="Username already exists")
     user = User(
-        username=payload.username,
+        username=name,
         email=payload.email,
         role=payload.role,
         hashed_password=hash_password(payload.password),
@@ -43,6 +51,13 @@ def update_user(user_id: int, payload: UserUpdate, admin: RequireAdmin, session:
     # Guard against an admin locking themselves out.
     if user.id == admin.id and ("role" in data and data["role"] != user.role.value or data.get("is_active") is False):
         raise HTTPException(status_code=400, detail="You cannot change your own role or disable yourself")
+    if "username" in data:
+        name = (data["username"] or "").strip()
+        if not name:
+            raise HTTPException(status_code=422, detail="Username is required")
+        if _taken(session, name, user.id):
+            raise HTTPException(status_code=409, detail="Username already exists")
+        data["username"] = name
     for key, value in data.items():
         setattr(user, key, value)
     session.add(user)

@@ -6,7 +6,7 @@ from authlib.integrations.starlette_client import OAuthError
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import RedirectResponse
 from fastapi.security import OAuth2PasswordRequestForm
-from sqlmodel import select
+from sqlmodel import func, select
 
 from ..config import settings
 from ..deps import GUEST_KEY, GUEST_SUBJECT, GuestOrUser, RequireAdmin, SessionDep, guest_enabled, guest_parts, GUEST_PARTS
@@ -40,6 +40,18 @@ def client_ip(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
+def _find_by_username(session, name: str) -> User | None:
+    """Usernames are not case-sensitive at sign-in: "admin" and "Admin" are the same account.
+
+    An exact match always wins, so two legacy accounts that differ only by case still work."""
+    name = name.strip()
+    exact = session.exec(select(User).where(User.username == name)).first()
+    if exact:
+        return exact
+    loose = session.exec(select(User).where(func.lower(User.username) == name.lower())).all()
+    return loose[0] if len(loose) == 1 else None
+
+
 @router.post("/token", response_model=Token)
 def login(
     request: Request,
@@ -59,7 +71,7 @@ def login(
                 headers={"Retry-After": str(retry_after)},
             )
 
-    user = session.exec(select(User).where(User.username == form.username)).first()
+    user = _find_by_username(session, form.username)
     if not user or not user.hashed_password or not verify_password(form.password, user.hashed_password):
         for key in keys:
             login_limiter.record_failure(key)
