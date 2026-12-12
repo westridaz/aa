@@ -49,8 +49,7 @@ def activation(name: str, link: str, hours: int) -> tuple[str, str, str]:
             f"The link works for {hours} hours. If you did not sign up, ignore this email and nothing happens.\n\nAdGuard Admin")
     html = _layout(
         "Activate your account",
-        f"Hi {escape(name)}, thanks for signing up. Confirm your email address to activate your account. "
-        f"New accounts start with read-only access; an administrator can give you more later.",
+        f"Hi {escape(name)}, thanks for signing up. Confirm your email address to activate your account.",
         ("Activate account", link),
         f"This link works for {hours} hours. If you did not sign up, you can ignore this email and nothing will happen.",
     )

@@ -31,7 +31,7 @@ async function submit() {
   <AuthCard :sub="t('Create an account')">
     <template v-if="done">
       <div class="alert alert-success">{{ t('Check your email. We sent a link to activate your account.') }}</div>
-      <p class="muted" style="font-size:13px">{{ t('The link works for 48 hours. New accounts can look but not change anything; an administrator can give you more access later.') }}</p>
+      <p class="muted" style="font-size:13px">{{ t('The link works for 48 hours.') }}</p>
       <router-link to="/login" class="btn" style="width:100%;text-align:center">{{ t('Back to sign in') }}</router-link>
     </template>
     <form v-else @submit.prevent="submit">

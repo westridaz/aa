@@ -1415,4 +1415,7 @@ export default {
 
   // Users
   'waiting for activation': 'wacht op activatie',
+
+  // Sign-up
+  'The link works for 48 hours.': 'De link werkt 48 uur.',
 }
