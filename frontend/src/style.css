@@ -861,3 +861,7 @@ td.c-host > .list-url { flex-wrap: nowrap; }
 .chip { max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 button.chip.more { cursor: pointer; font: inherit; font-size: 12px; font-weight: 600; background: transparent; border: 1px dashed var(--border); color: var(--text-muted); }
 button.chip.more:hover { color: var(--text); border-color: var(--text-muted); }
+
+/* Sign-in list tiles: what the last refresh added and removed */
+.delta-add { color: var(--green-dark); font-weight: 600; }
+.delta-rem { color: var(--red); font-weight: 600; }

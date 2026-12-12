@@ -1234,4 +1234,7 @@ export default {
   'Warning': 'Waarschuwing',
   'Caution': 'Let op',
   'Like the note, each one is added to the file header only when it is filled in.': 'Net als de notitie komt elk veld alleen in de bestandskop als het is ingevuld.',
+
+  // Sign-in deltas
+  'Added / removed': 'Toegevoegd / verwijderd',
 }

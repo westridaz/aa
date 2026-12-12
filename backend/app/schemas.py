@@ -983,6 +983,8 @@ class PublicListRead(BaseModel):
     last_refresh: Optional[datetime] = None
     next_refresh: Optional[datetime] = None
     refresh_pending: bool = False
+    added: Optional[int] = None
+    removed: Optional[int] = None
 
 
 class DomainListCreate(BaseModel):

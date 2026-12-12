@@ -365,6 +365,16 @@ def public_lists(session: SessionDep):
     for dl in _ordered(session.exec(select(DomainList).where(DomainList.show_on_login == True)).all()):  # noqa: E712
         srcs = session.exec(select(ListSource).where(ListSource.id.in_(dl.source_ids or [0]))).all()
         refreshed = [s.last_ok_at for s in srcs if s.last_ok_at]
+        # What the most recent successful refresh of each source changed, summed.
+        added = removed = None
+        for s in srcs:
+            ev = session.exec(
+                select(ListEvent).where(ListEvent.source_id == s.id, ListEvent.ok == True)  # noqa: E712
+                .order_by(ListEvent.at.desc()).limit(1)
+            ).first()
+            if ev is not None and ev.added is not None:
+                added = (added or 0) + ev.added
+                removed = (removed or 0) + (ev.removed or 0)
         # Same rule the Sources tab uses: a failing source is retried after 5 minutes.
         due = [
             s.last_attempt_at + timedelta(hours=5 / 60 if s.last_error else max(1, s.interval_hours))
@@ -373,7 +383,7 @@ def public_lists(session: SessionDep):
         out.append(PublicListRead(
             slug=dl.slug, name=dl.name, kind=dl.kind, url=lists_engine.public_url(dl.slug),
             domains=_count(session, dl), last_refresh=max(refreshed, default=None),
-            next_refresh=min(due, default=None),
+            next_refresh=min(due, default=None), added=added, removed=removed,
             refresh_pending=any(s.enabled and not s.last_attempt_at for s in srcs),
         ))
     return out

@@ -430,7 +430,7 @@ def test_sign_in_page_lists_only_the_ones_marked_and_needs_no_login(client, edit
     assert shown.status_code == 200
     rows = shown.json()
     assert [x["slug"] for x in rows] == [a["slug"]]
-    assert set(rows[0]) == {"slug", "name", "kind", "url", "domains", "last_refresh", "next_refresh", "refresh_pending"}
+    assert set(rows[0]) == {"slug", "name", "kind", "url", "domains", "last_refresh", "next_refresh", "refresh_pending", "added", "removed"}
     assert rows[0]["url"].endswith(f"/lists/{a['slug']}.txt")
     assert b["slug"] not in shown.text
 

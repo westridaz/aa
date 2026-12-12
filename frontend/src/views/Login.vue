@@ -137,6 +137,9 @@ function oidcLogin() {
           <dl class="login-list-meta">
             <div><dt>{{ t('Last refresh') }}</dt><dd>{{ lastRefresh(l) }}</dd></div>
             <div><dt>{{ t('Next refresh') }}</dt><dd>{{ nextRefresh(l) }}</dd></div>
+            <div><dt>{{ t('Added / removed') }}</dt>
+              <dd v-if="l.added == null">—</dd>
+              <dd v-else><span class="delta-add">+{{ num(l.added) }}</span> / <span class="delta-rem">−{{ num(l.removed) }}</span></dd></div>
           </dl>
         </article>
       </div>
