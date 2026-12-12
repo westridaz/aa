@@ -1006,7 +1006,8 @@ button.chip.more:hover { color: var(--text); border-color: var(--text-muted); }
 .guest-parts input[type=checkbox] { width: auto; margin: 0; }
 
 /* Profile */
-.profile-wrap { max-width: 640px; display: grid; gap: 18px; }
+.profile-wrap { max-width: 1100px; display: grid; gap: 18px; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+@media (max-width: 900px) { .profile-wrap { grid-template-columns: minmax(0, 1fr); max-width: 640px; } }
 .profile-facts { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 18px; margin: 4px 0 18px; }
 .profile-facts dt { font-size: 12px; color: var(--text-muted); }
 .profile-facts dd { margin: 2px 0 0; font-weight: 500; }
