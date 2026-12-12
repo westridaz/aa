@@ -202,3 +202,36 @@ def test_an_old_global_mail_setup_moves_onto_a_channel(session):
     assert len(rows) == 1 and rows[0].account_mail and rows[0].enabled is False
     cfg = mailer.load(session)
     assert cfg.host == "smtp.old.test" and cfg.password == "pw" and session.get(AppSetting, "mail") is None
+
+
+def test_admin_can_send_the_activation_link_again(client, admin_headers, outbox):
+    _open_signup(client, admin_headers)
+    assert client.post("/api/auth/register", json={"username": "Lost", "email": "lost@example.test", "password": PW}).status_code == 202
+    first = _link_token(outbox[0][2])
+    users = client.get("/api/users", headers=admin_headers).json()
+    uid = next(u["id"] for u in users if u["username"] == "Lost")
+    assert next(u for u in users if u["id"] == uid)["pending_activation"] is True
+    assert client.post(f"/api/users/{uid}/resend-activation", headers=admin_headers).json() == {"sent_to": "lost@example.test"}
+    assert len(outbox) == 2 and outbox[1][0] == "lost@example.test"
+    second = _link_token(outbox[1][2])
+    assert second != first
+    assert client.post("/api/auth/activate", json={"token": first}).status_code == 400          # the old link no longer works
+    assert client.post("/api/auth/activate", json={"token": second}).status_code == 200
+    assert client.post(f"/api/users/{uid}/resend-activation", headers=admin_headers).status_code == 400   # already active
+
+
+def test_resend_needs_admin_mail_and_an_address(client, admin_headers, session, outbox):
+    from app.models import User
+    make_user(session, "plain", Role.viewer, PW)
+    ed = auth_headers(client, "plain", PW)
+    assert client.post("/api/users/1/resend-activation", headers=ed).status_code == 403
+    u = User(username="noaddr", is_active=False, role=Role.viewer, hashed_password="x")
+    session.add(u)
+    session.commit()
+    session.refresh(u)
+    assert client.post(f"/api/users/{u.id}/resend-activation", headers=admin_headers).status_code == 400
+    u.email = "x@example.test"
+    session.add(u)
+    session.commit()
+    assert "email channel" in client.post(f"/api/users/{u.id}/resend-activation", headers=admin_headers).json()["detail"]   # no mail set up yet
+    assert client.post("/api/users/99999/resend-activation", headers=admin_headers).status_code == 404

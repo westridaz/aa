@@ -8,11 +8,13 @@ from sqlmodel import select
 
 from ..adguard_client import AdGuardClient, AdGuardError
 from ..certs import verify_for
-from ..deps import CurrentUser, RequireEditor, SessionDep
+from ..deps import CurrentUser, cap_dep, SessionDep
 from ..models import ConfigScope, Server, SettingsProfile, Zone, utcnow
 from ..security import decrypt_secret
 from ..settings_profile import effective_with_sources, schema, validate_values
 from ..sync_settings import read_settings
+
+RequireCap = cap_dep("settings")
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 
@@ -54,7 +56,7 @@ def list_profiles(_: CurrentUser, session: SessionDep):
 
 
 @router.put("/profiles", response_model=ProfileRead)
-def put_profile(payload: ProfileWrite, _: RequireEditor, session: SessionDep):
+def put_profile(payload: ProfileWrite, _: RequireCap, session: SessionDep):
     """Save the settings for one level. Saving no settings removes the profile."""
     zone_id, server_id = payload.zone_id, payload.server_id
     if payload.scope == ConfigScope.zone:
@@ -103,7 +105,7 @@ def effective(server_id: int, _: CurrentUser, session: SessionDep) -> dict:
 
 
 @router.post("/read/{server_id}")
-async def read_from_server(server_id: int, _: RequireEditor, session: SessionDep) -> dict:
+async def read_from_server(server_id: int, _: RequireCap, session: SessionDep) -> dict:
     """Read a server's current settings, to start a profile from it. Saves nothing."""
     server = session.get(Server, server_id)
     if not server:

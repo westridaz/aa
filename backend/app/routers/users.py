@@ -75,6 +75,39 @@ def update_user(user_id: int, payload: UserUpdate, admin: RequireAdmin, session:
     return user
 
 
+@router.post("/{user_id}/resend-activation")
+def resend_activation(user_id: int, admin: RequireAdmin, session: SessionDep):
+    """A new activation link for someone who signed up but never clicked the first one."""
+    from .. import mail_templates, mailer
+    from ..models import EmailToken, utcnow
+    from .accounts import ACTIVATE_HOURS, _issue
+
+    user = session.get(User, user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    if user.is_active:
+        raise HTTPException(status_code=400, detail="This account is already active")
+    if not user.email:
+        raise HTTPException(status_code=400, detail="This account has no email address")
+    cfg = mailer.load(session)
+    if not cfg.configured:
+        raise HTTPException(status_code=400, detail="Set up an email channel first (System → Notifications)")
+    now = utcnow().replace(tzinfo=None)
+    for old in session.exec(select(EmailToken).where(EmailToken.user_id == user.id, EmailToken.kind == "activate", EmailToken.used_at == None)).all():  # noqa: E711
+        old.used_at = now                                      # the earlier links stop working
+        session.add(old)
+    session.commit()
+    from datetime import timedelta
+    raw = _issue(session, user, "activate", timedelta(hours=ACTIVATE_HOURS))
+    subject, text, html = mail_templates.activation(user.display_name or user.username, f"{cfg.base_url}/activate?token={raw}", ACTIVATE_HOURS)
+    try:
+        mailer.send(cfg, user.email, subject, text, html)
+    except mailer.MailError as exc:
+        raise HTTPException(status_code=502, detail=f"The email could not be sent: {exc}")
+    logging.getLogger("adguard_admin.users").warning("Activation email sent again to %s by %s", user.username, admin.username)
+    return {"sent_to": user.email}
+
+
 @router.post("/{user_id}/totp-reset", status_code=status.HTTP_204_NO_CONTENT)
 def reset_totp(user_id: int, admin: RequireAdmin, session: SessionDep):
     """For someone who lost their phone and their recovery codes."""

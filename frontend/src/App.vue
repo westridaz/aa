@@ -29,7 +29,7 @@ const allSections = computed(() => [
   { id: 'insights', label: t('Insights'), icon: 'traffic', items: [
     { to: '/insights/lists', label: t('Lists') },
     { to: '/traffic', label: t('Traffic') },
-    { to: '/query-log', label: t('Query Log') },
+    ...(auth.can('querylog') ? [{ to: '/query-log', label: t('Query Log') }] : []),
   ] },
   { id: 'fleet', label: t('Fleet'), icon: 'zones', items: [
     { to: '/zones', label: t('Zones') },
@@ -47,7 +47,7 @@ const allSections = computed(() => [
   ] },
   { id: 'system', label: t('System'), icon: 'settings', items: [
     ...(auth.isAdmin ? [{ to: '/general', label: t('General') }, { to: '/backup', label: t('Backup & Recovery') }, { to: '/notifications', label: t('Notifications') }] : []),
-    ...(auth.isEditor ? [{ to: '/provision', label: t('Provisioning') }] : []),
+    ...(auth.can('provision') ? [{ to: '/provision', label: t('Provisioning') }] : []),
     { to: '/updates', label: t('Updates') },
     ...(auth.isAdmin ? [{ to: '/users', label: t('Users') }] : []),
   ] },

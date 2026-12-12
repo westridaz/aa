@@ -103,7 +103,7 @@ onMounted(load)
     <div class="card" style="margin-bottom:24px">
       <div class="card-header">
         <h2>{{ t('DNS servers') }}</h2>
-        <button v-if="auth.isEditor" class="btn btn-primary btn-sm" @click="openUp(null)">{{ t('+ Add DNS server') }}</button>
+        <button v-if="auth.can('upstreams')" class="btn btn-primary btn-sm" @click="openUp(null)">{{ t('+ Add DNS server') }}</button>
       </div>
       <table>
         <thead><tr><th>{{ t('Address') }}</th><th>{{ t('Type') }}</th><th>{{ t('Scope') }}</th><th>{{ t('Applies to') }}</th><th>{{ t('Enabled') }}</th><th></th></tr></thead>
@@ -118,7 +118,7 @@ onMounted(load)
               <span v-else class="zone-pills"><ZoneBadge v-for="id in u.zone_ids" :key="id" :id="id" :label="zoneName(id)" /></span>
             </td>
             <td><span class="badge" :class="u.enabled ? 'synced' : 'offline'">{{ u.enabled ? t('on') : t('off') }}</span></td>
-            <td class="row-actions" v-if="auth.isEditor">
+            <td class="row-actions" v-if="auth.can('upstreams')">
               <button class="btn btn-sm" @click="openUp(u)">{{ t('Edit') }}</button>
               <button class="btn btn-sm btn-danger" @click="delUp(u)">{{ t('Delete') }}</button>
             </td>
@@ -133,7 +133,7 @@ onMounted(load)
     <div class="card">
       <div class="card-header">
         <h2>{{ t('Forward zones (per-domain upstreams)') }}</h2>
-        <button v-if="auth.isEditor" class="btn btn-primary btn-sm" @click="openFz(null)">{{ t('+ Add forward zone') }}</button>
+        <button v-if="auth.can('upstreams')" class="btn btn-primary btn-sm" @click="openFz(null)">{{ t('+ Add forward zone') }}</button>
       </div>
       <table>
         <thead><tr><th>{{ t('Domains') }}</th><th>{{ t('Forward to') }}</th><th>{{ t('Scope') }}</th><th>{{ t('Applies to') }}</th><th>{{ t('Enabled') }}</th><th></th></tr></thead>
@@ -148,7 +148,7 @@ onMounted(load)
               <span v-else class="zone-pills"><ZoneBadge v-for="id in f.zone_ids" :key="id" :id="id" :label="zoneName(id)" /></span>
             </td>
             <td><span class="badge" :class="f.enabled ? 'synced' : 'offline'">{{ f.enabled ? t('on') : t('off') }}</span></td>
-            <td class="row-actions" v-if="auth.isEditor">
+            <td class="row-actions" v-if="auth.can('upstreams')">
               <button class="btn btn-sm" @click="openFz(f)">{{ t('Edit') }}</button>
               <button class="btn btn-sm btn-danger" @click="delFz(f)">{{ t('Delete') }}</button>
             </td>

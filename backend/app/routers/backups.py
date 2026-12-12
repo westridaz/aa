@@ -10,7 +10,7 @@ from fastapi import APIRouter, BackgroundTasks, File, Form, HTTPException, Uploa
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from .. import alerts, backup
+from .. import alerts, backup, backup_offsite
 from ..database import engine
 from sqlmodel import Session
 from ..deps import RequireAdmin, SessionDep
@@ -24,6 +24,37 @@ class SettingsIn(BaseModel):
     time: str = "03:00"
     timezone: str = "UTC"
     keep: int = 10
+
+
+class _FolderIn(BaseModel):
+    path: str = ""
+
+
+class _S3In(BaseModel):
+    endpoint: str = ""
+    region: str = ""
+    bucket: str = ""
+    prefix: str = ""
+    access_key: str = ""
+    secret_key: str | None = None        # missing or empty keeps the saved one
+    path_style: bool = False
+
+
+class _SmbIn(BaseModel):
+    host: str = ""
+    port: int = 445
+    share: str = ""
+    path: str = ""
+    username: str = ""
+    password: str | None = None
+
+
+class OffsiteIn(BaseModel):
+    kind: str = "none"
+    keep: int = backup_offsite.DEFAULT_KEEP
+    folder: _FolderIn = _FolderIn()
+    s3: _S3In = _S3In()
+    smb: _SmbIn = _SmbIn()
 
 
 class RestoreIn(BaseModel):
@@ -51,6 +82,9 @@ def _view(session) -> dict:
         "last_error": state.get("last_error"),
         "last_error_at": state.get("last_error_at"),
         "folder": str(backup.backup_dir()) if ok else None,
+        "disk": backup.disk_space() if ok else None,
+        "offsite": {**backup_offsite.get_config(session), "last_ok_at": state.get("offsite_ok_at"), "last_ok_name": state.get("offsite_ok_name"),
+                    "last_error": state.get("offsite_error"), "last_error_at": state.get("offsite_error_at")},
         "backups": backup.list_backups() if ok else [],
     }
 
@@ -80,7 +114,46 @@ def run_now(admin: RequireAdmin, session: SessionDep):
     except backup.BackupError as exc:
         _fail(exc, 500)
     logger.warning("Manual backup by %s: %s", admin.username, made["name"])
-    return {**_view(session), "made": made["name"]}
+    problem = backup.offsite_copy(session, made["name"])
+    return {**_view(session), "made": made["name"], "offsite_error": problem}
+
+
+@router.put("/offsite")
+def put_offsite(payload: OffsiteIn, admin: RequireAdmin, session: SessionDep):
+    try:
+        cfg = backup_offsite.merge_config(session, payload.model_dump())
+    except backup_offsite.OffsiteError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    backup_offsite.save_config(session, cfg)
+    logger.warning("Off-server backup copy set to %s by %s", cfg["kind"], admin.username)
+    return _view(session)
+
+
+@router.post("/offsite/test")
+def test_offsite(payload: OffsiteIn, admin: RequireAdmin, session: SessionDep):
+    """Try the destination as it is in the form (saved passwords are reused), without saving anything."""
+    try:
+        cfg = backup_offsite.merge_config(session, payload.model_dump())
+        if cfg["kind"] == "none":
+            raise backup_offsite.OffsiteError("Choose where to copy the backups first")
+        backup_offsite.test(cfg)
+    except backup_offsite.OffsiteError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"ok": True}
+
+
+@router.post("/{name}/offsite")
+def copy_offsite(name: str, admin: RequireAdmin, session: SessionDep):
+    try:
+        backup.path_of(name)                       # only names this app made
+    except backup.BackupError as exc:
+        _fail(exc, 404)
+    if not backup_offsite.active(session):
+        raise HTTPException(status_code=400, detail="No off-server copy is set up")
+    problem = backup.offsite_copy(session, name)
+    if problem:
+        raise HTTPException(status_code=502, detail=problem)
+    return _view(session)
 
 
 @router.get("/{name}/download")

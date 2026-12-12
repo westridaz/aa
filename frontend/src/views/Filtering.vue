@@ -161,7 +161,7 @@ onMounted(async () => { await Promise.all([load(), loadCatalogs()]) })
     <div class="card" style="margin-bottom:24px">
       <div class="card-header">
         <h2>{{ t('Blocklists') }}</h2>
-        <div class="flex" style="gap:8px" v-if="auth.isEditor">
+        <div class="flex" style="gap:8px" v-if="auth.can('filtering')">
           <button class="btn btn-sm" @click="openCatalog('blocklist')">★ {{ t('Add popular') }}</button>
           <button class="btn btn-primary btn-sm" @click="openFilter(null, 'blocklist')">{{ t('+ Add blocklist') }}</button>
         </div>
@@ -179,10 +179,10 @@ onMounted(async () => { await Promise.all([load(), loadCatalogs()]) })
               <span v-else class="zone-pills"><ZoneBadge v-for="id in f.zone_ids" :key="id" :id="id" :label="zoneName(id)" /></span>
             </td>
             <td>
-              <button class="badge" :class="f.enabled ? 'synced' : 'offline'" :disabled="!auth.isEditor"
+              <button class="badge" :class="f.enabled ? 'synced' : 'offline'" :disabled="!auth.can('filtering')"
                       style="cursor:pointer;border:none" @click="toggleFilter(f)">{{ f.enabled ? t('on') : t('off') }}</button>
             </td>
-            <td class="row-actions" v-if="auth.isEditor">
+            <td class="row-actions" v-if="auth.can('filtering')">
               <button class="btn btn-sm" @click="openFilter(f)">{{ t('Edit') }}</button>
               <button class="btn btn-sm btn-danger" @click="delFilter(f)">{{ t('Delete') }}</button>
             </td>
@@ -197,7 +197,7 @@ onMounted(async () => { await Promise.all([load(), loadCatalogs()]) })
     <div class="card" style="margin-bottom:24px">
       <div class="card-header">
         <h2>{{ t('Allowlists') }}</h2>
-        <div class="flex" style="gap:8px" v-if="auth.isEditor">
+        <div class="flex" style="gap:8px" v-if="auth.can('filtering')">
           <button class="btn btn-sm" @click="openCatalog('allowlist')">★ {{ t('Add popular') }}</button>
           <button class="btn btn-primary btn-sm" @click="openFilter(null, 'allowlist')">{{ t('+ Add allowlist') }}</button>
         </div>
@@ -215,10 +215,10 @@ onMounted(async () => { await Promise.all([load(), loadCatalogs()]) })
               <span v-else class="zone-pills"><ZoneBadge v-for="id in f.zone_ids" :key="id" :id="id" :label="zoneName(id)" /></span>
             </td>
             <td>
-              <button class="badge" :class="f.enabled ? 'synced' : 'offline'" :disabled="!auth.isEditor"
+              <button class="badge" :class="f.enabled ? 'synced' : 'offline'" :disabled="!auth.can('filtering')"
                       style="cursor:pointer;border:none" @click="toggleFilter(f)">{{ f.enabled ? t('on') : t('off') }}</button>
             </td>
-            <td class="row-actions" v-if="auth.isEditor">
+            <td class="row-actions" v-if="auth.can('filtering')">
               <button class="btn btn-sm" @click="openFilter(f)">{{ t('Edit') }}</button>
               <button class="btn btn-sm btn-danger" @click="delFilter(f)">{{ t('Delete') }}</button>
             </td>
@@ -233,7 +233,7 @@ onMounted(async () => { await Promise.all([load(), loadCatalogs()]) })
     <div class="card">
       <div class="card-header">
         <h2>{{ t('Blocked services') }}</h2>
-        <div class="flex" style="gap:8px" v-if="auth.isEditor">
+        <div class="flex" style="gap:8px" v-if="auth.can('filtering')">
           <button class="btn btn-sm" @click="openServices">★ {{ t('Add popular') }}</button>
           <button class="btn btn-primary btn-sm" @click="openBs(null)">{{ t('+ Add service') }}</button>
         </div>
@@ -250,10 +250,10 @@ onMounted(async () => { await Promise.all([load(), loadCatalogs()]) })
               <span v-else class="zone-pills"><ZoneBadge v-for="id in b.zone_ids" :key="id" :id="id" :label="zoneName(id)" /></span>
             </td>
             <td>
-              <button class="badge" :class="b.enabled ? 'synced' : 'offline'" :disabled="!auth.isEditor"
+              <button class="badge" :class="b.enabled ? 'synced' : 'offline'" :disabled="!auth.can('filtering')"
                       style="cursor:pointer;border:none" @click="toggleBs(b)">{{ b.enabled ? t('on') : t('off') }}</button>
             </td>
-            <td class="row-actions" v-if="auth.isEditor">
+            <td class="row-actions" v-if="auth.can('filtering')">
               <button class="btn btn-sm" @click="openBs(b)">{{ t('Edit') }}</button>
               <button class="btn btn-sm btn-danger" @click="delBs(b)">{{ t('Delete') }}</button>
             </td>

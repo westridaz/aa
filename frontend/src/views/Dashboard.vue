@@ -167,7 +167,7 @@ const updatedAt = computed(() => (stats.value ? fmtDateTime(new Date(), { second
       </div>
     </div>
     <div class="flex" style="gap:10px;align-items:center">
-      <button v-if="auth.isEditor" class="btn btn-primary" :disabled="syncing" @click="syncNow">
+      <button v-if="auth.can('sync')" class="btn btn-primary" :disabled="syncing" @click="syncNow">
         <span v-if="syncing" class="spinner"></span>
         <span>{{ t('Sync now') }}</span>
       </button>

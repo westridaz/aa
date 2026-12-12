@@ -65,3 +65,5 @@ tzdata>=2025.2
 
 # Webhook notifications (Discord, Slack, Telegram, ntfy, Gotify, ...) through one library.
 apprise==2.4.0
+boto3>=1.35,<2
+smbprotocol>=1.14,<2

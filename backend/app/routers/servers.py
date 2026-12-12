@@ -8,7 +8,7 @@ from ..adguard_client import AdGuardClient, AdGuardError
 from ..agent_client import AgentClient, AgentError
 from ..certs import verify_for
 from ..config import settings
-from ..deps import CurrentUser, RequireAdmin, RequireEditor, SessionDep
+from ..deps import CurrentUser, RequireAdmin, cap_dep, SessionDep
 from ..hosts import apply_password_change, release_references
 from ..models import (
     Agent,
@@ -27,6 +27,8 @@ from ..models import (
 )
 from ..schemas import ServerCreate, ServerRead, ServerUpdate
 from ..security import check_adguard_password, decrypt_secret, encrypt_secret, hash_adguard_password
+
+RequireCap = cap_dep("servers")
 
 router = APIRouter(prefix="/api/servers", tags=["servers"])
 
@@ -79,7 +81,7 @@ def list_servers(_: CurrentUser, session: SessionDep):
 
 
 @router.post("", response_model=ServerRead, status_code=status.HTTP_201_CREATED)
-def create_server(payload: ServerCreate, _: RequireEditor, session: SessionDep):
+def create_server(payload: ServerCreate, _: RequireCap, session: SessionDep):
     _validate_zone(session, payload.zone_id)
     server = Server(
         name=payload.name,
@@ -110,7 +112,7 @@ def create_server(payload: ServerCreate, _: RequireEditor, session: SessionDep):
 
 @router.patch("/{server_id}", response_model=ServerRead)
 def update_server(
-    server_id: int, payload: ServerUpdate, _: RequireEditor, session: SessionDep, background: BackgroundTasks,
+    server_id: int, payload: ServerUpdate, _: RequireCap, session: SessionDep, background: BackgroundTasks,
 ):
     server = session.get(Server, server_id)
     if not server:
@@ -166,7 +168,7 @@ def update_server(
 
 
 @router.delete("/{server_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_server(server_id: int, _: RequireEditor, session: SessionDep):
+def delete_server(server_id: int, _: RequireCap, session: SessionDep):
     server = session.get(Server, server_id)
     if not server:
         raise HTTPException(status_code=404, detail="Server not found")
@@ -178,7 +180,7 @@ def delete_server(server_id: int, _: RequireEditor, session: SessionDep):
 @router.post("/{server_id}/import")
 async def import_records(
     server_id: int,
-    _: RequireEditor,
+    _: RequireCap,
     session: SessionDep,
     scope: RecordScope = RecordScope.global_,
 ):
@@ -239,7 +241,7 @@ async def import_records(
 @router.post("/{server_id}/import-settings")
 async def import_settings(
     server_id: int,
-    _: RequireEditor,
+    _: RequireCap,
     session: SessionDep,
     scope: ConfigScope = ConfigScope.global_,
 ):
@@ -327,7 +329,7 @@ async def import_settings(
 @router.post("/{server_id}/import-filtering")
 async def import_filtering(
     server_id: int,
-    _: RequireEditor,
+    _: RequireCap,
     session: SessionDep,
     scope: ConfigScope = ConfigScope.global_,
 ):

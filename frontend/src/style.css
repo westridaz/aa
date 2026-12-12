@@ -1137,3 +1137,15 @@ button.chip.more:hover { color: var(--text); border-color: var(--text-muted); }
 .login-wrap { position: relative; }
 .login-wrap:has(> .login-footer) { padding-bottom: 56px; }
 .login-wrap > .login-footer { position: absolute; left: 0; right: 0; bottom: 0; margin: 0; padding: 14px 20px; border-top: 1px solid var(--border); text-align: center; font-size: 13px; color: var(--text-muted); }
+
+/* permissions per role */
+.perm-card .card-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.perm-table { width: 100%; border-collapse: collapse; }
+.perm-table th, .perm-table td { padding: 7px 10px; text-align: center; border-bottom: 1px solid var(--border); }
+.perm-table th:first-child, .perm-table td:first-child { text-align: left; }
+.perm-table thead th { font-size: 13px; color: var(--text-muted); font-weight: 600; }
+.perm-table .perm-group th { text-align: left; background: var(--bg); font-size: 13px; padding-top: 12px; }
+.perm-table input[type="checkbox"] { width: 16px; height: 16px; }
+.off-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 18px; }
+@media (max-width: 760px) { .off-grid { grid-template-columns: minmax(0, 1fr); } }
+.sha { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; }

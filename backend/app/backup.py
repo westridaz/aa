@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import gzip
+import hashlib
 import logging
 import os
 import re
@@ -147,6 +148,44 @@ def next_run(s: dict, state: dict, now: datetime | None = None) -> str | None:
 # --------------------------------------------------------------------------- #
 # the files
 # --------------------------------------------------------------------------- #
+SUM_SUFFIX = ".sha256"
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def sum_path(gz: Path) -> Path:
+    return gz.with_name(gz.name + SUM_SUFFIX)
+
+
+def stored_sum(gz: Path) -> str | None:
+    """The SHA-256 written next to a backup when it was made, if there is one."""
+    try:
+        word = sum_path(gz).read_text().split()[0].lower()
+    except (OSError, IndexError):
+        return None
+    return word if re.fullmatch(r"[0-9a-f]{64}", word) else None
+
+
+def verify(gz: Path) -> bool | None:
+    """True if the file still matches its checksum, False if it changed, None if it has none."""
+    want = stored_sum(gz)
+    return None if want is None else sha256_file(gz) == want
+
+
+def disk_space() -> dict | None:
+    try:
+        u = shutil.disk_usage(backup_dir())
+    except OSError:
+        return None
+    return {"free": u.free, "total": u.total}
+
+
 def list_backups() -> list[dict]:
     out = []
     for p in backup_dir().iterdir():
@@ -154,7 +193,8 @@ def list_backups() -> list[dict]:
         if not m or not p.is_file():
             continue
         stamp = datetime.strptime(m.group(1), "%Y%m%d-%H%M%S")
-        out.append({"name": p.name, "kind": m.group(2), "size": p.stat().st_size, "created_at": stamp.isoformat(timespec="seconds")})
+        out.append({"name": p.name, "kind": m.group(2), "size": p.stat().st_size, "created_at": stamp.isoformat(timespec="seconds"),
+                    "sha256": stored_sum(p)})
     return sorted(out, key=lambda b: b["name"], reverse=True)
 
 
@@ -219,6 +259,10 @@ def create_backup(kind: str = "manual") -> dict:
             with gzip.GzipFile(fileobj=fo, mode="wb", compresslevel=6, mtime=0) as gz:
                 shutil.copyfileobj(fi, gz, 1024 * 1024)
         os.replace(tmp_gz, final)
+        digest = sha256_file(final)
+        sum_file = sum_path(final)
+        sum_file.write_text(f"{digest}  {final.name}\n")       # the usual format: `sha256sum -c` understands it
+        os.chmod(sum_file, 0o600)
     except BackupError:
         raise
     except Exception as exc:
@@ -231,7 +275,7 @@ def create_backup(kind: str = "manual") -> dict:
             except OSError:
                 pass
     logger.warning("Backup written: %s (%d bytes)", final.name, final.stat().st_size)
-    return {"name": final.name, "kind": kind, "size": final.stat().st_size}
+    return {"name": final.name, "kind": kind, "size": final.stat().st_size, "sha256": digest}
 
 
 def prune(keep: int) -> int:
@@ -241,14 +285,35 @@ def prune(keep: int) -> int:
         for b in [b for b in list_backups() if b["kind"] == kind][limit:]:
             try:
                 (backup_dir() / b["name"]).unlink()
+                sum_path(backup_dir() / b["name"]).unlink(missing_ok=True)
                 removed += 1
             except OSError:
                 pass
     return removed
 
 
+def offsite_copy(session: Session, name: str) -> str | None:
+    """Copy one local backup to the off-server destination, if there is one. Returns an error text, or None."""
+    from . import backup_offsite
+    try:
+        done = backup_offsite.push(session, backup_dir() / name, name, NAME_RE)
+    except backup_offsite.OffsiteError as exc:
+        _set_state(session, offsite_error=str(exc), offsite_error_at=_now_iso())
+        logger.error("Off-server copy failed: %s", exc)
+        return str(exc)
+    except Exception as exc:                       # a library error must not take the local backup down with it
+        logger.exception("Off-server copy failed")
+        _set_state(session, offsite_error=str(exc), offsite_error_at=_now_iso())
+        return str(exc)
+    if done:
+        _set_state(session, offsite_ok_at=_now_iso(), offsite_ok_name=name, offsite_error=None, offsite_error_at=None)
+    return None
+
+
 def delete_backup(name: str) -> None:
-    path_of(name).unlink()
+    p = path_of(name)
+    p.unlink()
+    sum_path(p).unlink(missing_ok=True)
 
 
 # --------------------------------------------------------------------------- #
@@ -292,6 +357,8 @@ def _same_key_check(conn: sqlite3.Connection) -> None:
 def restore_from(gz_path: Path) -> dict:
     """Replace the live database with the contents of a backup. A safety copy of the current one is taken first."""
     live = _require_supported()
+    if verify(gz_path) is False:                   # a saved backup that no longer matches the checksum made with it
+        raise BackupError("This backup file has changed since it was made (its SHA-256 checksum no longer matches). It was not restored.")
     raw = _unpack(gz_path)
     try:
         conn = _check_sqlite(raw)
@@ -352,6 +419,10 @@ def run_scheduled(now: datetime | None = None) -> str | None:
             return None
         _set_state(session, last_day=local.date().isoformat(), last_ok_at=_now_iso(), last_ok_name=made["name"], last_error=None, last_error_at=None)
         from . import alerts
+        was_failing = bool(state.get("offsite_error"))
+        problem = offsite_copy(session, made["name"])
+        if problem and not was_failing:            # one message per run of failures
+            alerts.notify_backup_failed(f"The backup was made, but copying it off the server failed: {problem}")
         alerts.notify_backup_done(made["name"])
         return made["name"]
 

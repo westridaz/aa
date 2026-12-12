@@ -116,6 +116,10 @@ async function copyCodes() { try { await navigator.clipboard.writeText(tf.value.
 <template>
   <div class="topbar"><h1>{{ t('Profile') }}</h1></div>
   <div class="content profile-wrap">
+    <div v-if="me.two_step_required" class="alert alert-error" style="grid-column:1/-1" role="alert">
+      <strong>{{ t('Your administrator requires two-step sign-in.') }}</strong>
+      {{ t('Set it up below. Until then the rest of the app stays closed.') }}
+    </div>
     <div class="card profile-hero">
       <span class="avatar avatar-xl" :class="'av-' + (me.avatar_color || 'green')">{{ shown.slice(0, 1).toUpperCase() }}</span>
       <div class="hero-main">

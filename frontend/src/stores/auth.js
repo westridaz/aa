@@ -18,6 +18,8 @@ export const useAuth = defineStore('auth', {
     isGuest: (s) => s.user?.role === 'guest',
     isAdmin: (s) => s.user?.role === 'admin',
     isEditor: (s) => s.user?.role === 'admin' || s.user?.role === 'editor',
+    // May this person change things in an area? Admins always; editors and viewers as the admin set it up.
+    can: (s) => (cap) => s.user?.role === 'admin' || (Array.isArray(s.user?.permissions) && s.user.permissions.includes(cap)),
   },
   actions: {
     async loadConfig() {

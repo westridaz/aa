@@ -32,7 +32,7 @@ from sqlmodel import select
 
 from ..certs import AGENT_MTLS_MARKER
 from ..config import settings
-from ..deps import RequireEditor, SessionDep
+from ..deps import cap_dep, SessionDep
 from ..hosts import adguard_url_via_agent, agent_url, reconcile_agent, reconcile_load_balancer
 from ..models import (
     Agent,
@@ -49,6 +49,8 @@ from ..pki import PkiError, cert_not_after, load_pki, sign_agent_csr
 from ..schemas import EnrollRequest, EnrollResponse, ProvisionRequest, ProvisionTokenRead
 from ..security import encrypt_secret, generate_token
 from ..validators import MAX_NAME_LENGTH, ValidationError, validate_host
+
+RequireCap = cap_dep("provision")
 
 router = APIRouter(prefix="/api/provision", tags=["provision"])
 
@@ -96,7 +98,7 @@ def _valid_pending(session: SessionDep, token: str) -> ProvisioningToken:
 # Admin (JWT) endpoints
 # --------------------------------------------------------------------------- #
 @router.post("/tokens", response_model=ProvisionTokenRead)
-def create_token(payload: ProvisionRequest, _: RequireEditor, session: SessionDep):
+def create_token(payload: ProvisionRequest, _: RequireCap, session: SessionDep):
     if payload.zone_id is not None and not session.get(Zone, payload.zone_id):
         raise HTTPException(status_code=400, detail="zone_id does not exist")
     roles = [r.value for r in payload.roles]
@@ -139,13 +141,13 @@ def create_token(payload: ProvisionRequest, _: RequireEditor, session: SessionDe
 
 
 @router.get("/tokens", response_model=list[ProvisionTokenRead])
-def list_tokens(_: RequireEditor, session: SessionDep):
+def list_tokens(_: RequireCap, session: SessionDep):
     rows = session.exec(select(ProvisioningToken).order_by(ProvisioningToken.created_at.desc())).all()
     return [_to_read(t) for t in rows]
 
 
 @router.post("/tokens/{token_id}/revoke", response_model=ProvisionTokenRead)
-def revoke_token(token_id: int, _: RequireEditor, session: SessionDep):
+def revoke_token(token_id: int, _: RequireCap, session: SessionDep):
     """Invalidate a pending token (the one-liner stops working) but keep the record."""
     t = session.get(ProvisioningToken, token_id)
     if not t:
@@ -159,7 +161,7 @@ def revoke_token(token_id: int, _: RequireEditor, session: SessionDep):
 
 
 @router.delete("/tokens/{token_id}", status_code=204)
-def delete_token(token_id: int, _: RequireEditor, session: SessionDep):
+def delete_token(token_id: int, _: RequireCap, session: SessionDep):
     """Permanently remove a token record of any status from the list."""
     t = session.get(ProvisioningToken, token_id)
     if not t:

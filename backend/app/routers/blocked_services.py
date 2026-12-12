@@ -1,7 +1,7 @@
 from fastapi import APIRouter, HTTPException, Query, status
 from sqlmodel import select
 
-from ..deps import CurrentUser, RequireEditor, SessionDep
+from ..deps import CurrentUser, cap_dep, SessionDep
 from ..filter_catalog import SERVICE_CATALOG
 from ..models import BlockedService, ConfigScope, Server, Zone
 from ..schemas import (
@@ -10,6 +10,8 @@ from ..schemas import (
     BlockedServiceUpdate,
     CatalogService,
 )
+
+RequireCap = cap_dep("filtering")
 
 router = APIRouter(prefix="/api/blocked-services", tags=["blocked-services"])
 
@@ -54,7 +56,7 @@ def list_blocked_services(
 
 
 @router.post("", response_model=BlockedServiceRead, status_code=status.HTTP_201_CREATED)
-def create_blocked_service(payload: BlockedServiceCreate, _: RequireEditor, session: SessionDep):
+def create_blocked_service(payload: BlockedServiceCreate, _: RequireCap, session: SessionDep):
     _validate_scope(session, payload.scope, payload.zone_ids, payload.server_id)
     sid = payload.service_id.strip()
     if not sid:
@@ -74,7 +76,7 @@ def create_blocked_service(payload: BlockedServiceCreate, _: RequireEditor, sess
 
 
 @router.patch("/{service_id}", response_model=BlockedServiceRead)
-def update_blocked_service(service_id: int, payload: BlockedServiceUpdate, _: RequireEditor, session: SessionDep):
+def update_blocked_service(service_id: int, payload: BlockedServiceUpdate, _: RequireCap, session: SessionDep):
     bs = session.get(BlockedService, service_id)
     if not bs:
         raise HTTPException(status_code=404, detail="Blocked service not found")
@@ -100,7 +102,7 @@ def update_blocked_service(service_id: int, payload: BlockedServiceUpdate, _: Re
 
 
 @router.delete("/{service_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_blocked_service(service_id: int, _: RequireEditor, session: SessionDep):
+def delete_blocked_service(service_id: int, _: RequireCap, session: SessionDep):
     bs = session.get(BlockedService, service_id)
     if not bs:
         raise HTTPException(status_code=404, detail="Blocked service not found")

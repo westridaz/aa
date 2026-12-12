@@ -8,8 +8,10 @@ from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel, Field, field_validator
 from sqlmodel import select
 
-from ..deps import CurrentUser, RequireEditor, SessionDep
+from ..deps import CurrentUser, cap_dep, SessionDep
 from ..models import ConfigScope, ManagedClient, Server, Zone
+
+RequireCap = cap_dep("clients")
 
 router = APIRouter(prefix="/api/clients", tags=["clients"])
 
@@ -142,7 +144,7 @@ def list_clients(_: CurrentUser, session: SessionDep):
 
 
 @router.post("", response_model=ClientRead, status_code=status.HTTP_201_CREATED)
-def create_client(payload: ClientCreate, _: RequireEditor, session: SessionDep):
+def create_client(payload: ClientCreate, _: RequireCap, session: SessionDep):
     _validate_scope(session, payload.scope, payload.zone_ids, payload.server_id)
     if _name_taken(session, payload):
         raise HTTPException(status_code=409, detail=f"a client named {payload.name!r} already exists at this scope")
@@ -155,7 +157,7 @@ def create_client(payload: ClientCreate, _: RequireEditor, session: SessionDep):
 
 
 @router.put("/{client_id}", response_model=ClientRead)
-def update_client(client_id: int, payload: ClientCreate, _: RequireEditor, session: SessionDep):
+def update_client(client_id: int, payload: ClientCreate, _: RequireCap, session: SessionDep):
     row = session.get(ManagedClient, client_id)
     if not row:
         raise HTTPException(status_code=404, detail="Client not found")
@@ -170,7 +172,7 @@ def update_client(client_id: int, payload: ClientCreate, _: RequireEditor, sessi
 
 
 @router.delete("/{client_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_client(client_id: int, _: RequireEditor, session: SessionDep):
+def delete_client(client_id: int, _: RequireCap, session: SessionDep):
     row = session.get(ManagedClient, client_id)
     if not row:
         raise HTTPException(status_code=404, detail="Client not found")

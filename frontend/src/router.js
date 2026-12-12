@@ -58,9 +58,9 @@ const routes = [
   { path: '/settings', name: 'settings', component: ServerSettings },
   { path: '/clients', name: 'clients', component: Clients },
   { path: '/insights/lists', name: 'insights-lists', component: InsightsLists, meta: { guest: true } },
-  { path: '/query-log', name: 'query-log', component: QueryLog },
+  { path: '/query-log', name: 'query-log', component: QueryLog, meta: { cap: 'querylog' } },
   { path: '/updates', name: 'updates', component: Updates },
-  { path: '/provision', name: 'provision', component: Provision, meta: { editor: true } },
+  { path: '/provision', name: 'provision', component: Provision, meta: { cap: 'provision' } },
   { path: '/profile', name: 'profile', component: Profile },
   { path: '/users', name: 'users', component: Users, meta: { admin: true } },
 ]
@@ -81,6 +81,9 @@ router.beforeEach(async (to) => {
   }
   if (to.meta.admin && !auth.isAdmin) return { name: 'dashboard' }
   if (to.meta.editor && !auth.isEditor) return { name: 'dashboard' }
+  if (to.meta.cap && !auth.can(to.meta.cap)) return { name: 'dashboard' }
+  // The admin asked for two-step sign-in and this person has not set it up yet: only the profile is open.
+  if (auth.user?.two_step_required && to.name !== 'profile') return { name: 'profile' }
   return true
 })
 

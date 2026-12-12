@@ -368,7 +368,7 @@ onBeforeUnmount(() => unsubscribe && unsubscribe())
 <template>
   <div class="topbar">
     <h1>{{ t('Servers') }}</h1>
-    <button v-if="auth.isEditor" class="btn btn-primary" @click="openCreate">{{ t('+ Add server') }}</button>
+    <button v-if="auth.can('servers')" class="btn btn-primary" @click="openCreate">{{ t('+ Add server') }}</button>
   </div>
   <div class="content">
     <div v-if="msg" class="alert alert-success" @click="msg = ''">{{ msg }}</div>
@@ -460,7 +460,7 @@ onBeforeUnmount(() => unsubscribe && unsubscribe())
                 <button class="menu-item" @click="openUi(s)">{{ t('Open UI (embedded)') }}</button>
                 <button class="menu-item" @click="openTab(s)">{{ t('Open UI in new tab') }} ↗</button>
                 <button class="menu-item" @click="test(s)">{{ t('Test connection') }}</button>
-                <template v-if="auth.isEditor">
+                <template v-if="auth.can('servers')">
                   <button class="menu-item" :disabled="busy(s) || !s.enabled" @click="sync(s)">
                     {{ busy(s) ? t('Syncing…') : t('Sync now') }}
                   </button>
@@ -699,7 +699,7 @@ onBeforeUnmount(() => unsubscribe && unsubscribe())
     <pre class="log-box">{{ unmanagedTarget.unmanaged_rewrites.join('\n') }}</pre>
     <template #footer>
       <button class="btn" @click="unmanagedTarget = null">{{ t('Close') }}</button>
-      <button v-if="auth.isEditor" class="btn btn-danger" :disabled="cleaning" @click="removeUnmanaged">
+      <button v-if="auth.can('sync')" class="btn btn-danger" :disabled="cleaning" @click="removeUnmanaged">
         <span v-if="cleaning" class="spinner"></span><span>{{ t('Remove from server') }}</span>
       </button>
     </template>

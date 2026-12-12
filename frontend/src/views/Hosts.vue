@@ -211,7 +211,7 @@ onMounted(() => { load(); loadManifest() })
       <span v-else-if="manifest === false" class="muted" :title="t('AGENT_BIN_DIR is empty on this control plane')">
         {{ t('No agent build on this control plane') }}
       </span>
-      <router-link v-if="auth.isEditor" class="btn btn-primary" to="/provision">{{ t('+ Provision a host') }}</router-link>
+      <router-link v-if="auth.can('provision')" class="btn btn-primary" to="/provision">{{ t('+ Provision a host') }}</router-link>
     </div>
   </div>
   <div class="content">
@@ -280,7 +280,7 @@ onMounted(() => { load(); loadManifest() })
               </button>
               <ActionMenu>
                 <button class="menu-item" @click="openLogs(a)">{{ t('View logs') }}</button>
-                <template v-if="auth.isEditor">
+                <template v-if="auth.can('servers')">
                   <button class="menu-item" @click="openRestart(a)">{{ t('Restart a service') }}</button>
                   <button class="menu-item" :disabled="busyId === a.id || manifest === false" @click="updateAgent(a)"
                           :title="manifest === false ? t('No agent build on this control plane') : t('Replaces the agent binary and restarts it')">

@@ -15,7 +15,7 @@ from fastapi.responses import StreamingResponse
 from sqlmodel import func, Session, select
 
 from ..database import engine as db_engine
-from ..deps import CurrentUser, GuestOrUser, RequireEditor, SessionDep, guest_gate
+from ..deps import CurrentUser, GuestOrUser, cap_dep, SessionDep, guest_gate
 from ..lists import custom, engine as lists_engine, store
 from ..models import AppSetting, Role, utcnow
 from ..models import (
@@ -27,6 +27,8 @@ from ..schemas import (
 )
 from ..validators import ValidationError, validate_display_name, validate_domain
 from .filters import _validate_scope
+
+RequireCap = cap_dep("lists")
 
 router = APIRouter(prefix="/api/lists", tags=["lists"])
 public_router = APIRouter(tags=["lists"])
@@ -151,7 +153,7 @@ def _check_sources(session: Session, ids: list[int], kind: FilterKind) -> list[i
 
 
 @router.post("", response_model=DomainListRead, status_code=status.HTTP_201_CREATED)
-def create_list(payload: DomainListCreate, _: RequireEditor, session: SessionDep):
+def create_list(payload: DomainListCreate, _: RequireCap, session: SessionDep):
     try:
         name = validate_display_name(payload.name)
     except ValidationError as exc:
@@ -174,7 +176,7 @@ def create_list(payload: DomainListCreate, _: RequireEditor, session: SessionDep
 
 
 @router.patch("/{list_id}", response_model=DomainListRead)
-def update_list(list_id: int, payload: DomainListUpdate, _: RequireEditor, session: SessionDep):
+def update_list(list_id: int, payload: DomainListUpdate, _: RequireCap, session: SessionDep):
     dl = session.get(DomainList, list_id)
     if dl is None:
         raise HTTPException(status_code=404, detail="list not found")
@@ -215,7 +217,7 @@ def update_list(list_id: int, payload: DomainListUpdate, _: RequireEditor, sessi
 
 
 @router.delete("/{list_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_list(list_id: int, _: RequireEditor, session: SessionDep):
+def delete_list(list_id: int, _: RequireCap, session: SessionDep):
     dl = session.get(DomainList, list_id)
     if dl is None:
         raise HTTPException(status_code=404, detail="list not found")
@@ -342,7 +344,7 @@ def list_sources(user: GuestOrUser, session: SessionDep):
 
 
 @router.post("/sources", response_model=ListSourceRead, status_code=status.HTTP_201_CREATED)
-def create_source(payload: ListSourceCreate, _: RequireEditor, session: SessionDep, background: BackgroundTasks):
+def create_source(payload: ListSourceCreate, _: RequireCap, session: SessionDep, background: BackgroundTasks):
     if not 1 <= payload.interval_hours <= 24 * 30:
         raise HTTPException(status_code=400, detail="interval_hours must be between 1 and 720")
     try:
@@ -371,7 +373,7 @@ def create_source(payload: ListSourceCreate, _: RequireEditor, session: SessionD
 
 
 @router.patch("/sources/{source_id}", response_model=ListSourceRead)
-def update_source(source_id: int, payload: ListSourceUpdate, _: RequireEditor, session: SessionDep):
+def update_source(source_id: int, payload: ListSourceUpdate, _: RequireCap, session: SessionDep):
     src = session.get(ListSource, source_id)
     if src is None:
         raise HTTPException(status_code=404, detail="source not found")
@@ -408,7 +410,7 @@ def update_source(source_id: int, payload: ListSourceUpdate, _: RequireEditor, s
 
 
 @router.delete("/sources/{source_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_source(source_id: int, _: RequireEditor, session: SessionDep):
+def delete_source(source_id: int, _: RequireCap, session: SessionDep):
     src = session.get(ListSource, source_id)
     if src is None:
         raise HTTPException(status_code=404, detail="source not found")
@@ -424,7 +426,7 @@ def delete_source(source_id: int, _: RequireEditor, session: SessionDep):
 
 
 @router.post("/sources/{source_id}/refresh")
-async def refresh_now(source_id: int, _: RequireEditor, session: SessionDep):
+async def refresh_now(source_id: int, _: RequireCap, session: SessionDep):
     if session.get(ListSource, source_id) is None:
         raise HTTPException(status_code=404, detail="source not found")
     return await asyncio.to_thread(lists_engine.refresh_source, source_id)
@@ -457,7 +459,7 @@ def list_local(_: CurrentUser, session: SessionDep, kind: FilterKind | None = Qu
 
 
 @router.post("/local", response_model=LocalEntryRead, status_code=status.HTTP_201_CREATED)
-def add_local(payload: LocalEntryCreate, _: RequireEditor, session: SessionDep):
+def add_local(payload: LocalEntryCreate, _: RequireCap, session: SessionDep):
     try:
         domain = validate_domain(payload.domain)
     except ValidationError as exc:
@@ -472,7 +474,7 @@ def add_local(payload: LocalEntryCreate, _: RequireEditor, session: SessionDep):
 
 
 @router.delete("/local/{entry_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_local(entry_id: int, _: RequireEditor, session: SessionDep):
+def delete_local(entry_id: int, _: RequireCap, session: SessionDep):
     entry = session.get(LocalEntry, entry_id)
     if entry is None:
         raise HTTPException(status_code=404, detail="entry not found")
@@ -586,7 +588,7 @@ def get_guide(user: GuestOrUser, session: SessionDep):
 
 
 @router.put("/guide", response_model=GuideRead)
-def put_guide(payload: GuideWrite, _: RequireEditor, session: SessionDep):
+def put_guide(payload: GuideWrite, _: RequireCap, session: SessionDep):
     value = _clean_guide(payload)
     row = session.get(AppSetting, GUIDE_KEY)
     if row is None:

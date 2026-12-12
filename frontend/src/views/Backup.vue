@@ -27,11 +27,27 @@ const paged = usePaged(backups, () => '', 10)
 const zones = computed(() => (typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : ['UTC', 'Europe/Amsterdam']))
 
 const when = (s) => (s ? fmtDateTime(s, { seconds: false }) : '')
+const bytes = (n) => (n > 1073741824 ? (n / 1073741824).toFixed(1) + ' GB' : n > 1048576 ? (n / 1048576).toFixed(0) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB')
 const size = (n) => (n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB')
 const kindLabel = (k) => ({ auto: t('Automatic'), manual: t('Manual'), 'pre-restore': t('Before a restore') }[k] || k)
 
+// ---- the copy that leaves this server ----
+const off = ref({ kind: 'none', keep: 30, folder: { path: '' }, s3: { endpoint: '', region: '', bucket: '', prefix: '', access_key: '', secret_key: '', path_style: false, has_secret: false },
+  smb: { host: '', port: 445, share: '', path: '', username: '', password: '', has_password: false } })
+const offTest = ref('')
+function takeOff(o) {
+  off.value = { kind: o.kind, keep: o.keep, folder: { ...o.folder }, s3: { ...o.s3, secret_key: '' }, smb: { ...o.smb, password: '' } }
+}
+const offBody = () => ({ kind: off.value.kind, keep: Number(off.value.keep), folder: off.value.folder,
+  s3: { ...off.value.s3, secret_key: off.value.s3.secret_key || null },
+  smb: { ...off.value.smb, port: Number(off.value.smb.port) || 445, password: off.value.smb.password || null } })
+const saveOff = () => run(async () => { take((await api.put('/backups/offsite', offBody())).data) }, t('Off-server copy saved'))
+const testOff = () => run(async () => { offTest.value = ''; await api.post('/backups/offsite/test', offBody()); offTest.value = t('Works: a test file was written and removed again.') })
+const copyOff = (b) => run(async () => { take((await api.post(`/backups/${b.name}/offsite`)).data) }, t('Copied off the server'))
+
 function take(data) {
   d.value = data
+  if (data.offsite) takeOff(data.offsite)
   form.value = { enabled: data.enabled, time: data.time, timezone: data.saved ? data.timezone : timeZone.value, keep: data.keep }
 }
 async function load() {
@@ -46,7 +62,11 @@ async function run(fn, ok) {
   try { await fn(); if (ok) msg.value = ok } catch (e) { error.value = e.response?.data?.detail || t('Something went wrong') } finally { busy.value = false }
 }
 const save = () => run(async () => { take((await api.put('/backups/settings', { ...form.value, keep: Number(form.value.keep) })).data) }, t('Backup schedule saved'))
-const backupNow = () => run(async () => { take((await api.post('/backups/run')).data) }, t('Backup made'))
+const backupNow = () => run(async () => {
+  const r = (await api.post('/backups/run')).data
+  take(r)
+  if (r.offsite_error) error.value = t('The backup was made, but copying it off the server failed: {why}', { why: r.offsite_error })
+}, t('Backup made'))
 const remove = (b) => {
   if (!confirm(t('Delete this backup?'))) return
   run(async () => { take((await api.delete(`/backups/${b.name}`)).data) })
@@ -110,11 +130,69 @@ async function doRestore() {
             <div><span class="muted">{{ t('Last backup') }}</span><strong>{{ d.last_ok_at ? when(d.last_ok_at) : t('None yet') }}</strong></div>
             <div v-if="d.enabled"><span class="muted">{{ t('Next backup') }}</span><strong>{{ when(d.next_run) }}</strong></div>
             <div v-else><span class="muted">{{ t('Next backup') }}</span><strong>{{ t('Off') }}</strong></div>
+            <div v-if="d.disk"><span class="muted">{{ t('Free space') }}</span><strong>{{ bytes(d.disk.free) }} <span class="muted" style="font-weight:400">{{ t('of {total}', { total: bytes(d.disk.total) }) }}</span></strong></div>
+            <div v-if="d.disk"><span class="muted">{{ t('Used by backups') }}</span><strong>{{ bytes(d.backups.reduce((n, b) => n + b.size, 0)) }}</strong></div>
             <div v-if="d.last_error" class="alert alert-error" style="margin:0">{{ t('The last scheduled backup failed: {why}', { why: d.last_error }) }}</div>
             <div class="muted small">{{ t('Stored in {folder} on the server. Download a copy now and then and keep it somewhere else too, in case the server itself is lost.', { folder: d.folder }) }}</div>
-            <div class="muted small">{{ t('A backup holds password hashes and encrypted credentials, so treat it like a password. It does not contain your SECRET_KEY or FERNET_KEY from the .env file. Keep those safe as well: without them a restored backup cannot be used.') }}</div>
           </div>
         </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header"><h2>{{ t('Copy off the server') }}</h2></div>
+        <form class="card-body" @submit.prevent="saveOff">
+          <p class="muted" style="margin-top:0">{{ t('Every backup is also copied to a second place, so a broken disk or a lost server does not take your backups with it.') }}</p>
+          <div class="form-row"><label for="off-kind">{{ t('Where to') }}</label>
+            <select id="off-kind" v-model="off.kind" style="max-width:520px">
+              <option value="none">{{ t('Nowhere (only on this server)') }}</option>
+              <option value="smb">{{ t('Network share (SMB): Synology, Windows, Samba') }}</option>
+              <option value="folder">{{ t('A folder (an NFS or other share mounted on the server)') }}</option>
+              <option value="s3">{{ t('S3 bucket (AWS, MinIO, Backblaze, Wasabi, R2 …)') }}</option>
+            </select></div>
+
+          <template v-if="off.kind === 'smb'">
+            <div class="hint" style="margin-bottom:10px">{{ t('On a Synology: turn on SMB in Control Panel → File Services, make a shared folder (for example "backups") and a user that may write to it. Enter that user here. Use a user made only for this.') }}</div>
+            <div class="off-grid">
+              <div class="form-row"><label for="smb-host">{{ t('Server') }}</label><input id="smb-host" v-model="off.smb.host" placeholder="synology.local or 10.0.10.5" autocomplete="off" /></div>
+              <div class="form-row"><label for="smb-share">{{ t('Shared folder') }}</label><input id="smb-share" v-model="off.smb.share" placeholder="backups" autocomplete="off" /></div>
+              <div class="form-row"><label for="smb-path">{{ t('Subfolder (optional)') }}</label><input id="smb-path" v-model="off.smb.path" placeholder="adguard-admin" autocomplete="off" /></div>
+              <div class="form-row"><label for="smb-port">{{ t('Port') }}</label><input id="smb-port" v-model="off.smb.port" type="number" min="1" max="65535" /></div>
+              <div class="form-row"><label for="smb-user">{{ t('User name') }}</label><input id="smb-user" v-model="off.smb.username" autocomplete="off" /></div>
+              <div class="form-row"><label for="smb-pw">{{ t('Password') }}</label><input id="smb-pw" v-model="off.smb.password" type="password" autocomplete="new-password" :placeholder="off.smb.has_password ? t('Saved. Leave empty to keep it.') : ''" /></div>
+            </div>
+          </template>
+
+          <template v-if="off.kind === 'folder'">
+            <div class="form-row"><label for="off-path">{{ t('Folder') }}</label><input id="off-path" v-model="off.folder.path" placeholder="/backups-offsite" autocomplete="off" style="max-width:420px" />
+              <div class="hint">{{ t('A path inside the container. With Docker, mount your NFS or network folder into it, for example "- /mnt/nas/adguard:/backups-offsite" under volumes.') }}</div></div>
+          </template>
+
+          <template v-if="off.kind === 's3'">
+            <div class="off-grid">
+              <div class="form-row"><label for="s3-bucket">{{ t('Bucket') }}</label><input id="s3-bucket" v-model="off.s3.bucket" autocomplete="off" /></div>
+              <div class="form-row"><label for="s3-prefix">{{ t('Folder in the bucket (optional)') }}</label><input id="s3-prefix" v-model="off.s3.prefix" placeholder="adguard-admin" autocomplete="off" /></div>
+              <div class="form-row"><label for="s3-ep">{{ t('Endpoint (leave empty for AWS)') }}</label><input id="s3-ep" v-model="off.s3.endpoint" placeholder="https://s3.eu-central-003.backblazeb2.com" autocomplete="off" /></div>
+              <div class="form-row"><label for="s3-region">{{ t('Region') }}</label><input id="s3-region" v-model="off.s3.region" placeholder="eu-central-1" autocomplete="off" /></div>
+              <div class="form-row"><label for="s3-ak">{{ t('Access key') }}</label><input id="s3-ak" v-model="off.s3.access_key" autocomplete="off" /></div>
+              <div class="form-row"><label for="s3-sk">{{ t('Secret key') }}</label><input id="s3-sk" v-model="off.s3.secret_key" type="password" autocomplete="new-password" :placeholder="off.s3.has_secret ? t('Saved. Leave empty to keep it.') : ''" /></div>
+            </div>
+            <label class="alert-switch"><input type="checkbox" v-model="off.s3.path_style" /> {{ t('Use path-style addresses (needed by MinIO and some others)') }}</label>
+          </template>
+
+          <div v-if="off.kind !== 'none'" class="form-row"><label for="off-keep">{{ t('How many automatic copies to keep there') }}</label>
+            <input id="off-keep" v-model="off.keep" type="number" min="1" max="3650" style="max-width:120px" />
+            <div class="hint">{{ t('Older automatic copies are removed from there. Manual ones are never removed.') }}</div></div>
+
+          <div v-if="offTest" class="alert alert-success">{{ offTest }}</div>
+          <div v-if="d.offsite && d.offsite.kind !== 'none'" class="backup-status" style="margin-bottom:12px">
+            <div><span class="muted">{{ t('Last copy') }}</span><strong>{{ d.offsite.last_ok_at ? when(d.offsite.last_ok_at) : t('None yet') }}</strong></div>
+            <div v-if="d.offsite.last_error" class="alert alert-error" style="margin:0">{{ t('The last copy failed: {why}', { why: d.offsite.last_error }) }}</div>
+          </div>
+          <div class="flex" style="gap:8px;flex-wrap:wrap">
+            <button class="btn btn-primary" type="submit" :disabled="busy">{{ t('Save') }}</button>
+            <button v-if="off.kind !== 'none'" class="btn" type="button" :disabled="busy" @click="testOff">{{ t('Test connection') }}</button>
+          </div>
+        </form>
       </div>
 
       <div class="card">
@@ -125,8 +203,9 @@ async function doRestore() {
             <thead><tr><th>{{ t('Made') }}</th><th>{{ t('Kind') }}</th><th>{{ t('Size') }}</th><th></th></tr></thead>
             <tbody>
               <tr v-for="b in paged.shown.value" :key="b.name">
-                <td>{{ when(b.created_at) }}</td><td>{{ kindLabel(b.kind) }}</td><td>{{ size(b.size) }}</td>
+                <td>{{ when(b.created_at) }}</td><td>{{ kindLabel(b.kind) }}</td><td>{{ size(b.size) }}<div v-if="b.sha256" class="muted small sha" :title="'SHA-256 ' + b.sha256">SHA-256 {{ b.sha256.slice(0, 12) }}…</div></td>
                 <td class="actions">
+                  <button v-if="d.offsite && d.offsite.kind !== 'none'" class="btn btn-sm" :disabled="busy" @click="copyOff(b)">{{ t('Copy off the server') }}</button>
                   <button class="btn btn-sm" :disabled="busy" @click="download(b)">{{ t('Download') }}</button>
                   <button class="btn btn-sm" :disabled="busy" @click="startRestore(b.name)">{{ t('Restore') }}</button>
                   <button class="btn btn-sm btn-danger" :disabled="busy" @click="remove(b)">{{ t('Delete') }}</button>

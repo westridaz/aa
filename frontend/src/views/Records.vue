@@ -76,7 +76,7 @@ onMounted(load)
 <template>
   <div class="topbar">
     <h1>{{ t('DNS Records') }}</h1>
-    <button v-if="auth.isEditor" class="btn btn-primary" @click="openCreate">{{ t('+ Add record') }}</button>
+    <button v-if="auth.can('records')" class="btn btn-primary" @click="openCreate">{{ t('+ Add record') }}</button>
   </div>
   <div class="content">
     <div class="toolbar">
@@ -117,7 +117,7 @@ onMounted(load)
               <span v-if="r.enabled" class="badge synced">{{ t('on') }}</span>
               <span v-else class="badge offline">{{ t('off') }}</span>
             </td>
-            <td class="row-actions" v-if="auth.isEditor">
+            <td class="row-actions" v-if="auth.can('records')">
               <span v-if="r.managed" class="muted">{{ t('auto-managed') }}</span>
               <template v-else>
                 <button class="btn btn-sm" @click="toggle(r)">{{ r.enabled ? t('Disable') : t('Enable') }}</button>

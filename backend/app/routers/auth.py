@@ -143,8 +143,14 @@ def _token_for(user: User) -> str:
 
 
 @router.get("/me", response_model=UserRead)
-def me(user: GuestOrUser):
-    return user
+def me(user: GuestOrUser, session: SessionDep):
+    out = UserRead.model_validate(user)
+    if user.role != Role.guest:
+        from .. import permissions
+        from ..deps import needs_two_step_setup
+        out.two_step_required = needs_two_step_setup(session, user)
+        out.permissions = permissions.caps_for(session, user)
+    return out
 
 
 # --------------------------------------------------------------------------- #

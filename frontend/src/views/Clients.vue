@@ -113,7 +113,7 @@ onMounted(load)
       <h1>{{ t('Clients') }}</h1>
       <div class="subtitle">{{ t('Devices and groups with their own filtering, the same on every server in their scope.') }}</div>
     </div>
-    <button v-if="auth.isEditor" class="btn btn-primary" @click="openCreate">{{ t('+ Add client') }}</button>
+    <button v-if="auth.can('clients')" class="btn btn-primary" @click="openCreate">{{ t('+ Add client') }}</button>
   </div>
   <div class="content">
     <div v-if="!syncing" class="alert alert-info">
@@ -149,7 +149,7 @@ onMounted(load)
               <span v-if="c.enabled" class="badge synced">{{ t('on') }}</span>
               <span v-else class="badge offline">{{ t('off') }}</span>
             </td>
-            <td class="row-actions" v-if="auth.isEditor">
+            <td class="row-actions" v-if="auth.can('clients')">
               <button class="btn btn-sm" @click="toggle(c)">{{ c.enabled ? t('Disable') : t('Enable') }}</button>
               <button class="btn btn-sm" @click="openEdit(c)">{{ t('Edit') }}</button>
               <button class="btn btn-sm btn-danger" @click="remove(c)">{{ t('Delete') }}</button>

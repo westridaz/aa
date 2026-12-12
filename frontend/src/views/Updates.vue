@@ -138,10 +138,10 @@ onMounted(load)
   <div class="topbar">
     <h1>{{ t('Updates') }}</h1>
     <div class="flex" style="gap:8px">
-      <button v-if="auth.isEditor" class="btn" :disabled="busy === 'check'" @click="checkAll">
+      <button v-if="auth.can('updates')" class="btn" :disabled="busy === 'check'" @click="checkAll">
         <span v-if="busy === 'check'" class="spinner"></span><span>{{ t('Check for updates') }}</span>
       </button>
-      <button v-if="auth.isEditor" class="btn btn-primary" :disabled="busy === 'run' || !outdated.length" @click="runAll">
+      <button v-if="auth.can('updates')" class="btn btn-primary" :disabled="busy === 'run' || !outdated.length" @click="runAll">
         <span v-if="busy === 'run'" class="spinner"></span><span>{{ t('Update all eligible') }}</span>
       </button>
     </div>
@@ -245,7 +245,7 @@ onMounted(load)
             </td>
             <td>
               <label class="checkbox-row" style="margin:0">
-                <input type="checkbox" :checked="s.auto_update" :disabled="!auth.isEditor"
+                <input type="checkbox" :checked="s.auto_update" :disabled="!auth.can('updates')"
                        @change="toggleAuto(s)" />
               </label>
             </td>
@@ -254,7 +254,7 @@ onMounted(load)
               <div class="hint">{{ fmt(s.update_attempted_at) }}</div>
             </td>
             <td class="row-actions">
-              <button v-if="auth.isEditor" class="btn btn-sm"
+              <button v-if="auth.can('updates')" class="btn btn-sm"
                       :disabled="(!s.update_available && !agentDocker(s)) || busy === s.id"
                       :title="agentDocker(s) ? t('Pull the image and recreate the container through the agent') : ''"
                       @click="runOne(s)">

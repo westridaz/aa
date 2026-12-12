@@ -1,10 +1,12 @@
 from fastapi import APIRouter, HTTPException, Query, status
 from sqlmodel import select
 
-from ..deps import CurrentUser, RequireEditor, SessionDep
+from ..deps import CurrentUser, cap_dep, SessionDep
 from ..filter_catalog import FILTER_CATALOG
 from ..models import ConfigScope, FilterKind, FilterList, Server, Zone
 from ..schemas import CatalogFilter, FilterListCreate, FilterListRead, FilterListUpdate
+
+RequireCap = cap_dep("filtering")
 
 router = APIRouter(prefix="/api/filters", tags=["filters"])
 
@@ -52,7 +54,7 @@ def list_filters(
 
 
 @router.post("", response_model=FilterListRead, status_code=status.HTTP_201_CREATED)
-def create_filter(payload: FilterListCreate, _: RequireEditor, session: SessionDep):
+def create_filter(payload: FilterListCreate, _: RequireCap, session: SessionDep):
     _validate_scope(session, payload.scope, payload.zone_ids, payload.server_id)
     url = payload.url.strip()
     if not url:
@@ -81,7 +83,7 @@ def _refuse_managed(row) -> None:
 
 
 @router.patch("/{filter_id}", response_model=FilterListRead)
-def update_filter(filter_id: int, payload: FilterListUpdate, _: RequireEditor, session: SessionDep):
+def update_filter(filter_id: int, payload: FilterListUpdate, _: RequireCap, session: SessionDep):
     fl = session.get(FilterList, filter_id)
     if not fl:
         raise HTTPException(status_code=404, detail="Filter list not found")
@@ -110,7 +112,7 @@ def update_filter(filter_id: int, payload: FilterListUpdate, _: RequireEditor, s
 
 
 @router.delete("/{filter_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_filter(filter_id: int, _: RequireEditor, session: SessionDep):
+def delete_filter(filter_id: int, _: RequireCap, session: SessionDep):
     fl = session.get(FilterList, filter_id)
     if not fl:
         raise HTTPException(status_code=404, detail="Filter list not found")

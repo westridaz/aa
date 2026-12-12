@@ -23,12 +23,14 @@ from sqlmodel import select
 from ..adguard_client import AdGuardClient, AdGuardError
 from ..certs import verify_for
 from ..config import settings
-from ..deps import CurrentUser, RequireEditor, SessionDep
+from ..deps import CurrentUser, cap_dep, SessionDep
 from ..models import Server
 from ..schemas import UpdateOutcomeRead, UpdateOverviewRead, UpdateServerRead
 from ..security import decrypt_secret
 from ..update_agent import render_agent_script
 from ..updater import in_maintenance_window, skip_reason, update_manager
+
+RequireCap = cap_dep("updates")
 
 router = APIRouter(prefix="/api/updates", tags=["updates"])
 
@@ -64,7 +66,7 @@ def overview(_: CurrentUser, session: SessionDep):
 
 
 @router.post("/check", response_model=list[UpdateServerRead])
-async def check_now(_: RequireEditor, session: SessionDep, server_id: int | None = None):
+async def check_now(_: RequireCap, session: SessionDep, server_id: int | None = None):
     """Ask each server to re-check for a new release, right now.
 
     Reconciliation already refreshes this once a cycle from AdGuard's cached
@@ -143,7 +145,7 @@ async def check_now(_: RequireEditor, session: SessionDep, server_id: int | None
 
 
 @router.post("/run", response_model=list[UpdateOutcomeRead])
-async def run_updates_now(_: RequireEditor, force: bool = False):
+async def run_updates_now(_: RequireCap, force: bool = False):
     """Run an update pass over every eligible server without waiting for the timer.
 
     `force=true` ignores the maintenance window and the retry backoff — but never
@@ -154,7 +156,7 @@ async def run_updates_now(_: RequireEditor, force: bool = False):
 
 
 @router.post("/{server_id}/run", response_model=UpdateOutcomeRead)
-async def run_update_for_server(server_id: int, _: RequireEditor, session: SessionDep):
+async def run_update_for_server(server_id: int, _: RequireCap, session: SessionDep):
     """Update one server now, whatever the window and its auto_update flag say.
 
     This is a human pressing the button, so it is always a forced run. It still

@@ -163,3 +163,27 @@ def test_failure_is_reported_once_and_retried_later(session, monkeypatch):
     assert mailed == ["disk full"]
     st = backup.get_state(session)
     assert st["last_error"] == "disk full" and "last_day" not in st
+
+
+def test_every_backup_carries_a_sha256_and_a_changed_one_is_not_restored(session):
+    import hashlib
+    made = backup.create_backup("manual")
+    p = backup.path_of(made["name"])
+    assert made["sha256"] == hashlib.sha256(p.read_bytes()).hexdigest()
+    sidecar = backup.sum_path(p)
+    assert sidecar.read_text() == f"{made['sha256']}  {p.name}\n"                 # `sha256sum -c` format
+    assert [b for b in backup.list_backups() if b["name"] == made["name"]][0]["sha256"] == made["sha256"]
+    assert backup.verify(p) is True
+    data = bytearray(p.read_bytes())
+    data[-5] ^= 0xFF
+    p.write_bytes(bytes(data))
+    assert backup.verify(p) is False
+    with pytest.raises(backup.BackupError, match="SHA-256"):
+        backup.restore_from(p)
+    backup.delete_backup(made["name"])
+    assert not sidecar.exists()
+
+
+def test_the_status_reports_free_space(client, admin_headers):
+    d = client.get("/api/backups", headers=admin_headers).json()["disk"]
+    assert d["total"] > d["free"] > 0
