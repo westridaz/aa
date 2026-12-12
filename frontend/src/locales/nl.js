@@ -1418,4 +1418,10 @@ export default {
 
   // Sign-up
   'The link works for 48 hours.': 'De link werkt 48 uur.',
+
+  // Account notices
+  'Your account is activated.': 'Je account is geactiveerd.',
+  'Taking you to the sign-in page…': 'Je gaat naar de inlogpagina…',
+  'Your account is activated. Sign in below.': 'Je account is geactiveerd. Log hieronder in.',
+  'Your password was changed. Sign in with the new one.': 'Je wachtwoord is gewijzigd. Log in met het nieuwe.',
 }

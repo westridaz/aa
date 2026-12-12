@@ -1,11 +1,12 @@
 <script setup>
 import { ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import api from '../api'
 import AuthCard from '../components/AuthCard.vue'
 import { t } from '../i18n'
 
 const token = useRoute().query.token || ''
+const router = useRouter()
 const pw = ref('')
 const again = ref('')
 const busy = ref(false)
@@ -15,7 +16,7 @@ async function submit() {
   error.value = ''
   if (pw.value !== again.value) { error.value = t('The two new passwords are not the same'); return }
   busy.value = true
-  try { await api.post('/auth/reset', { token, new_password: pw.value }); done.value = true }
+  try { await api.post('/auth/reset', { token, new_password: pw.value }); done.value = true; setTimeout(() => router.replace('/login?reset=1'), 2500) }
   catch (e) { error.value = e.response?.data?.detail || t('Something went wrong') } finally { busy.value = false }
 }
 </script>
@@ -24,7 +25,7 @@ async function submit() {
   <AuthCard :sub="t('Choose a new password')">
     <template v-if="done">
       <div class="alert alert-success">{{ t('Your password was changed. You can sign in now.') }}</div>
-      <router-link to="/login" class="btn btn-primary" style="width:100%;text-align:center">{{ t('Sign in') }}</router-link>
+      <router-link to="/login?reset=1" class="btn btn-primary" style="width:100%;text-align:center">{{ t('Sign in') }}</router-link>
     </template>
     <template v-else-if="!token">
       <div class="alert alert-error">{{ t('This link is not complete. Use the link from the email, or ask for a new one.') }}</div>

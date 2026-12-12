@@ -1,6 +1,6 @@
 <script setup>
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useAuth } from '../stores/auth'
 import Icon from '../components/Icon.vue'
 import ThemeSwitch from '../components/ThemeSwitch.vue'
@@ -11,6 +11,8 @@ import { copyText } from '../utils/clipboard'
 
 const auth = useAuth()
 const router = useRouter()
+const route = useRoute()
+const notice = computed(() => (route.query.activated ? t('Your account is activated. Sign in below.') : route.query.reset ? t('Your password was changed. Sign in with the new one.') : ''))
 const username = ref('')
 const password = ref('')
 const error = ref('')
@@ -119,6 +121,7 @@ function oidcLogin() {
       <h1>AdGuard Admin</h1>
       <p class="login-sub">{{ t('Sign in to manage your DNS fleet') }}</p>
 
+      <div v-if="notice && !error" class="alert alert-success">{{ notice }}</div>
       <div v-if="error" class="alert alert-error">{{ error }}</div>
 
       <form @submit.prevent="submit">
