@@ -63,8 +63,8 @@ const sample = computed(() => fmtDateTime(new Date()))
         <div class="appearance-grid">
           <div class="form-row"><label for="br-name">{{ t('Brand name') }}</label><input id="br-name" v-model="form.brand_name" maxlength="40" placeholder="AdGuard Admin" /></div>
           <div class="form-row"><label for="br-tag">{{ t('Tagline') }}</label><input id="br-tag" v-model="form.tagline" maxlength="60" :placeholder="t('DNS fleet manager')" /></div>
-          <div class="form-row"><label for="br-foot">{{ t('Footer') }}</label><input id="br-foot" v-model="form.footer" maxlength="160" :placeholder="© {year} Your name" />
-            <div class="hint">{{ t('Shown at the bottom of every page. Write {year} and it always shows the current year.') }}</div></div>
+          <div class="form-row"><label for="br-foot">{{ t('Footer') }}</label><input id="br-foot" v-model="form.footer" maxlength="160" placeholder="© (year) Your name" />
+            <div class="hint">{{ t('Shown at the bottom of every page. Write (year) and it always shows the current year.') }}</div></div>
         </div>
         <div class="flex" style="gap:8px;margin-top:8px">
           <button class="btn btn-primary" type="submit" :disabled="busy">{{ t('Save changes') }}</button>
