@@ -36,6 +36,8 @@ EVENTS = {
     "source_recovered": "A failing list source recovers",
     "list_change": "A list source changes a lot at once",
     "signup": "Someone activates a new account",
+    "backup_failed": "A scheduled backup fails",
+    "backup_restored": "A backup is restored",
 }
 DEFAULTS: dict[str, Any] = {
     "enabled": False,
@@ -254,3 +256,20 @@ def notify_signup(user_name: str, email: str | None) -> None:
         s = get_settings(session)
         if s["enabled"] and s["events"]["signup"]:
             deliver(session, [("info", "signup", f"{user_name}{' (' + email + ')' if email else ''} activated a new account (Viewer).")], s)
+
+
+def notify_backup_failed(reason: str) -> None:
+    """The scheduled backup did not work. Called from the backup loop (a worker thread)."""
+    with Session(engine) as session:
+        s = get_settings(session)
+        if s["enabled"] and s["events"]["backup_failed"]:
+            deliver(session, [("bad", "backup_failed", f"The scheduled backup failed: {reason}")], s)
+
+
+def notify_backup_restored(by: str, source: str, before: dict | None = None) -> None:
+    """The database was replaced by a backup. `before` is the alert setup from before the restore, so
+    an old backup that predates the alert settings cannot silence the very mail that reports it."""
+    with Session(engine) as session:
+        s = before or get_settings(session)
+        if s["enabled"] and s["events"].get("backup_restored", True):
+            deliver(session, [("info", "backup_restored", f"The database was restored from {source} by {by}.")], s)

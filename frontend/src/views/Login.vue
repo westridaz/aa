@@ -12,7 +12,7 @@ import { copyText } from '../utils/clipboard'
 const auth = useAuth()
 const router = useRouter()
 const route = useRoute()
-const notice = computed(() => (route.query.activated ? t('Your account is activated. Sign in below.') : route.query.reset ? t('Your password was changed. Sign in with the new one.') : ''))
+const notice = computed(() => (route.query.activated ? t('Your account is activated. Sign in below.') : route.query.reset ? t('Your password was changed. Sign in with the new one.') : route.query.restored ? t('The backup was restored. Sign in again.') : ''))
 const username = ref('')
 const password = ref('')
 const error = ref('')

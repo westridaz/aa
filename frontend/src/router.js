@@ -27,6 +27,7 @@ import ForgotPassword from './views/ForgotPassword.vue'
 import ResetPassword from './views/ResetPassword.vue'
 import Activate from './views/Activate.vue'
 import Notifications from './views/Notifications.vue'
+import Backup from './views/Backup.vue'
 import Profile from './views/Profile.vue'
 
 const routes = [
@@ -36,6 +37,7 @@ const routes = [
   { path: '/reset', name: 'reset', component: ResetPassword, meta: { public: true } },
   { path: '/activate', name: 'activate', component: Activate, meta: { public: true } },
   { path: '/notifications', name: 'notifications', component: Notifications, meta: { admin: true } },
+  { path: '/backup', name: 'backup', component: Backup, meta: { admin: true } },
   { path: '/', name: 'dashboard', component: Home, meta: { guest: true } },
   { path: '/traffic', name: 'traffic', component: Traffic },
   { path: '/zones', name: 'zones', component: Zones },

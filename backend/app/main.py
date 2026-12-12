@@ -11,7 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlmodel import Session, func, select
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import alerts
+from . import alerts, backup
 from .config import config_problems, settings
 from .database import engine, init_db
 from .lists import engine as lists_engine
@@ -33,6 +33,7 @@ from .routers import (
     managed_clients,
     metrics,
     notifications,
+    backups,
     provision,
     proxy,
     querylog,
@@ -189,10 +190,12 @@ async def lifespan(app: FastAPI):
     update_manager.start()
     lists_task = asyncio.create_task(lists_engine.refresh_loop())
     alerts_task = asyncio.create_task(alerts.alert_loop())
+    backup_task = asyncio.create_task(backup.backup_loop())
     logger.info("AdGuard Admin started")
     yield
     lists_task.cancel()
     alerts_task.cancel()
+    backup_task.cancel()
     await update_manager.stop()
     await sync_manager.stop()
 
@@ -271,6 +274,7 @@ async def ui_proxy_preflight(request: Request, call_next):
 app.include_router(auth.router)
 app.include_router(accounts.router)
 app.include_router(notifications.router)
+app.include_router(backups.router)
 app.include_router(users.router)
 app.include_router(zones.router)
 app.include_router(servers.router)
