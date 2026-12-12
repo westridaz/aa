@@ -11,7 +11,7 @@ from sqlmodel import select
 from app.config import settings
 from app.lists import custom, domains as list_domains, engine as lists_engine, store
 from app.models import (
-    ConfigScope, DomainList, FilterKind, FilterList, ListSource, LocalEntry, SourceKind, Zone,
+    ConfigScope, DomainList, FilterKind, FilterList, ListEvent, ListSource, LocalEntry, SourceKind, Zone,
 )
 from tests.conftest import auth_headers, make_user
 
@@ -462,3 +462,30 @@ def test_important_warning_and_caution_headers_only_when_filled(seeded, session)
     text = "".join(lists_engine.render(session, block))
     assert "! Important: Read me\n! Warning: Blocks a lot.\n!          Check before use.\n! Sources:" in text
     assert "! Caution" not in text and "! Note" not in text
+
+
+def test_insights_summarise_history_and_source_health(client, seeded, session, editor_headers):
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    srcs = session.exec(select(ListSource)).all()
+    a, b = srcs[0], srcs[1]
+    a.last_ok_at = now - timedelta(hours=1)
+    a.last_attempt_at = a.last_ok_at
+    a.domain_count = 100
+    b.last_ok_at = now - timedelta(days=3)       # long overdue for a 6 h interval
+    b.last_attempt_at = now - timedelta(minutes=2)
+    b.domain_count = 50
+    session.add(a)
+    session.add(b)
+    session.add(ListEvent(source_id=a.id, at=now - timedelta(hours=1), ok=True, added=30, removed=5, total=100))
+    session.add(ListEvent(source_id=b.id, at=now - timedelta(hours=2), ok=False, message="boom"))
+    session.commit()
+    r = client.get("/api/lists/insights?days=7", headers=editor_headers)
+    assert r.status_code == 200
+    data = r.json()
+    assert data["totals"]["added_7d"] == 30 and data["totals"]["removed_7d"] == 5
+    assert len(data["daily"]) == 7 and data["daily"][-1]["added"] == 30
+    assert len(data["over_time"]) == 7 and data["over_time"][-1]["domains"] is not None
+    states = {h["id"]: h for h in data["health"]}
+    assert states[a.id]["state"] == "ok"
+    assert states[b.id]["state"] == "stale" and states[b.id]["failures_7d"] == 1
+    assert data["health"][0]["state"] in ("failing", "stale")          # trouble sorts first

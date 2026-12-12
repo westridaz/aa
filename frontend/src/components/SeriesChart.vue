@@ -10,6 +10,7 @@ const props = defineProps({
   height: { type: Number, default: 220 },
   unit: { type: String, default: '' },
   rangeSeconds: { type: Number, default: 86400 },
+  zoom: { type: Boolean, default: false },              // fit the y axis to the data instead of starting at 0
 })
 
 const wrap = ref(null)
@@ -42,15 +43,29 @@ function niceMax(v) {
   const step = [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find((c) => f <= c) || 10
   return step * exp
 }
-const yMax = computed(() => {
-  let m = 0
-  for (const p of props.points) for (const s of props.series) if (p[s.key] != null) m = Math.max(m, Number(p[s.key]))
-  return niceMax(m * 1.05)
+const extent = computed(() => {
+  let lo = Infinity, hi = 0
+  for (const p of props.points) for (const s of props.series) if (p[s.key] != null) { const v = Number(p[s.key]); lo = Math.min(lo, v); hi = Math.max(hi, v) }
+  return [lo === Infinity ? 0 : lo, hi]
 })
-const yTicks = computed(() => [0, 0.25, 0.5, 0.75, 1].map((f) => f * yMax.value))
+const yMin = computed(() => {
+  if (!props.zoom) return 0
+  const [lo, hi] = extent.value
+  const pad = Math.max((hi - lo) * 0.3, hi * 0.0005, 1)
+  return Math.max(0, Math.floor(lo - pad))
+})
+const yMax = computed(() => {
+  if (props.zoom) {
+    const [lo, hi] = extent.value
+    const pad = Math.max((hi - lo) * 0.3, hi * 0.0005, 1)
+    return Math.ceil(hi + pad)
+  }
+  return niceMax(extent.value[1] * 1.05)
+})
+const yTicks = computed(() => [0, 0.25, 0.5, 0.75, 1].map((f) => yMin.value + f * (yMax.value - yMin.value)))
 
 function x(i) { return M.left + (props.points.length > 1 ? (i / (props.points.length - 1)) * plotW.value : plotW.value / 2) }
-function y(v) { return M.top + plotH.value - (Number(v) / yMax.value) * plotH.value }
+function y(v) { return M.top + plotH.value - ((Number(v) - yMin.value) / (yMax.value - yMin.value || 1)) * plotH.value }
 
 function path(key) {
   let d = ''
@@ -82,7 +97,7 @@ function area(key) {
 function compact(v) {
   if (v == null) return '—'
   const n = Number(v)
-  if (Math.abs(n) >= 1e6) return (n / 1e6).toFixed(1).replace(/\.0$/, '') + 'M'
+  if (Math.abs(n) >= 1e6) return (n / 1e6).toFixed(props.zoom ? 3 : 1).replace(/\.?0+$/, '') + 'M'
   if (Math.abs(n) >= 1e3) return (n / 1e3).toFixed(1).replace(/\.0$/, '') + 'K'
   return n >= 100 ? n.toFixed(0) : n >= 10 ? n.toFixed(1).replace(/\.0$/, '') : n.toFixed(2).replace(/\.?0+$/, '')
 }

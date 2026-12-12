@@ -5,6 +5,7 @@ import Login from './views/Login.vue'
 import ListDomains from './views/ListDomains.vue'
 import Dashboard from './views/Dashboard.vue'
 import Traffic from './views/Traffic.vue'
+import InsightsLists from './views/InsightsLists.vue'
 import Zones from './views/Zones.vue'
 import Hosts from './views/Hosts.vue'
 import Servers from './views/Servers.vue'
@@ -39,6 +40,7 @@ const routes = [
   { path: '/lists/sources', name: 'lists-sources', component: ListSources },
   { path: '/settings', name: 'settings', component: ServerSettings },
   { path: '/clients', name: 'clients', component: Clients },
+  { path: '/insights/lists', name: 'insights-lists', component: InsightsLists },
   { path: '/query-log', name: 'query-log', component: QueryLog },
   { path: '/updates', name: 'updates', component: Updates },
   { path: '/provision', name: 'provision', component: Provision, meta: { editor: true } },

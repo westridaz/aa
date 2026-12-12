@@ -1237,4 +1237,29 @@ export default {
 
   // Sign-in deltas
   'Added / removed': 'Toegevoegd / verwijderd',
+
+  // Insights lists
+  'Could not load list insights': 'Kon de lijstinzichten niet laden',
+  '14 days': '14 dagen',
+  'Added, last 7 days': 'Toegevoegd, laatste 7 dagen',
+  'Removed, last 7 days': 'Verwijderd, laatste 7 dagen',
+  'Domains over time': 'Domeinen in de tijd',
+  'Added and removed per day': 'Toegevoegd en verwijderd per dag',
+  'All sources together': 'Alle bronnen samen',
+  'Domains added and removed per day': 'Domeinen toegevoegd en verwijderd per dag',
+  'Biggest sources': 'Grootste bronnen',
+  'in the list above': 'in de lijst hierboven',
+  'No sources in this list.': 'Geen bronnen in deze lijst.',
+  'Size by list': 'Grootte per lijst',
+  'log scale': 'logaritmische schaal',
+  'Source health': 'Gezondheid van bronnen',
+  '{n} need attention': '{n} vragen aandacht',
+  'All sources healthy': 'Alle bronnen in orde',
+  'Failures, 7 days': 'Mislukt, 7 dagen',
+  'OK': 'OK',
+  'Failing': 'Mislukt',
+  'Stale': 'Verouderd',
+  'Not refreshed yet': 'Nog niet vernieuwd',
+  'Switched off': 'Uitgeschakeld',
+  'No sources yet.': 'Nog geen bronnen.',
 }

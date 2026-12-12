@@ -28,6 +28,7 @@ const sections = computed(() => [
   { id: 'insights', label: t('Insights'), icon: 'traffic', items: [
     { to: '/traffic', label: t('Traffic') },
     { to: '/query-log', label: t('Query Log') },
+    { to: '/insights/lists', label: t('Lists') },
   ] },
   { id: 'fleet', label: t('Fleet'), icon: 'zones', items: [
     { to: '/zones', label: t('Zones') },

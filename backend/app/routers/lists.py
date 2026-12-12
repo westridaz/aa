@@ -17,6 +17,7 @@ from sqlmodel import func, Session, select
 from ..database import engine as db_engine
 from ..deps import CurrentUser, RequireEditor, SessionDep
 from ..lists import custom, engine as lists_engine, store
+from ..models import utcnow
 from ..models import (
     ConfigScope, DomainList, FilterKind, ListEvent, ListSource, LocalEntry, SourceKind,
 )
@@ -225,6 +226,99 @@ def delete_list(list_id: int, _: RequireEditor, session: SessionDep):
 # --------------------------------------------------------------------------- #
 def _source_role(fmt: str) -> FilterKind:
     return FilterKind.allowlist if custom.is_allow_format(fmt) else FilterKind.blocklist
+
+
+@router.get("/insights")
+def list_insights(_: CurrentUser, session: SessionDep, days: int = Query(default=14, ge=3, le=90),
+                  list_id: int | None = None):
+    """Numbers and series for the Insights → Lists page, from the refresh history."""
+    now = utcnow().replace(tzinfo=None)      # the database keeps naive UTC
+    today = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    day_starts = [today - timedelta(days=days - 1 - i) for i in range(days)]
+    since = day_starts[0]
+    lists = _ordered(session.exec(select(DomainList)).all())
+    sources = session.exec(select(ListSource)).all()
+    by_id = {s.id: s for s in sources}
+    events = session.exec(select(ListEvent).where(ListEvent.at >= since).order_by(ListEvent.at)).all()
+
+    # Added and removed per day, all sources together.
+    daily = [{"day": d.isoformat(), "added": 0, "removed": 0} for d in day_starts]
+    week = now - timedelta(days=7)
+    added_7d = removed_7d = 0
+    for ev in events:
+        if not ev.ok or ev.added is None:
+            continue
+        i = min(len(daily) - 1, max(0, (ev.at.replace(hour=0, minute=0, second=0, microsecond=0) - since).days))
+        daily[i]["added"] += ev.added
+        daily[i]["removed"] += ev.removed or 0
+        if ev.at >= week:
+            added_7d += ev.added
+            removed_7d += ev.removed or 0
+
+    # Size of the chosen list over time: each source's latest known total at the end of every day.
+    chosen = next((d for d in lists if d.id == list_id), None) or next((d for d in lists if d.kind == FilterKind.blocklist), None)
+    over_time = []
+    top_sources = []
+    if chosen is not None:
+        ids = [i for i in (chosen.source_ids or []) if i in by_id]
+        level = {}
+        for i in ids:      # what each source held before the window opened
+            ev = session.exec(
+                select(ListEvent).where(ListEvent.source_id == i, ListEvent.ok == True, ListEvent.at < since)  # noqa: E712
+                .order_by(ListEvent.at.desc()).limit(1)
+            ).first()
+            level[i] = ev.total if ev is not None and ev.total is not None else None
+        mine = [ev for ev in events if ev.source_id in level and ev.ok and ev.total is not None]
+        k = 0
+        for d in day_starts:
+            end = d + timedelta(days=1)
+            while k < len(mine) and mine[k].at < end:
+                level[mine[k].source_id] = mine[k].total
+                k += 1
+            known = [v for v in level.values() if v is not None]
+            over_time.append({"ts": d.isoformat(), "domains": sum(known) if known and d <= now else None})
+        top_sources = sorted(
+            ({"name": by_id[i].name, "domains": by_id[i].domain_count} for i in ids if by_id[i].enabled),
+            key=lambda r: -r["domains"],
+        )[:8]
+
+    # How every source is doing.
+    fails = {}
+    for ev in events:
+        if not ev.ok and ev.at >= week:
+            fails[ev.source_id] = fails.get(ev.source_id, 0) + 1
+    health = []
+    for s in sources:
+        if not s.enabled:
+            state = "off"
+        elif s.last_error:
+            state = "failing"
+        elif not s.last_ok_at:
+            state = "new"
+        elif now - s.last_ok_at.replace(tzinfo=None) > timedelta(hours=max(1, s.interval_hours) * 2 + 1):
+            state = "stale"
+        else:
+            state = "ok"
+        health.append({
+            "id": s.id, "name": s.name, "role": s.role.value, "state": state, "interval_hours": s.interval_hours,
+            "domains": s.domain_count, "last_ok_at": s.last_ok_at, "last_error": s.last_error,
+            "failures_7d": fails.get(s.id, 0),
+        })
+    order = {"failing": 0, "stale": 1, "new": 2, "ok": 3, "off": 4}
+    health.sort(key=lambda r: (order[r["state"]], r["name"].lower()))
+
+    sizes = [{"id": d.id, "name": d.name, "kind": d.kind.value, "domains": _count(session, d)} for d in lists]
+    return {
+        "days": days,
+        "totals": {
+            "blocking": sum(r["domains"] for r in sizes if r["kind"] == "blocklist"),
+            "exceptions": sum(r["domains"] for r in sizes if r["kind"] == "allowlist"),
+            "added_7d": added_7d, "removed_7d": removed_7d,
+        },
+        "lists": [{"id": d.id, "name": d.name, "kind": d.kind.value} for d in lists],
+        "chosen": chosen.id if chosen is not None else None,
+        "over_time": over_time, "daily": daily, "top_sources": top_sources, "sizes": sizes, "health": health,
+    }
 
 
 @router.get("/sources", response_model=list[ListSourceRead])

@@ -881,3 +881,22 @@ button.chip.more:hover { color: var(--text); border-color: var(--text-muted); }
   table.lists-table th:nth-child(6) { width: 11%; }
 }
 .lists-table .delta { font-size: 12px; margin-top: 2px; white-space: nowrap; }
+
+/* Insights → Lists */
+.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 24px; }
+.hbars { padding: 6px 16px 14px; display: grid; gap: 9px; }
+.hbar { display: grid; grid-template-columns: minmax(90px, 36%) 1fr auto; gap: 10px; align-items: center; font-size: 13px; }
+.hbar-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hbar-track { height: 10px; background: var(--bg-neutral, #f0f2f4); border-radius: 5px; overflow: hidden; }
+.hbar-fill { display: block; height: 100%; background: var(--chart-queries, #257de0); border-radius: 5px; }
+.hbar-fill.allow { background: var(--green); }
+.hbar-n { font-variant-numeric: tabular-nums; color: var(--text-muted); min-width: 64px; text-align: right; }
+.daybars { display: flex; gap: 4px; height: 190px; }
+.daybar { flex: 1; min-width: 0; display: grid; grid-template-rows: 1fr 1fr 18px; }
+.daybar .up, .daybar .down { display: flex; justify-content: center; }
+.daybar .up { align-items: flex-end; border-bottom: 1px solid var(--border); }
+.daybar .down { align-items: flex-start; }
+.daybar span { display: block; width: 100%; max-width: 28px; }
+.daybar .up span { background: var(--green-dark); border-radius: 3px 3px 0 0; }
+.daybar .down span { background: var(--red); border-radius: 0 0 3px 3px; }
+.daybar small { text-align: center; font-size: 11px; color: var(--text-muted); white-space: nowrap; overflow: visible; }
