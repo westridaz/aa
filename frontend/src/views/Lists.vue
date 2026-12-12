@@ -267,12 +267,10 @@ async function delLocal(e) { await api.delete(`/lists/local/${e.id}`); await loa
     <div v-if="formError" class="alert alert-error">{{ formError }}</div>
     <div class="form-row"><label>{{ t('Name') }}</label><input v-model="form.name" :disabled="!auth.isEditor" /></div>
     <div class="form-row"><label>{{ t('Description') }}</label><input v-model="form.description" :placeholder="t('Optional')" :disabled="!auth.isEditor" /></div>
-    <div class="form-row"><label>{{ t('Note') }}</label><textarea v-model="form.note" rows="3" maxlength="1000" :placeholder="t('Optional')" :disabled="!auth.isEditor"></textarea>
-      <div class="hint">{{ t('Added to the top of the list file as a "Note:" line, wrapped to a readable width. Use a new line for a new paragraph.') }}</div></div>
+    <div class="form-row"><label>{{ t('Note') }}</label><textarea v-model="form.note" rows="3" maxlength="1000" :placeholder="t('Optional')" :disabled="!auth.isEditor"></textarea></div>
     <div class="form-row"><label>{{ t('Important') }}</label><textarea v-model="form.important" rows="2" maxlength="1000" :placeholder="t('Optional')" :disabled="!auth.isEditor"></textarea></div>
     <div class="form-row"><label>{{ t('Warning') }}</label><textarea v-model="form.warning" rows="2" maxlength="1000" :placeholder="t('Optional')" :disabled="!auth.isEditor"></textarea></div>
-    <div class="form-row"><label>{{ t('Caution') }}</label><textarea v-model="form.caution" rows="2" maxlength="1000" :placeholder="t('Optional')" :disabled="!auth.isEditor"></textarea>
-      <div class="hint">{{ t('Like the note, each one is added to the file header only when it is filled in.') }}</div></div>
+    <div class="form-row"><label>{{ t('Caution') }}</label><textarea v-model="form.caution" rows="2" maxlength="1000" :placeholder="t('Optional')" :disabled="!auth.isEditor"></textarea></div>
     <div class="form-row"><label>{{ editing ? t('Address name') : t('Address name (optional)') }}</label>
       <input v-model="form.slug" :placeholder="editing ? '' : t('made from the name')" class="mono" :disabled="!auth.isEditor" />
       <div class="hint">{{ t('The list is served at /lists/<this>.txt. Left empty, it is made from the name.') }}
