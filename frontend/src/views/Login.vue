@@ -203,8 +203,8 @@ function oidcLogin() {
               <template v-else>{{ r.name }}</template>
             </td>
             <td :data-label="t(guide.columns[1])" class="guide-rules">{{ r.list_domains == null ? '—' : num(r.list_domains) }}</td>
-            <td :data-label="t(guide.columns[2])">{{ r.best_for }}</td>
-            <td :data-label="t(guide.columns[3])">{{ r.risk }}</td>
+            <td :data-label="t(guide.columns[2])">{{ t(r.best_for) }}</td>
+            <td :data-label="t(guide.columns[3])">{{ t(r.risk) }}</td>
             <td v-if="hasAddress" :data-label="t('Address')" class="guide-addr">
               <template v-if="r.list_url">
                 <button type="button" class="btn btn-sm" :title="t('Copy address')" @click="copy({ url: r.list_url, slug: 'guide-' + r.name })">

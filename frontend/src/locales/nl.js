@@ -1735,4 +1735,16 @@ export default {
   'The two-step requirement or role permissions change': 'De tweestapsverplichting of de rechten per rol veranderen',
   'Sign-ins are locked after repeated failures': 'Inloggen wordt geblokkeerd na herhaalde mislukte pogingen',
   'Security': 'Beveiliging',
+
+  // Login guide
+  'Anywhere Normal doesn\'t fit: an ad blocker that can\'t handle big lists, or a setting where even Normal\'s low risk is too much': 'Overal waar Normal niet past: een adblocker die grote lijsten niet aankan, of een situatie waarin zelfs het lage risico van Normal te veel is',
+  'Minimal. Built to avoid restrictions almost entirely': 'Minimaal. Gemaakt om beperkingen vrijwel helemaal te vermijden',
+  'The default for unattended setups with no admin around to unblock things': 'De standaard voor opstellingen zonder toezicht, waar geen beheerder is om iets te deblokkeren',
+  'Low. Restrictions are rare and usually minor': 'Laag. Beperkingen zijn zeldzaam en meestal klein',
+  'The go-to default: setups with an admin nearby who can unblock things if needed': 'De standaardkeuze: opstellingen met een beheerder in de buurt die zo nodig iets kan deblokkeren',
+  'Low to moderate. Restrictions are uncommon and easy to work around': 'Laag tot matig. Beperkingen komen weinig voor en zijn makkelijk te omzeilen',
+  'Experienced users with an admin available': 'Ervaren gebruikers met een beschikbare beheerder',
+  'Moderate. Might include some false positives that limit functionality': 'Matig. Kan enkele valse positieven bevatten die de werking beperken',
+  'Very experienced users with an admin available': 'Zeer ervaren gebruikers met een beschikbare beheerder',
+  'High. Deliberately blocks some popular trackers, which can limit app or website functionality': 'Hoog. Blokkeert bewust enkele populaire trackers, wat de werking van apps of websites kan beperken',
 }
