@@ -81,6 +81,11 @@ type IPVSSpec struct {
 	Algo      string        `json:"algo"`
 	Backends  []IPVSBackend `json:"backends"`
 	Check     IPVSCheck     `json:"check"`
+	// Services is the explicit virtual-service list (see services.go) and
+	// Explicit says it was sent, even as an empty list. Without it the
+	// virtual services are ports x protocols.
+	Services []IPVSService `json:"services,omitempty"`
+	Explicit bool          `json:"-"`
 }
 
 // ipvsFamily is one virtual service address and how to reach a backend over it.
@@ -117,6 +122,8 @@ type Spec struct {
 	SrcIP     string    `json:"src_ip"`
 	CheckDNS  string    `json:"check_dns"`
 	IPVS      *IPVSSpec `json:"ipvs,omitempty"`
+	// Requires lists the agent capabilities this specification needs.
+	Requires []string `json:"requires,omitempty"`
 }
 
 // IPVSOn reports whether the kernel balancer is part of the desired state.
@@ -144,6 +151,10 @@ type Role struct {
 	lastRendered string // the config written by the last converge
 	lastModprobe string // the last `modprobe ip_vs` failure, "" when it worked
 	lastSysctl   string // the last backup_only sysctl failure, "" when it worked
+	// appliedServices are the explicit services the last successful converge
+	// rendered. The control plane compares them with what it asked for, so an
+	// accepted specification is never mistaken for an applied one.
+	appliedServices []string
 }
 
 // New builds a role with production defaults.
@@ -182,6 +193,7 @@ func (r *Role) drainedPath() string { return filepath.Join(r.Dirs.Keepalived(), 
 // Decode validates a spec.
 func (r *Role) Decode(raw []byte) (any, error) {
 	var in struct {
+		Requires  []string `json:"requires"`
 		Enabled   *bool    `json:"enabled"`
 		VIP       string   `json:"vip"`
 		VIP6      string   `json:"vip6"`
@@ -193,20 +205,33 @@ func (r *Role) Decode(raw []byte) (any, error) {
 		SrcIP     string   `json:"src_ip"`
 		CheckDNS  *string  `json:"check_dns"`
 		IPVS      *struct {
-			Enabled   *bool         `json:"enabled"`
-			VIP       string        `json:"vip"`
-			VIP6      string        `json:"vip6"`
-			Ports     []int         `json:"ports"`
-			Protocols []string      `json:"protocols"`
-			Algo      string        `json:"algo"`
-			Backends  []IPVSBackend `json:"backends"`
-			Check     *IPVSCheck    `json:"check"`
+			Enabled   *bool           `json:"enabled"`
+			VIP       string          `json:"vip"`
+			VIP6      string          `json:"vip6"`
+			Ports     []int           `json:"ports"`
+			Protocols []string        `json:"protocols"`
+			Algo      string          `json:"algo"`
+			Backends  []IPVSBackend   `json:"backends"`
+			Check     *IPVSCheck      `json:"check"`
+			Services  json.RawMessage `json:"services"`
 		} `json:"ipvs"`
 	}
 	if err := json.NewDecoder(bytes.NewReader(raw)).Decode(&in); err != nil {
 		return nil, fmt.Errorf("invalid keepalived spec: %w", err)
 	}
 	s := &Spec{Enabled: true, Priority: 100, CheckDNS: "127.0.0.1:53"}
+	var services []IPVSService
+	explicit := false
+	if in.IPVS != nil {
+		var err error
+		if services, explicit, err = parseServices(in.IPVS.Services); err != nil {
+			return nil, err
+		}
+	}
+	if err := checkRequires(in.Requires, explicit); err != nil {
+		return nil, err
+	}
+	s.Requires = append([]string(nil), in.Requires...)
 	if in.Enabled != nil {
 		s.Enabled = *in.Enabled
 	}
@@ -301,6 +326,13 @@ func (r *Role) Decode(raw []byte) (any, error) {
 	}
 	if v.VIP == "" && v.VIP6 == "" {
 		return nil, errors.New("ipvs needs vip, vip6 or both")
+	}
+	if explicit && (len(in.IPVS.Ports) > 0 || len(in.IPVS.Protocols) > 0) {
+		return nil, errors.New("ipvs.services replaces ipvs.ports and ipvs.protocols: send one or the other")
+	}
+	if explicit {
+		v.Explicit, v.Services = true, services
+		v.Ports, v.Protocols = nil, nil
 	}
 	if len(in.IPVS.Ports) > 0 {
 		v.Ports = nil
@@ -501,19 +533,26 @@ func renderIPVSFamily(b *strings.Builder, v *IPVSSpec, fam ipvsFamily) {
 	if len(members) == 0 {
 		return
 	}
-	for _, port := range v.Ports {
-		for _, proto := range v.Protocols {
-			fmt.Fprintf(b, "virtual_server %s %d {\n", fam.vip, port)
-			fmt.Fprintf(b, "  delay_loop %d\n", v.Check.IntervalS)
-			fmt.Fprintf(b, "  lvs_sched %s\n", v.Algo)
-			b.WriteString("  lvs_method DR\n")
-			fmt.Fprintf(b, "  protocol %s\n", strings.ToUpper(proto))
-			for _, be := range members {
-				address := fam.addr(be)
-				fmt.Fprintf(b, "  real_server %s %d {\n", address, be.Port)
-				fmt.Fprintf(b, "    weight %d\n", be.Weight)
-				b.WriteString("    inhibit_on_failure\n")
-				b.WriteString("    MISC_CHECK {\n")
+	for _, svc := range v.services() {
+		fmt.Fprintf(b, "virtual_server %s %d {\n", fam.vip, svc.port)
+		fmt.Fprintf(b, "  delay_loop %d\n", v.Check.IntervalS)
+		fmt.Fprintf(b, "  lvs_sched %s\n", v.Algo)
+		b.WriteString("  lvs_method DR\n")
+		fmt.Fprintf(b, "  protocol %s\n", strings.ToUpper(svc.proto))
+		for _, be := range members {
+			address := fam.addr(be)
+			port := svc.realPort(be)
+			fmt.Fprintf(b, "  real_server %s %d {\n", address, port)
+			fmt.Fprintf(b, "    weight %d\n", be.Weight)
+			b.WriteString("    inhibit_on_failure\n")
+			b.WriteString("    MISC_CHECK {\n")
+			if kinds[svc.kind].encrypted {
+				// The plain DNS probe proves nothing about TLS or QUIC, so it is never
+				// used for these services. Until a protocol-aware probe exists the
+				// check fails closed: the real server keeps weight 0 and gets nothing.
+				fmt.Fprintf(b, "      # no health probe for %s yet: fails closed\n", svc.kind)
+				b.WriteString("      misc_path \"/bin/false\"\n")
+			} else {
 				// The director holds the IPv6 VIP on its own interface, and Linux may pick it as the
 				// source of the probe; the backend holds the same VIP on lo and would answer itself.
 				// So an IPv6 probe is told which address to avoid.
@@ -521,15 +560,15 @@ func renderIPVSFamily(b *strings.Builder, v *IPVSSpec, fam ipvsFamily) {
 				if strings.Contains(fam.vip, ":") {
 					avoid = "--avoid " + strings.SplitN(fam.vip, "/", 2)[0] + " "
 				}
-				fmt.Fprintf(b, "      misc_path \"%s probe-dns %s%s\"\n", ProbeBinary, avoid, net.JoinHostPort(address, strconv.Itoa(be.Port)))
-				fmt.Fprintf(b, "      misc_timeout %d\n", v.Check.TimeoutS)
-				fmt.Fprintf(b, "      retry %d\n", v.Check.Retry)
-				b.WriteString("      delay_before_retry 1\n")
-				b.WriteString("    }\n")
-				b.WriteString("  }\n")
+				fmt.Fprintf(b, "      misc_path \"%s probe-dns %s%s\"\n", ProbeBinary, avoid, net.JoinHostPort(address, strconv.Itoa(port)))
 			}
-			b.WriteString("}\n")
+			fmt.Fprintf(b, "      misc_timeout %d\n", v.Check.TimeoutS)
+			fmt.Fprintf(b, "      retry %d\n", v.Check.Retry)
+			b.WriteString("      delay_before_retry 1\n")
+			b.WriteString("    }\n")
+			b.WriteString("  }\n")
 		}
+		b.WriteString("}\n")
 	}
 }
 
@@ -654,6 +693,9 @@ func (r *Role) Converge(ctx context.Context, spec any, hash string, report roles
 			report("ready", "drains not re-applied: "+err.Error())
 		}
 	}
+	r.mu.Lock()
+	r.appliedServices = s.IPVS.ServiceIDs()
+	r.mu.Unlock()
 	return roles.Outcome{Version: r.version(ctx), Enabled: true}, nil
 }
 
@@ -705,6 +747,17 @@ func (r *Role) Status(ctx context.Context, spec any, c roles.Common) (any, error
 	out["interface"] = iface
 	if s.IPVSOn() {
 		out["ipvs"] = r.ipvsStatus(ctx, s.IPVS)
+		if s.IPVS.Explicit {
+			// Only the explicit model reports these, so the legacy status stays
+			// byte for byte what it was. applied_services are the services the last
+			// successful converge rendered: the control plane compares them with the
+			// ones it asked for, so an accepted spec is not mistaken for an applied one.
+			r.mu.Lock()
+			applied := append([]string{}, r.appliedServices...)
+			r.mu.Unlock()
+			out["service_model"] = "explicit"
+			out["applied_services"] = applied
+		}
 	}
 	return out, nil
 }
@@ -942,11 +995,15 @@ func (r *Role) ipvsStatus(ctx context.Context, v *IPVSSpec) map[string]any {
 	for _, be := range v.Backends {
 		a := &agg{be: be, up: true, weight: be.Weight}
 		aggs[be.Name] = a
-		if be.Address != "" {
-			byDest[net.JoinHostPort(be.Address, strconv.Itoa(be.Port))] = a
-		}
-		if be.Address6 != "" {
-			byDest[net.JoinHostPort(be.Address6, strconv.Itoa(be.Port))] = a
+		// Legacy: the backend's own port. Explicit: the port of each plain DNS
+		// service, so encrypted services never feed the DNS counters.
+		for _, port := range v.statusPorts(be) {
+			if be.Address != "" {
+				byDest[net.JoinHostPort(be.Address, strconv.Itoa(port))] = a
+			}
+			if be.Address6 != "" {
+				byDest[net.JoinHostPort(be.Address6, strconv.Itoa(port))] = a
+			}
 		}
 	}
 	vips := map[string]bool{}
@@ -956,8 +1013,11 @@ func (r *Role) ipvsStatus(ctx context.Context, v *IPVSSpec) map[string]any {
 	count := 0
 	for _, key := range order {
 		svc := services[key]
-		host, _, err := net.SplitHostPort(svc.Addr)
+		host, vport, err := net.SplitHostPort(svc.Addr)
 		if err != nil || !vips[host] {
+			continue
+		}
+		if !v.countsForStatus(vport) {
 			continue
 		}
 		count++
@@ -1038,17 +1098,15 @@ func (r *Role) setWeight(ctx context.Context, v *IPVSSpec, be IPVSBackend, weigh
 		if address == "" {
 			continue // this backend is not in that family's service
 		}
-		for _, port := range v.Ports {
-			for _, proto := range v.Protocols {
-				flag := "-u"
-				if proto == "tcp" {
-					flag = "-t"
-				}
-				args := []string{"-e", flag, net.JoinHostPort(fam.vip, strconv.Itoa(port)),
-					"-r", net.JoinHostPort(address, strconv.Itoa(be.Port)), "-g", "-w", strconv.Itoa(weight)}
-				if _, _, err := r.Host.R.Run(ctx, "ipvsadm", args...); err != nil {
-					return err
-				}
+		for _, svc := range v.services() {
+			flag := "-u"
+			if svc.proto == "tcp" {
+				flag = "-t"
+			}
+			args := []string{"-e", flag, net.JoinHostPort(fam.vip, strconv.Itoa(svc.port)),
+				"-r", net.JoinHostPort(address, strconv.Itoa(svc.realPort(be))), "-g", "-w", strconv.Itoa(weight)}
+			if _, _, err := r.Host.R.Run(ctx, "ipvsadm", args...); err != nil {
+				return err
 			}
 		}
 	}

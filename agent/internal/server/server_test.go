@@ -160,6 +160,12 @@ func TestMTLSPolicy(t *testing.T) {
 	if hashes["adguard"] != nil || hashes["dnsdist"] != nil || hashes["keepalived"] != nil {
 		t.Fatalf("expected nil hashes before any PUT: %v", hashes)
 	}
+	// The capability list is what the control plane negotiates on. Encrypted DNS
+	// services are not listed: this build cannot apply them.
+	caps, _ := info["capabilities"].([]any)
+	if len(caps) != 1 || caps[0] != "ipvs.services.v1" {
+		t.Fatalf("capabilities = %v, want [ipvs.services.v1]", info["capabilities"])
+	}
 }
 
 func TestHealthWithoutServices(t *testing.T) {

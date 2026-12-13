@@ -28,7 +28,6 @@ import (
 	"testing"
 	"time"
 
-	"adguard-admin/agent/internal/canon"
 	"adguard-admin/agent/internal/config"
 	"adguard-admin/agent/internal/execx"
 	"adguard-admin/agent/internal/roles"
@@ -307,28 +306,5 @@ func fakeAddrs(owner bool) func(net.Interface) ([]net.Addr, error) {
 			addrs = append(addrs, cidr("192.0.2.53/24"), cidr("2001:db8:0:1::53/64"))
 		}
 		return addrs, nil
-	}
-}
-
-// Records today's compatibility behaviour, not a wish: Decode ignores fields it
-// does not know, and the hash the agent reports back is the hash of the raw
-// spec. A spec carrying a field this agent does not understand therefore
-// renders exactly like one without it and still reports as converged. Phase 1
-// pins that; the capability-negotiation checkpoint replaces it so an
-// unsupported specification can never report false convergence.
-func TestGoldenUnknownSpecFieldsAreIgnoredToday(t *testing.T) {
-	plain := goldenSpecs[3].spec // dual-stack
-	withUnknown := strings.Replace(plain, `"ipvs":{"enabled":true,`,
-		`"future_top_level":true,"ipvs":{"future_field":{"x":1},"services":[{"id":"doh","kind":"doh","proto":"tcp","port":443}],"enabled":true,`, 1)
-	if withUnknown == plain {
-		t.Fatal("test spec was not modified")
-	}
-	if Render(decodeGolden(t, plain), gIface) != Render(decodeGolden(t, withUnknown), gIface) {
-		t.Fatal("unknown fields changed the rendered config")
-	}
-	h1, err1 := canon.Hash([]byte(plain))
-	h2, err2 := canon.Hash([]byte(withUnknown))
-	if err1 != nil || err2 != nil || h1 == h2 {
-		t.Fatalf("the raw-spec hash must differ (%v %v), which is what makes a false convergence possible", err1, err2)
 	}
 }

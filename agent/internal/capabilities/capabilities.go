@@ -1,0 +1,39 @@
+// Package capabilities names the optional features of the agent protocol that
+// this build can apply. The control plane reads the list from /v1/info and
+// sends a specification that needs a feature only to an agent that lists it:
+// the agent version says which code is installed, not which features a spec
+// may rely on, so it is never used as proof of compatibility.
+//
+// A specification states what it needs in its `requires` list. The agent
+// refuses, before storing anything, a specification that requires a capability
+// it does not list, so the last working configuration is never replaced by one
+// this build cannot apply.
+package capabilities
+
+import "sort"
+
+const (
+	// IPVSServicesV1 is the explicit `ipvs.services` model of the keepalived
+	// role: one entry per virtual service (kind, protocol, port) instead of
+	// the ports x protocols product.
+	IPVSServicesV1 = "ipvs.services.v1"
+)
+
+// supported is what this build can apply. A capability is added here in the
+// same change that implements it, never earlier.
+var supported = map[string]bool{
+	IPVSServicesV1: true,
+}
+
+// Supported lists the capabilities of this build, sorted.
+func Supported() []string {
+	out := make([]string, 0, len(supported))
+	for c := range supported {
+		out = append(out, c)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// Has reports whether this build supports the capability.
+func Has(name string) bool { return supported[name] }

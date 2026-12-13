@@ -1,0 +1,252 @@
+package keepalived
+
+// The explicit virtual-service model (`ipvs.services`).
+//
+// The legacy model builds every virtual service from ports x protocols, which
+// cannot say "TCP 443, TCP 853 and UDP 853 but not UDP 443". The explicit model
+// lists the services. It is selected by the presence of `ipvs.services`:
+//
+//	absent    legacy: ipvs.ports x ipvs.protocols (the default, unchanged)
+//	null      rejected: ambiguous, send a list or omit the key
+//	[]        valid: explicitly no virtual services (the VIPs stay up, nothing is balanced)
+//	[ ... ]   exactly these services
+//
+// With `services` present, `ports` and `protocols` must be absent.
+//
+// In direct routing the kernel cannot remap ports, so a virtual service and its
+// real servers share one port: an explicit service renders its real servers on
+// the service port and ignores the backend's own `port`.
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+
+	"adguard-admin/agent/internal/capabilities"
+)
+
+// IPVSService is one virtual service of the explicit model.
+type IPVSService struct {
+	ID    string `json:"id"`
+	Kind  string `json:"kind"`  // dns, dot, doh or doq
+	Proto string `json:"proto"` // udp or tcp
+	Port  int    `json:"port"`
+	// Enabled false keeps the entry in the specification but renders nothing for
+	// it: no virtual server, and so nothing left behind in the kernel table.
+	Enabled bool `json:"enabled"`
+}
+
+// kindRule says what a service kind may be.
+type kindRule struct {
+	protos    []string
+	fixedPort int  // 0: any port
+	encrypted bool // not available yet, see encryptedKindsAvailable
+	rank      int  // canonical render order
+}
+
+var kinds = map[string]kindRule{
+	"dns": {protos: []string{"udp", "tcp"}, fixedPort: 53, rank: 0},
+	"doh": {protos: []string{"tcp"}, encrypted: true, rank: 1},
+	"dot": {protos: []string{"tcp"}, encrypted: true, rank: 2},
+	"doq": {protos: []string{"udp"}, encrypted: true, rank: 3},
+}
+
+// encryptedKindsAvailable gates dot, doh and doq. They are modelled, validated
+// and rendered, but a production agent refuses them: they have no health probe
+// yet (the plain DNS probe says nothing about TLS or QUIC) and the DoH gateway
+// that keeps AdGuard's administration interface off the VIP does not exist.
+// Only tests switch this on. The checkpoint that delivers the probes and the
+// gateway is the one that changes the default.
+var encryptedKindsAvailable = false
+
+var serviceIDRE = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
+
+// rawService is the wire form; Enabled is a pointer so "absent" means true.
+type rawService struct {
+	ID      string `json:"id"`
+	Kind    string `json:"kind"`
+	Proto   string `json:"proto"`
+	Port    int    `json:"port"`
+	Enabled *bool  `json:"enabled"`
+}
+
+// parseServices validates the `ipvs.services` value. present is false when the
+// key was absent; the caller then keeps the legacy model.
+func parseServices(raw json.RawMessage) (list []IPVSService, present bool, err error) {
+	if len(raw) == 0 {
+		return nil, false, nil
+	}
+	if string(bytes.TrimSpace(raw)) == "null" {
+		return nil, true, errors.New("ipvs.services is null: send a list of services, or omit it to use ipvs.ports and ipvs.protocols")
+	}
+	var in []rawService
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&in); err != nil {
+		return nil, true, fmt.Errorf("ipvs.services must be a list of {id, kind, proto, port, enabled}: %w", err)
+	}
+	ids := map[string]bool{}
+	slots := map[string]string{} // "proto port" -> id
+	list = []IPVSService{}
+	for i, s := range in {
+		where := fmt.Sprintf("ipvs.services[%d]", i)
+		if !serviceIDRE.MatchString(s.ID) {
+			return nil, true, fmt.Errorf("%s: id %q must match [a-z][a-z0-9-]{0,31}", where, s.ID)
+		}
+		if ids[s.ID] {
+			return nil, true, fmt.Errorf("%s: service id %q is duplicated", where, s.ID)
+		}
+		ids[s.ID] = true
+		rule, ok := kinds[s.Kind]
+		if !ok {
+			return nil, true, fmt.Errorf("%s (%s): unsupported service kind %q (supported: dns, dot, doh, doq)", where, s.ID, s.Kind)
+		}
+		proto := strings.ToLower(s.Proto)
+		if !protocols[proto] {
+			return nil, true, fmt.Errorf("%s (%s): proto %q must be udp or tcp", where, s.ID, s.Proto)
+		}
+		okProto := false
+		for _, p := range rule.protos {
+			okProto = okProto || p == proto
+		}
+		if !okProto {
+			return nil, true, fmt.Errorf("%s (%s): kind %s runs over %s, not %s", where, s.ID, s.Kind, strings.Join(rule.protos, " or "), proto)
+		}
+		if s.Port < 1 || s.Port > 65535 {
+			return nil, true, fmt.Errorf("%s (%s): port %d is not a port", where, s.ID, s.Port)
+		}
+		if rule.fixedPort != 0 && s.Port != rule.fixedPort {
+			return nil, true, fmt.Errorf("%s (%s): plain DNS stays on port %d", where, s.ID, rule.fixedPort)
+		}
+		slot := fmt.Sprintf("%s %d", proto, s.Port)
+		if other, clash := slots[slot]; clash {
+			return nil, true, fmt.Errorf("%s (%s): %s port %d is already used by service %q", where, s.ID, strings.ToUpper(proto), s.Port, other)
+		}
+		slots[slot] = s.ID
+		if rule.encrypted && !encryptedKindsAvailable {
+			return nil, true, fmt.Errorf("%s (%s): encrypted DNS services (dot, doh, doq) are not available in this agent build", where, s.ID)
+		}
+		enabled := s.Enabled == nil || *s.Enabled
+		list = append(list, IPVSService{ID: s.ID, Kind: s.Kind, Proto: proto, Port: s.Port, Enabled: enabled})
+	}
+	return list, true, nil
+}
+
+// checkRequires refuses a requirement this build does not know, and a spec
+// that uses the explicit model without declaring it.
+func checkRequires(requires []string, explicit bool) error {
+	declared := map[string]bool{}
+	for _, c := range requires {
+		if !capabilities.Has(c) {
+			return fmt.Errorf("this agent does not support the required capability %q (it supports: %s)", c, strings.Join(capabilities.Supported(), ", "))
+		}
+		declared[c] = true
+	}
+	if explicit && !declared[capabilities.IPVSServicesV1] {
+		return fmt.Errorf("ipvs.services needs requires: [%q]", capabilities.IPVSServicesV1)
+	}
+	return nil
+}
+
+// ipvsSvc is one virtual service as the renderer and the drain code see it,
+// whichever model produced it.
+type ipvsSvc struct {
+	id       string
+	kind     string
+	proto    string
+	port     int
+	explicit bool
+}
+
+// realPort is the port of a real server of this service. Legacy services use
+// the backend's own port (the control plane sets it to the service port);
+// explicit services always use the service port.
+func (s ipvsSvc) realPort(be IPVSBackend) int {
+	if s.explicit {
+		return s.port
+	}
+	return be.Port
+}
+
+// services lists the virtual services in render order: ports x protocols as
+// given for the legacy model, and for the explicit model a canonical order
+// (kind, protocol, port, id) so a reordered list renders the same file.
+func (v *IPVSSpec) services() []ipvsSvc {
+	var out []ipvsSvc
+	if !v.Explicit {
+		for _, port := range v.Ports {
+			for _, proto := range v.Protocols {
+				out = append(out, ipvsSvc{kind: "dns", proto: proto, port: port})
+			}
+		}
+		return out
+	}
+	for _, s := range v.Services {
+		if s.Enabled {
+			out = append(out, ipvsSvc{id: s.ID, kind: s.Kind, proto: s.Proto, port: s.Port, explicit: true})
+		}
+	}
+	protoRank := map[string]int{"udp": 0, "tcp": 1}
+	sort.Slice(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		if kinds[a.kind].rank != kinds[b.kind].rank {
+			return kinds[a.kind].rank < kinds[b.kind].rank
+		}
+		if a.proto != b.proto {
+			return protoRank[a.proto] < protoRank[b.proto]
+		}
+		if a.port != b.port {
+			return a.port < b.port
+		}
+		return a.id < b.id
+	})
+	return out
+}
+
+// ServiceIDs lists the ids of the enabled explicit services in render order,
+// or nil for the legacy model.
+func (v *IPVSSpec) ServiceIDs() []string {
+	if v == nil || !v.Explicit {
+		return nil
+	}
+	ids := []string{}
+	for _, s := range v.services() {
+		ids = append(ids, s.id)
+	}
+	return ids
+}
+
+// statusPorts are the real-server ports whose counters feed a backend's status.
+func (v *IPVSSpec) statusPorts(be IPVSBackend) []int {
+	if !v.Explicit {
+		return []int{be.Port}
+	}
+	seen := map[int]bool{}
+	var ports []int
+	for _, svc := range v.services() {
+		if svc.kind == "dns" && !seen[svc.port] {
+			seen[svc.port] = true
+			ports = append(ports, svc.port)
+		}
+	}
+	return ports
+}
+
+// countsForStatus says whether a kernel virtual service on this VIP port is
+// one the status reports. Legacy: all of them. Explicit: plain DNS only.
+func (v *IPVSSpec) countsForStatus(port string) bool {
+	if !v.Explicit {
+		return true
+	}
+	for _, svc := range v.services() {
+		if svc.kind == "dns" && strconv.Itoa(svc.port) == port {
+			return true
+		}
+	}
+	return false
+}

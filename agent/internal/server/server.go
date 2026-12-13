@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"adguard-admin/agent/internal/capabilities"
 	"adguard-admin/agent/internal/config"
 	"adguard-admin/agent/internal/pki"
 	"adguard-admin/agent/internal/roles"
@@ -113,6 +114,9 @@ func (s *Server) info(w http.ResponseWriter, r *http.Request) {
 		"package_manager": s.Host.PackageManager(),
 		"listen":          s.Cfg.Listen, "cert_not_after": notAfter,
 		"roles": rolesOn, "desired_hashes": hashes,
+		// What this build can apply. The control plane gates new spec features on
+		// this list, never on agent_version; an older agent has no such key.
+		"capabilities": capabilities.Supported(),
 	})
 }
 
