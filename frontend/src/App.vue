@@ -164,6 +164,9 @@ function logout() {
       <button class="hamburger" :aria-label="t('Menu')" :aria-expanded="navOpen" @click="navOpen = !navOpen"><Icon name="menu" :size="22" /></button>
       <img src="/icon.svg" class="brand-icon" alt="" />
       <span style="font-weight:700">{{ brand.name }}</span>
+      <button class="topbar-exit" type="button" :title="auth.isGuest ? t('Leave guest session') : t('Sign out')" :aria-label="auth.isGuest ? t('Leave guest session') : t('Sign out')" @click="logout">
+        <Icon name="logout" :size="18" /><span v-if="auth.isGuest">{{ t('Sign in') }}</span>
+      </button>
     </header>
     <div v-if="navOpen" class="nav-overlay" @click="navOpen = false"></div>
 

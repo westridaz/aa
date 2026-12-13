@@ -1175,3 +1175,4 @@ span.state-pill { cursor: default; }
 .keep-grid input { width: 96px; }
 .event-extra { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 2px 0 8px 28px; font-size: .9em; }
 .event-extra input { width: 80px; }
+.topbar-exit { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; padding: 8px 12px; min-height: 40px; border-radius: 10px; border: 1px solid var(--border, rgba(255,255,255,.12)); background: transparent; color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
