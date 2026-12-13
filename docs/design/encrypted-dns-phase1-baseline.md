@@ -68,7 +68,7 @@ Behaviours these files pin, including the known quirks. Each is preserved until 
 changes it on purpose:
 
 1. One `virtual_server` per port and protocol (ports × protocols), per address family.
-2. The TCP/53 service is health-checked with the same UDP `probe-dns` command as the UDP service.
+2. The TCP/53 service is health-checked with the same UDP `probe-dns` command as the UDP service. **Corrected in Phase 3A** (`encrypted-dns-phase3a-tcp-probe.md`): TCP services now use `probe-dns --proto tcp`.
 3. `unicast_src_ip` is written even when there are no peers (the single-balancer warning).
 4. The IPv6 VRRP instance lists only the global VIP (the "first VIP should be link-local" warning).
 5. IPv6 VRRP has no authentication and no unicast peers; IPv4 and IPv6 instances share a sync group.
