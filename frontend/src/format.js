@@ -16,6 +16,12 @@ export function toDate(v) {
   return d
 }
 
+// lb-1.example.net -> lb-1, unless the person chose full names. IP addresses and single-label names stay as they are.
+export function serverName(name) {
+  if (!name || effective.value.server_names === 'full') return name
+  return /^[\d.]+$/.test(name) || name.includes(':') ? name : name.split('.')[0]
+}
+
 const cache = new Map()
 function formatter(zone) {
   if (!cache.has(zone)) {

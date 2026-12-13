@@ -15,10 +15,10 @@ export const SIZES = [
 ]
 export const DATE_FORMATS = ['DD.MM.YYYY', 'DD/MM/YYYY', 'MM/DD/YYYY', 'YYYY-MM-DD']
 export const BUILT_IN = {
-  font: 'system', font_size: 'normal', language: '', time_format: '24h', date_format: 'DD.MM.YYYY', timezone: '',
+  font: 'system', font_size: 'normal', language: '', time_format: '24h', date_format: 'DD.MM.YYYY', server_names: 'short', timezone: '',
   brand_name: '', tagline: '', footer: '',
 }
-const PERSONAL_KEYS = ['font', 'font_size', 'time_format', 'date_format', 'timezone']   // language is kept by i18n
+const PERSONAL_KEYS = ['font', 'font_size', 'time_format', 'date_format', 'server_names', 'timezone']   // language is kept by i18n
 
 const read = (k) => { try { return JSON.parse(localStorage.getItem(k) || 'null') } catch { return null } }
 const write = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)) } catch { /* private mode */ } }

@@ -1806,4 +1806,10 @@ export default {
   'Type remove to confirm': 'Typ remove om te bevestigen',
   'Remove {n} from {name}': '{n} verwijderen van {name}',
   'Removed remote backups that are no longer on the server': 'Externe back-ups verwijderd die niet meer op de server staan',
+
+  // Server names setting
+  'Server names': 'Servernamen',
+  'Short': 'Kort',
+  'Full': 'Volledig',
+  'How servers are named on the Overview. The other name always shows when you hover over it.': 'Hoe servers op het Overzicht heten. De andere naam zie je altijd als je erover beweegt.',
 }
