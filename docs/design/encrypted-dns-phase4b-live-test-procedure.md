@@ -1,6 +1,6 @@
 # Encrypted DNS — Phase 4B: live TEST deployment and acceptance procedure
 
-Status: **prepared, not executed.** Nothing in this document has been run against any server.
+Status: **prepared, not executed** (revision 2, after review). Nothing in this document has been run against any server.
 It refines `encrypted-dns-phase4a-live-acceptance.md` for the real TEST environment. The
 operator (you) runs every command by hand. Nothing deploys itself.
 
@@ -9,12 +9,13 @@ service activation, no QUIC/DoQ/DoH/telemetry work. `main` stays at `7f965a56`.
 
 Helper files referenced below live in `docs/design/live-test/` (copy that folder to each host
 you work from): `env.sh`, `dnsload.py`, `lb-snap.sh`, `lb-counters-check.sh`, `lb-shims.sh`,
-`host-backup.sh`, `host-restore.sh`, `dns-vip-lo.sh`, `dev-manager/`. They contain no secrets.
-`dnsload.py`, `lb-shims.sh`, `lb-counters-check.sh`, `host-backup.sh` and `host-restore.sh` were
-exercised locally against stand-ins (mock DNS server, fake binaries, a scratch archive).
-`lb-snap.sh`, `dns-vip-lo.sh` and the dev-manager compose file were only syntax-checked: they
-touch systemd, `ip`, `ipvsadm` and Docker, which the build sandbox does not have. **Read each
-script before you run it.** They are short on purpose.
+`host-backup.sh`, `host-restore.sh`, `dns-migration-precheck.py`, `mtls-isolation-test.sh`, `enc-baseline.sh`,
+`dev-manager/`. They contain no secrets. (`dns-vip-lo.sh` of revision 1 is **removed**: TEST-DNS stays agent-managed, see 3.4.)
+`dnsload.py`, `lb-shims.sh`, `lb-counters-check.sh`, `host-backup.sh`, `host-restore.sh`, `dns-migration-precheck.py` and
+`mtls-isolation-test.sh` were exercised locally against stand-ins (mock DNS server, fake binaries, a scratch encrypted archive,
+sample `AdGuardHome.yaml` and agent state, two throw-away CAs with a local mTLS server). `lb-snap.sh`, `enc-baseline.sh` and the
+dev-manager compose file were only syntax-checked or smoke-run against a closed port: they touch systemd, `ip`, `ipvsadm`, Docker
+and real DoT/DoH/DoQ endpoints, which the build sandbox does not have. **Read each script before you run it.** They are short on purpose.
 
 Conventions: `[LB]` = run as root on TEST-LB, `[DNS]` = root on TEST-DNS, `[DEV]` = the Docker host
 that runs the isolated dev manager, `[KMS]` = the external test client, `[OPS]` = your workstation.
@@ -81,8 +82,9 @@ template; this document does not state them because the sandbox cannot read the 
 2. TEST-LB is amd64. (`uname -m` in A3.)
 3. TEST-LB currently runs a **stable agent enrolled in the production manager**, or no agent. A3
    tells you which. The procedure covers both.
-4. TEST-DNS is **not** agent-managed (see decision D1 in section 3.4). If it is, say so before
-   going on: moving an agent-managed AdGuard Home between managers has one unverified step.
+4. **TEST-DNS is agent-managed by the production manager** (stated by you): the production agent installed AdGuard Home
+   (bare metal, `/opt/AdGuardHome`), and AdGuard Home, Unbound, certificate synchronisation and direct encrypted DNS work. It is moved with
+   a non-destructive re-enrolment (decision D1, 3.4). What the source proves and what only the live host can show is stated there.
 5. AdGuard Home on TEST-DNS can serve DoT on 853 with a certificate for
    `dns-test.fournine.cloud` that chains to a CA in TEST-LB's system trust store. A3 and T17 check.
 6. KMS is a Linux host with `python3` (3.8+) and `dig`. The traffic tool needs only Python.
@@ -93,14 +95,17 @@ template; this document does not state them because the sandbox cannot read the 
 ## 1. Safety rules for the whole exercise
 
 1. **Take a VM snapshot of TEST-LB and TEST-DNS, and run `host-backup.sh` on both, before step C.**
-   Keep the archives off the hosts (they contain the agent private key; mode 0600).
+   The archives hold private keys and credentials (agent key, TLS private key, AdGuard password hash, the agent's persisted AdGuard
+   password in clear text). `host-backup.sh` encrypts them (gpg, AES-256), writes them mode 0600 in a 0700 directory and refuses to leave a
+   plaintext archive. Keep the passphrase in your password manager, never on either host. Copy archives off the hosts over an encrypted channel.
 2. The dev manager is a **new** deployment: new database volume, new `SECRET_KEY`, new
    `FERNET_KEY`, new admin credentials, new CA. Nothing from the production `.env`, database,
    backups, PKI directory or provisioning tokens is reused.
-3. Order matters on an already-enrolled host: **stop the agent → back up → swap binary → enrol
-   with the dev manager → start.** An agent that is started with the production-era certificate
-   and the new binary will be offered the production manager's shipped build and (with the
-   default `AGENT_AUTO_UPDATE=true` there) pulled back down to it.
+3. Order matters on an already-enrolled host: **back up → stop the agent → enrol the new identity into a staging directory
+   (the agent is not running) → fix the dev Server record → swap the identity directory → start.** An agent that is started with the
+   production-era certificate and a new binary will be offered the production manager's shipped build and (with the default
+   `AGENT_AUTO_UPDATE=true` there) pulled back down to it. The identity swap keeps `/var/lib/adguard-admin-agent` (the persisted
+   specs), unlike revision 1 of this document; see 3.4.
 4. Leave production alone. Do not delete the TEST hosts from the production manager; expect them to
    show offline there once they trust the dev CA. Silence any alert you do not want.
 5. Never run `lb-shims.sh install` anywhere except TEST-LB. Never arm a fault flag without writing
@@ -179,22 +184,45 @@ docker logs aa-dev-manager 2>&1 | tail -20
 Expected: the container is `Up`; the log shows the agent binary directory as available and a fresh
 database being created; no errors about keys. `restart: "no"` is deliberate.
 
-### 2.3 Reachability (choose one, record the choice)
+### 2.3 Reachability: dev manager behind NPMplus only
 
-TEST-LB must reach the manager at `DEV_PUBLIC_BASE_URL` (token, certificate request and binary
-download) and the manager must reach `https://10.0.1.170:8443` (the agent).
+Decided: the dev manager is published at **`https://aa-dev.fournine.cloud`** through NPMplus (10.0.10.115). Plain HTTP (revision 1's option B)
+is dropped. The dev database, dev CA and dev keys are new (2.2). The image is the pinned digest of run 49173808840.
 
-- **A. Behind NPMplus (recommended):** add one proxy host `aa-dev.fournine.cloud` →
-  `http://<DEV host>:8081` with a certificate; set `DEV_PUBLIC_BASE_URL=https://aa-dev.fournine.cloud`,
-  `DEV_BIND=<DEV host LAN address>`, `DEV_TRUSTED_PROXIES=10.0.10.115/32`. This is the only change to
-  shared infrastructure in the whole procedure; undo it by deleting that proxy host.
-- **B. Direct, LAN only:** `DEV_PUBLIC_BASE_URL=http://<DEV host>:8081`, `DEV_BIND=<DEV host LAN
-  address>`, and a firewall rule that allows only TEST-LB, TEST-DNS and your workstation. The install
-  script warns about plain HTTP (the token and issued certificate cross the wire); accept that only
-  for a single-use token on a closed segment.
+```bash
+# [DEV] .env  (see dev-manager/env.example)
+DEV_PUBLIC_BASE_URL=https://aa-dev.fournine.cloud
+DEV_TRUSTED_PROXIES=10.0.10.115/32       # only NPMplus may set X-Forwarded-*
+DEV_BIND=<DEV host LAN address>          # not 0.0.0.0, not a public address
+DEV_PORT=8081
+```
 
-Firewall for the dev manager host, both options: allow outbound to `10.0.1.170:8443` and
-`10.0.1.175` (AdGuard API/UI port) only; deny it everything else on the LAN if you can.
+NPMplus: one proxy host `aa-dev.fournine.cloud` → `http://<DEV host>:8081`, a valid certificate, **websockets off, no caching**, and an
+**access list** that allows only the TEST hosts (10.0.1.170, 10.0.1.175, plus the clean-install VM of T02) and your workstation, and denies the
+rest. This is the only change to shared infrastructure. Undo: delete the proxy host and the access list.
+
+Network rules for the dev manager host (a firewall on the host or on the segment; record what you actually applied):
+
+| Direction | Allow | Everything else |
+|---|---|---|
+| inbound `DEV_BIND:8081` | NPMplus `10.0.10.115`, your workstation | deny |
+| outbound | `10.0.1.170:8443` (TEST-LB agent), `10.0.1.175:8443` (TEST-DNS agent), the clean-install VM's `:8443` (T02), the registry and DNS it needs for A1, NPMplus | deny, in particular **every production agent and the production manager** |
+
+The two TEST hosts must resolve `aa-dev.fournine.cloud` to NPMplus and reach it on 443: check on each host with
+`getent hosts aa-dev.fournine.cloud` and `curl -sS -o /dev/null -w '%{http_code}\n' https://aa-dev.fournine.cloud/api/health`
+(any HTTP status proves reachability; a TLS error means the proxy certificate is not trusted by that host, so fix that, never use `-k`). The manager
+reaches an agent at the **address recorded at enrolment** (an IP: 3.4 sets it to `10.0.1.170` / `10.0.1.175`).
+
+**Compose variables, verified against the pinned image's source.** The pinned source `438d985` is identical to `HEAD` for
+`backend frontend agent Dockerfile .github` (`git diff --stat 438d985 HEAD -- backend frontend agent Dockerfile .github` is empty). All 17
+variables set in `dev-manager/docker-compose.yml` (`DATABASE_URL SECRET_KEY FERNET_KEY ADMIN_USERNAME ADMIN_PASSWORD PUBLIC_BASE_URL FRONTEND_URL
+CORS_ORIGINS TRUSTED_PROXIES AGENT_AUTO_UPDATE AUTO_UPDATE_ENABLED AUTO_UPDATE_DEFAULT DEFAULT_PRUNE SYNC_INTERVAL_SECONDS OIDC_ENABLED
+HA_COMPAT_ENABLED METRICS_TOKEN`) are real fields of `app/config.py:Settings`, and `Settings()` instantiated with them. The settings class ignores
+unknown variables (`extra='ignore'`): **a misspelt variable is silently ignored**, so the compose file lists only names that exist. Startup
+validation (`config_problems`) was also run with representative values and returned no problems; it rejects a placeholder or short
+`SECRET_KEY` (< 32 characters), an invalid or empty `FERNET_KEY`, `ADMIN_PASSWORD=admin`, `CORS_ORIGINS` containing `*`, and a
+`SYNC_INTERVAL_SECONDS` that is not longer than `ADGUARD_TIMEOUT_SECONDS`. Defaults that matter: `AGENT_AUTO_UPDATE` and `AUTO_UPDATE_ENABLED` default to **true**
+and `DEFAULT_PRUNE` to false: the compose file sets the first two to `"false"` explicitly. Confirm at runtime (A2.3b below).
 
 ### 2.4 Isolation checks (all read-only for production)
 
@@ -211,21 +239,51 @@ docker inspect aa-dev-manager --format '{{json .Mounts}}'   # exactly one mount:
 
 # A2.3 sign in at $DEV_PUBLIC_BASE_URL with DEV_ADMIN_USERNAME / DEV_ADMIN_PASSWORD
 #   expect: no servers, no hosts, no zones, no tokens, no users except yours.
-
-# A2.4 negative test: the dev CA is refused by an agent from another manager.
-#      Run it BEFORE enrolling anything. TEST-LB still trusts the production CA here.
-mkdir -p ~/aa-mtls && chmod 700 ~/aa-mtls
-docker cp aa-dev-manager:/data/pki/ca.crt     ~/aa-mtls/ca.crt
-docker cp aa-dev-manager:/data/pki/client.crt ~/aa-mtls/client.crt
-docker cp aa-dev-manager:/data/pki/client.key ~/aa-mtls/client.key && chmod 600 ~/aa-mtls/*
-curl -sS --max-time 8 --cacert ~/aa-mtls/ca.crt --cert ~/aa-mtls/client.crt --key ~/aa-mtls/client.key \
-     https://10.0.1.170:8443/v1/info ; echo "exit=$?"
-#   PASS: it FAILS (TLS error, e.g. "certificate verify failed" or "unknown ca"; exit != 0) and no JSON.
-#   FAIL: any JSON from the agent. Stop: the isolation assumption is wrong. Do not enrol anything.
+# A2.3b [DEV] the update switches really are off in the running container (not just in the compose file)
+docker exec aa-dev-manager env | grep -E '^(AGENT_AUTO_UPDATE|AUTO_UPDATE_ENABLED|AUTO_UPDATE_DEFAULT|DEFAULT_PRUNE|OIDC_ENABLED|HA_COMPAT_ENABLED)='
+#   expect: all six "=false". Also in the UI settings page, if it shows them: no automatic update.
 ```
 
-(If `docker cp` leaves the files unreadable, `sudo chown "$USER" ~/aa-mtls/*`. These dev-CA files are
-secrets of a throwaway manager; delete them in section 9.)
+**A2.4 — negative test: an agent enrolled in another manager refuses the dev manager's client certificate.** Run it BEFORE enrolling
+anything, against TEST-LB (and again against TEST-DNS), while both still trust the production CA.
+
+A plain `curl` failure proves nothing here: it fails equally when *curl* rejects the agent's server certificate (the agent's certificate is not
+signed by the dev CA), which says nothing about whether the *agent* rejects the dev client certificate. The check below makes the client trust
+the agent's own CA, so the server certificate verifies, and only then looks at what the agent does with the dev client certificate.
+
+```bash
+# [OPS]/[DEV]  get each agent's PUBLIC CA certificate (ca.crt is a public certificate; never copy agent.key)
+ssh test-lb 'sudo cat /etc/adguard-admin-agent/ca.crt' > ~/aa-mtls/lb-agent-ca.crt
+ssh test-dns 'sudo cat /etc/adguard-admin-agent/ca.crt' > ~/aa-mtls/dns-agent-ca.crt
+# dev client material from the dev manager (throw-away; deleted in section 8)
+mkdir -p ~/aa-mtls && chmod 700 ~/aa-mtls
+for f in ca.crt client.crt client.key; do docker cp aa-dev-manager:/data/pki/$f ~/aa-mtls/$f; done; chmod 600 ~/aa-mtls/*
+# the two CAs must differ
+openssl x509 -in ~/aa-mtls/lb-agent-ca.crt -noout -fingerprint -sha256
+openssl x509 -in ~/aa-mtls/ca.crt          -noout -fingerprint -sha256        # must NOT be equal
+# the isolation test (needs only openssl; read docs/design/live-test/mtls-isolation-test.sh first)
+./mtls-isolation-test.sh selftest                       # once, anywhere: proves the checker itself (prints SELFTEST OK)
+./mtls-isolation-test.sh check 10.0.1.170:8443 ~/aa-mtls/lb-agent-ca.crt  ~/aa-mtls/client.crt ~/aa-mtls/client.key
+./mtls-isolation-test.sh check 10.0.1.175:8443 ~/aa-mtls/dns-agent-ca.crt ~/aa-mtls/client.crt ~/aa-mtls/client.key
+```
+
+What the checker does: `openssl s_client -verify_ip <agent IP> -verify_return_error` with the agent's own CA, then sends
+`GET /v1/info`. It classifies the outcome:
+
+| Output | Meaning | Verdict |
+|---|---|---|
+| `Verification: OK` **and** a TLS alert `unknown ca` / `bad certificate` / `certificate unknown` after the dev client certificate is presented | the client trusted the agent's server certificate, and **the agent rejected the dev client certificate** | **PASS** (dev cert) |
+| `Verification: OK` and alert `certificate required` when **no** client certificate is offered | the agent demands a client certificate (mTLS is enforced) | **PASS** (no cert) |
+| any `HTTP/1.x 200` / JSON body with the dev client certificate | the agent accepted the dev manager | **FAIL**: stop, nothing may be enrolled |
+| the client's own verification failed (no `Verification: OK`; wrong SAN, expired, unreachable) | the client refused the server: **no evidence about the agent's behaviour** | **INVALID**: fix the input (wrong CA file or address) and rerun; never count as a pass |
+
+Observed locally with the self-test server (a Go agent was not available in the sandbox): dev-style certificate → `Verification: OK` then
+`tlsv1 alert unknown ca` (alert 48); no certificate → `tlsv13 alert certificate required` (alert 116); a certificate from the agent's own CA → HTTP 200. The
+exact wording of the **live agent** is not yet observed; the pass criteria above depend on the alert and on `Verification: OK`, not on that
+wording. Optional server-side corroboration while you run it, on the agent host: `journalctl -u adguard-admin-agent --since "-2 min" | grep -iE 'tls|certificate'`.
+Go's server log for a rejected client certificate normally contains `tls: failed to verify certificate: x509: certificate signed by unknown authority`
+(the **agent** rejected the client); `remote error: tls: bad certificate` or `unknown certificate authority` appear on the *client* side of a refused handshake
+and are not by themselves proof. Treat the journal as supporting evidence only; the exact agent log text is unverified.
 
 ---
 
@@ -246,7 +304,10 @@ sysctl net.ipv6.conf.ens33.disable_ipv6          # must be 0 for the IPv6 VIP
 timeout 12 tcpdump -ni ens33 -c 20 'ip proto 112 or ip6 proto 112' 2>&1 | tail -8
 #   record every VRRP advertisement: vrid values already in use on this segment.
 # [DNS]
-ip -br addr; ss -lntup | grep -E ':(53|853|443|3000) ' ; systemctl is-active adguard-admin-agent 2>&1
+ip -br addr; ss -lntup | grep -E ':(53|853|443|3000|5335) ' ; systemctl is-active adguard-admin-agent AdGuardHome unbound 2>&1
+/usr/local/bin/adguard-admin-agent version 2>&1
+sudo grep -E 'control_plane_url|agent_id|name|listen|address' /etc/adguard-admin-agent/agent.json
+sudo ./dns-migration-precheck.py --dev-expose-web yes     # 3.4 step M1: read-only; prints NO CHANGE EXPECTED or CHANGES WOULD OCCUR
 # [OPS] who currently manages TEST-LB? Its recorded address and the manager URL are in /etc/adguard-admin-agent/agent.json on the LB
 sudo cat /etc/adguard-admin-agent/agent.json | grep -E 'control_plane_url|agent_id|name'   # [LB]
 ```
@@ -258,28 +319,44 @@ taken.
 
 ### 3.2 Backups and snapshots (before any change)
 
+Everything below that holds a private key or a credential is encrypted by the script. Run as root; the passphrase is asked twice (or use
+`AA_BACKUP_PASSFILE=<0600 file>` that you delete afterwards). Archives, manifests and hashes are mode 0600 in a 0700 directory.
+
 ```bash
-# [LB]  and  [DNS]  (on DNS add the AdGuard Home conf directory as an extra path)
-sudo ./host-backup.sh /root/aa-backups                       # LB
-sudo ./host-backup.sh /root/aa-backups /opt/AdGuardHome/conf # DNS (path is an example: find yours)
-#   expect: "<name>: OK" for the .sha256 line, a listing that includes etc/keepalived and etc/adguard-admin-agent on the LB
-scp /root/aa-backups/*.tar.gz* <off-box location>            # keep a copy off both hosts
+# [LB]
+sudo PROFILE=lb  ./host-backup.sh /root/aa-backups
+# [DNS]   whole AdGuard Home install, certificates, certificate receiver, Unbound, units, the restricted SSH authorisation, agent
+sudo PROFILE=dns ./host-backup.sh /root/aa-backups
+#   optional on DNS: AA_AGH_DATA=0 leaves /opt/AdGuardHome/data (query log, statistics) out; the binary and AdGuardHome.yaml stay in
+#   expect: "<archive>: OK" on the .sha256 line; "present:/absent:" counts; absent.txt lists paths that do not exist on this host.
+scp /root/aa-backups/* <off-box location>      # archive + .sha256 + .manifest.txt + .hashes.txt; keep the passphrase elsewhere
 # [OPS] take VM snapshots of TEST-LB and TEST-DNS (no memory), named "pre-phase4b".
 ```
 
-What each archive holds, and therefore what it restores:
+What each profile holds:
 
-| Asset | Where | In archive |
+| Asset | Where (TEST-DNS unless marked) | Profile |
 |---|---|---|
-| Enrolment credentials (key, cert, CA, `agent.json`) | `/etc/adguard-admin-agent/` | yes |
-| Persisted specifications and status, drain state, LKG/journal | `/var/lib/adguard-admin-agent/` | yes |
-| Agent binary (stable build) | `/usr/local/bin/adguard-admin-agent` | yes |
-| Agent unit and drop-ins | `/etc/systemd/system/adguard-admin-agent.service{,.d}` | yes |
-| Keepalived configuration and drop-ins | `/etc/keepalived`, `/etc/systemd/system/keepalived.service.d` | yes |
-| IPVS boot files | `/etc/modules-load.d/adguard-admin-ipvs.conf`, `/etc/sysctl.d/91-adguard-admin-ipvs-director.conf` | yes if present |
-| Live IPVS table and addresses | `ipvsadm-save`, `ip addr` | yes (information only) |
-| Package versions and module/sysctl state | `manifest.txt` | yes |
-| Files that did **not** exist | `absent.txt` | restore removes them again |
+| AdGuard Home **installation**: binary, `AdGuardHome.yaml` (configuration, credentials, DoT/DoQ/DoH `tls:` section), `data/` | `/opt/AdGuardHome/` (`AdGuardHome.yaml` is the configuration file) | dns |
+| Local TLS certificate and private key | `/etc/adguardhome/certs/fullchain.pem`, `/etc/adguardhome/certs/privkey.pem` | dns |
+| Certificate receiver and its hostname file | `/usr/local/sbin/adguard-cert-deploy`, `/etc/adguardhome/cert-deploy-hostname` (the whole `/etc/adguardhome` is archived) | dns |
+| Restricted SSH authorisation for the receiver (forced command / `authorized_keys` entry, sudoers or unit that mention `adguard-cert-deploy`) | found by the script with `grep -rIl adguard-cert-deploy` under `/root/.ssh /home/*/.ssh /etc/ssh /etc/sudoers* /etc/systemd/system /etc/cron.d`; the manifest lists their modes | dns |
+| Unbound | `/etc/unbound`, `/etc/default/unbound`, drop-ins; `unbound-checkconf` output is stored | dns |
+| Systemd units | `AdGuardHome.service{,.d}`, `unbound.service.d`, agent unit and drop-ins | dns, lb |
+| Enrolment identity | `/etc/adguard-admin-agent/` (`agent.key`, `agent.crt`, `ca.crt`, `agent.json`) | dns, lb |
+| Persisted specifications, status, drain state, LKG/journal | `/var/lib/adguard-admin-agent/` | dns, lb |
+| Agent binary (stable build) | `/usr/local/bin/adguard-admin-agent` | dns, lb |
+| Loopback-VIP sysctls | `/etc/sysctl.d/90-adguard-admin-ipvs.conf` | dns, lb |
+| Keepalived configuration and drop-ins, IPVS boot files | `/etc/keepalived`, `/etc/systemd/system/keepalived.service.d`, `/etc/modules-load.d/adguard-admin-ipvs.conf`, `/etc/sysctl.d/91-adguard-admin-ipvs-director.conf` | lb |
+| Live state, information only | `ipvsadm-save`, `ip addr`, `ss` listeners, units' `MainPID` and start times, package versions, `lsmod`/sysctl | manifest |
+| SHA-256 of every config/key/unit file (no contents) | `<name>.hashes.txt`, readable without the passphrase | both |
+| Paths that did **not** exist | `absent.txt` | restore removes them again if named |
+
+**Backup verification (mandatory):** `sha256sum -c` the archive; decrypt a **copy** on a scratch machine (`gpg -d … | tar -tzf -`) and read
+`present.txt` and `manifest.txt`; on DNS confirm that `opt/AdGuardHome/AdGuardHome.yaml`, `etc/adguardhome/certs/fullchain.pem`,
+`usr/local/sbin/adguard-cert-deploy`, `etc/adguardhome/cert-deploy-hostname`, `etc/unbound` and the SSH-authorisation file are present; compare
+`agent.json` (`agent_id`, `name`) with the live file. A backup you have not read back is not a backup. If the cert-receiver authorisation is not
+found by the grep (the manifest says so), find it by hand **before** step C and add it with `AA_EXTRA="<path>"`.
 
 Dev manager state (take this after A2 and again after any configuration you want to keep):
 
@@ -294,92 +371,176 @@ docker compose -p aa-dev --env-file .env up -d
 # The volume's real name is "<project>_<volume>"; check with: docker volume ls | grep aa_dev_data
 ```
 
-The `.env` copy is required: the manager's built-in backups deliberately omit `SECRET_KEY` and
-`FERNET_KEY`, and without `FERNET_KEY` the stored CA key and agent secrets cannot be decrypted.
+The `.env` copy is required: the manager's built-in backups deliberately omit `SECRET_KEY` and `FERNET_KEY`, and without `FERNET_KEY` the stored CA
+key and agent secrets cannot be decrypted. These dev backups contain the dev CA key and secrets: keep them mode 0600 and off shared locations.
+Restore of the dev manager: `docker compose -p aa-dev down` (not `-v`), restore the volume tar into `aa-dev_aa_dev_data` with the same
+`busybox tar xzf`, restore `.env`, `up -d`. To destroy it completely: `docker compose -p aa-dev down -v`.
 
-Restore of the dev manager: `docker compose -p aa-dev down` (not `-v`), restore the volume tar into
-`aa-dev_aa_dev_data` with the same `busybox tar xzf`, restore `.env`, `up -d`. To destroy it
-completely: `docker compose -p aa-dev down -v`.
+### 3.3 Create the TEST zone in the dev manager
 
-**Backup verification (mandatory):** `sha256sum -c` each archive, `tar -tzf` it, and on one scratch
-directory extract `etc/adguard-admin-agent/agent.json` and compare its `agent_id`/`name` with the
-live file. A backup you have not read back is not a backup.
+**Zones → new zone** `aa-test`: mode **IPVS**; VIP `10.0.1.165/24`; IPv6 VIP `2a02:a469:614a:1001::165/64`; VRRP router id `165` (or the free id found in
+A3); scheduler `wlc`. Leave everything else at its default. (IPVS zones render the legacy ports × protocols form: port 53, UDP and TCP.)
+TEST-DNS is **not** added by hand: it arrives through its provisioning token (3.4). Keep the zone free of lists, filters and rewrites for this test.
 
-### 3.3 Create the TEST zone and TEST-DNS in the dev manager
+### 3.4 Decision D1 — TEST-DNS stays agent-managed: non-destructive re-enrolment
 
-In the dev manager UI (labels as in `docs/load-balancing.md`):
+You have stated that TEST-DNS was provisioned by the production agent, that you prefer to keep agent management, and that no separate loopback
+VIP script is wanted. The source was read to decide whether the existing AdGuard Home can move to the dev manager without a wipe or reinstall.
+**Conclusion: yes, a re-enrolment is non-destructive provided the conditions in 3.4.2 hold, and `dns-migration-precheck.py` tells you before
+anything is touched whether they do.** Everything below is from the pinned source (`438d985`); the items marked *live-only* cannot be proven from here.
 
-1. **Zones → new zone** `aa-test`: mode **IPVS**; VIP `10.0.1.165/24`; IPv6 VIP
-   `2a02:a469:614a:1001::165/64`; VRRP router id `165`; scheduler `wlc`. Leave everything else at
-   its default. (IPVS zones render the legacy ports × protocols form: port 53, UDP and TCP.)
-2. **Servers → + Add server** (by URL, see D1): TEST-DNS's AdGuard URL and credentials, zone
-   `aa-test`, **IPv6 address** `2a02:a469:614a:1001::175`, DNS port 53.
+#### 3.4.1 What the source shows
 
-### 3.4 Decision D1 — how TEST-DNS joins (default: not enrolled)
+| Question | Finding (file) |
+|---|---|
+| What does enrolment write? | `agent/internal/enroll` writes **only** the identity files in the config dir: `agent.key`, `agent.crt`, `ca.crt`, `agent.json`. It **refuses to run if `agent.crt` already exists** in that dir. Hence enrol into a **staging** `--config-dir`, then swap. |
+| What survives? | The desired specs, status and applied hashes live in `/var/lib/adguard-admin-agent/{desired,status}/` (mode 0600; `desired/adguard.json` holds the AdGuard admin password in **clear text**; this is why the backup is encrypted). Enrolment does not touch that directory. On start, `roles.Manager.Load` re-reads them and re-converges **before any manager pushes**. |
+| What does the agent change in AdGuard Home? | Only `dns.bind_hosts`, `dns.port` and `http.address` in `/opt/AdGuardHome/AdGuardHome.yaml` (`aghyaml.ApplyFile`, which re-serialises the YAML with yaml.v3 **and restarts AdGuard**) and **only when they differ** from the spec (`sameBinds`). It never writes `tls:` (DoT/DoQ/DoH), upstreams or certificates. Unbound and `adguard-cert-deploy` are not referenced anywhere in the agent or in the manager's sync: the receiver and Unbound are untouched by construction. |
+| Install/wizard? | If the binary exists at `/opt/AdGuardHome`, nothing is installed; if `AdGuardHome.yaml` exists, no setup wizard runs. A wrong `install_method` (e.g. `docker` for a bare-metal install) would start a second AdGuard in a container: it must be `bare_metal`. |
+| Credentials | After `enable --now AdGuardHome` the agent logs in with the spec's `admin_username` / `admin_password`. If that is rejected it fails ("configured before this agent managed it") **unless** the spec carries `admin_password_hash`, in which case it **overwrites the user's hash** in the YAML. The token supplies a password but no hash, so a wrong password means an error, not an overwrite. |
+| What the new manager will send | `hosts.adguard_spec`: `web_bind` 0.0.0.0 if the Server's *expose web UI* else 127.0.0.1, `web_port` (default 3000), `dns_bind ["0.0.0.0"]`, `dns_port` 53 for an IPVS zone, `install_method`, `admin_username`, `admin_password`. The token **hard-codes `admin_username = "admin"`** and `http_port = 3000`. The manager sends a spec only when its hash differs from `/v1/info` `desired_hashes`. |
+| What the manager's sync writes into AdGuard | rewrites always; upstreams, filtering, settings, clients, DHCP **only** when the matching `manage_*` flag is on (all default **off**), and `prune` defaults off. There is no `/control/tls` call anywhere. |
+| Loopback VIP | The `ipvs_backend` role adds the VIP to `lo` (IPv6 with `nodad`) and owns `/etc/sysctl.d/90-adguard-admin-ipvs.conf` (`arp_ignore=1`, `arp_announce=2`). Its persisted spec keeps working across a re-enrolment; the dev manager re-sends an equal spec once the host is an enabled backend of an IPVS zone with a VIP (same hash, so no change). |
+| Auto-created records | `reconcile_hostname_records` registers a hostname rewrite only for servers whose URL host is a **name**; use the IP (`10.0.1.175`) as the connect address and none is created. |
+| Production manager afterwards | After the identity swap the agent trusts only the dev CA, so production's mTLS calls to the agent are refused (it shows offline). If production **also** has a direct URL to this AdGuard (not through the agent) it would keep syncing: check, see M0. |
 
-The existing AdGuard Home and Unbound on TEST-DNS were not set up by this manager. The agent does
-not adopt an existing AdGuard install (`docs/provisioning.md`): it cannot sign in and reports
-"configured before this agent managed it". Enrolling TEST-DNS with the AdGuard role would mean
-either wiping its AdGuard (`Reinstall AdGuard (wipe)`) or typing the existing AdGuard admin
-password into the provisioning token. I have **not verified** that the second path adopts cleanly.
+#### 3.4.2 Conditions for a non-destructive migration (all must hold)
 
-So the default is **Option A: register TEST-DNS as an agent-less server (above) and hold the VIPs on
-its loopback by hand** — the documented procedure for non-agent IPVS backends:
+1. `/var/lib/adguard-admin-agent` is **kept**; only the identity files are replaced (revision 1's "move the state aside" would have dropped the
+   persisted password and every applied hash, and is wrong for TEST-DNS).
+2. The dev **Server record equals the real installation before the agent starts**: username, password, web port, expose-web-UI, DNS port, `install_method=bare_metal`,
+   and all `manage_*` and `prune` off. Hence: enrol **without** starting the agent, correct the Server record, only then start.
+3. The binds the manager will send equal what is already in `AdGuardHome.yaml` (`http.address` ∈ {`0.0.0.0:<port>`, `127.0.0.1:<port>`}, `dns.bind_hosts` = `["0.0.0.0"]`,
+   `dns.port` = 53). If not, the first reconcile rewrites the YAML and **restarts AdGuard Home** (DoT/DoQ/DoH and plain DNS drop for the restart; the YAML is
+   re-serialised). That is the one real limitation: a host with specific bind addresses (e.g. only `10.0.1.175` and the VIP) cannot be expressed by the manager.
+4. *live-only:* yaml.v3 re-serialisation fidelity (comments, ordering) of `aghyaml.ApplyFile` could not be run here (Go modules cannot be downloaded in the sandbox);
+   under condition 3 it is never invoked. The acceptance below proves that by hash.
+
+#### 3.4.3 If a condition cannot be met: the limitation and the safest temporary alternative
+
+Limitation: the manager cannot express arbitrary binds; moving such a host necessarily rewrites `AdGuardHome.yaml` and restarts AdGuard Home once.
+**Safest alternative (recommended in that case):** do **not** re-enrol TEST-DNS. Leave it managed by production (its persisted `ipvs_backend` state keeps the
+`lo` VIPs and sysctls) and register it in the dev manager as an **agent-less server** (URL + credentials, **every `manage_*` and `prune` off**) so the zone
+has a backend. The dev manager then touches nothing on TEST-DNS except what the IPVS data path needs, and the production agent remains the single configuration
+manager of the host; the cost is that the dev manager cannot start/stop anything there, and both managers can reach AdGuard (dev only reads, because all
+sync flags are off, but the Server's rewrites are always pushed: keep the zone's rewrite list empty). Say which you choose before step C.
+
+#### 3.4.4 Migration steps (do not run until the precheck says NO CHANGE EXPECTED)
 
 ```bash
-# [DNS]  install the helper, bring the VIPs up on lo, check
-sudo install -d /opt/aa-test && sudo cp dns-vip-lo.sh env.sh /opt/aa-test/ && cd /opt/aa-test
-sudo ./dns-vip-lo.sh up && sudo ./dns-vip-lo.sh status
-#   expect lo: 10.0.1.165/32 and 2a02:a469:614a:1001::165/128; arp_ignore=1, arp_announce=2 (all + the default-route interface)
-ss -lunp | grep ':53 '        # AdGuard must listen on a wildcard address ('*:53' or '[::]:53'), not only on 10.0.1.175
-# Persisting across a reboot is needed only for T15:  sudo ./dns-vip-lo.sh persist
+# M0 [OPS] production side: make sure production has no direct URL to TEST-DNS's AdGuard (UI: Servers → TEST-DNS: it should be an "agent" server, URL via /v1/adguard/api)
+#          and note its auto-update setting for this agent. Do not change anything in production.
+
+# M1 [DNS] read-only precheck. Prints what AdGuardHome.yaml says, what is persisted, what the dev manager will send. No password/hash is printed.
+sudo ./dns-migration-precheck.py --dev-expose-web yes     # or "no", whatever the live yaml has; the verdict must be: NO CHANGE EXPECTED
+#   stop here on "CHANGES WOULD OCCUR" and read each listed line; 3.4.3 applies.
+#   the output also tells you the username, listen address and name to reuse below.
+
+# M2 [DNS] baseline of the services that must survive. Record MainPID and hashes.
+systemctl show AdGuardHome unbound -p MainPID -p ActiveEnterTimestamp
+sha256sum /opt/AdGuardHome/AdGuardHome.yaml /etc/adguardhome/certs/fullchain.pem /usr/local/sbin/adguard-cert-deploy /etc/adguardhome/cert-deploy-hostname \
+          /etc/sysctl.d/90-adguard-admin-ipvs.conf | tee ~/aa-evidence/dns-hashes-before.txt
+sudo unbound-checkconf; ip -br addr show dev lo; sysctl net.ipv4.conf.all.arp_ignore net.ipv4.conf.all.arp_announce
+sudo sha256sum /var/lib/adguard-admin-agent/desired/*.json | cut -c1-16,65- ; ls -l /var/lib/adguard-admin-agent/status
+# [KMS] encrypted-DNS baseline direct to TEST-DNS (never the VIP). DoQ needs a client; SKIP is not a pass.
+./enc-baseline.sh before-migration
 ```
 
-Undo: `sudo ./dns-vip-lo.sh unpersist; sudo ./dns-vip-lo.sh down` (it restores the saved sysctl values).
-While the VIPs are on `lo` with `arp_ignore=1`, TEST-DNS still answers on its own address
-`10.0.1.175` as before.
+```bash
+# M3 [DEV] create the provisioning token: Provisioning → + Provision new host: name test-dns, zone aa-test, role **backend**, connect address 10.0.1.175 (an IP),
+#          agent port 8443, install method **bare metal**, expose web UI as M1 said, admin password = the EXISTING AdGuard password.
+#          The password is in /var/lib/adguard-admin-agent/desired/adguard.json (field admin_password) on TEST-DNS: read it there and type it into the form
+#          from a password manager; do NOT echo it into a terminal log or chat. auto-update OFF, prune OFF.
+#          The token hard-codes the username "admin": if M1 showed another username it is corrected in M5.
 
-**Option B (not recommended; only on your explicit decision):** enrol TEST-DNS as a managed host.
-That brings the agent's `ipvs_backend` role and removes the manual `lo` setup, but needs the
-AdGuard-adoption question answered first. If TEST-DNS already runs a stable agent from production,
-treat it like TEST-LB in 3.5 (same backup/stop/enrol order). Say which you choose before step C.
+# M4 [DNS] enrol into a staging directory with the agent STOPPED. Nothing is started and nothing in /etc/adguard-admin-agent is touched yet.
+sudo systemctl stop adguard-admin-agent                                  # AdGuard Home, Unbound and the lo VIP keep running (they are not children of the agent)
+sudo install -d -m 0755 /opt/aa-test && sudo curl -fsSL https://aa-dev.fournine.cloud/api/agents/download/linux/amd64 -o /opt/aa-test/adguard-admin-agent-new && sudo chmod 755 /opt/aa-test/adguard-admin-agent-new
+sha256sum /opt/aa-test/adguard-admin-agent-new                           # must equal the manifest's linux/amd64 from A2.1
+sudo /opt/aa-test/adguard-admin-agent-new enroll --url https://aa-dev.fournine.cloud --token <dev token> \
+     --listen <listen from M1> --address 10.0.1.175 --name test-dns \
+     --config-dir /etc/adguard-admin-agent.dev --state-dir /tmp/aa-enroll-scratch
+#   (--config-dir/--state-dir are global flags of the binary: place them as `adguard-admin-agent --help` shows. The scratch state dir is deliberate: from the
+#   source, enrolment writes only the four identity files, and a scratch dir guarantees the real state cannot be touched. Verify with the next line.)
+sudo ls -l /etc/adguard-admin-agent.dev; sudo sha256sum /var/lib/adguard-admin-agent/desired/*.json | cut -c1-16,65-   # identical to M2: untouched
+#   Enrolment makes the dev manager create the Agent and Server and fire a first reconcile: it cannot reach the agent (not running) and sends nothing. That is expected.
 
-Either way the dev manager's sync will write the zone's settings into TEST-DNS's AdGuard. With
-`DEFAULT_PRUNE=false` it only adds. Back up the AdGuard config first (3.2) and keep the zone's
-records/filters empty for this test.
+# M5 [DEV] correct the Server record BEFORE the agent runs (Servers → test-dns → edit):
+#   username = the one from M1; password = the existing one; web port and expose-web-UI as M1; DNS port 53; install method bare metal;
+#   IPv6 address 2a02:a469:614a:1001::175; manage upstreams/filtering/settings/clients/DHCP all OFF; prune OFF; zone aa-test; connect address 10.0.1.175.
+#   Re-run in the dev UI "test connection" only after the agent is up. Re-check the Server record against the M1 output line by line.
 
-### 3.5 Enrolling TEST-LB
+# M6 [DNS] swap the identity, keep the state, keep the old identity for rollback, start
+sudo mv /etc/adguard-admin-agent /etc/adguard-admin-agent.stable-bak
+sudo mv /etc/adguard-admin-agent.dev /etc/adguard-admin-agent
+# the agent binary: keep the stable build (no binary swap on TEST-DNS; auto-update is off in the dev manager). If its version cannot talk to the dev manager, say so and stop.
+sudo systemctl start adguard-admin-agent && journalctl -u adguard-admin-agent -f
+```
 
-Create the dev token: **Provisioning → + Provision new host**: name `test-lb`, zone `aa-test`,
-role **balancer**, connect address `10.0.1.170`, agent port `8443`, VRRP priority `150`,
-auto-update **off**. Copy the one-liner. Check its hostname is your **dev** manager before you run it.
+Expected acceptance (the migration is **not accepted** unless every line holds; record each value):
+
+| Check | Expected | How |
+|---|---|---|
+| AdGuard Home was not restarted | same `MainPID` and `ActiveEnterTimestamp` as M2 | `systemctl show AdGuardHome -p MainPID -p ActiveEnterTimestamp` |
+| `AdGuardHome.yaml` unchanged | identical SHA-256 to `dns-hashes-before.txt` (this includes the whole `tls:` section) | `sha256sum` |
+| Credentials preserved | the agent's status for the adguard role is ready, not "credentials rejected"; the AdGuard UI still accepts the old password | `aa /v1/info` (3.5 helper, against `10.0.1.175`); UI login |
+| Unbound untouched | same `MainPID`; `unbound-checkconf` OK; `/etc/unbound` hashes as in the backup | as above |
+| Certificate receiver untouched | `adguard-cert-deploy`, `cert-deploy-hostname`, `fullchain.pem`, `privkey.pem` hashes identical; the restricted SSH authorisation file unchanged | `sha256sum`, `stat` |
+| Loopback VIPs continuously present | `lo` carries `10.0.1.165/32` and `2a02:a469:614a:1001::165/128` in `ip monitor address` with **no delete event** across the whole step; sysctl file hash unchanged | `ip monitor address` running through M6 |
+| Backend loopback VIP managed by the dev manager | after the first dev push `desired/ipvs_backend.json` hash equals the dev manager's spec for this host | `aa /v1/info \| jq .desired_hashes` vs. the zone |
+| Encrypted DNS as before | `enc-baseline.sh after-migration` has the same PASS/FAIL/SKIP set as `before-migration`; DoT/DoH (and DoQ if a client exists) answer | `diff <(cut -d' ' -f1,2 before) <(cut -d' ' -f1,2 after)` |
+| No competing manager | production shows the agent offline; the dev manager is its only client | production UI; `journalctl -u adguard-admin-agent` has no 403/TLS rejects from a second client after the swap |
+| Dev sync wrote nothing unwanted | `AdGuardHome.yaml` hash identical (above) after **three** reconcile cycles | `sha256sum` again after ≈ 3 min |
+
+Failure of any line: **stop**, do not start T-tests, and roll back (below). A changed `AdGuardHome.yaml` hash or a different `MainPID` means a condition of 3.4.2 was not met.
+
+Rollback of the migration (agent only; AdGuard/Unbound are not touched): `sudo systemctl stop adguard-admin-agent; sudo mv /etc/adguard-admin-agent /etc/adguard-admin-agent.dev-failed;
+sudo mv /etc/adguard-admin-agent.stable-bak /etc/adguard-admin-agent; sudo systemctl start adguard-admin-agent` (state was kept, so the production-era specs are
+still there). Then `host-restore.sh` (agent paths only by default) if anything else is in doubt. The dev manager's Server record can stay or be deleted.
+
+### 3.5 Enrolling TEST-LB (identity swap, state kept, then the test binary)
+
+TEST-LB is also managed by the production agent today (A3 says which version). It uses the same order as TEST-DNS: **enrol into a staging directory while the
+agent is stopped, swap the identity, keep `/var/lib/adguard-admin-agent`, then swap the binary and start.** Create the dev token: **Provisioning → + Provision new host**:
+name `test-lb`, zone `aa-test`, role **balancer**, connect address `10.0.1.170`, agent port `8443`, VRRP priority `150`, auto-update **off**.
+Do **not** use the `install.sh` one-liner on a host that already has an agent: it enrols into the live config dir (refused while `agent.crt` exists), writes the unit and
+starts the agent at once.
 
 ```bash
-# [LB]  — only for a host that already runs a stable agent (skip the first three lines if no agent exists)
-sudo systemctl stop adguard-admin-agent                    # a stopped agent cannot be updated or reconfigured
-sudo mv /etc/adguard-admin-agent  /etc/adguard-admin-agent.stable-bak     # also in the 3.2 archive
-sudo mv /var/lib/adguard-admin-agent /var/lib/adguard-admin-agent.stable-bak
-# keepalived keeps running from /etc/keepalived/keepalived.conf; it is not touched.
-curl -fsSL "https://<dev manager>/api/provision/<token>/install.sh" | sudo bash
-#   installs the dev agent to /usr/local/bin, enrols (new key, dev CA cert), writes the unit, starts the agent
-/usr/local/bin/adguard-admin-agent version           # expect 7e9f6b53da528085206ee8e9329e1f903de21978
+# [LB]  host already running a stable production agent
+sudo systemctl stop adguard-admin-agent                    # a stopped agent cannot be updated or reconfigured; keepalived keeps running from /etc/keepalived/keepalived.conf
+sudo install -d -m 0755 /opt/aa-test
+sudo curl -fsSL https://aa-dev.fournine.cloud/api/agents/download/linux/amd64 -o /opt/aa-test/adguard-admin-agent-new && sudo chmod 755 /opt/aa-test/adguard-admin-agent-new
+sha256sum /opt/aa-test/adguard-admin-agent-new             # must equal the manifest's linux/amd64 (A2.1)
+/opt/aa-test/adguard-admin-agent-new version               # expect 7e9f6b53da528085206ee8e9329e1f903de21978
+sudo /opt/aa-test/adguard-admin-agent-new enroll --url https://aa-dev.fournine.cloud --token <dev token> --listen <same as agent.json> \
+     --address 10.0.1.170 --name test-lb --config-dir /etc/adguard-admin-agent.dev --state-dir /tmp/aa-enroll-scratch
+sudo mv /etc/adguard-admin-agent /etc/adguard-admin-agent.stable-bak        # also in the 3.2 archive
+sudo mv /etc/adguard-admin-agent.dev /etc/adguard-admin-agent
+sudo cp -p /usr/local/bin/adguard-admin-agent /usr/local/bin/adguard-admin-agent.stable-bak     # the agent's self-update keeps NO backup of the old binary
+sudo install -m 0755 /opt/aa-test/adguard-admin-agent-new /usr/local/bin/adguard-admin-agent.new && sudo mv /usr/local/bin/adguard-admin-agent.new /usr/local/bin/adguard-admin-agent
+/usr/local/bin/adguard-admin-agent version                  # expect 7e9f6b53da528085206ee8e9329e1f903de21978
 sudo grep control_plane_url /etc/adguard-admin-agent/agent.json   # expect the DEV manager URL
-systemctl is-active adguard-admin-agent
+# [LB] watch the first start in a second terminal:  journalctl -u adguard-admin-agent -f ; journalctl -u keepalived -f ; ip monitor address
+sudo systemctl start adguard-admin-agent && systemctl is-active adguard-admin-agent
+# host with NO agent at all: use the dev one-liner instead (curl -fsSL "https://aa-dev.fournine.cloud/api/provision/<token>/install.sh" | sudo bash)
 ```
+
+**Expected on the first start, not a defect:** the new agent loads the **persisted production-era keepalived spec** from the kept state directory and converges it through the
+Phase 4A transaction *before* the dev manager pushes anything. The Phase 3A renderer change (TCP-probe/`misc_path` rendering) can make that first transaction a
+**service-only reload** even though nothing in the zone changed (`config_transaction.class = reload`, `result = verified`, VIPs not moved). Then the dev manager's own
+spec arrives: a different VRRP password or router id than the production-era configuration makes **that** change restart-class (an announced VIP interruption). Mark both in
+the traffic log; do not start any T-test until the host settled (two identical `unchanged` reconciles).
 
 Then `[DEV]`: the TEST-LB host appears under Hosts; fetch status with the dev client certificate:
 
 ```bash
-# [DEV]/[OPS] helper used by every test below
-aa() { curl -sS --max-time 10 --cacert ~/aa-mtls/ca.crt --cert ~/aa-mtls/client.crt --key ~/aa-mtls/client.key "https://10.0.1.170:8443$1"; }
+# [DEV]/[OPS] helper used by every test below   (AAHOST defaults to TEST-LB; export AAHOST=10.0.1.175 for TEST-DNS)
+aa() { curl -sS --max-time 10 --cacert ~/aa-mtls/ca.crt --cert ~/aa-mtls/client.crt --key ~/aa-mtls/client.key "https://${AAHOST:-10.0.1.170}:8443$1"; }
 aa /v1/info | jq '{agent_version, arch, capabilities}'
 #   expect agent_version = 7e9f6b5…; capabilities contains "ipvs.services.v1" and does NOT contain "ipvs.dot-probe.v1"
 aa /v1/keepalived | jq '.. | objects | select(has("config_transaction")) | .config_transaction'
 ```
-
-Do not start traffic or any test until the first convergence (section 5, T02) is understood: the dev
-manager generates its own VRRP password, and a different `auth_pass` or router id than the stable
-configuration makes the first change a **restart-class** change (an expected VIP interruption).
 
 ---
 
@@ -461,45 +622,52 @@ Record also whether a config that references a missing script/interface passes (
 cannot see runtime state; that is a documented limit).
 Restore: none.
 
-### T02 — First install on a clean TEST-LB (real package, kernel-module and first-install behaviour) [DESTRUCTIVE] [INTERRUPTS VIP]
+### T02 — First install on a clean, separate VM (real package, kernel-module and first-install behaviour) [separate host; does not touch TEST-LB]
 
-This is the live evidence for what `TestConvergeInstallsIpvsadmAndModule` asserts only against a
-mocked service manager (see 9.4). Best done on a **restored "no keepalived" snapshot or a fresh clone**
-of TEST-LB. If you must reuse TEST-LB, do it right after enrolment and backups:
+This is the live evidence for what `TestConvergeInstallsIpvsadmAndModule` asserts only against a mocked service manager (see 9.4; the test is retained unchanged in
+the repository). Revision 1 purged the working TEST-LB; that is **withdrawn**. The first install runs on a **separate clean VM** (or an isolated clone) so the working
+TEST-LB, its VIPs and its VRRP identity are never at risk.
+
+**Isolation guard (all must be true before the VM is powered on; record each):**
+1. Source of the VM: a fresh install of the same distribution and architecture as TEST-LB, **without keepalived, ipvsadm and without any agent** (preferred), or a clone of a
+   template taken before those were installed. **Never boot a clone of TEST-LB**: it carries TEST-LB's agent key and certificate (identity `10.0.1.170`), its
+   keepalived configuration and its VIP/VRRP identity, and would advertise `10.0.1.165` / `::165` with `virtual_router_id` 165 against the live director.
+2. If a clone of TEST-LB is unavoidable: power it on **only with its virtual NIC disconnected or on an isolated host-only network**; before connecting anything, delete
+   `/etc/adguard-admin-agent`, `/var/lib/adguard-admin-agent`, `/etc/keepalived`, the agent unit, change the hostname and machine-id, and remove its addresses. Do not reconnect it to the TEST VLAN until
+   `systemctl is-enabled keepalived` is `disabled`/not found and `ip -br addr` shows none of 10.0.1.170, 10.0.1.165, `…::170`, `…::165`.
+3. Separate spare addresses: `<CLEAN-IP4>` and `<CLEAN-IP6>` on the TEST VLAN (or an isolated segment that KMS and TEST-DNS can reach), never 10.0.1.170 or `…::170`.
+4. **Distinct VIP pair and VRRP id**: a second dev zone `aa-clean` with its own VIPs `<CLEAN-VIP4>` / `<CLEAN-VIP6>` (not 10.0.1.165 / `…::165`) and a `virtual_router_id` that is **neither 165 nor
+   any id seen in the A3 capture** (`tcpdump -ni <if> 'ip proto 112 or ip6 proto 112'` for 12 s on the segment before first start; record the ids). Use a different VRRP password (the dev manager generates one per zone).
+5. A throw-away backend: either TEST-DNS as a second backend of `aa-clean` is **not** allowed (a host belongs to one zone); use a small DNS stub VM (`dnsmasq`, wildcard address) or an
+   isolated AdGuard instance with its own address. The zone `aa-clean` has no relation to TEST-DNS's zone.
+6. The dev manager's outbound rule (2.3) includes the clean VM's `:8443`; the NPMplus access list includes its address.
+7. The clean VM's address range and VIPs do not appear in any existing zone of the dev manager or in production.
 
 ```bash
-# [LB] remove what the agent is supposed to install, so it is installed for real
-sudo systemctl stop keepalived 2>/dev/null; sudo systemctl disable keepalived 2>/dev/null
-sudo apt-get purge -y keepalived ipvsadm            # purge removes /etc/keepalived (it is in the 3.2 archive)
-sudo rm -f /etc/modules-load.d/adguard-admin-ipvs.conf /etc/sysctl.d/91-adguard-admin-ipvs-director.conf
-sudo rmmod ip_vs_wlc ip_vs_rr ip_vs_wrr ip_vs_lc ip_vs_sh ip_vs 2>&1 | tail -3   # ignore "not currently loaded"
+# [CLEAN VM]  record the starting point
+dpkg -l keepalived ipvsadm 2>&1 | tail -2        # expect: no packages found
 lsmod | grep '^ip_vs' || echo "ip_vs not loaded"
-sudo systemctl stop adguard-admin-agent; sudo rm -rf /var/lib/adguard-admin-agent/keepalived /var/lib/adguard-admin-agent/desired /var/lib/adguard-admin-agent/status
-sudo systemctl start adguard-admin-agent            # dev agent, enrolled; dev manager pushes the zone spec
-# [LB] watch
+ls /etc/keepalived /etc/modules-load.d/adguard-admin-ipvs.conf 2>&1 | head
+# [DEV] create the token (role balancer, zone aa-clean, connect address <CLEAN-IP4>, priority 150), then on the clean VM — no agent exists, so the one-liner is right:
+curl -fsSL "https://aa-dev.fournine.cloud/api/provision/<token>/install.sh" | sudo bash
 journalctl -u adguard-admin-agent -f
 ```
 
 Expected in order (within about one reconcile, 30–60 s after the spec arrives):
-1. `installing the keepalived package` then `installing the ipvsadm package`; `dpkg -l keepalived ipvsadm`
-   shows both installed (record the versions).
-2. `/etc/modules-load.d/adguard-admin-ipvs.conf` contains `ip_vs`; `lsmod | grep ^ip_vs` shows `ip_vs`
-   (and scheduler modules loaded on demand); `sysctl net.ipv4.vs.backup_only` = 1;
+1. `installing the keepalived package` then `installing the ipvsadm package`; `dpkg -l keepalived ipvsadm` shows both installed (record the versions).
+2. `/etc/modules-load.d/adguard-admin-ipvs.conf` contains `ip_vs`; `lsmod | grep ^ip_vs` shows `ip_vs` (scheduler modules load on demand); `sysctl net.ipv4.vs.backup_only` = 1;
    `/etc/sysctl.d/91-adguard-admin-ipvs-director.conf` exists.
-3. `systemctl enable --now keepalived` is the **only** service command: `journalctl -u keepalived` shows
-   one start and **no** stop/restart.
-4. `keepalived.conf` equals `lkg.conf` (`sha256sum`), `lkg.json` holds the same sha, no `txn.json`, no
-   `.candidate-*` files next to `keepalived.conf`; `config_transaction.result = verified`, `class = start`.
-5. `ipvsadm -Ln` lists a UDP and a TCP service on `10.0.1.165:53` and on `[2a02:a469:614a:1001::165]:53`,
-   scheduler `wlc`, real server `10.0.1.175:53` / `[…::175]:53` with `Route` forwarding and weight > 0 once the
-   health check passes. VIPs are on `ens33` on exactly one node (this one).
+3. `systemctl enable --now keepalived` is the **only** service command: `journalctl -u keepalived` shows one start and **no** stop/restart.
+4. `keepalived.conf` equals `lkg.conf` (`sha256sum`), `lkg.json` holds the same sha, no `txn.json`, no `.candidate-*` files next to `keepalived.conf`;
+   `config_transaction.result = verified`, `class = start`.
+5. `ipvsadm -Ln` lists a UDP and a TCP service on `<CLEAN-VIP4>:53` and `[<CLEAN-VIP6>]:53`, scheduler `wlc`, real server of the stub backend with `Route` forwarding.
+   The VIPs are on the clean VM's interface (on exactly this node); **`ip -br addr` on TEST-LB is unchanged, `ipvsadm -Ln` on TEST-LB is unchanged, and no VRRP advertisement with vrid 165 comes from the clean VM** (`tcpdump` on TEST-LB for the whole test).
 6. No service on 443/853/8853.
 
-FAIL: any of 1–6 differs; a restart on first install; the agent reports `verified` while `ipvsadm -Ln`
-disagrees; the package manager fails and the agent does not report it. Record apt output and the verbatim status.
-Note what the Debian keepalived package does at install time (it normally tries to start without a config
-and fails); that is a package behaviour, not an agent defect, but record it.
-Restore: section 8, or the VM snapshot.
+FAIL: any of 1–6 differs; a restart on first install; the agent reports `verified` while `ipvsadm -Ln` disagrees; the package manager fails and the agent does not report it; **any
+sign that the clean VM and TEST-LB share a VIP or a VRRP identity (abort immediately: power the clean VM off)**. Record apt output and the verbatim status. Note what the Debian
+keepalived package does at install time (it normally tries to start without a config and fails): that is a package behaviour, not an agent defect, but record it.
+Restore: delete the VM (or revert its snapshot) and the `aa-clean` zone and token. Nothing on TEST-LB, TEST-DNS or production is involved.
 
 ### T03 — Identical configuration reconciles without interruption [non-interrupting]
 
@@ -736,8 +904,8 @@ more than one restart. Restore: priority back to 150 (a second restart).
 
 ### T15 — Host reboot recovery [INTERRUPTS VIP] [INTERRUPTS DNS]
 
-(a) Clean reboot; (b) hard reset with a transaction in flight. Needs the TEST-DNS VIP unit persisted
-(`dns-vip-lo.sh persist`) if you reboot TEST-DNS; a TEST-LB reboot does not need it.
+(a) Clean reboot; (b) hard reset with a transaction in flight. If you reboot TEST-DNS, its agent re-applies the persisted `ipvs_backend` spec at start (the loopback VIPs and sysctl file come back through the agent, no manual unit); verify with
+`ip -br addr show dev lo` and `sysctl net.ipv4.conf.all.arp_ignore` after boot and run `enc-baseline.sh after-reboot` from KMS. A TEST-LB reboot needs nothing extra.
 
 ```bash
 # (a) [LB] mark; sudo ./lb-snap.sh … T15a-before ; sudo systemctl reboot
@@ -853,9 +1021,16 @@ sudo keepalived --use-file=/etc/keepalived/keepalived.conf --config-test
 sudo systemctl reload keepalived        # keeps the VIP;   a VRRP difference needs: sudo systemctl restart keepalived   [INTERRUPTS VIP]
 sudo systemctl start adguard-admin-agent
 sudo systemctl is-active adguard-admin-agent keepalived; ip -br addr show dev ens33
-# [DNS]
-sudo ./dns-vip-lo.sh unpersist; sudo ./dns-vip-lo.sh down        # Option A: drops the VIPs from lo and restores the sysctls
-sudo ./host-restore.sh /root/aa-backups/<dns archive> --apply    # only if the AdGuard config or anything else was changed
+# [DNS]   AdGuard Home, Unbound, certificates and the receiver were never meant to change; the agent identity is what moves back
+sudo systemctl stop adguard-admin-agent
+sudo ./host-restore.sh /root/aa-backups/<dns archive>            # dry run, default = agent-related paths ONLY (identity, state, binary, unit, sysctl)
+sudo ./host-restore.sh /root/aa-backups/<dns archive> --apply
+#   AdGuard Home / Unbound / certificates / receiver / SSH files are restored ONLY if you name them: --paths "/opt/AdGuardHome/AdGuardHome.yaml"
+#   (stop AdGuardHome first, start it after), and only if their hashes differ from <name>.hashes.txt.
+sudo systemctl start adguard-admin-agent
+sha256sum -c <(sed 's#^#  #' <name>.hashes.txt) 2>&1 | grep -v ': OK$' || echo "all hashed files identical"
+./enc-baseline.sh after-return                                   # [KMS] same results as before-migration
+sudo rm -rf /root/aa-test-before-restore-*  /etc/adguard-admin-agent.dev-failed /tmp/aa-enroll-scratch   # these hold keys: delete when done
 # [OPS] if the whole host state is in doubt: revert both VMs to the "pre-phase4b" snapshots instead
 ```
 
@@ -865,7 +1040,7 @@ shipped build, which is the normal behaviour for that fleet and not part of this
 hash from `manifest`/archive; `ipvsadm -Ln` as before; `lsmod`/sysctl as before (modules loaded by the test stay loaded until reboot; harmless).
 
 Dev manager teardown, when you are finished: `docker compose -p aa-dev down -v`; delete `~/aa-mtls`, `/opt/aa-dev/.env`, the NPMplus proxy host
-(2.3 A), any firewall rule you added, and the archives you no longer need. The dev CA and its client key die with the volume; no production agent
+(2.3), its access list, any firewall rule you added, and the archives you no longer need. The dev CA and its client key die with the volume; no production agent
 ever trusted them.
 
 ---
@@ -922,9 +1097,32 @@ test kept alongside it, I will add it with the next `agent/` change. T02 above i
 
 ### 9.5 Known risks of this procedure
 
-- The dev manager writes zone settings into TEST-DNS's AdGuard Home (agent-less server). Backed up in 3.2; prune is off.
+- The dev manager manages TEST-DNS through its agent. Its sync can write rewrites always, and upstreams/filters/settings/clients/DHCP only if a `manage_*` flag is on (all off by this
+  procedure). Backed up in 3.2; prune is off. Acceptance in 3.4.4 proves by hash that `AdGuardHome.yaml` did not change.
+- Two managers must never both configure TEST-DNS. After the identity swap production cannot reach the agent; confirm M0 (no direct production URL to the AdGuard).
+- Archives contain private keys and plaintext credentials; keep the passphrase off the hosts and delete the temporary move-aside directories (section 8).
 - T02/T11/T14/T15 interrupt the only director. There is no failover in this TEST; that is intended and recorded as a LAB requirement.
 - `lb-shims.sh` replaces keepalived's `ExecReload` through a drop-in; if your distribution's reload is not `kill -HUP $MAINPID`, T08–T12 are not
   equivalent to production. The check in section 4 catches this.
 - The fault wrappers can only inject what the agent sees (validator output, reload exit status, `ipvsadm -Ln` text). They do not make real
   keepalived or the kernel misbehave; T04, T05 and T15 are where the real components are tested.
+
+
+---
+
+## 10. Remaining blockers before live execution (status of this checkpoint)
+
+None of these is a code defect; each is a fact the sandbox cannot see. Step C does not start until they are closed.
+
+1. TEST-DNS's real `AdGuardHome.yaml` binds, admin username and the stable agent's `listen` address are unknown until `dns-migration-precheck.py` runs on the host (M1). Its verdict decides between 3.4.2 (migrate) and 3.4.3 (alternative).
+2. Whether the production manager holds a direct URL to TEST-DNS's AdGuard (M0) is unknown.
+3. The location of the certificate receiver's restricted SSH authorisation is unknown; `host-backup.sh` searches for it and the manifest shows whether it was found.
+4. `aghyaml.ApplyFile` YAML re-serialisation fidelity could not be run (Go module proxy limit); the procedure never invokes it if M1 says NO CHANGE EXPECTED.
+5. A DoQ client on KMS (`kdig` with QUIC support or `q`) is unconfirmed; without it DoQ is reported SKIP and **is not verified**.
+6. The dev manager host, its LAN address and the NPMplus access list are not yet created; the dev firewall rules (2.3) are not applied.
+7. T02 needs a clean VM, two spare addresses, a distinct VIP pair, an unused VRRP id and a stub backend (3 isolation items in T02).
+8. The live agent's exact log wording for a rejected client certificate (A2.4 journal corroboration) is unobserved; the pass criteria do not depend on it.
+9. gpg on both TEST hosts (for encrypted backups), `jq`, `openssl` on the operator host and KMS, `docker` on the dev host.
+
+Unchanged by this revision: no file under `agent/` changed (agent version stays `7e9f6b53…`, pinned image `sha256:9c015ba3…eac1b4` unchanged, 790 + 276 = 1,066 regression events), the ten-second verification window,
+encrypted services locked, `main` at `7f965a56`.

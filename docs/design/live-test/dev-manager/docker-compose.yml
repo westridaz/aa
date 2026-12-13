@@ -15,7 +15,7 @@ services:
       FERNET_KEY: ${DEV_FERNET_KEY:?}
       ADMIN_USERNAME: ${DEV_ADMIN_USERNAME:-aa-dev-admin}
       ADMIN_PASSWORD: ${DEV_ADMIN_PASSWORD:?}
-      PUBLIC_BASE_URL: ${DEV_PUBLIC_BASE_URL:?https URL or http://<dev-host>:8081 that the TEST hosts can reach}
+      PUBLIC_BASE_URL: ${DEV_PUBLIC_BASE_URL:?https://aa-dev.fournine.cloud (through NPMplus)}
       FRONTEND_URL: ${DEV_PUBLIC_BASE_URL}
       CORS_ORIGINS: ${DEV_PUBLIC_BASE_URL}
       TRUSTED_PROXIES: ${DEV_TRUSTED_PROXIES:-}
