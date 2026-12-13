@@ -3,12 +3,14 @@ import re
 from fastapi import APIRouter, HTTPException, status
 from sqlmodel import func, select
 
-from ..deps import CurrentUser, RequireEditor, SessionDep
+from ..deps import CurrentUser, cap_dep, SessionDep
 from ..hosts import ensure_zone_vrrp
 from ..models import (
     DNSRecord, ForwardZone, LoadBalancer, ManagedClient, Server, SettingsProfile, Upstream, Zone,
 )
 from ..schemas import ZoneCreate, ZoneRead, ZoneUpdate
+
+RequireCap = cap_dep("zones")
 
 router = APIRouter(prefix="/api/zones", tags=["zones"])
 
@@ -45,7 +47,7 @@ def list_zones(_: CurrentUser, session: SessionDep):
 
 
 @router.post("", response_model=ZoneRead, status_code=status.HTTP_201_CREATED)
-def create_zone(payload: ZoneCreate, _: RequireEditor, session: SessionDep):
+def create_zone(payload: ZoneCreate, _: RequireCap, session: SessionDep):
     slug = slugify(payload.slug or payload.name)
     if session.exec(select(Zone).where((Zone.name == payload.name) | (Zone.slug == slug))).first():
         raise HTTPException(status_code=409, detail="Zone name or slug already exists")
@@ -62,7 +64,7 @@ def create_zone(payload: ZoneCreate, _: RequireEditor, session: SessionDep):
 
 
 @router.patch("/{zone_id}", response_model=ZoneRead)
-def update_zone(zone_id: int, payload: ZoneUpdate, _: RequireEditor, session: SessionDep):
+def update_zone(zone_id: int, payload: ZoneUpdate, _: RequireCap, session: SessionDep):
     zone = session.get(Zone, zone_id)
     if not zone:
         raise HTTPException(status_code=404, detail="Zone not found")
@@ -82,7 +84,7 @@ def update_zone(zone_id: int, payload: ZoneUpdate, _: RequireEditor, session: Se
 
 
 @router.delete("/{zone_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_zone(zone_id: int, _: RequireEditor, session: SessionDep):
+def delete_zone(zone_id: int, _: RequireCap, session: SessionDep):
     zone = session.get(Zone, zone_id)
     if not zone:
         raise HTTPException(status_code=404, detail="Zone not found")

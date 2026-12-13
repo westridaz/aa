@@ -7,10 +7,12 @@ so the UI never hangs on an unreachable box.
 from fastapi import APIRouter, HTTPException, status
 from fastapi.responses import JSONResponse
 
-from ..deps import CurrentUser, RequireEditor, SessionDep
+from ..deps import CurrentUser, cap_dep, SessionDep
 from ..models import Server
 from ..schemas import SyncResultRead
 from ..sync import PushRequest, sync_manager
+
+RequireCap = cap_dep("sync")
 
 router = APIRouter(prefix="/api/sync", tags=["sync"])
 
@@ -42,7 +44,7 @@ def sync_status(_: CurrentUser):
 
 
 @router.post("/run")
-async def run_sync(_: RequireEditor, dry_run: bool = False):
+async def run_sync(_: RequireCap, dry_run: bool = False):
     """Start a full drift check of every server now (bypasses auth cooldowns).
 
     Returns 202 at once; follow progress on GET /api/sync/status. With
@@ -58,7 +60,7 @@ async def run_sync(_: RequireEditor, dry_run: bool = False):
 
 
 @router.post("/run/{server_id}")
-async def run_sync_server(server_id: int, _: RequireEditor, session: SessionDep, dry_run: bool = False):
+async def run_sync_server(server_id: int, _: RequireCap, session: SessionDep, dry_run: bool = False):
     """Sync one server now, in the background (bypasses its auth cooldown)."""
     if session.get(Server, server_id) is None:
         raise HTTPException(status_code=404, detail="Server not found")
@@ -73,7 +75,7 @@ async def run_sync_server(server_id: int, _: RequireEditor, session: SessionDep,
 
 
 @router.post("/run/{server_id}/remove-unmanaged", status_code=status.HTTP_202_ACCEPTED)
-def remove_unmanaged(server_id: int, _: RequireEditor, session: SessionDep):
+def remove_unmanaged(server_id: int, _: RequireCap, session: SessionDep):
     """Remove, once, the rewrites on this server that AdGuard Admin doesn't manage.
 
     The same as one pass with prune on, for rewrites only: for cleaning up

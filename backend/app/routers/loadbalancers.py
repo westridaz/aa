@@ -12,7 +12,7 @@ from fastapi import APIRouter, HTTPException, status
 from sqlmodel import select
 
 from ..agent_client import AgentClient, AgentError
-from ..deps import CurrentUser, RequireEditor, SessionDep
+from ..deps import CurrentUser, cap_dep, SessionDep
 from ..hosts import (
     DISABLED_DNSDIST,
     DISABLED_KEEPALIVED,
@@ -32,6 +32,8 @@ from ..schemas import (
     LoadBalancerUpdate,
 )
 from ..validators import backend_name_for
+
+RequireCap = cap_dep("load_balancers")
 
 router = APIRouter(prefix="/api/load-balancers", tags=["load-balancers"])
 
@@ -123,7 +125,7 @@ def list_load_balancers(_: CurrentUser, session: SessionDep):
 
 
 @router.post("", response_model=LoadBalancerRead, status_code=status.HTTP_201_CREATED)
-def create_load_balancer(payload: LoadBalancerCreate, _: RequireEditor, session: SessionDep):
+def create_load_balancer(payload: LoadBalancerCreate, _: RequireCap, session: SessionDep):
     _validate_refs(session, payload.zone_id, payload.agent_id, payload.mode or LbMode.dnsdist)
     data = payload.model_dump(exclude_unset=True, exclude_none=True)
     lb = LoadBalancer(**data)
@@ -139,7 +141,7 @@ def get_load_balancer(lb_id: int, _: CurrentUser, session: SessionDep):
 
 
 @router.patch("/{lb_id}", response_model=LoadBalancerRead)
-def update_load_balancer(lb_id: int, payload: LoadBalancerUpdate, _: RequireEditor, session: SessionDep):
+def update_load_balancer(lb_id: int, payload: LoadBalancerUpdate, _: RequireCap, session: SessionDep):
     lb = _get(session, lb_id)
     data = payload.model_dump(exclude_unset=True)
     zone_id = data.get("zone_id", lb.zone_id)
@@ -167,7 +169,7 @@ def update_load_balancer(lb_id: int, payload: LoadBalancerUpdate, _: RequireEdit
 
 
 @router.delete("/{lb_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_load_balancer(lb_id: int, _: RequireEditor, session: SessionDep):
+async def delete_load_balancer(lb_id: int, _: RequireCap, session: SessionDep):
     lb = _get(session, lb_id)
     agent = session.get(Agent, lb.agent_id)
     url, name, mode = (agent.url if agent else None), lb.name, lb.mode
@@ -217,7 +219,7 @@ async def live_state(lb_id: int, _: CurrentUser, session: SessionDep):
 
 
 @router.post("/{lb_id}/sync", response_model=LoadBalancerRead)
-async def sync_now(lb_id: int, _: RequireEditor, session: SessionDep):
+async def sync_now(lb_id: int, _: RequireCap, session: SessionDep):
     _get(session, lb_id)
     session.commit()
     await reconcile_load_balancer(lb_id)
@@ -226,7 +228,7 @@ async def sync_now(lb_id: int, _: RequireEditor, session: SessionDep):
 
 
 @router.post("/{lb_id}/restart")
-async def restart(lb_id: int, _: RequireEditor, session: SessionDep):
+async def restart(lb_id: int, _: RequireCap, session: SessionDep):
     lb = _get(session, lb_id)
     agent = session.get(Agent, lb.agent_id)
     if not agent:
@@ -249,7 +251,7 @@ def _backend_server(session, lb: LoadBalancer, server_id: int) -> Server:
 
 
 @router.put("/{lb_id}/backends/{server_id}", response_model=LoadBalancerRead)
-def update_backend(lb_id: int, server_id: int, payload: LbBackendUpdate, _: RequireEditor, session: SessionDep):
+def update_backend(lb_id: int, server_id: int, payload: LbBackendUpdate, _: RequireCap, session: SessionDep):
     lb = _get(session, lb_id)
     _backend_server(session, lb, server_id)
     row = session.exec(
@@ -288,10 +290,10 @@ async def _drain(lb_id: int, server_id: int, session, *, undrain: bool) -> dict:
 
 
 @router.post("/{lb_id}/backends/{server_id}/drain")
-async def drain_backend(lb_id: int, server_id: int, _: RequireEditor, session: SessionDep):
+async def drain_backend(lb_id: int, server_id: int, _: RequireCap, session: SessionDep):
     return await _drain(lb_id, server_id, session, undrain=False)
 
 
 @router.post("/{lb_id}/backends/{server_id}/undrain")
-async def undrain_backend(lb_id: int, server_id: int, _: RequireEditor, session: SessionDep):
+async def undrain_backend(lb_id: int, server_id: int, _: RequireCap, session: SessionDep):
     return await _drain(lb_id, server_id, session, undrain=True)

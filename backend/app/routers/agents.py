@@ -15,12 +15,14 @@ from sqlmodel import select
 
 from ..agent_client import SERVICES, AgentClient, AgentError
 from ..config import settings
-from ..deps import CurrentUser, RequireAdmin, RequireEditor, SessionDep
+from ..deps import CurrentUser, RequireAdmin, cap_dep, SessionDep
 from .. import agent_bin
 from ..hosts import reconcile_agent, release_references, update_agent_now
 from ..models import Agent, LbMode, LoadBalancer, Server, SyncStatus, Zone
 from ..pki import cert_not_after, get_pki, sign_agent_csr
 from ..schemas import AgentLogs, AgentRead, AgentServiceResult, AgentUpdate
+
+RequireCap = cap_dep("servers")
 
 router = APIRouter(prefix="/api/agents", tags=["agents"])
 
@@ -102,7 +104,7 @@ def get_agent(agent_id: int, _: CurrentUser, session: SessionDep):
 
 
 @router.patch("/{agent_id}", response_model=AgentRead)
-def update_agent(agent_id: int, payload: AgentUpdate, _: RequireEditor, session: SessionDep):
+def update_agent(agent_id: int, payload: AgentUpdate, _: RequireCap, session: SessionDep):
     agent = _get(session, agent_id)
     data = payload.model_dump(exclude_unset=True)
     if "zone_id" in data and data["zone_id"] is not None and not session.get(Zone, data["zone_id"]):
@@ -126,7 +128,7 @@ async def refresh_agent(agent_id: int, _: CurrentUser, session: SessionDep):
 
 @router.get("/{agent_id}/logs", response_model=AgentLogs)
 async def agent_logs(
-    agent_id: int, _: RequireEditor, session: SessionDep,
+    agent_id: int, _: RequireCap, session: SessionDep,
     service: str = Query("agent"), lines: int = Query(200, ge=1, le=2000),
 ):
     if service not in SERVICES:
@@ -142,7 +144,7 @@ async def agent_logs(
 
 
 @router.post("/{agent_id}/services/{service}/restart", response_model=AgentServiceResult)
-async def restart_service(agent_id: int, service: str, _: RequireEditor, session: SessionDep):
+async def restart_service(agent_id: int, service: str, _: RequireCap, session: SessionDep):
     if service not in ("adguard", "dnsdist", "keepalived"):
         raise HTTPException(status_code=400, detail="service must be adguard, dnsdist or keepalived")
     agent = _get(session, agent_id)
@@ -158,7 +160,7 @@ async def restart_service(agent_id: int, service: str, _: RequireEditor, session
 
 
 @router.post("/{agent_id}/update", response_model=AgentRead)
-async def update_agent_binary(agent_id: int, _: RequireEditor, session: SessionDep):
+async def update_agent_binary(agent_id: int, _: RequireCap, session: SessionDep):
     """Push the agent build shipped with this control plane to the host now.
 
     The agent verifies the checksum and restarts itself; the row's
@@ -175,7 +177,7 @@ async def update_agent_binary(agent_id: int, _: RequireEditor, session: SessionD
 
 
 @router.post("/{agent_id}/renew-cert", response_model=AgentRead)
-async def renew_cert(agent_id: int, _: RequireEditor, session: SessionDep):
+async def renew_cert(agent_id: int, _: RequireCap, session: SessionDep):
     agent = _get(session, agent_id)
     url, name, address = agent.url, agent.name, agent.address
     session.commit()

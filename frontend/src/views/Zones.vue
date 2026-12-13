@@ -56,7 +56,7 @@ onMounted(load)
 <template>
   <div class="topbar">
     <h1>{{ t('Zones') }}</h1>
-    <button v-if="auth.isEditor" class="btn btn-primary" @click="openCreate">{{ t('+ Add zone') }}</button>
+    <button v-if="auth.can('zones')" class="btn btn-primary" @click="openCreate">{{ t('+ Add zone') }}</button>
   </div>
   <div class="content">
     <div class="card">
@@ -76,7 +76,7 @@ onMounted(load)
             <td>{{ z.server_count }}</td>
             <td>{{ z.load_balancer_count ?? 0 }}</td>
             <td>{{ z.record_count }}</td>
-            <td class="row-actions" v-if="auth.isEditor">
+            <td class="row-actions" v-if="auth.can('zones')">
               <button class="btn btn-sm" @click="openEdit(z)">{{ t('Edit') }}</button>
               <button class="btn btn-sm btn-danger" @click="remove(z)">{{ t('Delete') }}</button>
             </td>

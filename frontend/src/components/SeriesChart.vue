@@ -3,6 +3,7 @@
 // series, recessive hairline grid, crosshair + one tooltip for every series,
 // and a table view so no value is reachable only by hover.
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { fmtTime } from '../format'
 
 const props = defineProps({
   points: { type: Array, default: () => [] },           // [{ ts, <key>: number|null, ... }]
@@ -104,7 +105,7 @@ function compact(v) {
 function timeLabel(ts, long = false) {
   const d = new Date(ts)
   if (Number.isNaN(d.getTime())) return ''
-  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  const time = fmtTime(d, { seconds: false })
   if (props.rangeSeconds > 48 * 3600 || long) {
     return d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + (long || props.rangeSeconds <= 7 * 86400 ? ' ' + time : '')
   }

@@ -1,5 +1,6 @@
 <script setup>
 import { copyText } from '../utils/clipboard'
+import { fmtDateTime } from '../format'
 import ListsNav from '../components/ListsNav.vue'
 import TableSearch from '../components/TableSearch.vue'
 import TablePager from '../components/TablePager.vue'
@@ -121,7 +122,7 @@ async function toggle(l) {
 }
 const copiedId = ref(null)
 const utcMs = (d) => new Date(d.endsWith('Z') || d.includes('+') ? d : d + 'Z').getTime()
-const fmt = (d) => (d ? new Date(utcMs(d)).toLocaleString(localeTag()) : '—')
+const fmt = (d) => (d ? fmtDateTime(d) : '—')
 function ago(d) {
   const s = Math.max(0, (Date.now() - utcMs(d)) / 1000)
   return s < 90 ? t('just now') : s < 5400 ? t('{n} min ago', { n: Math.round(s / 60) }) : s < 129600 ? t('{n} h ago', { n: Math.round(s / 3600) }) : t('{n} d ago', { n: Math.round(s / 86400) })
@@ -162,7 +163,7 @@ async function delLocal(e) { await api.delete(`/lists/local/${e.id}`); await loa
   <ListsNav />
   <div class="topbar">
     <h1>{{ isAllow ? t('Allowlists') : t('Blocklists') }}</h1>
-    <button v-if="auth.isEditor" class="btn btn-primary" @click="open(null)">{{ t('+ New {noun}', { noun }) }}</button>
+    <button v-if="auth.can('lists')" class="btn btn-primary" @click="open(null)">{{ t('+ New {noun}', { noun }) }}</button>
   </div>
   <div class="content">
     <div v-if="error" class="alert alert-error" @click="error = ''">{{ error }}</div>
@@ -223,9 +224,9 @@ async function delLocal(e) { await api.delete(`/lists/local/${e.id}`); await loa
               <span v-else class="zone-pills"><ZoneBadge v-for="id in l.zone_ids" :key="id" :id="id" :label="zoneName(id)" /></span>
             </td>
             <td class="row-actions">
-              <button v-if="auth.isEditor" class="badge" :class="l.enabled ? 'synced' : 'offline'" style="cursor:pointer;border:none"
+              <button v-if="auth.can('lists')" class="badge" :class="l.enabled ? 'synced' : 'offline'" style="cursor:pointer;border:none"
                       :title="l.enabled ? t('Stop using this list') : t('Use this list on all servers')" @click="toggle(l)">{{ l.enabled ? t('on') : t('off') }}</button>
-              <button class="btn btn-sm" @click="open(l)">{{ auth.isEditor ? t('Edit') : t('View') }}</button>
+              <button class="btn btn-sm" @click="open(l)">{{ auth.can('lists') ? t('Edit') : t('View') }}</button>
             </td>
           </tr>
           <tr v-if="lists.length && !paged.filtered.value.length"><td colspan="6" class="empty">{{ t('Nothing matches “{query}”.', { query: paged.query.value }) }}</td></tr>
@@ -244,7 +245,7 @@ async function delLocal(e) { await api.delete(`/lists/local/${e.id}`); await loa
       </div>
       <div class="card-body">
         <div v-if="localError" class="alert alert-error">{{ localError }}</div>
-        <form v-if="auth.isEditor" class="flex" style="gap:8px;margin-bottom:14px;flex-wrap:wrap" @submit.prevent="addLocal">
+        <form v-if="auth.can('lists')" class="flex" style="gap:8px;margin-bottom:14px;flex-wrap:wrap" @submit.prevent="addLocal">
           <input v-model="newDomain" placeholder="example.com" style="flex:1 1 220px" :aria-label="t('Domain')" />
           <input v-model="newNote" :placeholder="t('Note (optional)')" style="flex:1 1 220px" :aria-label="t('Note')" />
           <button class="btn btn-primary" type="submit">{{ t('Add') }}</button>
@@ -254,7 +255,7 @@ async function delLocal(e) { await api.delete(`/lists/local/${e.id}`); await loa
           <tbody>
             <tr v-for="e in local" :key="e.id">
               <td class="mono">{{ e.domain }}</td><td class="muted">{{ e.note || '—' }}</td>
-              <td class="row-actions"><button v-if="auth.isEditor" class="btn btn-sm btn-danger" @click="delLocal(e)">{{ t('Remove') }}</button></td>
+              <td class="row-actions"><button v-if="auth.can('lists')" class="btn btn-sm btn-danger" @click="delLocal(e)">{{ t('Remove') }}</button></td>
             </tr>
           </tbody>
         </table>
@@ -265,16 +266,14 @@ async function delLocal(e) { await api.delete(`/lists/local/${e.id}`); await loa
 
   <Modal v-if="show" :title="editing ? editing.name : t('New {noun}', { noun })" @close="show = false">
     <div v-if="formError" class="alert alert-error">{{ formError }}</div>
-    <div class="form-row"><label>{{ t('Name') }}</label><input v-model="form.name" :disabled="!auth.isEditor" /></div>
-    <div class="form-row"><label>{{ t('Description') }}</label><input v-model="form.description" :placeholder="t('Optional')" :disabled="!auth.isEditor" /></div>
-    <div class="form-row"><label>{{ t('Note') }}</label><textarea v-model="form.note" rows="3" maxlength="1000" :placeholder="t('Optional')" :disabled="!auth.isEditor"></textarea>
-      <div class="hint">{{ t('Added to the top of the list file as a "Note:" line, wrapped to a readable width. Use a new line for a new paragraph.') }}</div></div>
-    <div class="form-row"><label>{{ t('Important') }}</label><textarea v-model="form.important" rows="2" maxlength="1000" :placeholder="t('Optional')" :disabled="!auth.isEditor"></textarea></div>
-    <div class="form-row"><label>{{ t('Warning') }}</label><textarea v-model="form.warning" rows="2" maxlength="1000" :placeholder="t('Optional')" :disabled="!auth.isEditor"></textarea></div>
-    <div class="form-row"><label>{{ t('Caution') }}</label><textarea v-model="form.caution" rows="2" maxlength="1000" :placeholder="t('Optional')" :disabled="!auth.isEditor"></textarea>
-      <div class="hint">{{ t('Like the note, each one is added to the file header only when it is filled in.') }}</div></div>
+    <div class="form-row"><label>{{ t('Name') }}</label><input v-model="form.name" :disabled="!auth.can('lists')" /></div>
+    <div class="form-row"><label>{{ t('Description') }}</label><input v-model="form.description" :placeholder="t('Optional')" :disabled="!auth.can('lists')" /></div>
+    <div class="form-row"><label>{{ t('Note') }}</label><textarea v-model="form.note" rows="3" maxlength="1000" :placeholder="t('Optional')" :disabled="!auth.can('lists')"></textarea></div>
+    <div class="form-row"><label>{{ t('Important') }}</label><textarea v-model="form.important" rows="2" maxlength="1000" :placeholder="t('Optional')" :disabled="!auth.can('lists')"></textarea></div>
+    <div class="form-row"><label>{{ t('Warning') }}</label><textarea v-model="form.warning" rows="2" maxlength="1000" :placeholder="t('Optional')" :disabled="!auth.can('lists')"></textarea></div>
+    <div class="form-row"><label>{{ t('Caution') }}</label><textarea v-model="form.caution" rows="2" maxlength="1000" :placeholder="t('Optional')" :disabled="!auth.can('lists')"></textarea></div>
     <div class="form-row"><label>{{ editing ? t('Address name') : t('Address name (optional)') }}</label>
-      <input v-model="form.slug" :placeholder="editing ? '' : t('made from the name')" class="mono" :disabled="!auth.isEditor" />
+      <input v-model="form.slug" :placeholder="editing ? '' : t('made from the name')" class="mono" :disabled="!auth.can('lists')" />
       <div class="hint">{{ t('The list is served at /lists/<this>.txt. Left empty, it is made from the name.') }}
         <template v-if="editing">{{ t('If you change it, servers get the new address on the next sync and the old address stops working.') }}</template>
         <template v-else>{{ t('Use the old name, for example fraude-all, to keep an address your servers already use.') }}</template></div></div>
@@ -284,7 +283,7 @@ async function delLocal(e) { await api.delete(`/lists/local/${e.id}`); await loa
       <div class="segmented" role="radiogroup" :aria-label="t('Where it applies')">
         <button v-for="o in [['off', t('Not used')], ['global', t('All servers')], ['zone', t('Zones')], ['server', t('One server')]]" :key="o[0]"
                 type="button" role="radio" :aria-checked="form.where === o[0]" :class="{ on: form.where === o[0] }"
-                :disabled="!auth.isEditor" @click="form.where = o[0]">{{ o[1] }}</button>
+                :disabled="!auth.can('lists')" @click="form.where = o[0]">{{ o[1] }}</button>
       </div>
     </div>
     <div class="form-row" v-if="form.where === 'zone'">
@@ -293,14 +292,14 @@ async function delLocal(e) { await api.delete(`/lists/local/${e.id}`); await loa
     </div>
     <div class="form-row" v-if="form.where === 'server'">
       <label>{{ t('Server') }}</label>
-      <select v-model="form.server_id" :disabled="!auth.isEditor">
+      <select v-model="form.server_id" :disabled="!auth.can('lists')">
         <option :value="null" disabled>{{ t('Select a server…') }}</option>
         <option v-for="s in servers" :key="s.id" :value="s.id">{{ s.name }}</option>
       </select>
     </div>
 
     <div class="form-row checkbox-row">
-      <input type="checkbox" id="show-login" v-model="form.show_on_login" :disabled="!auth.isEditor" />
+      <input type="checkbox" id="show-login" v-model="form.show_on_login" :disabled="!auth.can('lists')" />
       <label for="show-login" style="margin:0">{{ t('Show on the sign-in page, so anyone who can open this app can copy its address') }}</label>
     </div>
 
@@ -310,7 +309,7 @@ async function delLocal(e) { await api.delete(`/lists/local/${e.id}`); await loa
       <div class="hint" style="margin:0 0 6px">{{ t('{n} selected', { n: form.source_ids.length }) }}<template v-if="sourceQuery.trim()"> · {{ t('showing {n} of {total}', { n: shownSources.length, total: sourcesOfKind.length }) }}</template></div>
       <div class="source-pick">
         <label v-for="s in shownSources" :key="s.id" class="zone-opt">
-          <input type="checkbox" :checked="form.source_ids.includes(s.id)" :disabled="!auth.isEditor" @change="toggleSource(s.id)" />
+          <input type="checkbox" :checked="form.source_ids.includes(s.id)" :disabled="!auth.can('lists')" @change="toggleSource(s.id)" />
           <span class="source-name">{{ s.name }}</span>
           <span class="muted">{{ s.enabled ? t('{n} domains', { n: num(s.domain_count) }) : t('off') }}</span>
         </label>
@@ -319,7 +318,7 @@ async function delLocal(e) { await api.delete(`/lists/local/${e.id}`); await loa
       </div>
     </div>
     <div class="form-row checkbox-row">
-      <input type="checkbox" id="l-local" v-model="form.include_local" :disabled="!auth.isEditor" />
+      <input type="checkbox" id="l-local" v-model="form.include_local" :disabled="!auth.can('lists')" />
       <label for="l-local" style="margin:0">{{ t('Include my own domains') }}</label>
     </div>
 
@@ -333,9 +332,9 @@ async function delLocal(e) { await api.delete(`/lists/local/${e.id}`); await loa
       <div class="hint">{{ t('Anyone who can reach this app can read the list. It contains domains only.') }}</div>
     </div>
     <template #footer>
-      <button v-if="editing && auth.isEditor" class="btn btn-danger" style="margin-right:auto" @click="remove(editing)">{{ t('Delete') }}</button>
-      <button class="btn" @click="show = false">{{ auth.isEditor ? t('Cancel') : t('Close') }}</button>
-      <button v-if="auth.isEditor" class="btn btn-primary" :disabled="saving" @click="save">{{ saving ? t('Saving…') : t('Save') }}</button>
+      <button v-if="editing && auth.can('lists')" class="btn btn-danger" style="margin-right:auto" @click="remove(editing)">{{ t('Delete') }}</button>
+      <button class="btn" @click="show = false">{{ auth.can('lists') ? t('Cancel') : t('Close') }}</button>
+      <button v-if="auth.can('lists')" class="btn btn-primary" :disabled="saving" @click="save">{{ saving ? t('Saving…') : t('Save') }}</button>
     </template>
   </Modal>
 

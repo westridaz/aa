@@ -19,13 +19,34 @@ function pick(code) {
   return LANGS.some((l) => l.code === code) ? code : null
 }
 
+function fromBrowser() {
+  return (typeof navigator !== 'undefined' ? navigator.languages || [navigator.language] : [])
+    .map((l) => pick(String(l || '').slice(0, 2).toLowerCase())).find(Boolean)
+}
+
 export function initLang() {
   let saved = null
   try { saved = localStorage.getItem(KEY) } catch { /* private mode */ }
-  const fromBrowser = (typeof navigator !== 'undefined' ? navigator.languages || [navigator.language] : [])
-    .map((l) => pick(String(l || '').slice(0, 2).toLowerCase())).find(Boolean)
-  lang.value = pick(saved) || fromBrowser || 'en'
+  lang.value = pick(saved) || fromBrowser() || 'en'
   document.documentElement.setAttribute('lang', lang.value)
+}
+
+// The admin's default language, used until the person picks one themselves.
+export function applyDefaultLang(code) {
+  let saved = null
+  try { saved = localStorage.getItem(KEY) } catch { /* private mode */ }
+  if (saved && pick(saved)) return
+  const next = pick(code) || fromBrowser() || 'en'          // no default set: follow the browser
+  lang.value = next
+  document.documentElement.setAttribute('lang', next)
+}
+
+// Forget a personal choice and go back to the default.
+export function clearLang(fallback) {
+  try { localStorage.removeItem(KEY) } catch { /* ignore */ }
+  const next = pick(fallback) || fromBrowser() || 'en'
+  lang.value = next
+  document.documentElement.setAttribute('lang', next)
 }
 
 export function setLang(code) {

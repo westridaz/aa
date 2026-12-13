@@ -33,6 +33,9 @@ class Settings(BaseSettings):
 
     # Security — MUST be overridden in production via .env
     secret_key: str = "change-me-please-generate-a-long-random-string"
+    # Proxies (IPs or CIDRs, comma separated) whose forwarded client address is believed, e.g. your
+    # Nginx Proxy Manager. Empty means the connecting address is used as it is.
+    trusted_proxies: str = ""
     # Fernet key used to encrypt AdGuard server passwords at rest.
     # Generate with:  python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
     fernet_key: str = ""
@@ -77,6 +80,8 @@ class Settings(BaseSettings):
     # Where source domains are kept; empty means a lists/ folder beside the
     # SQLite database.
     lists_dir: str = ""
+    # Where backups are written; empty means a backups/ folder beside the SQLite database.
+    backup_dir: str = ""
     # Domains that must never be published, comma separated.
     exclude_domains: str = ""
     # Limits for imported (custom) sources.
@@ -226,6 +231,20 @@ class Settings(BaseSettings):
 
                 return os.path.join(os.path.dirname(os.path.abspath(path)), "pki")
         return "./pki"
+
+    @property
+    def resolved_backup_dir(self) -> str:
+        """BACKUP_DIR, or a `backups/` folder beside the SQLite file, or ./backups."""
+        if self.backup_dir.strip():
+            return self.backup_dir.strip()
+        url = self.database_url
+        if url.startswith("sqlite:///"):
+            path = url[len("sqlite:///"):]
+            if path and path not in (":memory:",):
+                import os
+
+                return os.path.join(os.path.dirname(os.path.abspath(path)), "backups")
+        return "./backups"
 
     @property
     def resolved_lists_dir(self) -> str:

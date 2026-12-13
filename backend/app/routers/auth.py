@@ -3,18 +3,19 @@ import re
 from typing import Annotated
 
 from authlib.integrations.starlette_client import OAuthError
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Form, HTTPException, Request, status
 from fastapi.responses import RedirectResponse
 from fastapi.security import OAuth2PasswordRequestForm
-from sqlmodel import select
+from sqlmodel import func, select
 
 from ..config import settings
-from ..deps import GUEST_KEY, GUEST_SUBJECT, GuestOrUser, RequireAdmin, SessionDep, guest_enabled, guest_parts, GUEST_PARTS
-from ..models import AppSetting, Role, User
+from ..deps import CurrentUser, GUEST_KEY, GUEST_SUBJECT, GuestOrUser, RequireAdmin, SessionDep, guest_enabled, guest_parts, GUEST_PARTS
+from ..models import AppSetting, Role, User, utcnow
 from ..oidc import oauth, oidc_configured
 from ..ratelimit import RateLimiter
-from ..schemas import Token, UserRead
-from ..security import create_access_token, verify_password
+from ..schemas import PasswordChange, ProfileUpdate, Token, TotpCode, TotpDisable, TotpPassword, UserRead
+from ..security import create_access_token, decrypt_secret, encrypt_secret, hash_password, verify_password
+from .. import alerts, audit, mailer, totp
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -30,14 +31,44 @@ login_limiter = RateLimiter(
 )
 
 
-def client_ip(request: Request) -> str:
-    """Best-effort client address.
+from ..clientip import client_ip  # noqa: E402,F401  (kept here: other modules import it from auth)
 
-    X-Forwarded-For is only honoured when uvicorn is running with
-    --proxy-headers behind a trusted proxy; we read request.client, which
-    uvicorn has already populated from that header in that case.
-    """
-    return request.client.host if request.client else "unknown"
+
+def _accept_second_step(session, user: User, code: str) -> bool:
+    """An authenticator code, or one of the one-time recovery codes."""
+    secret = decrypt_secret(user.totp_secret) if user.totp_secret else None
+    if secret:
+        step = totp.verify(secret, code, user.totp_last_step)
+        if step is not None:
+            user.totp_last_step = step
+            session.add(user)
+            session.commit()
+            return True
+    hashed = totp.hash_recovery(code)
+    if hashed in (user.totp_recovery or []):
+        user.totp_recovery = [h for h in user.totp_recovery if h != hashed]
+        session.add(user)
+        session.commit()
+        logger.warning("Recovery code used by %s (%d left)", user.username, len(user.totp_recovery))
+        return True
+    return False
+
+
+def _waiting_for_activation(session, user: User) -> bool:
+    from .accounts import has_pending_activation
+    return has_pending_activation(session, user.id)
+
+
+def _find_by_username(session, name: str) -> User | None:
+    """Usernames are not case-sensitive at sign-in: "admin" and "Admin" are the same account.
+
+    An exact match always wins, so two legacy accounts that differ only by case still work."""
+    name = name.strip()
+    exact = session.exec(select(User).where(User.username == name)).first()
+    if exact:
+        return exact
+    loose = session.exec(select(User).where(func.lower(User.username) == name.lower())).all()
+    return loose[0] if len(loose) == 1 else None
 
 
 @router.post("/token", response_model=Token)
@@ -45,6 +76,7 @@ def login(
     request: Request,
     form: Annotated[OAuth2PasswordRequestForm, Depends()],
     session: SessionDep,
+    otp: Annotated[str | None, Form()] = None,
 ):
     ip = client_ip(request)
     keys = [f"ip:{ip}", f"user:{form.username.lower()}"]
@@ -59,12 +91,18 @@ def login(
                 headers={"Retry-After": str(retry_after)},
             )
 
-    user = session.exec(select(User).where(User.username == form.username)).first()
+    user = _find_by_username(session, form.username)
     if not user or not user.hashed_password or not verify_password(form.password, user.hashed_password):
         for key in keys:
-            login_limiter.record_failure(key)
+            if login_limiter.record_failure(key):
+                alerts.notify_login_locked_soon(key)
+                audit.record(form.username[:80], "auth.locked", key, "", request)
         logger.info("Failed login for username=%r from %s", form.username, ip)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect username or password")
+    if not user.is_active and user.hashed_password and _waiting_for_activation(session, user):
+        # Right password, but the activation link has not been used yet: say so instead of "disabled".
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail="Activate your account first: open the link in the email we sent you")
     if not user.is_active:
         # Counts as a failure: otherwise a disabled account is an unlimited
         # oracle for testing passwords.
@@ -72,15 +110,199 @@ def login(
             login_limiter.record_failure(key)
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account disabled")
 
+    if user.totp_enabled:
+        if not otp or not otp.strip():
+            # The password was right, so say that a code is needed (the form then asks for it).
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Two-step code required",
+                headers={"X-OTP-Required": "true"},
+            )
+        if not _accept_second_step(session, user, otp):
+            for key in keys:
+                if login_limiter.record_failure(key):
+                    alerts.notify_login_locked_soon(key)
+                    audit.record(user.username, "auth.locked", key, "", request)
+            logger.info("Failed two-step code for username=%r from %s", user.username, ip)
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="That code is not correct",
+                                headers={"X-OTP-Required": "true"})
+
     for key in keys:
         login_limiter.record_success(key)
-    token = create_access_token(str(user.id), {"role": user.role.value, "username": user.username})
-    return Token(access_token=token)
+    user.last_login_at = utcnow()
+    session.add(user)
+    session.commit()
+    audit.record(user.username, "auth.login", "", "", request)
+    return Token(access_token=_token_for(user, session))
+
+
+def _token_for(user: User, session) -> str:
+    from ..deps import session_minutes
+    return create_access_token(str(user.id), {"role": user.role.value, "username": user.username, "tv": user.token_version or 0},
+                               minutes=session_minutes(session))
 
 
 @router.get("/me", response_model=UserRead)
-def me(user: GuestOrUser):
+def me(user: GuestOrUser, session: SessionDep):
+    out = UserRead.model_validate(user)
+    if user.role != Role.guest:
+        from .. import permissions
+        from ..deps import needs_two_step_setup
+        out.two_step_required = needs_two_step_setup(session, user)
+        out.permissions = permissions.caps_for(session, user)
+    return out
+
+
+# --------------------------------------------------------------------------- #
+# Own profile: what people may change about themselves
+# --------------------------------------------------------------------------- #
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+PASSWORD_MIN = 8
+AVATAR_COLORS = ("green", "blue", "purple", "pink", "orange", "teal", "red", "slate")
+
+
+@router.patch("/profile", response_model=UserRead)
+def update_profile(payload: ProfileUpdate, user: CurrentUser, session: SessionDep):
+    data = payload.model_dump(exclude_unset=True)
+    if "display_name" in data:
+        name = (data["display_name"] or "").strip()
+        if len(name) > 60 or any(ord(c) < 32 for c in name):
+            raise HTTPException(status_code=422, detail="Display name must be at most 60 characters, on one line")
+        user.display_name = name or None
+    if "email" in data:
+        email = (data["email"] or "").strip()
+        if email and (len(email) > 254 or not _EMAIL_RE.match(email)):
+            raise HTTPException(status_code=422, detail="That does not look like an email address")
+        user.email = email or None
+    if "avatar_color" in data:
+        color = data["avatar_color"]
+        if color not in (None, "") and color not in AVATAR_COLORS:
+            raise HTTPException(status_code=422, detail="Choose one of the colours shown")
+        user.avatar_color = color or None
+    session.add(user)
+    session.commit()
+    session.refresh(user)
     return user
+
+
+@router.post("/password")
+def change_password(payload: PasswordChange, request: Request, user: CurrentUser, session: SessionDep):
+    if not user.hashed_password:
+        raise HTTPException(status_code=400, detail="This account signs in through single sign-on and has no password here")
+    key = f"user:{user.username.lower()}"
+    retry_after = login_limiter.retry_after(key)
+    if retry_after:
+        raise HTTPException(status_code=429, detail="Too many attempts. Try again later.", headers={"Retry-After": str(retry_after)})
+    if not verify_password(payload.current_password, user.hashed_password):
+        login_limiter.record_failure(key)
+        raise HTTPException(status_code=400, detail="Your current password is not correct")
+    if len(payload.new_password) < PASSWORD_MIN:
+        raise HTTPException(status_code=422, detail=f"The new password must be at least {PASSWORD_MIN} characters")
+    user.hashed_password = hash_password(payload.new_password)
+    user.token_version = (user.token_version or 0) + 1          # every other session signs out
+    session.add(user)
+    session.commit()
+    logger.info("Password changed by %s", user.username)
+    audit.record(user.username, "auth.password_change", "", "", request)
+    return Token(access_token=_token_for(user, session))                 # this one stays signed in
+
+
+@router.post("/sessions/revoke")
+def sign_out_everywhere(user: CurrentUser, session: SessionDep, request: Request):
+    """Sign out every device, this one excepted (it gets a fresh token)."""
+    user.token_version = (user.token_version or 0) + 1
+    session.add(user)
+    session.commit()
+    logger.warning("%s signed out of all devices", user.username)
+    audit.record(user.username, "auth.sessions_revoke", "", "", request)
+    return Token(access_token=_token_for(user, session))
+
+
+# --------------------------------------------------------------------------- #
+# Two-step sign-in (authenticator app). Optional, per account.
+# --------------------------------------------------------------------------- #
+def _check_password(user: User, password: str) -> None:
+    if not user.hashed_password:
+        raise HTTPException(status_code=400, detail="This account signs in through single sign-on; use the second step there")
+    key = f"user:{user.username.lower()}"
+    retry_after = login_limiter.retry_after(key)
+    if retry_after:
+        raise HTTPException(status_code=429, detail="Too many attempts. Try again later.", headers={"Retry-After": str(retry_after)})
+    if not verify_password(password, user.hashed_password):
+        login_limiter.record_failure(key)
+        raise HTTPException(status_code=400, detail="Your password is not correct")
+
+
+@router.post("/totp/setup")
+def totp_setup(payload: TotpPassword, user: CurrentUser, session: SessionDep):
+    _check_password(user, payload.password)
+    if user.totp_enabled:
+        raise HTTPException(status_code=400, detail="Two-step sign-in is already on")
+    secret = totp.new_secret()
+    user.totp_secret = encrypt_secret(secret)        # not active until a code from the app has been confirmed
+    session.add(user)
+    session.commit()
+    uri = totp.provisioning_uri(secret, user.username)
+    return {"secret": secret, "uri": uri, "qr": totp.qr_svg(uri)}
+
+
+@router.post("/totp/enable")
+def totp_enable(payload: TotpCode, user: CurrentUser, session: SessionDep, request: Request):
+    secret = decrypt_secret(user.totp_secret) if user.totp_secret else None
+    if user.totp_enabled or not secret:
+        raise HTTPException(status_code=400, detail="Start the setup first")
+    key = f"user:{user.username.lower()}"
+    if login_limiter.retry_after(key):
+        raise HTTPException(status_code=429, detail="Too many attempts. Try again later.")
+    step = totp.verify(secret, payload.code, 0)
+    if step is None:
+        login_limiter.record_failure(key)
+        raise HTTPException(status_code=400, detail="That code is not correct")
+    codes = totp.new_recovery_codes()
+    user.totp_enabled = True
+    user.totp_last_step = step
+    user.totp_recovery = [totp.hash_recovery(c) for c in codes]
+    session.add(user)
+    session.commit()
+    logger.warning("Two-step sign-in turned on for %s", user.username)
+    audit.record(user.username, "auth.two_step_on", "", "", request)
+    return {"recovery_codes": codes}
+
+
+@router.post("/totp/recovery")
+def totp_new_recovery_codes(payload: TotpDisable, user: CurrentUser, session: SessionDep):
+    """Replace the recovery codes with a fresh set (the old ones stop working)."""
+    _check_password(user, payload.password)
+    if not user.totp_enabled:
+        raise HTTPException(status_code=400, detail="Two-step sign-in is not on")
+    if not _accept_second_step(session, user, payload.code):
+        login_limiter.record_failure(f"user:{user.username.lower()}")
+        raise HTTPException(status_code=400, detail="That code is not correct")
+    codes = totp.new_recovery_codes()
+    user.totp_recovery = [totp.hash_recovery(c) for c in codes]
+    session.add(user)
+    session.commit()
+    logger.warning("New recovery codes made for %s", user.username)
+    return {"recovery_codes": codes}
+
+
+@router.post("/totp/disable", status_code=status.HTTP_204_NO_CONTENT)
+def totp_disable(payload: TotpDisable, user: CurrentUser, session: SessionDep, background: BackgroundTasks, request: Request):
+    _check_password(user, payload.password)
+    if not user.totp_enabled:
+        raise HTTPException(status_code=400, detail="Two-step sign-in is not on")
+    if not _accept_second_step(session, user, payload.code):
+        login_limiter.record_failure(f"user:{user.username.lower()}")
+        raise HTTPException(status_code=400, detail="That code is not correct")
+    user.totp_enabled = False
+    user.totp_secret = None
+    user.totp_recovery = []
+    user.totp_last_step = 0
+    session.add(user)
+    session.commit()
+    logger.warning("Two-step sign-in turned off for %s", user.username)
+    audit.record(user.username, "auth.two_step_off", "", "", request)
+    background.add_task(alerts.notify_two_step_off, user.username)
 
 
 # --------------------------------------------------------------------------- #
@@ -140,14 +362,21 @@ def put_guest_settings(payload: dict, user: RequireAdmin, session: SessionDep):
     return {"enabled": enabled, "show": show}
 
 
+from .general import get_appearance  # noqa: E402
+
+
 @router.get("/config")
 def auth_config(session: SessionDep):
+    mail_ready = mailer.load(session).configured
     """Public endpoint so the SPA can decide whether to show the OIDC button."""
     return {
         "oidc_enabled": oidc_configured(),
         "oidc_label": settings.oidc_button_label,
         "oidc_display_name": settings.oidc_display_name,
         "guest_enabled": guest_enabled(session),
+        "signup_enabled": mailer.registration_enabled(session) and mail_ready,
+        "reset_enabled": mail_ready,
+        "appearance": get_appearance(session),
     }
 
 
@@ -283,6 +512,9 @@ async def oidc_callback(request: Request, session: SessionDep):
     if not user.is_active:
         raise HTTPException(status_code=403, detail="Account disabled")
 
-    access = create_access_token(str(user.id), {"role": user.role.value, "username": user.username})
+    user.last_login_at = utcnow()
+    session.add(user)
+    session.commit()
+    access = _token_for(user, session)
     # Hand the token to the SPA via fragment so it never hits server logs.
     return RedirectResponse(url=f"{settings.frontend_url}/login#token={access}")

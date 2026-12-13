@@ -1,5 +1,6 @@
 <script setup>
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+import { fmtDateTime, fmtTime } from '../format'
 import api from '../api'
 import { useAuth } from '../stores/auth'
 import Modal from '../components/Modal.vue'
@@ -105,7 +106,7 @@ function ownerOf(zone) {
 }
 function num(n) { return n == null ? '—' : Number(n).toLocaleString(localeTag()) }
 function fixed(n, d = 1) { return n == null ? '—' : Number(n).toFixed(d) }
-function fmt(d) { return d ? new Date(d).toLocaleString(localeTag()) : '—' }
+function fmt(d) { return d ? fmtDateTime(d) : '—' }
 
 // ---- detail panel: merge the stored snapshot with the fresh agent state ----
 function addrKey(address, port) {
@@ -426,7 +427,7 @@ onMounted(load)
 <template>
   <div class="topbar">
     <h1>{{ t('Load Balancers') }}</h1>
-    <button v-if="auth.isEditor" class="btn btn-primary" @click="openCreate">{{ t('+ Add load balancer') }}</button>
+    <button v-if="auth.can('load_balancers')" class="btn btn-primary" @click="openCreate">{{ t('+ Add load balancer') }}</button>
   </div>
   <div class="content">
     <div v-if="msg" class="alert alert-success" @click="msg = ''">{{ msg }}</div>
@@ -487,7 +488,7 @@ onMounted(load)
               <ActionMenu>
                 <button v-if="!isIpvs(lb)" class="menu-item" @click="openLogs(lb, 'dnsdist')">{{ t('dnsdist logs') }}</button>
                 <button class="menu-item" @click="openLogs(lb, 'keepalived')">{{ t('keepalived logs') }}</button>
-                <template v-if="auth.isEditor">
+                <template v-if="auth.can('load_balancers')">
                   <div class="menu-divider"></div>
                   <button class="menu-item" :disabled="busyId === lb.id" @click="syncNow(lb)">{{ t('Sync now') }}</button>
                   <button class="menu-item" :disabled="busyId === lb.id" @click="restart(lb)">{{ t('Restart {svc}', { svc: isIpvs(lb) ? 'keepalived' : 'dnsdist' }) }}</button>
@@ -513,7 +514,7 @@ onMounted(load)
         <div class="card-header">
           <h2>{{ t('{name} — backends', { name: selected.name }) }}</h2>
           <span class="muted" style="font-size:12px">
-            <template v-if="liveAt">{{ t('live') }} · {{ liveAt.toLocaleTimeString(localeTag()) }}</template>
+            <template v-if="liveAt">{{ t('live') }} · {{ fmtTime(liveAt) }}</template>
             <template v-else-if="liveError">{{ t('stored state · live read failed') }}</template>
             <template v-else>{{ t('loading live data…') }}</template>
           </span>
@@ -551,7 +552,7 @@ onMounted(load)
               <td>{{ num(b.live?.conns) }}</td>
               <td>{{ b.live && (b.live.active_conns != null || b.live.inactive_conns != null) ? num(b.live.active_conns) + ' / ' + num(b.live.inactive_conns) : '—' }}</td>
               <td>{{ b.live?.weight ?? b.weight }}<span v-if="b.live?.weight != null && b.live.weight !== b.weight" class="muted" :title="t('configured weight {w}', { w: b.weight })"> ({{ b.weight }})</span></td>
-              <td class="row-actions" v-if="auth.isEditor">
+              <td class="row-actions" v-if="auth.can('load_balancers')">
                 <button v-if="b.live?.drained" class="btn btn-sm" @click="drain(selected, b, true)">{{ t('Undrain') }}</button>
                 <button v-else class="btn btn-sm" :disabled="!b.live" @click="drain(selected, b)">{{ t('Drain') }}</button>
                 <button class="btn btn-sm" @click="openBackend(selected, b)">{{ t('Edit') }}</button>
@@ -591,7 +592,7 @@ onMounted(load)
               <td>{{ b.live && b.live.drop_rate != null ? fixed(b.live.drop_rate, 2) : '—' }}</td>
               <td>{{ b.weight }}</td>
               <td>{{ b.order }}</td>
-              <td class="row-actions" v-if="auth.isEditor">
+              <td class="row-actions" v-if="auth.can('load_balancers')">
                 <button v-if="b.live?.drained" class="btn btn-sm" @click="drain(selected, b, true)">{{ t('Undrain') }}</button>
                 <button v-else class="btn btn-sm" :disabled="!b.live" @click="drain(selected, b)">{{ t('Drain') }}</button>
                 <button class="btn btn-sm" @click="openBackend(selected, b)">{{ t('Edit') }}</button>

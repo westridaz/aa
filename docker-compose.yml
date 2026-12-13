@@ -1,14 +1,24 @@
 services:
   app:
     # Prebuilt image from GitHub Actions; swap for `build: .` to build locally.
-    image: ghcr.io/westridaz/adguard-admin:latest
+    image: ghcr.io/westridaz/aa:latest
     build: .
     container_name: adguard-admin
     restart: unless-stopped
+    # Names for your NAS boxes that work without DNS, so a remote backup can use "nas-1" or "nas-2"
+    # instead of an IP address. Change NAS_NAME / NAS_IP and NAS2_NAME / NAS2_IP in .env (the
+    # defaults are below), then docker compose up -d.
+    extra_hosts:
+      - "${NAS_NAME:-nas-1}:${NAS_IP:-10.0.40.10}"
+      - "${NAS2_NAME:-nas-2}:${NAS2_IP:-10.0.40.20}"
     environment:
       DATABASE_URL: sqlite:////data/adguard_admin.db
       SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY in .env}
       FERNET_KEY: ${FERNET_KEY:?set FERNET_KEY in .env}
+      # Behind a reverse proxy (Nginx Proxy Manager, Cloudflare)? Put the proxy's address here, e.g.
+      # TRUSTED_PROXIES=10.0.10.0/24 in .env, so sign-in lockouts and the audit log see the real visitor
+      # and not the proxy. Leave empty when people connect directly.
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
       ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
       # No default: startup rejects "admin", so this must be set explicitly.
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set ADMIN_PASSWORD in .env}

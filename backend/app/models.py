@@ -116,11 +116,39 @@ class User(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     username: str = Field(index=True, unique=True)
     email: Optional[str] = Field(default=None, index=True)
+    display_name: Optional[str] = None
+    created_via: Optional[str] = None            # "signup" for accounts people made themselves
+    avatar_color: Optional[str] = None           # one of the profile colours; None means the default green
+    last_login_at: Optional[datetime] = None
+    token_version: int = 0                       # raised to sign the account out everywhere at once
+    # Optional second sign-in step (see totp.py). The secret is stored encrypted;
+    # recovery codes are stored only as hashes and each works once.
+    totp_secret: Optional[str] = None
+    totp_enabled: bool = False
+    totp_recovery: list = Field(default_factory=list, sa_type=JSON)
+    totp_last_step: int = 0
     hashed_password: Optional[str] = None  # null for OIDC-only accounts
     role: Role = Field(default=Role.viewer)
     is_active: bool = True
     # Subject claim from the OIDC provider; links the external identity.
     oidc_sub: Optional[str] = Field(default=None, index=True, unique=True)
+    created_at: datetime = Field(default_factory=utcnow)
+
+    @property
+    def recovery_codes_left(self) -> int:
+        return len(self.totp_recovery or [])
+
+
+class EmailToken(SQLModel, table=True):
+    """A one-time link sent by mail: activating a new account or resetting a password.
+
+    Only a hash of the token is stored, so a copy of the database cannot be used to take over accounts."""
+    id: Optional[int] = Field(default=None, primary_key=True)
+    user_id: int = Field(index=True, foreign_key="user.id")
+    kind: str = Field(index=True)                      # "activate" | "reset"
+    token_hash: str = Field(index=True, unique=True)
+    expires_at: datetime
+    used_at: Optional[datetime] = None
     created_at: datetime = Field(default_factory=utcnow)
 
 
@@ -578,6 +606,20 @@ class ListSource(SQLModel, table=True):
     created_at: datetime = Field(default_factory=utcnow)
 
 
+class NotificationChannel(SQLModel, table=True):
+    """Where alerts go: an email list or a set of webhook URLs, and which events each one wants."""
+    id: Optional[int] = Field(default=None, primary_key=True)
+    name: str
+    kind: str = Field(default="email")                 # "email" | "webhook"
+    enabled: bool = True
+    recipients: list = Field(default_factory=list, sa_type=JSON)      # email: addresses; empty = every admin with an email
+    urls_enc: Optional[str] = None                      # webhook: the URLs, one encrypted JSON list (they carry tokens)
+    smtp: dict = Field(default_factory=dict, sa_type=JSON)            # email: the mail server this channel sends through
+    account_mail: bool = False                          # email: also the server for activation and password-reset mails
+    events: dict = Field(default_factory=dict, sa_type=JSON)
+    created_at: datetime = Field(default_factory=utcnow)
+
+
 class AppSetting(SQLModel, table=True):
     """Small app-wide values an admin edits in the UI (one JSON document per key)."""
     key: str = Field(primary_key=True)
@@ -630,3 +672,15 @@ class LocalEntry(SQLModel, table=True):
     domain: str = Field(index=True)
     note: str = ""
     created_at: datetime = Field(default_factory=utcnow)
+
+
+class AuditEntry(SQLModel, table=True):
+    """Who did what, and from where. Written by audit.record(); read by System > Audit log."""
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    at: datetime = Field(default_factory=utcnow, index=True)
+    actor: str = Field(default="", index=True)
+    action: str = Field(default="", index=True)
+    target: str = ""
+    detail: str = ""
+    ip: str = ""

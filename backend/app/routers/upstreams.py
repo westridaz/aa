@@ -1,9 +1,11 @@
 from fastapi import APIRouter, HTTPException, Query, status
 from sqlmodel import select
 
-from ..deps import CurrentUser, RequireEditor, SessionDep
+from ..deps import CurrentUser, cap_dep, SessionDep
 from ..models import ConfigScope, DnsServerKind, Server, Upstream, Zone
 from ..schemas import UpstreamCreate, UpstreamRead, UpstreamUpdate
+
+RequireCap = cap_dep("upstreams")
 
 router = APIRouter(prefix="/api/upstreams", tags=["upstreams"])
 
@@ -45,7 +47,7 @@ def list_upstreams(
 
 
 @router.post("", response_model=UpstreamRead, status_code=status.HTTP_201_CREATED)
-def create_upstream(payload: UpstreamCreate, _: RequireEditor, session: SessionDep):
+def create_upstream(payload: UpstreamCreate, _: RequireCap, session: SessionDep):
     _validate_scope(session, payload.scope, payload.zone_ids, payload.server_id)
     up = Upstream(
         address=payload.address.strip(),
@@ -63,7 +65,7 @@ def create_upstream(payload: UpstreamCreate, _: RequireEditor, session: SessionD
 
 
 @router.patch("/{upstream_id}", response_model=UpstreamRead)
-def update_upstream(upstream_id: int, payload: UpstreamUpdate, _: RequireEditor, session: SessionDep):
+def update_upstream(upstream_id: int, payload: UpstreamUpdate, _: RequireCap, session: SessionDep):
     up = session.get(Upstream, upstream_id)
     if not up:
         raise HTTPException(status_code=404, detail="Upstream not found")
@@ -89,7 +91,7 @@ def update_upstream(upstream_id: int, payload: UpstreamUpdate, _: RequireEditor,
 
 
 @router.delete("/{upstream_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_upstream(upstream_id: int, _: RequireEditor, session: SessionDep):
+def delete_upstream(upstream_id: int, _: RequireCap, session: SessionDep):
     up = session.get(Upstream, upstream_id)
     if not up:
         raise HTTPException(status_code=404, detail="Upstream not found")

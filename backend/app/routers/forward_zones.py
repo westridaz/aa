@@ -3,9 +3,11 @@ import re
 from fastapi import APIRouter, HTTPException, Query, status
 from sqlmodel import select
 
-from ..deps import CurrentUser, RequireEditor, SessionDep
+from ..deps import CurrentUser, cap_dep, SessionDep
 from ..models import ConfigScope, ForwardZone, Server, Zone
 from ..schemas import ForwardZoneCreate, ForwardZoneRead, ForwardZoneUpdate
+
+RequireCap = cap_dep("zones")
 
 router = APIRouter(prefix="/api/forward-zones", tags=["forward-zones"])
 
@@ -49,7 +51,7 @@ def list_forward_zones(
 
 
 @router.post("", response_model=ForwardZoneRead, status_code=status.HTTP_201_CREATED)
-def create_forward_zone(payload: ForwardZoneCreate, _: RequireEditor, session: SessionDep):
+def create_forward_zone(payload: ForwardZoneCreate, _: RequireCap, session: SessionDep):
     _validate_scope(session, payload.scope, payload.zone_ids, payload.server_id)
     domains, upstreams = _norm(payload.domains), _norm(payload.upstreams)
     if not domains or not upstreams:
@@ -70,7 +72,7 @@ def create_forward_zone(payload: ForwardZoneCreate, _: RequireEditor, session: S
 
 
 @router.patch("/{fz_id}", response_model=ForwardZoneRead)
-def update_forward_zone(fz_id: int, payload: ForwardZoneUpdate, _: RequireEditor, session: SessionDep):
+def update_forward_zone(fz_id: int, payload: ForwardZoneUpdate, _: RequireCap, session: SessionDep):
     fz = session.get(ForwardZone, fz_id)
     if not fz:
         raise HTTPException(status_code=404, detail="Forward zone not found")
@@ -97,7 +99,7 @@ def update_forward_zone(fz_id: int, payload: ForwardZoneUpdate, _: RequireEditor
 
 
 @router.delete("/{fz_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_forward_zone(fz_id: int, _: RequireEditor, session: SessionDep):
+def delete_forward_zone(fz_id: int, _: RequireCap, session: SessionDep):
     fz = session.get(ForwardZone, fz_id)
     if not fz:
         raise HTTPException(status_code=404, detail="Forward zone not found")

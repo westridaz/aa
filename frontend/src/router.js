@@ -22,9 +22,26 @@ import Provision from './views/Provision.vue'
 import Updates from './views/Updates.vue'
 import Users from './views/Users.vue'
 import Home from './views/Home.vue'
+import Register from './views/Register.vue'
+import ForgotPassword from './views/ForgotPassword.vue'
+import ResetPassword from './views/ResetPassword.vue'
+import Activate from './views/Activate.vue'
+import Notifications from './views/Notifications.vue'
+import Backup from './views/Backup.vue'
+import Audit from './views/Audit.vue'
+import Profile from './views/Profile.vue'
+import General from './views/General.vue'
 
 const routes = [
   { path: '/login', name: 'login', component: Login, meta: { public: true } },
+  { path: '/register', name: 'register', component: Register, meta: { public: true } },
+  { path: '/forgot', name: 'forgot', component: ForgotPassword, meta: { public: true } },
+  { path: '/reset', name: 'reset', component: ResetPassword, meta: { public: true } },
+  { path: '/activate', name: 'activate', component: Activate, meta: { public: true } },
+  { path: '/notifications', name: 'notifications', component: Notifications, meta: { admin: true } },
+  { path: '/general', name: 'general', component: General, meta: { admin: true } },
+  { path: '/backup', name: 'backup', component: Backup, meta: { admin: true } },
+  { path: '/audit', name: 'audit', component: Audit, meta: { admin: true } },
   { path: '/', name: 'dashboard', component: Home, meta: { guest: true } },
   { path: '/traffic', name: 'traffic', component: Traffic },
   { path: '/zones', name: 'zones', component: Zones },
@@ -43,9 +60,10 @@ const routes = [
   { path: '/settings', name: 'settings', component: ServerSettings },
   { path: '/clients', name: 'clients', component: Clients },
   { path: '/insights/lists', name: 'insights-lists', component: InsightsLists, meta: { guest: true } },
-  { path: '/query-log', name: 'query-log', component: QueryLog },
+  { path: '/query-log', name: 'query-log', component: QueryLog, meta: { cap: 'querylog' } },
   { path: '/updates', name: 'updates', component: Updates },
-  { path: '/provision', name: 'provision', component: Provision, meta: { editor: true } },
+  { path: '/provision', name: 'provision', component: Provision, meta: { cap: 'provision' } },
+  { path: '/profile', name: 'profile', component: Profile },
   { path: '/users', name: 'users', component: Users, meta: { admin: true } },
 ]
 
@@ -65,6 +83,9 @@ router.beforeEach(async (to) => {
   }
   if (to.meta.admin && !auth.isAdmin) return { name: 'dashboard' }
   if (to.meta.editor && !auth.isEditor) return { name: 'dashboard' }
+  if (to.meta.cap && !auth.can(to.meta.cap)) return { name: 'dashboard' }
+  // The admin asked for two-step sign-in and this person has not set it up yet: only the profile is open.
+  if (auth.user?.two_step_required && to.name !== 'profile') return { name: 'profile' }
   return true
 })
 

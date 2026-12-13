@@ -41,9 +41,12 @@ from fastapi.responses import StreamingResponse
 
 from ..certs import verify_for
 from ..config import settings
-from ..deps import RequireEditor, SessionDep, user_has_role
-from ..models import Role, Server, User
+from .. import permissions
+from ..deps import cap_dep, SessionDep
+from ..models import Server, User
 from ..security import create_proxy_token, decode_proxy_token, decrypt_secret
+
+RequireCap = cap_dep("server_ui")
 
 router = APIRouter(prefix="/api/servers", tags=["proxy"])
 
@@ -195,7 +198,7 @@ def _authorize(request: Request, server_id: int, session: SessionDep) -> Server:
 
     # A valid signature is not proof of current authorization: re-check the user.
     user = session.get(User, user_id)
-    if user is None or not user.is_active or not user_has_role(user, Role.editor):
+    if user is None or not user.is_active or not permissions.can(session, user, "server_ui"):
         raise HTTPException(status_code=403, detail="Not authorized for this server UI")
 
     server = session.get(Server, server_id)
@@ -205,7 +208,7 @@ def _authorize(request: Request, server_id: int, session: SessionDep) -> Server:
 
 
 @router.post("/{server_id}/ui-session")
-def ui_session(server_id: int, user: RequireEditor, session: SessionDep, response: Response):
+def ui_session(server_id: int, user: RequireCap, session: SessionDep, response: Response):
     """Mint a path-scoped cookie that authorizes embedding this server's UI."""
     if not settings.ui_proxy_enabled:
         raise HTTPException(status_code=404, detail="Embedded UI proxy is disabled")

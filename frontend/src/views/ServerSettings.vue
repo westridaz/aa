@@ -199,7 +199,7 @@ onMounted(load)
       <h1>{{ t('Server settings') }}</h1>
       <div class="subtitle">{{ t('What every AdGuard Home should be set to, held in place by sync.') }}</div>
     </div>
-    <div v-if="auth.isEditor && hasTarget" class="flex" style="gap:10px">
+    <div v-if="auth.can('settings') && hasTarget" class="flex" style="gap:10px">
       <button class="btn" :disabled="!dirty || saving" @click="loadDraft">{{ t('Discard') }}</button>
       <button class="btn btn-primary" :disabled="!dirty || saving" @click="save">
         <span v-if="saving" class="spinner"></span><span>{{ t('Save settings') }}</span>
@@ -235,7 +235,7 @@ onMounted(load)
         <template v-else-if="scope === 'zone'">{{ t('Applies to servers in this zone. Settings you tick here replace the fleet-wide choice; the rest are inherited.') }}</template>
         <template v-else>{{ t('Applies to this server only. Settings you tick here replace the zone and fleet-wide choices.') }}</template>
       </p>
-      <div v-if="auth.isEditor && servers.length" class="scope-row" style="margin-top:12px">
+      <div v-if="auth.can('settings') && servers.length" class="scope-row" style="margin-top:12px">
         <select v-model="readFrom" :aria-label="t('Server to copy from')">
           <option :value="null" disabled>{{ t('Copy from a server…') }}</option>
           <option v-for="s in servers" :key="s.id" :value="s.id">{{ s.name }}</option>
@@ -267,7 +267,7 @@ onMounted(load)
       </div>
       <div class="setting-list">
         <div v-for="f in sec.fields" :key="f.key" class="setting-row" :class="{ off: !enabled[f.key] }">
-          <input type="checkbox" :id="'sync-' + f.key" v-model="enabled[f.key]" :disabled="!auth.isEditor || !hasTarget"
+          <input type="checkbox" :id="'sync-' + f.key" v-model="enabled[f.key]" :disabled="!auth.can('settings') || !hasTarget"
                  :aria-label="t('Sync {name}', { name: t(f.label) })" />
           <div class="setting-text">
             <label :for="'sync-' + f.key" class="setting-label">{{ t(f.label) }}</label>
@@ -277,19 +277,19 @@ onMounted(load)
             </div>
           </div>
           <div class="setting-control">
-            <select v-if="f.kind === 'bool'" v-model="ui[f.key]" :disabled="!enabled[f.key] || !auth.isEditor" :aria-label="t(f.label)">
+            <select v-if="f.kind === 'bool'" v-model="ui[f.key]" :disabled="!enabled[f.key] || !auth.can('settings')" :aria-label="t(f.label)">
               <option :value="true">{{ t('On') }}</option>
               <option :value="false">{{ t('Off') }}</option>
             </select>
-            <select v-else-if="f.kind === 'enum'" v-model="ui[f.key]" :disabled="!enabled[f.key] || !auth.isEditor" :aria-label="t(f.label)">
+            <select v-else-if="f.kind === 'enum'" v-model="ui[f.key]" :disabled="!enabled[f.key] || !auth.can('settings')" :aria-label="t(f.label)">
               <option v-for="c in f.choices" :key="String(c.value)" :value="c.value">{{ t(c.label) }}</option>
             </select>
             <input v-else-if="f.kind === 'int'" type="number" v-model="ui[f.key]" :min="f.min" :max="f.max"
-                   :disabled="!enabled[f.key] || !auth.isEditor" :aria-label="t(f.label)" />
+                   :disabled="!enabled[f.key] || !auth.can('settings')" :aria-label="t(f.label)" />
             <textarea v-else-if="['lines', 'ips', 'leases'].includes(f.kind)" v-model="ui[f.key]" rows="4" spellcheck="false"
                       :placeholder="f.kind === 'leases' ? 'aa:bb:cc:dd:ee:ff 192.168.1.20 printer' : ''"
-                      :disabled="!enabled[f.key] || !auth.isEditor" :aria-label="t(f.label)"></textarea>
-            <input v-else v-model="ui[f.key]" :disabled="!enabled[f.key] || !auth.isEditor" :aria-label="t(f.label)" />
+                      :disabled="!enabled[f.key] || !auth.can('settings')" :aria-label="t(f.label)"></textarea>
+            <input v-else v-model="ui[f.key]" :disabled="!enabled[f.key] || !auth.can('settings')" :aria-label="t(f.label)" />
           </div>
         </div>
       </div>

@@ -4,12 +4,14 @@ import App from './App.vue'
 import router from './router'
 import { initTheme } from './theme'
 import i18n, { initLang } from './i18n'
+import { applyLook } from './prefs'
 // Registers the save -> "pushing to servers" watcher.
 import './syncActivity'
 import './style.css'
 
 initTheme()
 initLang()
+applyLook()
 createApp(App).use(createPinia()).use(router).use(i18n).mount('#app')
 
 // Register the PWA service worker (enables install + offline app shell).

@@ -53,12 +53,45 @@ class UserRead(BaseModel):
     id: int
     username: str
     email: Optional[str]
+    display_name: Optional[str] = None
+    created_via: Optional[str] = None
+    avatar_color: Optional[str] = None
+    last_login_at: Optional[datetime] = None
+    recovery_codes_left: int = 0
     role: Role
+    totp_enabled: bool = False
+    pending_activation: bool = False
+    two_step_required: bool = False       # must set up two-step sign-in before doing anything else
+    permissions: list[str] = []           # what this person may do (see permissions.py)
     is_active: bool
     oidc_sub: Optional[str]
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class ProfileUpdate(BaseModel):
+    display_name: Optional[str] = None
+    email: Optional[str] = None
+    avatar_color: Optional[str] = None
+
+
+class TotpPassword(BaseModel):
+    password: str
+
+
+class TotpCode(BaseModel):
+    code: str
+
+
+class TotpDisable(BaseModel):
+    password: str
+    code: str
+
+
+class PasswordChange(BaseModel):
+    current_password: str
+    new_password: str
 
 
 class UserCreate(BaseModel):
@@ -69,6 +102,7 @@ class UserCreate(BaseModel):
 
 
 class UserUpdate(BaseModel):
+    username: Optional[str] = None
     email: Optional[str] = None
     role: Optional[Role] = None
     is_active: Optional[bool] = None

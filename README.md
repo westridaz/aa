@@ -42,9 +42,11 @@ hosts can reach.
 **1. Get the files**
 
 ```bash
-git clone https://github.com/westridaz/adguard-admin.git
-cd adguard-admin
+git clone https://github.com/westridaz/aa.git
+cd aa
 ```
+
+The repository and its image are private. Clone with a GitHub token that can read the repo, and run `docker login ghcr.io -u westridaz` once with a token that has `read:packages` before `docker compose pull`.
 
 **2. Create `.env`**
 

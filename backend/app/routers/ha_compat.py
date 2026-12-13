@@ -48,7 +48,7 @@ from sqlmodel import select
 from .. import APP_VERSION
 from ..adguard_client import AdGuardClient, Rewrite
 from ..config import parse_compat_scope, settings
-from ..deps import SessionDep, user_has_role
+from ..deps import SessionDep
 from ..fleet import Outcome, as_number, fan_out, load_targets
 from ..models import (
     ConfigScope,
@@ -56,7 +56,6 @@ from ..models import (
     FilterKind,
     FilterList,
     RecordScope,
-    Role,
     Server,
     User,
     Zone,
@@ -193,10 +192,11 @@ def compat_user(
 CompatUser = Annotated[User, Depends(compat_user)]
 
 
-def compat_editor(user: CompatUser) -> User:
-    if not user_has_role(user, Role.editor):
+def compat_editor(user: CompatUser, session: SessionDep) -> User:
+    from .. import permissions
+    if not permissions.can(session, user, "records"):          # it changes DNS rewrites, so it follows that permission
         raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail="Requires editor role or higher"
+            status_code=status.HTTP_403_FORBIDDEN, detail="Your role may not change DNS records"
         )
     return user
 

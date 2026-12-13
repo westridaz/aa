@@ -18,9 +18,11 @@ from ..adguard_client import AdGuardClient, AdGuardError
 from ..certs import verify_for
 from ..config import settings
 from ..database import engine
-from ..deps import CurrentUser
+from ..deps import cap_dep
 from ..models import Server
 from ..security import decrypt_secret
+
+RequireCap = cap_dep("querylog")
 
 router = APIRouter(prefix="/api/querylog", tags=["querylog"])
 
@@ -77,7 +79,7 @@ async def _fetch(srv: dict, params: dict) -> tuple[dict, list]:
 
 @router.get("")
 async def query_log(
-    _: CurrentUser,
+    _: RequireCap,
     zone_id: int | None = Query(default=None),
     server_id: int | None = Query(default=None),
     search: str | None = Query(default=None),

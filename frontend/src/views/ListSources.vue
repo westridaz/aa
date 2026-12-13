@@ -1,5 +1,6 @@
 <script setup>
 import ListsNav from '../components/ListsNav.vue'
+import { fmtDateTime } from '../format'
 import TableSearch from '../components/TableSearch.vue'
 import TablePager from '../components/TablePager.vue'
 import { usePaged } from '../utils/paged'
@@ -22,7 +23,7 @@ const loading = ref(true)
 const busy = ref(0)
 
 const num = (n) => (n == null ? '—' : Number(n).toLocaleString(localeTag()))
-function fmt(d) { return d ? new Date(d).toLocaleString(localeTag()) : '—' }
+function fmt(d) { return d ? fmtDateTime(d) : '—' }
 function ago(d) {
   if (!d) return t('never')
   const s = Math.max(0, (Date.now() - new Date(d.endsWith('Z') || d.includes('+') ? d : d + 'Z').getTime()) / 1000)
@@ -122,7 +123,7 @@ async function openHistory(s) {
   <ListsNav />
   <div class="topbar">
     <h1>{{ t('Sources') }}</h1>
-    <button v-if="auth.isEditor" class="btn btn-primary" @click="open(null)">{{ t('+ Add source') }}</button>
+    <button v-if="auth.can('lists')" class="btn btn-primary" @click="open(null)">{{ t('+ Add source') }}</button>
   </div>
   <div class="content">
     <div v-if="msg" class="alert alert-success" @click="msg = ''">{{ msg }}</div>
@@ -151,12 +152,12 @@ async function openHistory(s) {
             <td :data-label="t('Last refresh')"><span :title="fmt(s.last_ok_at)">{{ ago(s.last_ok_at) }}</span></td>
             <td :data-label="t('Next refresh')">{{ nextRefresh(s) }}</td>
             <td class="row-actions">
-              <button v-if="auth.isEditor" class="btn btn-sm btn-icon" :title="t('Refresh now')" :aria-label="t('Refresh now')"
+              <button v-if="auth.can('lists')" class="btn btn-sm btn-icon" :title="t('Refresh now')" :aria-label="t('Refresh now')"
                       :disabled="busy > 0 || !s.enabled" @click="refreshNow(s)"><Icon name="refresh" :size="16" /></button>
-              <button v-if="auth.isEditor" class="btn btn-sm btn-icon" :title="t('Edit')" :aria-label="t('Edit')" @click="open(s)"><Icon name="edit" :size="16" /></button>
+              <button v-if="auth.can('lists')" class="btn btn-sm btn-icon" :title="t('Edit')" :aria-label="t('Edit')" @click="open(s)"><Icon name="edit" :size="16" /></button>
               <ActionMenu>
                 <button class="menu-item" @click="openHistory(s)">{{ t('History') }}</button>
-                <template v-if="auth.isEditor">
+                <template v-if="auth.can('lists')">
                   <button class="menu-item" @click="toggle(s)">{{ s.enabled ? t('Disable') : t('Enable') }}</button>
                   <div class="menu-divider"></div>
                   <button class="menu-item danger" @click="remove(s)">{{ t('Delete') }}</button>

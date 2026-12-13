@@ -3,9 +3,11 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, HTTPException, Query, status
 from sqlmodel import select
 
-from ..deps import CurrentUser, RequireEditor, SessionDep
+from ..deps import CurrentUser, cap_dep, SessionDep
 from ..models import DNSRecord, RecordScope, Zone
 from ..schemas import RecordCreate, RecordRead, RecordUpdate
+
+RequireCap = cap_dep("records")
 
 router = APIRouter(prefix="/api/records", tags=["records"])
 
@@ -37,7 +39,7 @@ def list_records(
 
 
 @router.post("", response_model=RecordRead, status_code=status.HTTP_201_CREATED)
-def create_record(payload: RecordCreate, _: RequireEditor, session: SessionDep):
+def create_record(payload: RecordCreate, _: RequireCap, session: SessionDep):
     _validate_scope(session, payload.scope, payload.zone_ids)
     record = DNSRecord(
         domain=payload.domain.strip().lower(),
@@ -54,7 +56,7 @@ def create_record(payload: RecordCreate, _: RequireEditor, session: SessionDep):
 
 
 @router.patch("/{record_id}", response_model=RecordRead)
-def update_record(record_id: int, payload: RecordUpdate, _: RequireEditor, session: SessionDep):
+def update_record(record_id: int, payload: RecordUpdate, _: RequireCap, session: SessionDep):
     record = session.get(DNSRecord, record_id)
     if not record:
         raise HTTPException(status_code=404, detail="Record not found")
@@ -82,7 +84,7 @@ def update_record(record_id: int, payload: RecordUpdate, _: RequireEditor, sessi
 
 
 @router.delete("/{record_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_record(record_id: int, _: RequireEditor, session: SessionDep):
+def delete_record(record_id: int, _: RequireCap, session: SessionDep):
     record = session.get(DNSRecord, record_id)
     if not record:
         raise HTTPException(status_code=404, detail="Record not found")

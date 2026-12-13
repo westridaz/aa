@@ -2,7 +2,7 @@ name: Build and publish image
 
 on:
   push:
-    branches: [main, lists-section]
+    branches: [main, "testing/**"]
     tags: ["v*"]
   workflow_dispatch:
 

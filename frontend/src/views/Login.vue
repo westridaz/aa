@@ -1,16 +1,19 @@
 <script setup>
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
-import { useRouter } from 'vue-router'
+import { brand } from '../prefs'
+import { useRoute, useRouter } from 'vue-router'
 import { useAuth } from '../stores/auth'
 import Icon from '../components/Icon.vue'
 import ThemeSwitch from '../components/ThemeSwitch.vue'
 import LangPicker from '../components/LangPicker.vue'
-import { t, localeTag } from '../i18n'
+import { t } from '../i18n'
 import api from '../api'
 import { copyText } from '../utils/clipboard'
 
 const auth = useAuth()
 const router = useRouter()
+const route = useRoute()
+const notice = computed(() => (route.query.activated ? t('Your account is activated. Sign in below.') : route.query.reset ? t('Your password was changed. Sign in with the new one.') : route.query.restored ? t('The backup was restored. Sign in again.') : ''))
 const username = ref('')
 const password = ref('')
 const error = ref('')
@@ -72,6 +75,8 @@ onMounted(async () => {
   }
 })
 
+const otp = ref('')
+const needOtp = ref(false)
 const guestBusy = ref(false)
 async function continueAsGuest() {
   error.value = ''
@@ -88,10 +93,18 @@ async function submit() {
   error.value = ''
   loading.value = true
   try {
-    await auth.login(username.value, password.value)
+    await auth.login(username.value, password.value, needOtp.value ? otp.value : '')
     router.push('/')
   } catch (e) {
-    error.value = e.response?.data?.detail || t('Login failed')
+    if (e.response?.headers?.['x-otp-required']) {
+      // Password accepted; the account has a second step. Ask for the code instead of failing.
+      const first = !needOtp.value
+      needOtp.value = true
+      error.value = first ? '' : t('That code is not correct')
+      otp.value = ''
+    } else {
+      error.value = e.response?.data?.detail || t('Login failed')
+    }
   } finally {
     loading.value = false
   }
@@ -105,20 +118,30 @@ function oidcLogin() {
 <template>
   <div class="login-wrap" :class="{ split: lists.length }">
     <div class="login-card">
-      <div class="login-logo"><img src="/icon.svg" class="login-icon" alt="AdGuard Admin" /></div>
-      <h1>AdGuard Admin</h1>
+      <div class="login-logo"><img src="/icon.svg" class="login-icon" :alt="brand.name" /></div>
+      <h1>{{ brand.name }}</h1>
       <p class="login-sub">{{ t('Sign in to manage your DNS fleet') }}</p>
 
+      <div v-if="notice && !error" class="alert alert-success">{{ notice }}</div>
       <div v-if="error" class="alert alert-error">{{ error }}</div>
 
       <form @submit.prevent="submit">
         <div class="form-row">
           <label>{{ t('Username') }}</label>
-          <input v-model="username" autocomplete="username" required />
+          <input v-model="username" autocomplete="username" required :readonly="needOtp" />
         </div>
         <div class="form-row">
           <label>{{ t('Password') }}</label>
-          <input v-model="password" type="password" autocomplete="current-password" required />
+          <input v-model="password" type="password" autocomplete="current-password" required :readonly="needOtp" />
+          <div v-if="!needOtp && (auth.signupEnabled || auth.resetEnabled)" class="login-aux">
+            <span v-if="auth.signupEnabled">{{ t('No account yet?') }} <router-link to="/register">{{ t('Create an account') }}</router-link></span>
+            <router-link v-if="auth.resetEnabled" to="/forgot" class="forgot-link">{{ t('Forgot password?') }}</router-link>
+          </div>
+        </div>
+        <div v-if="needOtp" class="form-row">
+          <label for="otp">{{ t('Code from your authenticator app') }}</label>
+          <input id="otp" v-model="otp" inputmode="numeric" autocomplete="one-time-code" autofocus required />
+          <div class="hint">{{ t('Lost your phone? Use one of your recovery codes instead.') }}</div>
         </div>
         <button class="btn btn-primary" style="width:100%" :disabled="loading">
           <span v-if="loading" class="spinner"></span>
@@ -126,6 +149,7 @@ function oidcLogin() {
         </button>
       </form>
 
+      <div v-if="auth.guestEnabled" class="divider">{{ t('or') }}</div>
       <button v-if="auth.guestEnabled" type="button" class="btn guest-btn" :disabled="guestBusy" @click="continueAsGuest">{{ t('Continue as guest') }}</button>
 
       <template v-if="auth.oidcEnabled">
@@ -179,8 +203,8 @@ function oidcLogin() {
               <template v-else>{{ r.name }}</template>
             </td>
             <td :data-label="t(guide.columns[1])" class="guide-rules">{{ r.list_domains == null ? '—' : num(r.list_domains) }}</td>
-            <td :data-label="t(guide.columns[2])">{{ r.best_for }}</td>
-            <td :data-label="t(guide.columns[3])">{{ r.risk }}</td>
+            <td :data-label="t(guide.columns[2])">{{ t(r.best_for) }}</td>
+            <td :data-label="t(guide.columns[3])">{{ t(r.risk) }}</td>
             <td v-if="hasAddress" :data-label="t('Address')" class="guide-addr">
               <template v-if="r.list_url">
                 <button type="button" class="btn btn-sm" :title="t('Copy address')" @click="copy({ url: r.list_url, slug: 'guide-' + r.name })">
@@ -193,5 +217,6 @@ function oidcLogin() {
         </tbody>
       </table>
     </section>
+    <footer v-if="brand.footer" class="login-footer">{{ brand.footer }}</footer>
   </div>
 </template>

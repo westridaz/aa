@@ -1,5 +1,6 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { brand } from './prefs'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuth } from './stores/auth'
 import { fleet, startFleetPolling, stopFleetPolling } from './fleetStatus'
@@ -14,7 +15,7 @@ const route = useRoute()
 const router = useRouter()
 const auth = useAuth()
 
-const showShell = computed(() => route.name !== 'login' && auth.isAuthenticated)
+const showShell = computed(() => !route.meta.public && auth.isAuthenticated)
 const navOpen = ref(false)
 // Close the mobile drawer on navigation.
 watch(() => route.fullPath, () => { navOpen.value = false })
@@ -26,28 +27,29 @@ const allSections = computed(() => [
     { to: '/', label: t('Overview') },
   ] },
   { id: 'insights', label: t('Insights'), icon: 'traffic', items: [
-    { to: '/traffic', label: t('Traffic') },
-    { to: '/query-log', label: t('Query Log') },
     { to: '/insights/lists', label: t('Lists') },
+    { to: '/traffic', label: t('Traffic') },
+    ...(auth.can('querylog') ? [{ to: '/query-log', label: t('Query Log') }] : []),
   ] },
   { id: 'fleet', label: t('Fleet'), icon: 'zones', items: [
     { to: '/zones', label: t('Zones') },
     { to: '/hosts', label: t('Hosts') },
     { to: '/servers', label: t('Servers') },
     { to: '/load-balancers', label: t('Load Balancers') },
-    { to: '/lists', label: t('Lists') },
   ] },
   { id: 'dns', label: t('DNS'), icon: 'servers', items: [
-    { to: '/records', label: t('Records') },
-    { to: '/dns-settings', label: t('Upstreams') },
-    { to: '/filtering', label: t('Filtering') },
-    { to: '/settings', label: t('Settings') },
     { to: '/clients', label: t('Clients') },
+    { to: '/filtering', label: t('Filtering') },
+    { to: '/lists', label: t('Filter lists') },
+    { to: '/records', label: t('Records') },
+    { to: '/settings', label: t('Settings') },
+    { to: '/dns-settings', label: t('Upstreams') },
   ] },
   { id: 'system', label: t('System'), icon: 'settings', items: [
+    ...(auth.isAdmin ? [{ to: '/general', label: t('General') }, { to: '/backup', label: t('Backup & Recovery') }, { to: '/notifications', label: t('Notifications') }] : []),
+    ...(auth.can('provision') ? [{ to: '/provision', label: t('Provisioning') }] : []),
     { to: '/updates', label: t('Updates') },
-    ...(auth.isEditor ? [{ to: '/provision', label: t('Provisioning') }] : []),
-    ...(auth.isAdmin ? [{ to: '/users', label: t('Users') }] : []),
+    ...(auth.isAdmin ? [{ to: '/users', label: t('Users') }, { to: '/audit', label: t('Audit log') }] : []),
   ] },
 ])
 // A guest sees the Overview, the list pages and the list insights, nothing else.
@@ -93,6 +95,7 @@ const roleLabel = computed(() => {
   const r = auth.user?.role
   return { admin: t('Administrator'), editor: t('Editor'), viewer: t('Viewer'), guest: t('Read-only') }[r] || r
 })
+const shownName = computed(() => (auth.isGuest ? t('Guest') : auth.user?.display_name || auth.user?.username || ''))
 const userMenu = ref(false)
 const userBox = ref(null)
 function onDocClick(e) {
@@ -100,6 +103,8 @@ function onDocClick(e) {
 }
 function onUserKey(e) { if (e.key === 'Escape') userMenu.value = false }
 onMounted(() => {
+  auth.loadConfig()                       // the look and branding are public, so they apply on every page
+
   document.addEventListener('keydown', onGlobalKey)
   document.addEventListener('click', onDocClick)
 })
@@ -141,6 +146,11 @@ function openFailed() {
   router.push('/servers')
 }
 
+function openProfile() {
+  userMenu.value = false
+  router.push('/profile')
+}
+
 function logout() {
   auth.logout()
   router.push('/login')
@@ -153,7 +163,10 @@ function logout() {
     <header class="mobile-topbar">
       <button class="hamburger" :aria-label="t('Menu')" :aria-expanded="navOpen" @click="navOpen = !navOpen"><Icon name="menu" :size="22" /></button>
       <img src="/icon.svg" class="brand-icon" alt="" />
-      <span style="font-weight:700">AdGuard Admin</span>
+      <span style="font-weight:700">{{ brand.name }}</span>
+      <button class="topbar-exit" type="button" :title="auth.isGuest ? t('Leave guest session') : t('Sign out')" :aria-label="auth.isGuest ? t('Leave guest session') : t('Sign out')" @click="logout">
+        <Icon name="logout" :size="18" /><span v-if="auth.isGuest">{{ t('Sign in') }}</span>
+      </button>
     </header>
     <div v-if="navOpen" class="nav-overlay" @click="navOpen = false"></div>
 
@@ -161,8 +174,8 @@ function logout() {
       <div class="brand">
         <img src="/icon.svg" class="brand-icon" alt="" />
         <div class="brand-text">
-          <span class="brand-name">AdGuard Admin</span>
-          <span class="brand-sub">{{ t('DNS fleet manager') }}</span>
+          <span class="brand-name">{{ brand.name }}</span>
+          <span class="brand-sub">{{ brand.tagline || t('DNS fleet manager') }}</span>
         </div>
         <button class="icon-btn collapse-btn" type="button" :aria-label="collapsed ? t('Expand menu') : t('Collapse menu')"
                 :title="collapsed ? t('Expand menu') : t('Collapse menu')" @click="toggleCollapsed">
@@ -182,12 +195,15 @@ function logout() {
             <button class="menu-item" type="button" role="menuitem" @click="logout"><Icon name="users" :size="16" /> {{ t('Sign in') }}</button>
             <button class="menu-item" type="button" role="menuitem" @click="logout"><Icon name="logout" :size="16" /> {{ t('Leave guest session') }}</button>
           </template>
-          <button v-else class="menu-item" type="button" role="menuitem" @click="logout"><Icon name="logout" :size="16" /> {{ t('Sign out') }}</button>
+          <template v-else>
+            <button class="menu-item" type="button" role="menuitem" @click="openProfile"><Icon name="users" :size="16" /> {{ t('Profile') }}</button>
+            <button class="menu-item" type="button" role="menuitem" @click="logout"><Icon name="logout" :size="16" /> {{ t('Sign out') }}</button>
+          </template>
         </div>
         <button class="user-card" type="button" :aria-expanded="userMenu" aria-haspopup="menu" @click="userMenu = !userMenu">
-          <span class="avatar">{{ (auth.user?.username || '?').slice(0, 1).toUpperCase() }}</span>
+          <span class="avatar" :class="'av-' + (auth.user?.avatar_color || 'green')">{{ (shownName || '?').slice(0, 1).toUpperCase() }}</span>
           <span class="user-text">
-            <span class="user">{{ auth.isGuest ? t('Guest') : auth.user?.username }}</span>
+            <span class="user">{{ shownName }}</span>
             <span class="role">{{ roleLabel }}</span>
           </span>
           <Icon name="chevron" :size="14" class="chev" />
@@ -197,7 +213,7 @@ function logout() {
     <div class="main" :class="{ collapsed }">
       <header class="shell-top">
         <nav class="crumbs" :aria-label="t('Breadcrumb')">
-          <span class="crumb-root">AdGuard Admin</span>
+          <span class="crumb-root">{{ brand.name }}</span>
           <template v-if="current">
             <Icon name="chevron" :size="14" class="crumb-sep" />
             <span :class="{ 'crumb-current': current.items.length === 1 }">{{ current.label }}</span>
@@ -226,6 +242,7 @@ function logout() {
         <router-link v-for="item in current.items" :key="item.to" :to="item.to" class="tab" :class="{ active: isActive(item) }">{{ item.label }}</router-link>
       </nav>
       <router-view />
+      <footer v-if="brand.footer" class="site-footer">{{ brand.footer }}</footer>
     </div>
     <CommandPalette :open="paletteOpen" :items="paletteItems" @close="paletteOpen = false" />
     <div v-if="syncToast" class="sync-toast" :class="syncToast.kind" role="status" aria-live="polite">
