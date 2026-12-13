@@ -290,6 +290,29 @@ func (m *Manager) converge(ctx context.Context, name string, e *entry) {
 	}
 	out, err := e.role.Converge(ctx, spec, hash, report)
 	m.mu.Lock()
+	// A newer spec may have been stored while this one was converging. The result
+	// below is about the spec that was snapshotted, so it is recorded as exactly
+	// that (the applied hash) and must not make the newer spec look finished: the
+	// state and message stay those of the newer spec, and the loop runs again.
+	superseded := e.desiredHash != hash
+	if superseded {
+		if err == nil {
+			e.common.AppliedHash = hash
+			e.common.Version = out.Version
+		} else {
+			m.logger.Printf("%s: converge of a superseded spec failed: %v", name, err)
+		}
+		c := e.common
+		m.mu.Unlock()
+		if raw, jerr := json.Marshal(c); jerr == nil {
+			_ = config.WriteFileAtomic(filepath.Join(m.dirs.Status(), name+".json"), raw, 0o600)
+		}
+		select {
+		case e.wake <- struct{}{}:
+		default:
+		}
+		return
+	}
 	if err != nil {
 		e.common.State = "error"
 		e.common.Message = err.Error()

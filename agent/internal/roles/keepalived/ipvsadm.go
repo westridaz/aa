@@ -8,6 +8,7 @@ import (
 // ipvsService is one virtual service as ipvsadm lists it.
 type ipvsService struct {
 	Proto string // UDP, TCP, SCTP
+	Sched string // scheduler as listed (wlc, rr, ...), plain listing only
 	Addr  string // host:port as printed
 	Dests map[string]*ipvsDest
 	Order []string
@@ -16,6 +17,7 @@ type ipvsService struct {
 // ipvsDest is one real server inside a service, merged from the three listings.
 type ipvsDest struct {
 	Addr        string
+	Forward     string // Route (direct routing), Masq, Tunnel; plain listing only
 	Weight      int
 	ActiveConns float64
 	InactConns  float64
@@ -57,6 +59,9 @@ func parseListing(text, kind string, into map[string]*ipvsService) []string {
 				into[key] = svc
 			}
 			order = append(order, key)
+			if kind == "plain" && len(fields) > 2 {
+				svc.Sched = fields[2]
+			}
 			cur = svc
 			continue
 		}
@@ -77,6 +82,7 @@ func parseListing(text, kind string, into map[string]*ipvsService) []string {
 		switch kind {
 		case "plain": // Forward Weight ActiveConn InActConn
 			if len(nums) >= 4 {
+				d.Forward = nums[0]
 				d.Weight = int(bigNum(nums[1]))
 				d.seenWeight = true
 				d.ActiveConns = bigNum(nums[2])

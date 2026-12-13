@@ -104,3 +104,65 @@ func TestManagerLifecycle(t *testing.T) {
 		t.Fatalf("status after reload: %v", st)
 	}
 }
+
+// gatedRole converges only when released, so a test can store a newer spec
+// while an older one is still being applied.
+type gatedRole struct {
+	fakeRole
+	entered chan struct{}
+	release chan struct{}
+	failOld bool
+}
+
+func (b *gatedRole) Converge(ctx context.Context, spec any, hash string, report Reporter) (Outcome, error) {
+	b.entered <- struct{}{}
+	<-b.release
+	if b.failOld {
+		return Outcome{}, errors.New("old spec failed")
+	}
+	return Outcome{Version: "1.2.3", Enabled: true}, nil
+}
+
+// A completion for a spec that has since been replaced must not make the newer
+// spec look applied or ready: the applied hash says what really happened, the
+// state stays that of the newer spec, and it is converged next.
+func TestObsoleteConvergeResultDoesNotCompleteTheNewerSpec(t *testing.T) {
+	for _, failOld := range []bool{false, true} {
+		dirs := config.Dirs{Config: t.TempDir(), State: t.TempDir()}
+		role := &gatedRole{entered: make(chan struct{}, 4), release: make(chan struct{}), failOld: failOld}
+		m := NewManager(dirs, log.New(io.Discard, "", 0), role)
+		h1, err := m.Put("fake", []byte(`{"enabled":true,"v":1}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan struct{})
+		go func() { m.ConvergeNow(context.Background(), "fake"); close(done) }()
+		<-role.entered // spec 1 is converging
+		h2, err := m.Put("fake", []byte(`{"enabled":true,"v":2}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		role.release <- struct{}{}
+		<-done
+		c := m.Common("fake")
+		if c.DesiredHash != h2 || c.State != "installing" {
+			t.Fatalf("failOld=%v: the newer spec was completed by an obsolete result: %+v", failOld, c)
+		}
+		if failOld && c.AppliedHash == h1 {
+			t.Fatal("a failed convergence recorded an applied hash")
+		}
+		if !failOld && c.AppliedHash != h1 {
+			t.Fatalf("the spec that was applied is recorded as it truly is: %+v", c)
+		}
+		if c.AppliedHash == h2 {
+			t.Fatal("the newer spec must not count as applied")
+		}
+		// The newer spec is then converged normally.
+		go func() { role.release <- struct{}{} }()
+		role.failOld = false
+		m.ConvergeNow(context.Background(), "fake")
+		if c := m.Common("fake"); c.State != "ready" || c.AppliedHash != h2 {
+			t.Fatalf("the newer spec did not converge afterwards: %+v", c)
+		}
+	}
+}

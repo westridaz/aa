@@ -155,6 +155,23 @@ type Role struct {
 	// rendered. The control plane compares them with what it asked for, so an
 	// accepted specification is never mistaken for an applied one.
 	appliedServices []string
+
+	// txMu serialises everything that changes keepalived or the IPVS table: a
+	// configuration transaction, a drain, a re-applied drain. Periodic
+	// reconciliation therefore cannot interleave with a transaction in progress.
+	txMu sync.Mutex
+	txn  *configTxnStatus // the last transaction's outcome, for Status
+
+	// Bounds and clocks of the apply transaction; tests shorten them.
+	ValidateTimeout time.Duration
+	VerifyTimeout   time.Duration
+	VerifyInterval  time.Duration
+	BackoffBase     time.Duration
+	BackoffMax      time.Duration
+	Sleep           func(time.Duration)
+	// Systemd reports whether systemd manages this host; nil means ask the host.
+	// A seam for tests of the apply transaction.
+	Systemd func() bool
 }
 
 // New builds a role with production defaults.
@@ -172,6 +189,13 @@ func NewWithDirs(h services.Host, dirs config.Dirs) *Role {
 		Now:        time.Now,
 		Logger:     log.Default(),
 		drained:    map[string]bool{},
+
+		ValidateTimeout: 15 * time.Second,
+		VerifyTimeout:   10 * time.Second,
+		VerifyInterval:  500 * time.Millisecond,
+		BackoffBase:     time.Minute,
+		BackoffMax:      15 * time.Minute,
+		Sleep:           time.Sleep,
 	}
 	if dirs.State != "" {
 		if raw, err := os.ReadFile(r.drainedPath()); err == nil {
@@ -184,6 +208,13 @@ func NewWithDirs(h services.Host, dirs config.Dirs) *Role {
 		}
 	}
 	return r
+}
+
+func (r *Role) hasSystemd() bool {
+	if r.Systemd != nil {
+		return r.Systemd()
+	}
+	return r.Host.HasSystemd()
 }
 
 func (r *Role) Name() string { return "keepalived" }
@@ -645,9 +676,14 @@ func (r *Role) VIPOwner(vip string) bool {
 // Converge installs, renders and (re)starts keepalived.
 func (r *Role) Converge(ctx context.Context, spec any, hash string, report roles.Reporter) (roles.Outcome, error) {
 	s := spec.(*Spec)
-	if !r.Host.HasSystemd() {
+	if !r.hasSystemd() {
 		return roles.Outcome{}, errors.New("keepalived needs systemd")
 	}
+	// One transaction at a time, from the first host change to the last: the
+	// package install, modprobe and sysctl are part of it, so a concurrent
+	// reconcile or drain cannot interleave with them.
+	r.txMu.Lock()
+	defer r.txMu.Unlock()
 	if !s.Enabled {
 		_, _, _ = r.Host.R.Run(ctx, "systemctl", "stop", UnitName)
 		r.applyDirectorSysctl(ctx, false)
@@ -693,26 +729,12 @@ func (r *Role) Converge(ctx context.Context, spec any, hash string, report roles
 	r.mu.Lock()
 	r.lastRendered = rendered
 	r.mu.Unlock()
-	current, _ := os.ReadFile(r.ConfPath)
-	changed := string(current) != rendered
-	if changed {
-		if err := config.WriteFileAtomic(r.ConfPath, []byte(rendered), 0o600); err != nil {
-			return roles.Outcome{}, err
-		}
-	}
-	if _, _, err := r.Host.R.Run(ctx, "systemctl", "enable", "--now", UnitName); err != nil {
+	// The configuration is applied as a transaction (apply.go): validated by
+	// keepalived itself, replaced atomically, applied with the least disruptive
+	// operation that is safe, verified against the kernel, and rolled back to the
+	// last known good on any failure. Nothing below runs unless it succeeded.
+	if err := r.applyConfig(ctx, s, rendered, report); err != nil {
 		return roles.Outcome{}, err
-	}
-	if changed {
-		report("installing", "restarting keepalived")
-		if _, _, err := r.Host.R.Run(ctx, "systemctl", "restart", UnitName); err != nil {
-			return roles.Outcome{}, err
-		}
-	}
-	if s.IPVSOn() {
-		if err := r.reapplyDrains(ctx, s); err != nil {
-			report("ready", "drains not re-applied: "+err.Error())
-		}
 	}
 	r.mu.Lock()
 	r.appliedServices = s.IPVS.ServiceIDs()
@@ -779,6 +801,11 @@ func (r *Role) Status(ctx context.Context, spec any, c roles.Common) (any, error
 			out["service_model"] = "explicit"
 			out["applied_services"] = applied
 		}
+	}
+	if ct := r.txnStatus(); ct != nil {
+		// Only present once a configuration transaction has run, so a status taken
+		// before one (and every legacy status golden) is unchanged.
+		out["config_transaction"] = ct
 	}
 	return out, nil
 }
@@ -1137,6 +1164,10 @@ func (r *Role) setWeight(ctx context.Context, v *IPVSSpec, be IPVSBackend, weigh
 // SetDrained sets a backend's IPVS weight to 0 (drain) or back to its spec
 // weight (undrain), and remembers the choice across restarts.
 func (r *Role) SetDrained(ctx context.Context, spec any, name string, drain bool) error {
+	// A drain waits for a configuration transaction in progress and the other way
+	// round, so neither sees the other's half-finished state.
+	r.txMu.Lock()
+	defer r.txMu.Unlock()
 	s, ok := spec.(*Spec)
 	if !ok || s == nil || !s.IPVSOn() {
 		return errors.New("ipvs is not managed on this host")

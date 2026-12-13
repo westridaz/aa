@@ -325,28 +325,21 @@ func TestVIPOwnerIgnoresLoopback(t *testing.T) {
 }
 
 func TestConvergeInstallsIpvsadmAndModule(t *testing.T) {
-	fake := &execx.Fake{Programs: map[string]bool{"systemctl": true, "keepalived": true, "apt-get": true}}
-	fake.Handler = func(name string, args []string) execx.Result {
-		if name == "keepalived" {
-			return execx.Result{Stdout: "Keepalived v2.2.8 (04/04,2023)"}
-		}
-		return execx.Result{}
-	}
-	dir := t.TempDir()
-	r := NewWithDirs(services.Host{R: fake}, config.Dirs{State: dir})
-	r.ConfPath = dir + "/keepalived.conf"
-	r.ModulesLoad = dir + "/ipvs.conf"
-	r.DirectorSysctl = dir + "/director.conf"
+	// Runs against the mocked service manager (txnsim_test.go), so it no longer
+	// depends on the host having systemd.
+	e := newTxnEnv(t)
+	e.sys.programs["ipvsadm"] = false
+	r := e.role
 	r.Interfaces = func() ([]net.Interface, error) { return []net.Interface{{Name: "eth0"}}, nil }
 	r.Addrs = func(net.Interface) ([]net.Addr, error) {
 		_, a, _ := net.ParseCIDR("10.0.0.11/24")
 		a.IP = net.ParseIP("10.0.0.11")
 		return []net.Addr{a}, nil
 	}
-	if !hasSystemdForTest() {
-		t.Skip("needs /run/systemd/system to exercise Converge")
+	spec, err := r.Decode([]byte(ipvsSpecJSON))
+	if err != nil {
+		t.Fatal(err)
 	}
-	spec, _ := r.Decode([]byte(ipvsSpecJSON))
 	out, err := r.Converge(context.Background(), spec, "h", func(string, string) {})
 	if err != nil {
 		t.Fatal(err)
@@ -354,16 +347,16 @@ func TestConvergeInstallsIpvsadmAndModule(t *testing.T) {
 	if out.Version != "2.2.8" || !out.Enabled {
 		t.Fatalf("outcome %+v", out)
 	}
-	var joined []string
-	for _, c := range fake.Calls {
-		joined = append(joined, c.Joined())
-	}
-	all := strings.Join(joined, "\n")
+	all := strings.Join(e.sys.snapshot(), "\n")
 	for _, want := range []string{"apt-get install -y -q ipvsadm", "modprobe ip_vs", "sysctl -w net.ipv4.vs.backup_only=1",
-		"systemctl enable --now keepalived", "systemctl restart keepalived"} {
+		"systemctl enable --now keepalived"} {
 		if !strings.Contains(all, want) {
 			t.Errorf("missing %q in\n%s", want, all)
 		}
+	}
+	// A first install starts the service; it is not started and then restarted.
+	if strings.Contains(all, "systemctl restart keepalived") {
+		t.Errorf("a first install must not restart:\n%s", all)
 	}
 	if raw, err := os.ReadFile(r.DirectorSysctl); err != nil || !strings.Contains(string(raw), "net.ipv4.vs.backup_only = 1") {
 		t.Fatalf("director sysctl file: %v %q", err, raw)
