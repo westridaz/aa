@@ -53,10 +53,8 @@ SIZES = ("xs", "sm", "normal", "md", "lg", "xl")
 LANGUAGES = ("", "en", "nl")          # empty: follow the browser
 TIME_FORMATS = ("24h", "12h")
 DATE_FORMATS = ("DD.MM.YYYY", "DD/MM/YYYY", "MM/DD/YYYY", "YYYY-MM-DD")
-SERVER_NAMES = ("short", "full")      # lb-1 or lb-1.example.com
 DEFAULTS = {
     "font": "system", "font_size": "normal", "language": "", "time_format": "24h", "date_format": "DD.MM.YYYY",
-    "server_names": "short",
     "timezone": "",                       # empty: whatever time zone the browser is in
     "brand_name": "", "tagline": "", "footer": "",     # empty: the built-in name and text
 }
@@ -68,7 +66,7 @@ def get_appearance(session) -> dict:
     row = session.get(AppSetting, KEY)
     saved = row.value if row and isinstance(row.value, dict) else {}
     out = dict(DEFAULTS)
-    choices = {"font": FONTS, "font_size": SIZES, "language": LANGUAGES, "time_format": TIME_FORMATS, "date_format": DATE_FORMATS, "server_names": SERVER_NAMES}
+    choices = {"font": FONTS, "font_size": SIZES, "language": LANGUAGES, "time_format": TIME_FORMATS, "date_format": DATE_FORMATS}
     for k, allowed in choices.items():
         if saved.get(k) in allowed:
             out[k] = saved[k]
@@ -88,7 +86,6 @@ class AppearanceIn(BaseModel):
     language: str = ""
     time_format: str = DEFAULTS["time_format"]
     date_format: str = DEFAULTS["date_format"]
-    server_names: str = DEFAULTS["server_names"]
     timezone: str = ""
     brand_name: str = ""
     tagline: str = ""
@@ -102,7 +99,7 @@ def read(_: RequireAdmin, session: SessionDep):
 
 @router.put("")
 def save(payload: AppearanceIn, admin: RequireAdmin, session: SessionDep):
-    for field, allowed in (("font", FONTS), ("font_size", SIZES), ("language", LANGUAGES), ("time_format", TIME_FORMATS), ("date_format", DATE_FORMATS), ("server_names", SERVER_NAMES)):
+    for field, allowed in (("font", FONTS), ("font_size", SIZES), ("language", LANGUAGES), ("time_format", TIME_FORMATS), ("date_format", DATE_FORMATS)):
         if getattr(payload, field) not in allowed:
             raise HTTPException(status_code=422, detail=f"Unknown {field.replace('_', ' ')}")
     if payload.timezone and not valid_timezone(payload.timezone):

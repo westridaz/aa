@@ -18,7 +18,7 @@ const sizeLabel = (k) => t(SIZES.find((s) => s.key === k)?.label || k)
 // Every choice is shown on the whole site straight away, but only saved when the form is saved.
 const resolved = (key) => { const v = val(key); return v === USE_DEFAULT || v === undefined || v === null ? props.defaults?.[key] : v }
 function sync() {
-  setPreview(Object.fromEntries(['font', 'font_size', 'time_format', 'date_format', 'server_names', 'timezone'].map((k) => [k, resolved(k)])))
+  setPreview(Object.fromEntries(['font', 'font_size', 'time_format', 'date_format', 'timezone'].map((k) => [k, resolved(k)])))
 }
 watch(() => props.modelValue, sync, { deep: true, immediate: true })
 onBeforeUnmount(() => setPreview(null))
@@ -88,13 +88,6 @@ watch(sampleFont, async (k) => { sampleStack.value = await useFont(k) }, { immed
         <option v-if="personal" :value="USE_DEFAULT">{{ def('date_format', defaults.date_format) }}</option>
         <option v-for="d in DATE_FORMATS" :key="d" :value="d">{{ d }}</option>
       </select></div>
-    <div class="form-row"><label>{{ t('Server names') }}</label>
-      <div class="seg-pills">
-        <button v-if="personal" type="button" :class="{ active: val('server_names') === USE_DEFAULT }" @click="pick('server_names', USE_DEFAULT)">{{ t('Default') }}</button>
-        <button type="button" :class="{ active: val('server_names') === 'short' }" @click="pick('server_names', 'short')">{{ t('Short') }} (lb-1)</button>
-        <button type="button" :class="{ active: val('server_names') === 'full' }" @click="pick('server_names', 'full')">{{ t('Full') }} (lb-1.example.com)</button>
-      </div>
-      <div class="hint">{{ t('How servers are named on the Overview. The other name always shows when you hover over it.') }}</div></div>
     <div v-if="!personal" class="try-bar hint">{{ t('Changes show on the whole site right away. Nothing is saved until you press Save.') }}</div>
     <div class="font-sample" :style="{ fontFamily: sampleStack, zoom: sampleSize.scale }" aria-live="polite">
       <div class="font-sample-title">{{ t('Preview') }}: {{ fontLabel(sampleFont) }}</div>

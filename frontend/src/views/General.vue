@@ -31,7 +31,7 @@ async function save(what) {
   } catch (e) { error.value = e.response?.data?.detail || t('Save failed') } finally { busy.value = false }
 }
 function reset(what) {
-  const keys = what === 'branding' ? ['brand_name', 'tagline', 'footer'] : ['font', 'font_size', 'language', 'time_format', 'date_format', 'server_names', 'timezone']
+  const keys = what === 'branding' ? ['brand_name', 'tagline', 'footer'] : ['font', 'font_size', 'language', 'time_format', 'date_format', 'timezone']
   form.value = { ...form.value, ...Object.fromEntries(keys.map((k) => [k, BUILT_IN[k]])) }
 }
 const sample = computed(() => fmtDateTime(new Date()))

@@ -39,7 +39,7 @@ async function saveProfile() {
 const mine = computed({
   get: () => personalState.value,
   set: (next) => {
-    for (const k of ['font', 'font_size', 'language', 'time_format', 'date_format', 'server_names', 'timezone']) {
+    for (const k of ['font', 'font_size', 'language', 'time_format', 'date_format', 'timezone']) {
       const had = personalState.value[k]
       const now = next[k] === undefined ? null : next[k]
       if ((had === undefined ? null : had) !== now) setPersonal(k, now)
