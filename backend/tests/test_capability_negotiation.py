@@ -212,3 +212,29 @@ def test_explicit_spec_has_its_own_hash_and_legacy_hash_is_untouched(session, zo
     assert "ports" not in explicit["ipvs"] and "protocols" not in explicit["ipvs"]
     assert explicit["requires"] == [caps.CAP_IPVS_SERVICES]
     assert hosts.keepalived_spec(lb, zone, agent, [], backends) == legacy  # default path unchanged
+
+
+# ------------------------------------------------------------------ DoT probe
+DOT = {"id": "dot", "kind": "dot", "proto": "tcp", "port": 853, "tls_name": "dns-test.example.test"}
+
+
+def test_dot_service_needs_the_dot_probe_capability_on_top_of_services():
+    spec = {"ipvs": {"services": DNS_ONLY + [DOT]}}
+    assert caps.spec_requirements(spec) == {caps.CAP_IPVS_SERVICES, caps.CAP_IPVS_DOT_PROBE}
+    assert caps.spec_requirements({"ipvs": {"services": DNS_ONLY}}) == {caps.CAP_IPVS_SERVICES}
+    # An agent that lists only the service model (every real agent while encrypted services are locked)
+    # cannot be sent a dot spec.
+    assert caps.missing_capabilities(spec, NEW) == [caps.CAP_IPVS_DOT_PROBE]
+
+
+def test_dot_spec_is_never_sent_while_no_agent_lists_the_probe(session, zone, world):
+    agent, lb = two_directors(session, zone, peer_info=NEW)
+    plan = hosts._lb_plan(session, lb.id)
+    zone_row = session.get(hosts.Zone, lb.zone_id)
+    ag = session.get(hosts.Agent, lb.agent_id)
+    plan.keepalived = hosts.keepalived_spec(lb, zone_row, ag, ["192.0.2.20"], plan.backends, services=DNS_ONLY + [DOT])
+    assert plan.keepalived["requires"] == [caps.CAP_IPVS_SERVICES, caps.CAP_IPVS_DOT_PROBE]
+    reply(plan, NEW)
+    out = run(plan)
+    assert world.puts == [] and not out.in_sync
+    assert "ipvs.dot-probe.v1" in out.error

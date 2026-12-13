@@ -30,7 +30,7 @@ from sqlmodel import Session, select
 
 from . import agent_bin
 from .agent_client import AgentClient, AgentError
-from .capabilities import CAP_IPVS_SERVICES, PeerAgent, missing_capabilities, services_applied, zone_blockers
+from .capabilities import CAP_IPVS_DOT_PROBE, CAP_IPVS_SERVICES, PeerAgent, missing_capabilities, services_applied, zone_blockers
 from .config import settings
 from .database import engine
 from .models import (
@@ -432,6 +432,8 @@ def keepalived_spec(
             del spec["ipvs"]["ports"], spec["ipvs"]["protocols"]
             spec["ipvs"]["services"] = services
             spec["requires"] = [CAP_IPVS_SERVICES]
+            if any(s.get("tls_name") or s.get("kind") == "dot" for s in services):
+                spec["requires"].append(CAP_IPVS_DOT_PROBE)
     return spec
 
 

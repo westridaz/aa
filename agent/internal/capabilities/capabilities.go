@@ -17,6 +17,13 @@ const (
 	// role: one entry per virtual service (kind, protocol, port) instead of
 	// the ports x protocols product.
 	IPVSServicesV1 = "ipvs.services.v1"
+
+	// IPVSDoTProbeV1 names the native DNS-over-TLS health probe and the
+	// `tls_name` field of a dot service. It is deliberately NOT in supported:
+	// encrypted services are locked in production builds, so no agent advertises
+	// it, and the control plane therefore never sends a spec that needs it. Only
+	// tests, which lift the lock, treat it as available.
+	IPVSDoTProbeV1 = "ipvs.dot-probe.v1"
 )
 
 // supported is what this build can apply. A capability is added here in the

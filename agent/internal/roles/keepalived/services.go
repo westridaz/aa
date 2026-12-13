@@ -28,6 +28,7 @@ import (
 	"strings"
 
 	"adguard-admin/agent/internal/capabilities"
+	"adguard-admin/agent/internal/dnsprobe"
 )
 
 // IPVSService is one virtual service of the explicit model.
@@ -36,6 +37,10 @@ type IPVSService struct {
 	Kind  string `json:"kind"`  // dns, dot, doh or doq
 	Proto string `json:"proto"` // udp or tcp
 	Port  int    `json:"port"`
+	// TLSName is the DNS name used for SNI and certificate verification when a
+	// dot service is health-checked. Required for dot, refused for other kinds.
+	// The probe connects to the backend IP and never resolves this name.
+	TLSName string `json:"tls_name,omitempty"`
 	// Enabled false keeps the entry in the specification but renders nothing for
 	// it: no virtual server, and so nothing left behind in the kernel table.
 	Enabled bool `json:"enabled"`
@@ -72,6 +77,7 @@ type rawService struct {
 	Kind    string `json:"kind"`
 	Proto   string `json:"proto"`
 	Port    int    `json:"port"`
+	TLSName string `json:"tls_name"`
 	Enabled *bool  `json:"enabled"`
 }
 
@@ -131,24 +137,39 @@ func parseServices(raw json.RawMessage) (list []IPVSService, present bool, err e
 		if rule.encrypted && !encryptedKindsAvailable {
 			return nil, true, fmt.Errorf("%s (%s): encrypted DNS services (dot, doh, doq) are not available in this agent build", where, s.ID)
 		}
+		tlsName := ""
+		switch {
+		case s.Kind == "dot":
+			var err error
+			if tlsName, err = dnsprobe.ValidTLSName(s.TLSName); err != nil {
+				return nil, true, fmt.Errorf("%s (%s): tls_name: %w", where, s.ID, err)
+			}
+		case s.TLSName != "":
+			return nil, true, fmt.Errorf("%s (%s): tls_name only applies to dot services", where, s.ID)
+		}
 		enabled := s.Enabled == nil || *s.Enabled
-		list = append(list, IPVSService{ID: s.ID, Kind: s.Kind, Proto: proto, Port: s.Port, Enabled: enabled})
+		list = append(list, IPVSService{ID: s.ID, Kind: s.Kind, Proto: proto, Port: s.Port, TLSName: tlsName, Enabled: enabled})
 	}
 	return list, true, nil
 }
 
 // checkRequires refuses a requirement this build does not know, and a spec
 // that uses the explicit model without declaring it.
-func checkRequires(requires []string, explicit bool) error {
+func checkRequires(requires []string, explicit, usesDoT bool) error {
 	declared := map[string]bool{}
 	for _, c := range requires {
-		if !capabilities.Has(c) {
+		// The DoT probe capability exists only while the encrypted lock is lifted (tests).
+		have := capabilities.Has(c) || (c == capabilities.IPVSDoTProbeV1 && encryptedKindsAvailable)
+		if !have {
 			return fmt.Errorf("this agent does not support the required capability %q (it supports: %s)", c, strings.Join(capabilities.Supported(), ", "))
 		}
 		declared[c] = true
 	}
 	if explicit && !declared[capabilities.IPVSServicesV1] {
 		return fmt.Errorf("ipvs.services needs requires: [%q]", capabilities.IPVSServicesV1)
+	}
+	if usesDoT && !declared[capabilities.IPVSDoTProbeV1] {
+		return fmt.Errorf("a dot service needs requires: [%q]", capabilities.IPVSDoTProbeV1)
 	}
 	return nil
 }
@@ -158,6 +179,7 @@ func checkRequires(requires []string, explicit bool) error {
 type ipvsSvc struct {
 	id       string
 	kind     string
+	tlsName  string
 	proto    string
 	port     int
 	explicit bool
@@ -188,7 +210,7 @@ func (v *IPVSSpec) services() []ipvsSvc {
 	}
 	for _, s := range v.Services {
 		if s.Enabled {
-			out = append(out, ipvsSvc{id: s.ID, kind: s.Kind, proto: s.Proto, port: s.Port, explicit: true})
+			out = append(out, ipvsSvc{id: s.ID, kind: s.Kind, proto: s.Proto, port: s.Port, tlsName: s.TLSName, explicit: true})
 		}
 	}
 	protoRank := map[string]int{"udp": 0, "tcp": 1}

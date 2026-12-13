@@ -22,7 +22,7 @@ const fiveServices = `[` +
 	`{"id":"dns-udp","kind":"dns","proto":"udp","port":53},` +
 	`{"id":"dns-tcp","kind":"dns","proto":"tcp","port":53},` +
 	`{"id":"doh","kind":"doh","proto":"tcp","port":443},` +
-	`{"id":"dot","kind":"dot","proto":"tcp","port":853},` +
+	`{"id":"dot","kind":"dot","proto":"tcp","port":853,"tls_name":"dns-test.example.test"},` +
 	`{"id":"doq","kind":"doq","proto":"udp","port":853}]`
 
 func unlockEncrypted(t *testing.T) {
@@ -34,7 +34,11 @@ func unlockEncrypted(t *testing.T) {
 // explicitSpec is the dual-stack golden zone with `services` in place of
 // ports and protocols.
 func explicitSpec(servicesJSON string) string {
-	return `{"enabled":true,"requires":["ipvs.services.v1"],"vip":"192.0.2.53/24","vip6":"2001:db8:0:1::53/64","router_id":53,"priority":100,"auth_pass":"` + gAuth + `","peers":[],"src_ip":"192.0.2.10","check_dns":"",` +
+	requires := `"ipvs.services.v1"`
+	if strings.Contains(servicesJSON, `"tls_name"`) {
+		requires += `,"ipvs.dot-probe.v1"`
+	}
+	return `{"enabled":true,"requires":[` + requires + `],"vip":"192.0.2.53/24","vip6":"2001:db8:0:1::53/64","router_id":53,"priority":100,"auth_pass":"` + gAuth + `","peers":[],"src_ip":"192.0.2.10","check_dns":"",` +
 		`"ipvs":{"enabled":true,"vip":"` + gv4VIP + `","vip6":"` + gv6VIP + `","services":` + servicesJSON + `,"algo":"wlc",` +
 		`"backends":[{"name":"dns-a-1","address":"` + gv4A + `","address6":"` + gv6A + `","port":53,"weight":1},{"name":"dns-b-2","address":"` + gv4B + `","address6":"` + gv6B + `","port":53,"weight":2}],` + gCheck + `}`
 }
@@ -87,12 +91,16 @@ func TestExplicitFiveServicesRenderTenVirtualServers(t *testing.T) {
 	if strings.Count(conf, "lvs_sched wlc") != 10 || strings.Count(conf, "    weight 1\n") != 10 || strings.Count(conf, "    weight 2\n") != 10 {
 		t.Fatal("scheduler or weights changed")
 	}
-	// Encrypted services never get the plain DNS probe: it says nothing about TLS or QUIC.
-	if strings.Count(conf, "probe-dns") != 8 { // dns-udp + dns-tcp, 2 backends, 2 families
-		t.Fatalf("probe-dns used %d times, want 8 (plain DNS only)", strings.Count(conf, "probe-dns"))
+	// Plain DNS keeps its probes; dot has its own native probe; the plain DNS probe
+	// is never aimed at an encrypted port, and doh and doq still fail closed.
+	if strings.Count(conf, "probe-dns") != 12 { // (dns-udp + dns-tcp + dot) x 2 backends x 2 families
+		t.Fatalf("probe-dns used %d times, want 12", strings.Count(conf, "probe-dns"))
 	}
-	if strings.Count(conf, `misc_path "/bin/false"`) != 12 {
-		t.Fatal("encrypted services must fail closed until they have a probe")
+	if strings.Count(conf, "probe-dns --proto dot --tls-name dns-test.example.test ") != 4 {
+		t.Fatal("dot must use the native DoT probe for every real server")
+	}
+	if strings.Count(conf, `misc_path "/bin/false"`) != 8 {
+		t.Fatal("doh and doq must fail closed until they have a probe")
 	}
 	checkGolden(t, "render-explicit-five-services-dual-stack.conf", conf)
 }
@@ -110,7 +118,7 @@ func TestExplicitDNSOnlyIsByteIdenticalToLegacy(t *testing.T) {
 func TestExplicitOrderDoesNotChangeTheOutput(t *testing.T) {
 	unlockEncrypted(t)
 	reversed := `[` +
-		`{"id":"doq","kind":"doq","proto":"udp","port":853},{"id":"dot","kind":"dot","proto":"tcp","port":853},` +
+		`{"id":"doq","kind":"doq","proto":"udp","port":853},{"id":"dot","kind":"dot","proto":"tcp","port":853,"tls_name":"dns-test.example.test"},` +
 		`{"id":"doh","kind":"doh","proto":"tcp","port":443},{"id":"dns-tcp","kind":"dns","proto":"tcp","port":53},` +
 		`{"id":"dns-udp","kind":"dns","proto":"udp","port":53}]`
 	a := Render(decodeGolden(t, explicitSpec(fiveServices)), gIface)
@@ -124,8 +132,8 @@ func TestExplicitOrderDoesNotChangeTheOutput(t *testing.T) {
 func TestExplicitDisabledOrRemovedServiceLeavesNothingBehind(t *testing.T) {
 	unlockEncrypted(t)
 	full := Render(decodeGolden(t, explicitSpec(fiveServices)), gIface)
-	disabled := strings.Replace(fiveServices, `"id":"dot","kind":"dot","proto":"tcp","port":853`, `"id":"dot","kind":"dot","proto":"tcp","port":853,"enabled":false`, 1)
-	removed := strings.Replace(fiveServices, `{"id":"dot","kind":"dot","proto":"tcp","port":853},`, ``, 1)
+	disabled := strings.Replace(fiveServices, `"id":"dot","kind":"dot","proto":"tcp","port":853,"tls_name":"dns-test.example.test"`, `"id":"dot","kind":"dot","proto":"tcp","port":853,"tls_name":"dns-test.example.test","enabled":false`, 1)
+	removed := strings.Replace(fiveServices, `{"id":"dot","kind":"dot","proto":"tcp","port":853,"tls_name":"dns-test.example.test"},`, ``, 1)
 	if removed == fiveServices {
 		t.Fatal("test did not remove dot")
 	}
@@ -134,7 +142,7 @@ func TestExplicitDisabledOrRemovedServiceLeavesNothingBehind(t *testing.T) {
 		if countVirtual(conf) != 8 {
 			t.Fatalf("%s: virtual servers = %d, want 8", name, countVirtual(conf))
 		}
-		if strings.Contains(conf, "protocol TCP\n  real_server 192.0.2.11 853") || strings.Contains(conf, "no health probe for dot") {
+		if strings.Contains(conf, "protocol TCP\n  real_server 192.0.2.11 853") || strings.Contains(conf, "--proto dot") {
 			t.Fatalf("%s: dot is still rendered", name)
 		}
 		if !strings.Contains(conf, "virtual_server 192.0.2.53 853 {") { // doq (UDP 853) stays
@@ -200,12 +208,19 @@ func TestServiceValidation(t *testing.T) {
 		{"doh over udp", `[{"id":"x","kind":"doh","proto":"udp","port":443}]`, "runs over tcp"},
 		{"doq over tcp", `[{"id":"x","kind":"doq","proto":"tcp","port":853}]`, "runs over udp"},
 		{"bad protocol", `[{"id":"x","kind":"dns","proto":"sctp","port":53}]`, "udp or tcp"},
-		{"duplicate id", `[{"id":"a","kind":"dot","proto":"tcp","port":853},{"id":"a","kind":"doh","proto":"tcp","port":443}]`, "duplicated"},
-		{"same protocol and port", `[{"id":"a","kind":"dot","proto":"tcp","port":853},{"id":"b","kind":"doh","proto":"tcp","port":853}]`, "already used"},
-		{"same slot even if one is disabled", `[{"id":"a","kind":"dot","proto":"tcp","port":853},{"id":"b","kind":"doh","proto":"tcp","port":853,"enabled":false}]`, "already used"},
+		{"duplicate id", `[{"id":"a","kind":"dot","proto":"tcp","port":853,"tls_name":"dns-test.example.test"},{"id":"a","kind":"doh","proto":"tcp","port":443}]`, "duplicated"},
+		{"same protocol and port", `[{"id":"a","kind":"dot","proto":"tcp","port":853,"tls_name":"dns-test.example.test"},{"id":"b","kind":"doh","proto":"tcp","port":853}]`, "already used"},
+		{"same slot even if one is disabled", `[{"id":"a","kind":"dot","proto":"tcp","port":853,"tls_name":"dns-test.example.test"},{"id":"b","kind":"doh","proto":"tcp","port":853,"enabled":false}]`, "already used"},
 		{"bad id", `[{"id":"Bad Id","kind":"dot","proto":"tcp","port":853}]`, "id"},
 		{"empty id", `[{"id":"","kind":"dot","proto":"tcp","port":853}]`, "id"},
-		{"unknown field", `[{"id":"a","kind":"dot","proto":"tcp","port":853,"tls_name":"x"}]`, "unknown field"},
+		{"unknown field", `[{"id":"a","kind":"dot","proto":"tcp","port":853,"tls_name":"dns-test.example.test","bogus":"x"}]`, "unknown field"},
+		{"dot without tls_name", `[{"id":"a","kind":"dot","proto":"tcp","port":853}]`, "tls_name"},
+		{"dot with an empty tls_name", `[{"id":"a","kind":"dot","proto":"tcp","port":853,"tls_name":""}]`, "tls_name"},
+		{"dot with an IP as tls_name", `[{"id":"a","kind":"dot","proto":"tcp","port":853,"tls_name":"192.0.2.1"}]`, "not an IP"},
+		{"dot with a hostile tls_name", `[{"id":"a","kind":"dot","proto":"tcp","port":853,"tls_name":"x.test\" ; rm -rf / #"}]`, "tls_name"},
+		{"dot with a newline in tls_name", `[{"id":"a","kind":"dot","proto":"tcp","port":853,"tls_name":"x.test\nvirtual_server 1.1.1.1 53 {"}]`, "tls_name"},
+		{"tls_name on plain dns", `[{"id":"a","kind":"dns","proto":"udp","port":53,"tls_name":"x.test"}]`, "only applies to dot"},
+		{"tls_name on doh", `[{"id":"a","kind":"doh","proto":"tcp","port":443,"tls_name":"x.test"}]`, "only applies to dot"},
 		{"not a list", `{"id":"a"}`, "list"},
 	}
 	for _, c := range cases {
@@ -217,7 +232,7 @@ func TestServiceValidation(t *testing.T) {
 		})
 	}
 	// Different protocols on the same port are fine: DoT (TCP 853) and DoQ (UDP 853).
-	if err := decodeErr(t, explicitSpec(`[{"id":"dot","kind":"dot","proto":"tcp","port":853},{"id":"doq","kind":"doq","proto":"udp","port":853}]`)); err != nil {
+	if err := decodeErr(t, explicitSpec(`[{"id":"dot","kind":"dot","proto":"tcp","port":853,"tls_name":"dns-test.example.test"},{"id":"doq","kind":"doq","proto":"udp","port":853}]`)); err != nil {
 		t.Fatalf("TCP and UDP on 853 must coexist: %v", err)
 	}
 	// Configurable ports for the encrypted kinds.

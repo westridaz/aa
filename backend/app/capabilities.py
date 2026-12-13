@@ -18,6 +18,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 CAP_IPVS_SERVICES = "ipvs.services.v1"
+# The native DNS-over-TLS probe and the `tls_name` of a dot service. No agent
+# lists it while encrypted services are locked, so a spec needing it is never sent.
+CAP_IPVS_DOT_PROBE = "ipvs.dot-probe.v1"
 
 
 def spec_requirements(spec: dict | None) -> set[str]:
@@ -28,6 +31,9 @@ def spec_requirements(spec: dict | None) -> set[str]:
     ipvs = spec.get("ipvs")
     if isinstance(ipvs, dict) and "services" in ipvs:
         needs.add(CAP_IPVS_SERVICES)
+        for svc in ipvs.get("services") or []:
+            if isinstance(svc, dict) and (svc.get("tls_name") or svc.get("kind") == "dot"):
+                needs.add(CAP_IPVS_DOT_PROBE)
     return needs
 
 
