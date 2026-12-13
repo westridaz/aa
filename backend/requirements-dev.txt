@@ -13,6 +13,12 @@ ruff==0.14.4
 # Dependency vulnerability scanning, wired into CI.
 pip-audit==2.9.0
 
+# S3 off-site backup tests run against moto's in-memory S3. Development only:
+# the runtime image installs requirements.txt and never this file. The [s3]
+# extra pulls in what moto needs for S3 itself (the PartiQL parser for S3
+# Select). Without it the two S3 tests were silently skipped (importorskip).
+moto[s3]==5.2.7
+
 # Floors for pip-audit's own dependency tree. Nothing imports these directly,
 # but they are what a scanner resolves and reports against this file.
 # filelock >=3.20.3 fixes CVE-2026-22701 and CVE-2025-68146 (via cachecontrol).

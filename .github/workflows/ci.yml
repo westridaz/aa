@@ -87,7 +87,12 @@ jobs:
             backend/requirements-dev.txt
       - run: pip install -r requirements.txt -r requirements-dev.txt
       - run: ruff check --isolated --select E4,E7,E9,F app tests
-      - run: python -m pytest -p no:warnings
+      # A skipped test is a test that did not run (the two S3 tests were skipped
+      # for a long time because moto was not installed). Fail on any skip.
+      - shell: bash
+        run: |
+          python -m pytest -p no:warnings -rs | tee pytest.log
+          if grep -Eq '[0-9]+ skipped' pytest.log; then echo "::error::tests were skipped"; exit 1; fi
 
   frontend:
     name: frontend build
