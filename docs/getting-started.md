@@ -10,8 +10,8 @@ SPA and bakes it into the FastAPI image, which serves both the UI and the API on
 port.
 
 ```bash
-git clone https://github.com/westridaz/adguard-admin.git
-cd adguard-admin
+git clone https://github.com/westridaz/aa.git
+cd aa
 
 # The address you will open the app on. Hosts you provision enroll through it,
 # so it must be reachable from them (not localhost unless everything is on one box).

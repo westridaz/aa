@@ -1,7 +1,7 @@
 services:
   app:
     # Prebuilt image from GitHub Actions; swap for `build: .` to build locally.
-    image: ghcr.io/westridaz/adguard-admin:latest
+    image: ghcr.io/westridaz/aa:latest
     build: .
     container_name: adguard-admin
     restart: unless-stopped

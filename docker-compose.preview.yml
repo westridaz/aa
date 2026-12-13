@@ -9,7 +9,7 @@
 #   docker compose -p adguard-admin-preview -f docker-compose.preview.yml down -v
 services:
   app:
-    image: ghcr.io/westridaz/adguard-admin:lists-section
+    image: ghcr.io/westridaz/aa:testing-accounts-and-alerts
     pull_policy: always
     container_name: adguard-admin-preview
     restart: unless-stopped
