@@ -442,6 +442,8 @@ def run_scheduled(now: datetime | None = None) -> str | None:
         from . import alerts
         was_failing = any(v.get("error") for v in offsite_status(session).values())
         problems = offsite_copy(session, made["name"])
+        if state.get("last_error") or (was_failing and not problems):
+            alerts.notify_backup_recovered(made["name"])
         if problems and not was_failing:           # one message per run of failures
             why = "; ".join(f"{p['name']}: {p['error']}" for p in problems)
             alerts.notify_backup_failed(f"The backup was made, but copying it off the server failed: {why}")

@@ -3,11 +3,11 @@ from __future__ import annotations
 
 import logging
 
-from fastapi import APIRouter
+from fastapi import APIRouter, BackgroundTasks
 from pydantic import BaseModel
 from sqlmodel import select
 
-from .. import permissions
+from .. import alerts, permissions
 from ..deps import SECURITY_KEY, RequireAdmin, SessionDep, two_step_required
 from ..models import AppSetting, User
 
@@ -36,9 +36,10 @@ def get_security(_: RequireAdmin, session: SessionDep):
 
 
 @router.put("/security-settings")
-def put_security(payload: SecurityIn, admin: RequireAdmin, session: SessionDep):
+def put_security(payload: SecurityIn, admin: RequireAdmin, session: SessionDep, background: BackgroundTasks):
     row = session.get(AppSetting, SECURITY_KEY)
     value = dict(row.value) if row and isinstance(row.value, dict) else {}
+    changed = bool(value.get("require_two_step")) != payload.require_two_step
     value["require_two_step"] = payload.require_two_step
     if row is None:
         row = AppSetting(key=SECURITY_KEY, value=value)
@@ -47,6 +48,8 @@ def put_security(payload: SecurityIn, admin: RequireAdmin, session: SessionDep):
     session.add(row)
     session.commit()
     logger.warning("Two-step sign-in %s for everyone by %s", "required" if payload.require_two_step else "no longer required", admin.username)
+    if changed:
+        background.add_task(alerts.notify_security_changed, admin.username, "made two-step sign-in required for everyone" if payload.require_two_step else "no longer requires two-step sign-in for everyone")
     return _security_view(session)
 
 
@@ -60,14 +63,16 @@ def get_permissions(_: RequireAdmin, session: SessionDep):
 
 
 @router.put("/permissions")
-def put_permissions(payload: PermissionsIn, admin: RequireAdmin, session: SessionDep):
+def put_permissions(payload: PermissionsIn, admin: RequireAdmin, session: SessionDep, background: BackgroundTasks):
     permissions.save_matrix(session, {"editor": payload.editor, "viewer": payload.viewer})
     logger.warning("Role permissions changed by %s", admin.username)
+    background.add_task(alerts.notify_security_changed, admin.username, "changed what Editors and Viewers may do")
     return _perm_view(session)
 
 
 @router.delete("/permissions")
-def reset_permissions(admin: RequireAdmin, session: SessionDep):
+def reset_permissions(admin: RequireAdmin, session: SessionDep, background: BackgroundTasks):
     permissions.reset(session)
     logger.warning("Role permissions reset to the defaults by %s", admin.username)
+    background.add_task(alerts.notify_security_changed, admin.username, "reset what Editors and Viewers may do to the defaults")
     return _perm_view(session)

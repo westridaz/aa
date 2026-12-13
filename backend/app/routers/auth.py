@@ -3,7 +3,7 @@ import re
 from typing import Annotated
 
 from authlib.integrations.starlette_client import OAuthError
-from fastapi import APIRouter, Depends, Form, HTTPException, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Form, HTTPException, Request, status
 from fastapi.responses import RedirectResponse
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlmodel import func, select
@@ -15,7 +15,7 @@ from ..oidc import oauth, oidc_configured
 from ..ratelimit import RateLimiter
 from ..schemas import PasswordChange, ProfileUpdate, Token, TotpCode, TotpDisable, TotpPassword, UserRead
 from ..security import create_access_token, decrypt_secret, encrypt_secret, hash_password, verify_password
-from .. import mailer, totp
+from .. import alerts, mailer, totp
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -101,7 +101,8 @@ def login(
     user = _find_by_username(session, form.username)
     if not user or not user.hashed_password or not verify_password(form.password, user.hashed_password):
         for key in keys:
-            login_limiter.record_failure(key)
+            if login_limiter.record_failure(key):
+                alerts.notify_login_locked_soon(key)
         logger.info("Failed login for username=%r from %s", form.username, ip)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect username or password")
     if not user.is_active and user.hashed_password and _waiting_for_activation(session, user):
@@ -284,7 +285,7 @@ def totp_new_recovery_codes(payload: TotpDisable, user: CurrentUser, session: Se
 
 
 @router.post("/totp/disable", status_code=status.HTTP_204_NO_CONTENT)
-def totp_disable(payload: TotpDisable, user: CurrentUser, session: SessionDep):
+def totp_disable(payload: TotpDisable, user: CurrentUser, session: SessionDep, background: BackgroundTasks):
     _check_password(user, payload.password)
     if not user.totp_enabled:
         raise HTTPException(status_code=400, detail="Two-step sign-in is not on")
@@ -298,6 +299,7 @@ def totp_disable(payload: TotpDisable, user: CurrentUser, session: SessionDep):
     session.add(user)
     session.commit()
     logger.warning("Two-step sign-in turned off for %s", user.username)
+    background.add_task(alerts.notify_two_step_off, user.username)
 
 
 # --------------------------------------------------------------------------- #

@@ -48,7 +48,8 @@ class RateLimiter:
             # Round up so a caller who waits exactly this long is allowed through.
             return int(remaining) + 1
 
-    def record_failure(self, key: str) -> None:
+    def record_failure(self, key: str) -> bool:
+        """Note a failed attempt. True when this one just locked the key out."""
         with self._lock:
             now = self._now()
             attempts = self._failures[key]
@@ -59,6 +60,8 @@ class RateLimiter:
             if len(attempts) >= self.max_attempts:
                 self._locked_until[key] = now + self.lockout_seconds
                 attempts.clear()
+                return True
+            return False
 
     def record_success(self, key: str) -> None:
         with self._lock:

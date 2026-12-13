@@ -13,7 +13,7 @@ import asyncio
 import json
 import logging
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from sqlmodel import Session, select
 
@@ -32,6 +32,9 @@ CHECK_SECONDS = 60
 DOWN_AFTER = 3          # checks in a row before a backend counts as down (about 3 minutes)
 FAIL_AFTER = 10         # checks in a row before a source counts as failing (about 10 minutes)
 LOG_KEEP = 30
+BACKUP_MISSING_AFTER = timedelta(hours=36)
+DISK_LOW_BYTES = 1024**3        # under 1 GB free
+DISK_LOW_PERCENT = 5            # or under 5% free
 MAX_RECIPIENTS = 20
 MAX_CHANNELS = 20
 MAX_URLS = 10
@@ -46,14 +49,23 @@ EVENTS = {
     "backup_failed": "A scheduled backup fails",
     "backup_done": "A scheduled backup succeeds",
     "backup_restored": "A backup is restored",
+    "backup_recovered": "A backup works again after a failure",
+    "backup_missing": "No successful backup for 36 hours",
+    "disk_low": "Free space on the server is low",
+    "user_changed": "An admin adds, removes or changes a user",
+    "password_set": "An admin sets someone's password",
+    "two_step_off": "Someone's two-step sign-in is turned off",
+    "security_changed": "The two-step requirement or role permissions change",
+    "login_locked": "Sign-ins are locked after repeated failures",
 }
 EVENT_GROUPS = [
     ("Servers", ["backend_down", "backend_recovered"]),
     ("Lists", ["source_failing", "source_recovered", "list_change"]),
     ("Accounts", ["signup"]),
-    ("Backups", ["backup_failed", "backup_done", "backup_restored"]),
+    ("Backups", ["backup_failed", "backup_recovered", "backup_missing", "backup_done", "backup_restored", "disk_low"]),
+    ("Security", ["user_changed", "password_set", "two_step_off", "security_changed", "login_locked"]),
 ]
-EVENT_DEFAULT_OFF = {"backup_done"}       # a daily "all fine" would only be noise unless asked for
+EVENT_DEFAULT_OFF = {"backup_done", "disk_low"}       # a daily "all fine" would only be noise unless asked for
 DEFAULT_PERCENT = 10
 BLOCKED_SCHEMES = {"dbus", "kde", "qt", "glib", "gnome", "macosx", "windows", "syslog", "xbmc", "kodi"}
 _EMAIL_RE = re.compile(r"^[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+$")
@@ -311,7 +323,40 @@ def collect(session: Session, settings: dict) -> list[tuple[str, str, str]]:
                     found.append(("info", "list_change", f"{names.get(e.source_id, 'A source')} changed by {pct:.0f}%: "
                                   f"{e.added:,} added, {(e.removed or 0):,} removed (now {e.total:,} rules)."))
         st["last_event_id"] = newest.id
+    found += _backup_checks(session, st, ev)
     _save_state(session, st)
+    return found
+
+
+def _backup_checks(session: Session, st: dict, ev: dict) -> list[tuple[str, str, str]]:
+    """Two things nobody would otherwise notice: no backup for a day and a half, and a nearly full disk."""
+    from . import backup
+    found: list[tuple[str, str, str]] = []
+    if not backup.supported():
+        return found
+    cfg = backup.get_settings(session)
+    last = backup.get_state(session).get("last_ok_at")
+    stale = False
+    if cfg["enabled"] and last:
+        try:
+            stale = datetime.now(timezone.utc).replace(tzinfo=None) - datetime.fromisoformat(last) > BACKUP_MISSING_AFTER
+        except ValueError:
+            stale = False
+    if stale and not st.get("backup_missing"):
+        if ev["backup_missing"]:
+            found.append(("bad", "backup_missing", "No automatic backup has succeeded for more than 36 hours. Look at Backup & Recovery."))
+        st["backup_missing"] = True
+    elif not stale:
+        st["backup_missing"] = False
+
+    disk = backup.disk_space()
+    low = bool(disk and disk["total"] and (disk["free"] < DISK_LOW_BYTES or disk["free"] * 100 / disk["total"] < DISK_LOW_PERCENT))
+    if low and not st.get("disk_low"):
+        if ev["disk_low"]:
+            found.append(("bad", "disk_low", f"Free space on the server is low: {disk['free'] / 1024**3:.1f} GB left of {disk['total'] / 1024**3:.0f} GB."))
+        st["disk_low"] = True
+    elif not low:
+        st["disk_low"] = False
     return found
 
 
@@ -418,6 +463,38 @@ def notify_backup_failed(reason: str) -> None:
 
 def notify_backup_done(name: str) -> None:
     _notify(("ok", "backup_done", f"The scheduled backup {name} was made."))
+
+
+def notify_backup_recovered(name: str) -> None:
+    _notify(("ok", "backup_recovered", f"The scheduled backup works again ({name})."))
+
+
+def notify_user_changed(by: str, what: str) -> None:
+    _notify(("info", "user_changed", f"{by} {what}."))
+
+
+def notify_password_set(by: str, user_name: str) -> None:
+    _notify(("info", "password_set", f"{by} set a new password for {user_name}."))
+
+
+def notify_two_step_off(user_name: str, by: str | None = None) -> None:
+    who = f"{by} turned off" if by and by != user_name else "turned off"
+    _notify(("info", "two_step_off", f"Two-step sign-in was {who} for {user_name}." if by and by != user_name else f"{user_name} turned off two-step sign-in."))
+
+
+def notify_security_changed(by: str, what: str) -> None:
+    _notify(("info", "security_changed", f"{by} {what}."))
+
+
+def notify_login_locked(key: str) -> None:
+    kind, _, who = key.partition(":")
+    _notify(("bad", "login_locked", f"Sign-ins for {'the user ' + who if kind == 'user' else 'the address ' + who} are locked for a while after repeated failures."))
+
+
+def notify_login_locked_soon(key: str) -> None:
+    """The failed-login response is an error, which drops background tasks, so send from a short thread."""
+    import threading
+    threading.Thread(target=notify_login_locked, args=(key,), daemon=True).start()
 
 
 def notify_backup_restored(by: str, source: str, before: list[dict] | None = None) -> None:

@@ -1,8 +1,9 @@
 import logging
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, HTTPException, status
 from sqlmodel import func, select
 
+from .. import alerts
 from ..deps import RequireAdmin, SessionDep
 from ..models import User
 from ..schemas import UserCreate, UserRead, UserUpdate
@@ -28,7 +29,7 @@ def list_users(_: RequireAdmin, session: SessionDep):
 
 
 @router.post("", response_model=UserRead, status_code=status.HTTP_201_CREATED)
-def create_user(payload: UserCreate, _: RequireAdmin, session: SessionDep):
+def create_user(payload: UserCreate, admin: RequireAdmin, session: SessionDep, background: BackgroundTasks):
     name = payload.username.strip()
     if not name:
         raise HTTPException(status_code=422, detail="Username is required")
@@ -43,15 +44,18 @@ def create_user(payload: UserCreate, _: RequireAdmin, session: SessionDep):
     session.add(user)
     session.commit()
     session.refresh(user)
+    background.add_task(alerts.notify_user_changed, admin.username, f"added the user {user.username} ({user.role.value})")
     return user
 
 
 @router.patch("/{user_id}", response_model=UserRead)
-def update_user(user_id: int, payload: UserUpdate, admin: RequireAdmin, session: SessionDep):
+def update_user(user_id: int, payload: UserUpdate, admin: RequireAdmin, session: SessionDep, background: BackgroundTasks):
     user = session.get(User, user_id)
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     data = payload.model_dump(exclude_unset=True)
+    password_set = bool(data.get("password"))
+    old_role, old_active = user.role.value, user.is_active
     if "password" in data and data["password"]:
         user.hashed_password = hash_password(data.pop("password"))
         user.token_version = (user.token_version or 0) + 1
@@ -72,6 +76,12 @@ def update_user(user_id: int, payload: UserUpdate, admin: RequireAdmin, session:
     session.add(user)
     session.commit()
     session.refresh(user)
+    if password_set:
+        background.add_task(alerts.notify_password_set, admin.username, user.username)
+    if user.role.value != old_role:
+        background.add_task(alerts.notify_user_changed, admin.username, f"changed the role of {user.username} from {old_role} to {user.role.value}")
+    if user.is_active != old_active:
+        background.add_task(alerts.notify_user_changed, admin.username, f"{'enabled' if user.is_active else 'disabled'} the user {user.username}")
     return user
 
 
@@ -109,7 +119,7 @@ def resend_activation(user_id: int, admin: RequireAdmin, session: SessionDep):
 
 
 @router.post("/{user_id}/totp-reset", status_code=status.HTTP_204_NO_CONTENT)
-def reset_totp(user_id: int, admin: RequireAdmin, session: SessionDep):
+def reset_totp(user_id: int, admin: RequireAdmin, session: SessionDep, background: BackgroundTasks):
     """For someone who lost their phone and their recovery codes."""
     user = session.get(User, user_id)
     if not user:
@@ -121,10 +131,11 @@ def reset_totp(user_id: int, admin: RequireAdmin, session: SessionDep):
     session.add(user)
     session.commit()
     logging.getLogger("adguard_admin.users").warning("Two-step sign-in reset for %s by %s", user.username, admin.username)
+    background.add_task(alerts.notify_two_step_off, user.username, admin.username)
 
 
 @router.delete("/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_user(user_id: int, admin: RequireAdmin, session: SessionDep):
+def delete_user(user_id: int, admin: RequireAdmin, session: SessionDep, background: BackgroundTasks):
     user = session.get(User, user_id)
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
@@ -133,5 +144,7 @@ def delete_user(user_id: int, admin: RequireAdmin, session: SessionDep):
     from ..models import EmailToken
     for t in session.exec(select(EmailToken).where(EmailToken.user_id == user.id)).all():
         session.delete(t)
+    gone = user.username
     session.delete(user)
     session.commit()
+    background.add_task(alerts.notify_user_changed, admin.username, f"removed the user {gone}")

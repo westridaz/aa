@@ -1724,4 +1724,15 @@ export default {
   'Retention: what to keep there': 'Bewaren op die plek',
   '{n} daily': '{n} dagelijks',
   '+ {w} weekly, {m} monthly': '+ {w} wekelijks, {m} maandelijks',
+
+  // Notification events
+  'A backup works again after a failure': 'Een back-up werkt weer na een storing',
+  'No successful backup for 36 hours': 'Geen geslaagde back-up gedurende 36 uur',
+  'Free space on the server is low': 'Er is weinig vrije ruimte op de server',
+  'An admin adds, removes or changes a user': 'Een beheerder voegt een gebruiker toe, verwijdert of wijzigt die',
+  'An admin sets someone\'s password': 'Een beheerder stelt iemands wachtwoord in',
+  'Someone\'s two-step sign-in is turned off': 'Iemands tweestapsverificatie wordt uitgezet',
+  'The two-step requirement or role permissions change': 'De tweestapsverplichting of de rechten per rol veranderen',
+  'Sign-ins are locked after repeated failures': 'Inloggen wordt geblokkeerd na herhaalde mislukte pogingen',
+  'Security': 'Beveiliging',
 }
