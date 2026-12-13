@@ -173,6 +173,34 @@ def delete_destination(dest_id: str, admin: RequireAdmin, session: SessionDep, r
     return _view(session)
 
 
+def _local_names() -> list[str]:
+    return [b["name"] for b in backup.list_backups()]
+
+
+@router.get("/offsite/{dest_id}/sync")
+def sync_preview(dest_id: str, _: RequireAdmin, session: SessionDep):
+    """What 'match local' would remove from this destination. Changes nothing."""
+    dest = _destination_or_404(session, dest_id)
+    try:
+        return backup_offsite.mirror_plan(dest, _local_names(), backup.NAME_RE)
+    except backup_offsite.OffsiteError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@router.post("/offsite/{dest_id}/sync")
+def sync_apply(dest_id: str, payload: RestoreIn, admin: RequireAdmin, session: SessionDep, request: Request):
+    if payload.confirm.strip().lower() != "remove":
+        raise HTTPException(status_code=422, detail="Type remove to confirm")
+    dest = _destination_or_404(session, dest_id)
+    try:
+        removed = backup_offsite.mirror_apply(dest, _local_names(), backup.NAME_RE)
+    except backup_offsite.OffsiteError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    logger.warning("Destination %r matched to the local backups by %s: %d removed", dest.get("name"), admin.username, len(removed))
+    audit.record(admin.username, "destination.sync", dest.get("name") or "", f"{len(removed)} removed", request)
+    return {**_view(session), "removed": removed}
+
+
 @router.post("/offsite/test")
 def test_destination(payload: OffsiteIn, admin: RequireAdmin, session: SessionDep):
     """Try a destination as it is in the form (a saved password is reused when `id` is given), without saving."""

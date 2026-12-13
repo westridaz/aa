@@ -44,6 +44,7 @@ ACTIONS = {
     "destination.add": "Added a remote destination",
     "destination.edit": "Changed a remote destination",
     "destination.delete": "Removed a remote destination",
+    "destination.sync": "Removed remote backups that are no longer on the server",
 }
 
 

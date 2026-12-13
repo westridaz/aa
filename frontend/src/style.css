@@ -1180,3 +1180,4 @@ span.state-pill { cursor: default; }
 .audit-table td:nth-child(4) { max-width: 240px; overflow-wrap: anywhere; }
 .audit-table td.when { white-space: nowrap; }
 .audit-page .card-header { flex-wrap: wrap; gap: 10px; }
+.sync-list { max-height: 220px; overflow: auto; margin: 8px 0; padding-left: 20px; font-family: ui-monospace, monospace; font-size: .85em; overflow-wrap: anywhere; }

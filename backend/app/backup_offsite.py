@@ -446,6 +446,35 @@ def _push_one(dest: dict, local: Path, name: str, name_re) -> None:
             logger.warning("Could not trim the old off-server copy %s", old)
 
 
+def mirror_plan(dest: dict, local_names: list[str], name_re) -> dict:
+    """What a 'match local' clean-up of one destination would remove: backups this app made that are
+    on the destination but no longer on this server. Nothing is changed."""
+    target = target_for(dest)
+    remote = [n for n in target.names() if name_re.match(n) and n.endswith(".db.gz")]
+    local = set(local_names)
+    return {"remote": len(remote), "local": len(local), "extra": sorted(set(remote) - local)}
+
+
+def mirror_apply(dest: dict, local_names: list[str], name_re) -> list[str]:
+    """Remove from the destination what is no longer on this server. Refuses to empty the destination:
+    at least one of the local backups must already be there, so a clean-up can never leave no copy at all."""
+    plan = mirror_plan(dest, local_names, name_re)
+    if not local_names:
+        raise OffsiteError("There are no backups on this server, so there is nothing to match. Nothing was removed")
+    if plan["remote"] and len(plan["extra"]) >= plan["remote"]:
+        raise OffsiteError("None of the backups on this server are on the destination yet. Copy one there first. Nothing was removed")
+    target = target_for(dest)
+    removed = []
+    for name in plan["extra"]:
+        target.delete(name)
+        try:
+            target.delete(name + ".sha256")
+        except OffsiteError:
+            pass
+        removed.append(name)
+    return removed
+
+
 def push_all(session: Session, local: Path, name: str, name_re, only: str | None = None) -> list[dict]:
     """Copy one finished backup to every enabled destination (or just `only`). Never raises:
     each destination reports for itself, so one that is down does not stop the others."""

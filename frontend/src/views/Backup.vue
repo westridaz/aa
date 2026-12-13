@@ -60,6 +60,24 @@ const saveDest = () => destCall(async () => {
 })
 const testDest = () => destCall(async () => { destTest.value = ''; await api.post('/backups/offsite/test', destBody()); destTest.value = t('Works: a test file was written and removed again.') })
 const toggleDest = (x) => run(async () => { take((await api.put(`/backups/offsite/${x.id}`, { ...x, s3: { ...x.s3, secret_key: null }, smb: { ...x.smb, password: null }, enabled: !x.enabled })).data) })
+// ---- match a destination to what is on this server ----
+const syncFor = ref(null)
+const syncPlan = ref(null)
+const syncConfirm = ref('')
+const syncError = ref('')
+const syncBusy = ref(false)
+async function openSync(x) {
+  syncFor.value = x; syncPlan.value = null; syncConfirm.value = ''; syncError.value = ''
+  try { syncPlan.value = (await api.get(`/backups/offsite/${x.id}/sync`)).data }
+  catch (e) { syncError.value = e.response?.data?.detail || t('Something went wrong') }
+}
+async function applySync() {
+  syncBusy.value = true; syncError.value = ''
+  try {
+    const { data } = await api.post(`/backups/offsite/${syncFor.value.id}/sync`, { confirm: syncConfirm.value })
+    take(data); msg.value = t('Removed {n} from {name}', { n: data.removed.length, name: syncFor.value.name }); syncFor.value = null
+  } catch (e) { syncError.value = e.response?.data?.detail || t('Something went wrong') } finally { syncBusy.value = false }
+}
 const removeDest = (x) => {
   if (!confirm(t('Remove the destination "{name}"? Copies already there are left alone.', { name: x.name }))) return
   run(async () => { take((await api.delete(`/backups/offsite/${x.id}`)).data) })
@@ -225,6 +243,7 @@ async function doRestore() {
                 <td><template v-if="x.last_ok_size != null">{{ size(x.last_ok_size) }}<div v-if="x.last_ok_sha" class="muted small sha" :title="'SHA-256 ' + x.last_ok_sha">SHA-256 {{ x.last_ok_sha.slice(0, 10) }}…</div></template><span v-else class="muted">—</span></td>
                 <td class="actions tight">
                   <button class="btn btn-sm" :disabled="busy" @click="toggleDest(x)">{{ x.enabled ? t('Pause') : t('Resume') }}</button>
+                  <button class="btn btn-sm" :disabled="busy" @click="openSync(x)" :title="t('Remove what is no longer on this server')">{{ t('Match local') }}</button>
                   <button class="btn btn-sm" @click="openDest(x)">{{ t('Edit') }}</button>
                   <button class="btn btn-sm btn-danger" :disabled="busy" @click="removeDest(x)">{{ t('Remove') }}</button>
                 </td>
@@ -237,6 +256,23 @@ async function doRestore() {
 
     </template>
   </div>
+
+  <Modal v-if="syncFor" :title="t('Match {name} to this server', { name: syncFor.name })" @close="syncFor = null">
+    <div v-if="syncError" class="alert alert-error">{{ syncError }}</div>
+    <template v-if="syncPlan">
+      <p v-if="!syncPlan.extra.length" class="muted">{{ t('{name} already matches: every backup there is also on this server.', { name: syncFor.name }) }}</p>
+      <template v-else>
+        <p>{{ t('These {n} backups are on {name} but no longer on this server. They will be removed from {name}. Nothing on this server changes, and files that are not backups made by this app are never touched.', { n: syncPlan.extra.length, name: syncFor.name }) }}</p>
+        <ul class="sync-list"><li v-for="n in syncPlan.extra" :key="n">{{ n }}</li></ul>
+        <p class="muted small">{{ t('This cannot be undone. If a backup was deleted here by mistake, it will be gone from {name} too.', { name: syncFor.name }) }}</p>
+        <div class="form-row"><label for="sync-confirm">{{ t('Type remove to confirm') }}</label><input id="sync-confirm" v-model="syncConfirm" autocomplete="off" /></div>
+      </template>
+    </template>
+    <template #footer>
+      <button class="btn" @click="syncFor = null">{{ t('Cancel') }}</button>
+      <button v-if="syncPlan && syncPlan.extra.length" class="btn btn-danger" :disabled="syncBusy || syncConfirm.trim().toLowerCase() !== 'remove'" @click="applySync">{{ t('Remove {n} from {name}', { n: syncPlan.extra.length, name: syncFor.name }) }}</button>
+    </template>
+  </Modal>
 
   <Modal v-if="dest" :title="dest.id ? t('Edit {name}', { name: dest.name }) : t('Add destination')" @close="dest = null">
     <div v-if="destError" class="alert alert-error">{{ destError }}</div>

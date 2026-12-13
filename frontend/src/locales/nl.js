@@ -1794,4 +1794,16 @@ export default {
   'Added a remote destination': 'Externe bestemming toegevoegd',
   'Changed a remote destination': 'Externe bestemming gewijzigd',
   'Removed a remote destination': 'Externe bestemming verwijderd',
+
+  // Match local
+  'Match local': 'Gelijktrekken',
+  'Remove what is no longer on this server': 'Verwijder wat niet meer op deze server staat',
+  'Match {name} to this server': '{name} gelijktrekken met deze server',
+  'Removed {n} from {name}': '{n} verwijderd van {name}',
+  '{name} already matches: every backup there is also on this server.': '{name} komt al overeen: elke back-up daar staat ook op deze server.',
+  'These {n} backups are on {name} but no longer on this server. They will be removed from {name}. Nothing on this server changes, and files that are not backups made by this app are never touched.': 'Deze {n} back-ups staan op {name} maar niet meer op deze server. Ze worden van {name} verwijderd. Op deze server verandert niets, en bestanden die geen back-ups van deze app zijn worden nooit aangeraakt.',
+  'This cannot be undone. If a backup was deleted here by mistake, it will be gone from {name} too.': 'Dit kan niet ongedaan worden gemaakt. Is een back-up per ongeluk hier verwijderd, dan is hij ook van {name} weg.',
+  'Type remove to confirm': 'Typ remove om te bevestigen',
+  'Remove {n} from {name}': '{n} verwijderen van {name}',
+  'Removed remote backups that are no longer on the server': 'Externe back-ups verwijderd die niet meer op de server staan',
 }

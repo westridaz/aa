@@ -184,3 +184,42 @@ def test_a_copy_is_read_back_and_compared(client, session, admin_headers, tmp_pa
     assert not (bad / made["name"]).exists()                                   # the damaged copy was removed
     status = {d["name"]: d for d in client.get("/api/backups", headers=admin_headers).json()["offsite"]}
     assert status["Good"]["last_error"] is None and "not identical" in status["Flaky"]["last_error"]
+
+
+def test_match_local_removes_only_what_is_gone_and_never_everything(tmp_path):
+    from app import backup, backup_offsite
+    remote = tmp_path / "nas"
+    remote.mkdir()
+    names = ["adguard-admin-2026120%d-030000-auto.db.gz" % d for d in range(1, 5)]
+    for n in names:
+        (remote / n).write_bytes(b"x")
+        (remote / (n + ".sha256")).write_bytes(b"y")
+    (remote / "holiday-photos.zip").write_bytes(b"keep me")                 # not ours: never touched
+    dest = {"kind": "folder", "folder": {"path": str(remote)}, "name": "NAS"}
+    plan = backup_offsite.mirror_plan(dest, names[2:], backup.NAME_RE)
+    assert plan["extra"] == names[:2] and plan["remote"] == 4 and plan["local"] == 2
+    removed = backup_offsite.mirror_apply(dest, names[2:], backup.NAME_RE)
+    assert removed == names[:2]
+    left = sorted(p.name for p in remote.iterdir())
+    assert left == sorted(names[2:] + [n + ".sha256" for n in names[2:]] + ["holiday-photos.zip"])
+    with pytest.raises(backup_offsite.OffsiteError):                         # no local backups at all
+        backup_offsite.mirror_apply(dest, [], backup.NAME_RE)
+    with pytest.raises(backup_offsite.OffsiteError):                         # none of the local ones are there
+        backup_offsite.mirror_apply(dest, ["adguard-admin-20300101-000000-auto.db.gz"], backup.NAME_RE)
+    assert len([p for p in remote.iterdir() if p.name.endswith(".db.gz")]) == 2
+
+
+def test_match_local_through_the_api(client, session, admin_headers, tmp_path):
+    nas = tmp_path / "nas"
+    d = _add(client, admin_headers, _folder_body(nas))[0]
+    first = backup.create_backup("manual")["name"]
+    second = backup.create_backup("manual")["name"]
+    for n in (first, second):
+        assert client.post(f"/api/backups/{n}/offsite?dest={d['id']}", headers=admin_headers).status_code == 200
+    assert client.delete(f"/api/backups/{first}", headers=admin_headers).status_code == 200
+    plan = client.get(f"/api/backups/offsite/{d['id']}/sync", headers=admin_headers).json()
+    assert plan["extra"] == [first] and plan["local"] == 1
+    assert client.post(f"/api/backups/offsite/{d['id']}/sync", json={"confirm": "no"}, headers=admin_headers).status_code == 422
+    r = client.post(f"/api/backups/offsite/{d['id']}/sync", json={"confirm": "remove"}, headers=admin_headers)
+    assert r.status_code == 200 and r.json()["removed"] == [first]
+    assert not (nas / first).exists() and (nas / second).exists()
