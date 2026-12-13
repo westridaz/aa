@@ -1,0 +1,40 @@
+# Isolated DEVELOPMENT manager for the Phase 4B live test. Deliberately NOT the
+# repository's docker-compose.yml: different project, container, volume, port, keys
+# and database. Nothing here points at production.
+#
+#   cd /opt/aa-dev && docker compose --env-file .env -p aa-dev up -d
+name: aa-dev
+services:
+  app:
+    image: ${AA_IMAGE:?pin the digest from env.sh}
+    container_name: aa-dev-manager
+    restart: "no"                       # a dev manager that comes back by itself after a reboot is a surprise
+    environment:
+      DATABASE_URL: sqlite:////data/adguard_admin.db
+      SECRET_KEY: ${DEV_SECRET_KEY:?}
+      FERNET_KEY: ${DEV_FERNET_KEY:?}
+      ADMIN_USERNAME: ${DEV_ADMIN_USERNAME:-aa-dev-admin}
+      ADMIN_PASSWORD: ${DEV_ADMIN_PASSWORD:?}
+      PUBLIC_BASE_URL: ${DEV_PUBLIC_BASE_URL:?https URL or http://<dev-host>:8081 that the TEST hosts can reach}
+      FRONTEND_URL: ${DEV_PUBLIC_BASE_URL}
+      CORS_ORIGINS: ${DEV_PUBLIC_BASE_URL}
+      TRUSTED_PROXIES: ${DEV_TRUSTED_PROXIES:-}
+      # --- nothing may replace binaries or upgrade software on its own ---
+      AGENT_AUTO_UPDATE: "false"        # no automatic agent self-update pushes (a forced one stays possible by hand)
+      AUTO_UPDATE_ENABLED: "false"      # no AdGuard Home upgrades on TEST-DNS
+      AUTO_UPDATE_DEFAULT: "false"
+      DEFAULT_PRUNE: "false"            # never delete settings that were made by hand on TEST-DNS
+      SYNC_INTERVAL_SECONDS: "60"
+      # --- off: not needed, and no reason to reach out or accept other sign-in paths ---
+      OIDC_ENABLED: "false"
+      HA_COMPAT_ENABLED: "false"
+      METRICS_TOKEN: ""
+    volumes:
+      - aa_dev_data:/data               # its own named volume: database, CA, issued certificates, backups
+    ports:
+      - "${DEV_BIND:-127.0.0.1}:${DEV_PORT:-8081}:8000"
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, FOWNER, DAC_OVERRIDE, SETUID, SETGID]
+volumes:
+  aa_dev_data:

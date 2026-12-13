@@ -1,5 +1,8 @@
 # Phase 4A live TEST-LB acceptance procedure (NOT executed)
 
+> Superseded for the real TEST environment by `encrypted-dns-phase4b-live-test-procedure.md`, which has the exact
+> hosts, commands, fault injection and recovery steps. This file keeps the original outline.
+
 Prepared for a separate, explicitly approved checkpoint. Run only on TEST load
 balancers (an active/standby pair with real Keepalived and IPVS and a TEST
 backend pair), never production. Record host, Keepalived version, kernel, agent
