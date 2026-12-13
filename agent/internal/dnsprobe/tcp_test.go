@@ -1,6 +1,7 @@
 package dnsprobe
 
 import (
+	"crypto/tls"
 	"encoding/binary"
 	"io"
 	"net"
@@ -15,24 +16,38 @@ import (
 // each accepted connection and the decoded query; it owns the conn and the
 // fixture closes it afterwards, recording whether the client had closed first.
 type fakeTCPDNS struct {
-	ln             net.Listener
-	mu             sync.Mutex
-	accepted       int
-	closedByClient int
-	wg             sync.WaitGroup
+	ln              net.Listener
+	mu              sync.Mutex
+	accepted        int
+	closedByClient  int
+	handshakeFailed int
+	wg              sync.WaitGroup
 }
 
-func startTCP(t *testing.T, network, addr string, handler func(c net.Conn, q []byte)) *fakeTCPDNS {
+// listen opens a loopback listener. A sandbox without an IPv6 loopback cannot
+// run the IPv6 fixtures; in CI that is a failure, never a silent skip, because
+// the IPv6 path must be exercised there.
+func listen(t *testing.T, network, addr string) net.Listener {
 	t.Helper()
 	ln, err := net.Listen(network, addr)
 	if err != nil {
-		// A sandbox without an IPv6 loopback cannot run the IPv6 fixtures. In CI
-		// that is a failure, never a silent skip: the IPv6 path must be exercised.
-		if network == "tcp6" && os.Getenv("CI") == "" {
+		if strings.HasSuffix(network, "6") && os.Getenv("CI") == "" {
 			t.Skipf("no IPv6 loopback here (%v); CI requires it", err)
 		}
 		t.Fatalf("cannot listen on %s %s: %v", network, addr, err)
 	}
+	return ln
+}
+
+func startTCP(t *testing.T, network, addr string, handler func(c net.Conn, q []byte)) *fakeTCPDNS {
+	t.Helper()
+	return serve(t, listen(t, network, addr), handler)
+}
+
+// serve runs the fixture on ln. For a TLS listener the handshake is completed
+// first; a failed handshake is counted and the handler is not called.
+func serve(t *testing.T, ln net.Listener, handler func(c net.Conn, q []byte)) *fakeTCPDNS {
+	t.Helper()
 	f := &fakeTCPDNS{ln: ln}
 	f.wg.Add(1)
 	go func() {
@@ -49,6 +64,15 @@ func startTCP(t *testing.T, network, addr string, handler func(c net.Conn, q []b
 			go func() {
 				defer f.wg.Done()
 				defer c.Close()
+				if tc, ok := c.(*tls.Conn); ok {
+					_ = tc.SetDeadline(time.Now().Add(2 * time.Second))
+					if err := tc.Handshake(); err != nil {
+						f.mu.Lock()
+						f.handshakeFailed++
+						f.mu.Unlock()
+						return
+					}
+				}
 				q, _ := readFrame(c)
 				handler(c, q)
 				// After the handler, a client that cleaned up has closed its end: EOF, not a timeout.

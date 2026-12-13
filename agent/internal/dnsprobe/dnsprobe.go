@@ -147,6 +147,7 @@ func sourceAvoiding(addr string, avoid []net.IP) net.IP {
 const (
 	UDP = "udp"
 	TCP = "tcp"
+	DoT = "dot"
 )
 
 // ParseProto validates the --proto value. The empty string means UDP, which is
@@ -157,8 +158,10 @@ func ParseProto(s string) (string, error) {
 		return UDP, nil
 	case TCP:
 		return TCP, nil
+	case DoT:
+		return DoT, nil
 	}
-	return "", fmt.Errorf("unsupported probe protocol %q (use udp or tcp)", s)
+	return "", fmt.Errorf("unsupported probe protocol %q (use udp, tcp or dot)", s)
 }
 
 // ProbeProto runs the probe for exactly the transport asked for.
@@ -166,6 +169,9 @@ func ProbeProto(proto, addr, name string, timeout time.Duration, avoid []net.IP)
 	p, err := ParseProto(proto)
 	if err != nil {
 		return err
+	}
+	if p == DoT {
+		return errors.New("the dot probe needs a TLS name: use ProbeDoT")
 	}
 	if p == TCP {
 		return ProbeTCPAvoiding(addr, name, timeout, avoid)
@@ -244,6 +250,13 @@ func ProbeTCPAvoiding(addr, name string, timeout time.Duration, avoid []net.IP) 
 	if err := conn.SetDeadline(deadline); err != nil {
 		return err
 	}
+	return exchangeFramed(conn, name)
+}
+
+// exchangeFramed sends one A query over an already connected stream (plain TCP
+// or TLS) with DNS-over-TCP framing and validates the answer. The caller owns
+// the connection and its deadline. Shared by the TCP and DoT probes.
+func exchangeFramed(conn io.ReadWriter, name string) error {
 	var idb [2]byte
 	if _, err := rand.Read(idb[:]); err != nil {
 		return err
