@@ -1747,4 +1747,8 @@ export default {
   'Moderate. Might include some false positives that limit functionality': 'Matig. Kan enkele valse positieven bevatten die de werking beperken',
   'Very experienced users with an admin available': 'Zeer ervaren gebruikers met een beschikbare beheerder',
   'High. Deliberately blocks some popular trackers, which can limit app or website functionality': 'Hoog. Blokkeert bewust enkele populaire trackers, wat de werking van apps of websites kan beperken',
+
+  // Alert threshold
+  'Counts as big from': 'Telt als groot vanaf',
+  'Applies to every channel.': 'Geldt voor alle kanalen.',
 }

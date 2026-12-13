@@ -48,6 +48,7 @@ function setGroup(g, on) { g.events.forEach((k) => { form.value.events[k] = on }
 async function saveChannel() {
   formError.value = ''; busy.value = true
   try {
+    if (Number(pct.value) !== Number(ov.value.change_percent)) await api.put('/notifications/alert-settings', { change_percent: Number(pct.value) })
     const r = editing.value.id ? await api.put(`/notifications/channels/${editing.value.id}`, payload()) : await api.post('/notifications/channels', payload())
     take(r.data); closeChannel(); chMsg.value = t('Channel saved'); auth.loadConfig()
   } catch (e) { formError.value = e.response?.data?.detail || t('Save failed'); tab.value = 'channel' } finally { busy.value = false }
@@ -70,10 +71,6 @@ async function removeChannel(c) {
 async function toggle(c) {
   chError.value = ''; chMsg.value = ''
   try { take((await api.put(`/notifications/channels/${c.id}`, { ...c, enabled: !c.enabled })).data) } catch (e) { chError.value = e.response?.data?.detail || t('Something went wrong') }
-}
-async function saveThreshold() {
-  chError.value = ''; chMsg.value = ''
-  try { take((await api.put('/notifications/alert-settings', { change_percent: Number(pct.value) })).data); chMsg.value = t('Saved') } catch (e) { chError.value = e.response?.data?.detail || t('Save failed') }
 }
 
 </script>
@@ -112,15 +109,7 @@ async function saveThreshold() {
     </div>
     <div v-else class="card"><p class="muted" style="margin:0;padding:18px 20px">{{ t('No channels yet. Add one to get alerts when a backend stops answering, a list source fails, a backup fails and more. To let people sign up and reset their password by email, add an email channel and tick the account emails option.') }}</p></div>
 
-    <div class="notif-two">
-      <div class="card">
-        <div class="card-header"><h2>{{ t('Alert settings') }}</h2></div>
-        <form class="card-body" @submit.prevent="saveThreshold">
-          <div class="form-row"><label for="al-pct">{{ t('A list change counts as big from (%)') }}</label>
-            <input id="al-pct" v-model="pct" type="number" min="1" max="100" style="max-width:120px" /></div>
-          <button class="btn btn-primary" type="submit">{{ t('Save') }}</button>
-        </form>
-      </div>
+    <div>
       <div class="card">
         <div class="card-header"><h2>{{ t('Recently sent') }}</h2></div>
         <div class="card-body">
@@ -185,7 +174,14 @@ async function saveThreshold() {
       <div v-for="g in ov.event_groups" :key="g.title" class="event-group">
         <div class="event-group-head"><strong>{{ t(g.title) }}</strong>
           <span><a href="#" @click.prevent="setGroup(g, true)">{{ t('all') }}</a> · <a href="#" @click.prevent="setGroup(g, false)">{{ t('none') }}</a></span></div>
-        <label v-for="k in g.events" :key="k" class="event-row"><input type="checkbox" v-model="form.events[k]" /> {{ t(ov.event_labels[k]) }}</label>
+        <template v-for="k in g.events" :key="k">
+          <label class="event-row"><input type="checkbox" v-model="form.events[k]" /> {{ t(ov.event_labels[k]) }}</label>
+          <div v-if="k === 'list_change'" class="event-extra">
+            <label for="al-pct">{{ t('Counts as big from') }}</label>
+            <input id="al-pct" v-model="pct" type="number" min="1" max="100" /> <span>%</span>
+            <span class="muted small">{{ t('Applies to every channel.') }}</span>
+          </div>
+        </template>
       </div>
     </template>
 
