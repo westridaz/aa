@@ -30,6 +30,7 @@ from sqlmodel import Session, select
 
 from . import agent_bin
 from .agent_client import AgentClient, AgentError
+from .capabilities import CAP_IPVS_SERVICES, PeerAgent, missing_capabilities, services_applied, zone_blockers
 from .config import settings
 from .database import engine
 from .models import (
@@ -379,7 +380,16 @@ def ensure_zone_vrrp(session: Session, zone: Zone) -> None:
 def keepalived_spec(
     lb: LoadBalancer, zone: Zone, agent: Agent, peers: list[str],
     backends: list[BackendTarget] | None = None,
+    services: list[dict] | None = None,
 ) -> dict | None:
+    """The keepalived role spec.
+
+    ``services`` is the explicit virtual-service list. Nothing in the product
+    sets it: no model field, API or UI reaches it, so every production spec is
+    the legacy ports x protocols one and keeps its hash. It exists so the
+    explicit model can be tested end to end; encrypted kinds are additionally
+    refused by the agent.
+    """
     if not (zone.vip or zone.vip6):
         return None
     ipvs = lb.mode == LbMode.ipvs
@@ -418,6 +428,10 @@ def keepalived_spec(
         }
         if zone.vip6:
             spec["ipvs"]["vip6"] = zone_vip6_address(zone)
+        if services is not None:
+            del spec["ipvs"]["ports"], spec["ipvs"]["protocols"]
+            spec["ipvs"]["services"] = services
+            spec["requires"] = [CAP_IPVS_SERVICES]
     return spec
 
 
@@ -777,6 +791,8 @@ class LbPlan:
     dnsdist: dict | None
     keepalived: dict | None
     backends: list[BackendTarget]
+    # The other enabled directors of the zone, for the capability gate.
+    peer_agents: list[PeerAgent] = field(default_factory=list)
 
 
 @dataclass
@@ -802,11 +818,13 @@ def _lb_plan(session: Session, lb_id: int) -> LbPlan | None:
         return None
     backends = desired_backends(session, lb)
     ka = None
+    peer_agents: list[PeerAgent] = []
     zone = session.get(Zone, lb.zone_id) if lb.zone_id is not None else None
     if zone is not None:
         if zone.vip or zone.vip6:
             ensure_zone_vrrp(session, zone)
             peers = []
+            peer_agents = []
             for other in session.exec(
                 select(LoadBalancer).where(
                     LoadBalancer.zone_id == zone.id, LoadBalancer.enabled == True,  # noqa: E712
@@ -816,13 +834,15 @@ def _lb_plan(session: Session, lb_id: int) -> LbPlan | None:
                 other_agent = session.get(Agent, other.agent_id)
                 if other_agent is not None:
                     peers.append(other_agent.address)
+                    peer_agents.append(PeerAgent(
+                        other_agent.name, other_agent.status == SyncStatus.online, other_agent.info))
             ka = keepalived_spec(lb, zone, agent, peers, backends)
     ipvs = lb.mode == LbMode.ipvs
     return LbPlan(
         lb_id=lb.id, name=lb.name, agent_url=agent.url, agent_name=agent.name,
         enabled=lb.enabled, mode=lb.mode,
         dnsdist=None if ipvs else dnsdist_spec(lb, backends, zone),
-        keepalived=ka, backends=backends,
+        keepalived=ka, backends=backends, peer_agents=peer_agents,
     )
 
 
@@ -847,9 +867,19 @@ async def _run_lb_plan(plan: LbPlan) -> LbOutcome:
         elif desired.get("dnsdist"):
             # The zone switched to ipvs: dnsdist must give :53 back.
             await client.put_role("dnsdist", DISABLED_DNSDIST)
+        blockers: list[str] = []
         if plan.keepalived is not None:
+            # Capability negotiation: a spec feature goes only to agents that list
+            # it, and only when every other director could apply it too. Legacy
+            # specs need nothing, so this is a no-op for them.
+            blockers = [
+                f"{plan.agent_name}: does not support {', '.join(missing_capabilities(plan.keepalived, info))}"
+            ] if missing_capabilities(plan.keepalived, info) else []
+            blockers += zone_blockers(plan.keepalived, plan.peer_agents)
             ka_hash = spec_hash(plan.keepalived)
-            if desired.get("keepalived") != ka_hash:
+            if blockers:
+                logger.warning("keepalived spec for %s withheld: %s", plan.name, "; ".join(blockers))
+            elif desired.get("keepalived") != ka_hash:
                 await client.put_role("keepalived", plan.keepalived)
             try:
                 outcome.keepalived_state = await client.get_role("keepalived")
@@ -867,12 +897,21 @@ async def _run_lb_plan(plan: LbPlan) -> LbOutcome:
             else:
                 outcome.applied_hash = ks.get("applied_hash")
                 state = ks.get("state")
-                outcome.in_sync = outcome.applied_hash == outcome.desired_hash and state in ("ready", "stopped")
-                if state == "error":
+                applied, why_not = services_applied(plan.keepalived, ks)
+                outcome.in_sync = (
+                    not blockers and applied
+                    and outcome.applied_hash == outcome.desired_hash and state in ("ready", "stopped")
+                )
+                if blockers:
+                    outcome.status = SyncStatus.error
+                    outcome.error = "not sent, the zone cannot apply it yet: " + "; ".join(blockers)
+                elif state == "error":
                     outcome.status = SyncStatus.error
                     outcome.error = f"keepalived role: {ks.get('message') or 'error'}"
                 else:
                     outcome.status = SyncStatus.online
+                    if not applied and outcome.applied_hash == outcome.desired_hash:
+                        outcome.error = f"accepted but not applied: {why_not}"
         else:
             outcome.state = await client.get_role("dnsdist")
             outcome.applied_hash = (outcome.state or {}).get("applied_hash")
