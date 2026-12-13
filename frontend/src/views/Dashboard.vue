@@ -103,6 +103,9 @@ onBeforeUnmount(() => {
 // ---- derived ---------------------------------------------------------------
 const agentName = (id) => agents.value.find((a) => a.id === id)?.name || null
 const zoneTraffic = (zoneId) => overview.value?.zones?.find((z) => z.zone_id === zoneId) || null
+// lb-1.example.net -> lb-1 (IP addresses and single-label names stay as they are; the full name is the tooltip)
+const shortHost = (name) => (/^[\d.]+$/.test(name) || name.includes(':') ? name : name.split('.')[0])
+
 function zoneCard(z) {
   const zoneLbs = lbs.value.filter((l) => l.zone_id === z.id)
   // An offline balancer's last report still says owner; ignore that stale claim.
@@ -229,7 +232,7 @@ const updatedAt = computed(() => (stats.value ? fmtDateTime(new Date(), { second
             <td>
               <div v-if="(z.vip || z.vip6) && zoneCard(z).members.length" class="lb-members">
                 <div v-for="m in zoneCard(z).members" :key="m.name" class="lb-member">
-                  <strong>{{ m.name }}</strong>
+                  <strong :title="m.name">{{ shortHost(m.name) }}</strong>
                   <span class="badge" :class="m.role === 'active' ? 'synced' : m.role === 'offline' ? 'error' : 'offline'">{{ t(m.role === 'active' ? 'Active' : m.role === 'offline' ? 'Offline' : 'Standby') }}</span>
                 </div>
                 <div v-if="!zoneCard(z).owner" class="tone-red lb-noowner">{{ t('No owner') }}</div>
