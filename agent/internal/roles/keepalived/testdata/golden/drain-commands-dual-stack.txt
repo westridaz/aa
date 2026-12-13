@@ -1,0 +1,15 @@
+ipvsadm -e -u 192.0.2.53:53 -r 192.0.2.11:53 -g -w 0
+ipvsadm -e -t 192.0.2.53:53 -r 192.0.2.11:53 -g -w 0
+ipvsadm -e -u [2001:db8:0:1::53]:53 -r [2001:db8:0:1::11]:53 -g -w 0
+ipvsadm -e -t [2001:db8:0:1::53]:53 -r [2001:db8:0:1::11]:53 -g -w 0
+# re-applied after a reconcile
+ipvsadm -e -u 192.0.2.53:53 -r 192.0.2.11:53 -g -w 0
+ipvsadm -e -t 192.0.2.53:53 -r 192.0.2.11:53 -g -w 0
+ipvsadm -e -u [2001:db8:0:1::53]:53 -r [2001:db8:0:1::11]:53 -g -w 0
+ipvsadm -e -t [2001:db8:0:1::53]:53 -r [2001:db8:0:1::11]:53 -g -w 0
+# drained.json: ["dns-a-1"]
+# undrain
+ipvsadm -e -u 192.0.2.53:53 -r 192.0.2.11:53 -g -w 1
+ipvsadm -e -t 192.0.2.53:53 -r 192.0.2.11:53 -g -w 1
+ipvsadm -e -u [2001:db8:0:1::53]:53 -r [2001:db8:0:1::11]:53 -g -w 1
+ipvsadm -e -t [2001:db8:0:1::53]:53 -r [2001:db8:0:1::11]:53 -g -w 1

@@ -1,0 +1,8 @@
+{
+  "spec": {
+    "enabled": true,
+    "vip": "192.0.2.53",
+    "vip6": "2001:db8:0:1::53"
+  },
+  "spec_hash": "32d70263e31810b2e41410f93ffd0718dcaac6b0255007c7f09f0e178fc4a45b"
+}

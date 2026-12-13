@@ -1,0 +1,41 @@
+{
+  "spec": {
+    "auth_pass": "8charsMx",
+    "check_dns": "",
+    "enabled": true,
+    "interface": "eth0",
+    "ipvs": {
+      "algo": "wlc",
+      "backends": [
+        {
+          "address": "192.0.2.10",
+          "name": "dns-a-1",
+          "port": 53,
+          "weight": 1
+        }
+      ],
+      "check": {
+        "interval_s": 1,
+        "retry": 3,
+        "timeout_s": 2
+      },
+      "enabled": true,
+      "ports": [
+        53
+      ],
+      "protocols": [
+        "udp",
+        "tcp"
+      ],
+      "vip": "192.0.2.53"
+    },
+    "peers": [
+      "192.0.2.20"
+    ],
+    "priority": 150,
+    "router_id": 53,
+    "src_ip": "192.0.2.10",
+    "vip": "192.0.2.53/24"
+  },
+  "spec_hash": "21af6c519f6ff8e33535a282452fb76a262078bac1583d6a4045e5ade958a464"
+}

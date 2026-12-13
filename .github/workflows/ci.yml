@@ -1,0 +1,106 @@
+name: CI
+
+# Runs the whole test suite where every dependency can be downloaded: the Go
+# agent (all packages, with the race detector), the agent cross-builds for every
+# architecture the image ships, the backend tests and lint, and the frontend
+# build. The image workflow (docker.yml) only builds; it runs no tests.
+
+on:
+  push:
+    branches: [main, "testing/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  agent:
+    name: agent tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: agent
+    steps:
+      - uses: actions/checkout@v4
+      # The Dockerfile builds the shipped agents with golang:1.26, so the stdlib
+      # under test is the stdlib that is released.
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache-dependency-path: agent/go.sum
+      - run: go version
+      - run: go mod download
+      - run: go vet ./...
+      - run: go test -race -count=1 -v ./... 2>&1 | tee ../agent-test.log
+        shell: bash
+        env:
+          GOFLAGS: -buildvcs=false
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-test-log
+          path: agent-test.log
+
+  agent-build:
+    name: agent build (linux/${{ matrix.arch }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64, arm]
+    defaults:
+      run:
+        working-directory: agent
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache-dependency-path: agent/go.sum
+      - run: go build -trimpath -o /tmp/adguard-admin-agent-linux-${{ matrix.arch }} ./cmd/adguard-admin-agent
+        env:
+          CGO_ENABLED: "0"
+          GOOS: linux
+          GOARCH: ${{ matrix.arch }}
+          GOARM: "7"
+          GOFLAGS: -buildvcs=false
+
+  backend:
+    name: backend tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-dev.txt
+      - run: pip install -r requirements.txt -r requirements-dev.txt
+      - run: ruff check --isolated --select E4,E7,E9,F app tests
+      - run: python -m pytest -p no:warnings
+
+  frontend:
+    name: frontend build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run build

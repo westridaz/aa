@@ -1,0 +1,17 @@
+{
+  "spec": {
+    "auth_pass": "8charsMx",
+    "check_dns": "127.0.0.1:53",
+    "enabled": true,
+    "interface": "",
+    "peers": [
+      "192.0.2.20"
+    ],
+    "priority": 120,
+    "router_id": 53,
+    "src_ip": "192.0.2.10",
+    "vip": "192.0.2.53/24",
+    "vip6": "2001:db8:0:1::53/64"
+  },
+  "spec_hash": "d7d24a8659526d7c7078bded2a32df566c8dae6a8c06112a54f97c9a21938560"
+}

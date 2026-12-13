@@ -1,0 +1,65 @@
+{
+  "applied_hash": "d",
+  "desired_hash": "d",
+  "interface": "eth0",
+  "ipvs": {
+    "backends": [
+      {
+        "active_conns": 10,
+        "address": "192.0.2.11",
+        "address6": "2001:db8:0:1::11",
+        "conns": 1000,
+        "cps": 10,
+        "drained": false,
+        "in_bytes": 80000,
+        "in_pkts": 1000,
+        "in_pps": 10,
+        "inactive_conns": 100,
+        "name": "dns-a-1",
+        "port": 53,
+        "state": "up",
+        "weight": 1
+      },
+      {
+        "active_conns": 20,
+        "address": "192.0.2.12",
+        "address6": "2001:db8:0:1::12",
+        "conns": 2000,
+        "cps": 20,
+        "drained": false,
+        "in_bytes": 160000,
+        "in_pkts": 2000,
+        "in_pps": 20,
+        "inactive_conns": 200,
+        "name": "dns-b-2",
+        "port": 53,
+        "state": "up",
+        "weight": 2
+      }
+    ],
+    "diagnostics": {
+      "backup_only": false,
+      "checked_at": "2026-12-13T12:00:00Z",
+      "config_has_virtual_servers": false,
+      "container": "",
+      "ipvs_permission_denied": false,
+      "ipvsadm": true,
+      "keepalived_running": true,
+      "modprobe_error": "",
+      "module_loaded": true,
+      "proc_ip_vs": true,
+      "sync_daemon": "master",
+      "sysctl_error": ""
+    },
+    "director": true,
+    "message": "",
+    "present": true,
+    "services": 4
+  },
+  "last_change": "2026-12-13T11:00:00Z",
+  "message": "",
+  "state": "ready",
+  "version": "2.2.8",
+  "vip6_owner": true,
+  "vip_owner": true
+}
