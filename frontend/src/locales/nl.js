@@ -1751,4 +1751,8 @@ export default {
   // Alert threshold
   'Counts as big from': 'Telt als groot vanaf',
   'Applies to every channel.': 'Geldt voor alle kanalen.',
+
+  // Alert threshold
+  'Counts as big when added + removed ≥': 'Telt als groot wanneer toegevoegd + verwijderd ≥',
+  '% of the list': '% van de lijst',
 }
