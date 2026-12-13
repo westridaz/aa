@@ -5,6 +5,10 @@ services:
     build: .
     container_name: adguard-admin
     restart: unless-stopped
+    # A name for your NAS that works without DNS, so a remote backup can use "nas-1" instead of an
+    # IP address. Change NAS_NAME / NAS_IP in .env (defaults below), then docker compose up -d.
+    extra_hosts:
+      - "${NAS_NAME:-nas-1}:${NAS_IP:-10.0.40.10}"
     environment:
       DATABASE_URL: sqlite:////data/adguard_admin.db
       SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY in .env}
