@@ -35,7 +35,7 @@ Usage:
   adguard-admin-agent version
   adguard-admin-agent enroll --url <control plane> --token <token> [--listen 0.0.0.0:8443] [--address <ip>] [--name <name>]
   adguard-admin-agent serve
-  adguard-admin-agent probe-dns [--avoid <addr>[,<addr>]] <host:port>
+  adguard-admin-agent probe-dns [--proto udp|tcp] [--avoid <addr>[,<addr>]] <host:port>
 
 Global flags (also AGENT_CONFIG_DIR / AGENT_STATE_DIR):
   --config-dir   default %s
@@ -70,6 +70,7 @@ func main() {
 		fs := flag.NewFlagSet("probe-dns", flag.ExitOnError)
 		name := fs.String("name", "a.root-servers.net.", "query name")
 		timeout := fs.Duration("timeout", 2*time.Second, "timeout")
+		proto := fs.String("proto", "udp", "transport: udp (default) or tcp; never falls back to the other")
 		avoidFlag := fs.String("avoid", "", "comma-separated local addresses never to send from (virtual IPs)")
 		_ = fs.Parse(os.Args[2:])
 		var avoid []net.IP
@@ -82,7 +83,7 @@ func main() {
 			fmt.Fprintln(os.Stderr, "probe-dns needs one host:port argument")
 			os.Exit(2)
 		}
-		if err := dnsprobe.ProbeAvoiding(fs.Arg(0), *name, *timeout, avoid); err != nil {
+		if err := dnsprobe.ProbeProto(*proto, fs.Arg(0), *name, *timeout, avoid); err != nil {
 			fmt.Fprintln(os.Stderr, "probe failed:", err)
 			os.Exit(1)
 		}

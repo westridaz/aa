@@ -80,7 +80,7 @@ virtual_server 10.0.0.53 53 {
     weight 1
     inhibit_on_failure
     MISC_CHECK {
-      misc_path "/usr/local/bin/adguard-admin-agent probe-dns 10.0.0.11:53"
+      misc_path "/usr/local/bin/adguard-admin-agent probe-dns --proto tcp 10.0.0.11:53"
       misc_timeout 2
       retry 2
       delay_before_retry 1
@@ -90,7 +90,7 @@ virtual_server 10.0.0.53 53 {
     weight 2
     inhibit_on_failure
     MISC_CHECK {
-      misc_path "/usr/local/bin/adguard-admin-agent probe-dns 10.0.0.12:53"
+      misc_path "/usr/local/bin/adguard-admin-agent probe-dns --proto tcp 10.0.0.12:53"
       misc_timeout 2
       retry 2
       delay_before_retry 1

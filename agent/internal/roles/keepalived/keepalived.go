@@ -560,7 +560,14 @@ func renderIPVSFamily(b *strings.Builder, v *IPVSSpec, fam ipvsFamily) {
 				if strings.Contains(fam.vip, ":") {
 					avoid = "--avoid " + strings.SplitN(fam.vip, "/", 2)[0] + " "
 				}
-				fmt.Fprintf(b, "      misc_path \"%s probe-dns %s%s\"\n", ProbeBinary, avoid, net.JoinHostPort(address, strconv.Itoa(port)))
+				// The probe speaks the service's own transport: a TCP virtual service is
+				// checked with a real DNS-over-TCP query, never with a UDP one. UDP lines
+				// keep the exact command they always had.
+				transport := ""
+				if svc.proto == "tcp" {
+					transport = "--proto tcp "
+				}
+				fmt.Fprintf(b, "      misc_path \"%s probe-dns %s%s%s\"\n", ProbeBinary, transport, avoid, net.JoinHostPort(address, strconv.Itoa(port)))
 			}
 			fmt.Fprintf(b, "      misc_timeout %d\n", v.Check.TimeoutS)
 			fmt.Fprintf(b, "      retry %d\n", v.Check.Retry)
