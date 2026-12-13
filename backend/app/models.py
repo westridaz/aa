@@ -672,3 +672,15 @@ class LocalEntry(SQLModel, table=True):
     domain: str = Field(index=True)
     note: str = ""
     created_at: datetime = Field(default_factory=utcnow)
+
+
+class AuditEntry(SQLModel, table=True):
+    """Who did what, and from where. Written by audit.record(); read by System > Audit log."""
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    at: datetime = Field(default_factory=utcnow, index=True)
+    actor: str = Field(default="", index=True)
+    action: str = Field(default="", index=True)
+    target: str = ""
+    detail: str = ""
+    ip: str = ""

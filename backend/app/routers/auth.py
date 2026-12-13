@@ -15,7 +15,7 @@ from ..oidc import oauth, oidc_configured
 from ..ratelimit import RateLimiter
 from ..schemas import PasswordChange, ProfileUpdate, Token, TotpCode, TotpDisable, TotpPassword, UserRead
 from ..security import create_access_token, decrypt_secret, encrypt_secret, hash_password, verify_password
-from .. import alerts, mailer, totp
+from .. import alerts, audit, mailer, totp
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -31,14 +31,7 @@ login_limiter = RateLimiter(
 )
 
 
-def client_ip(request: Request) -> str:
-    """Best-effort client address.
-
-    X-Forwarded-For is only honoured when uvicorn is running with
-    --proxy-headers behind a trusted proxy; we read request.client, which
-    uvicorn has already populated from that header in that case.
-    """
-    return request.client.host if request.client else "unknown"
+from ..clientip import client_ip  # noqa: E402,F401  (kept here: other modules import it from auth)
 
 
 def _accept_second_step(session, user: User, code: str) -> bool:
@@ -103,6 +96,7 @@ def login(
         for key in keys:
             if login_limiter.record_failure(key):
                 alerts.notify_login_locked_soon(key)
+                audit.record(form.username[:80], "auth.locked", key, "", request)
         logger.info("Failed login for username=%r from %s", form.username, ip)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect username or password")
     if not user.is_active and user.hashed_password and _waiting_for_activation(session, user):
@@ -126,7 +120,9 @@ def login(
             )
         if not _accept_second_step(session, user, otp):
             for key in keys:
-                login_limiter.record_failure(key)
+                if login_limiter.record_failure(key):
+                    alerts.notify_login_locked_soon(key)
+                    audit.record(user.username, "auth.locked", key, "", request)
             logger.info("Failed two-step code for username=%r from %s", user.username, ip)
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="That code is not correct",
                                 headers={"X-OTP-Required": "true"})
@@ -136,11 +132,14 @@ def login(
     user.last_login_at = utcnow()
     session.add(user)
     session.commit()
-    return Token(access_token=_token_for(user))
+    audit.record(user.username, "auth.login", "", "", request)
+    return Token(access_token=_token_for(user, session))
 
 
-def _token_for(user: User) -> str:
-    return create_access_token(str(user.id), {"role": user.role.value, "username": user.username, "tv": user.token_version or 0})
+def _token_for(user: User, session) -> str:
+    from ..deps import session_minutes
+    return create_access_token(str(user.id), {"role": user.role.value, "username": user.username, "tv": user.token_version or 0},
+                               minutes=session_minutes(session))
 
 
 @router.get("/me", response_model=UserRead)
@@ -204,17 +203,19 @@ def change_password(payload: PasswordChange, request: Request, user: CurrentUser
     session.add(user)
     session.commit()
     logger.info("Password changed by %s", user.username)
-    return Token(access_token=_token_for(user))                 # this one stays signed in
+    audit.record(user.username, "auth.password_change", "", "", request)
+    return Token(access_token=_token_for(user, session))                 # this one stays signed in
 
 
 @router.post("/sessions/revoke")
-def sign_out_everywhere(user: CurrentUser, session: SessionDep):
+def sign_out_everywhere(user: CurrentUser, session: SessionDep, request: Request):
     """Sign out every device, this one excepted (it gets a fresh token)."""
     user.token_version = (user.token_version or 0) + 1
     session.add(user)
     session.commit()
     logger.warning("%s signed out of all devices", user.username)
-    return Token(access_token=_token_for(user))
+    audit.record(user.username, "auth.sessions_revoke", "", "", request)
+    return Token(access_token=_token_for(user, session))
 
 
 # --------------------------------------------------------------------------- #
@@ -246,7 +247,7 @@ def totp_setup(payload: TotpPassword, user: CurrentUser, session: SessionDep):
 
 
 @router.post("/totp/enable")
-def totp_enable(payload: TotpCode, user: CurrentUser, session: SessionDep):
+def totp_enable(payload: TotpCode, user: CurrentUser, session: SessionDep, request: Request):
     secret = decrypt_secret(user.totp_secret) if user.totp_secret else None
     if user.totp_enabled or not secret:
         raise HTTPException(status_code=400, detail="Start the setup first")
@@ -264,6 +265,7 @@ def totp_enable(payload: TotpCode, user: CurrentUser, session: SessionDep):
     session.add(user)
     session.commit()
     logger.warning("Two-step sign-in turned on for %s", user.username)
+    audit.record(user.username, "auth.two_step_on", "", "", request)
     return {"recovery_codes": codes}
 
 
@@ -285,7 +287,7 @@ def totp_new_recovery_codes(payload: TotpDisable, user: CurrentUser, session: Se
 
 
 @router.post("/totp/disable", status_code=status.HTTP_204_NO_CONTENT)
-def totp_disable(payload: TotpDisable, user: CurrentUser, session: SessionDep, background: BackgroundTasks):
+def totp_disable(payload: TotpDisable, user: CurrentUser, session: SessionDep, background: BackgroundTasks, request: Request):
     _check_password(user, payload.password)
     if not user.totp_enabled:
         raise HTTPException(status_code=400, detail="Two-step sign-in is not on")
@@ -299,6 +301,7 @@ def totp_disable(payload: TotpDisable, user: CurrentUser, session: SessionDep, b
     session.add(user)
     session.commit()
     logger.warning("Two-step sign-in turned off for %s", user.username)
+    audit.record(user.username, "auth.two_step_off", "", "", request)
     background.add_task(alerts.notify_two_step_off, user.username)
 
 
@@ -512,6 +515,6 @@ async def oidc_callback(request: Request, session: SessionDep):
     user.last_login_at = utcnow()
     session.add(user)
     session.commit()
-    access = _token_for(user)
+    access = _token_for(user, session)
     # Hand the token to the SPA via fragment so it never hits server logs.
     return RedirectResponse(url=f"{settings.frontend_url}/login#token={access}")

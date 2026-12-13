@@ -6,11 +6,11 @@ import os
 import tempfile
 from pathlib import Path
 
-from fastapi import APIRouter, BackgroundTasks, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, BackgroundTasks, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from .. import alerts, backup, backup_offsite
+from .. import audit, alerts, backup, backup_offsite
 from ..database import engine
 from sqlmodel import Session
 from ..deps import RequireAdmin, SessionDep
@@ -101,7 +101,7 @@ def overview(_: RequireAdmin, session: SessionDep):
 
 
 @router.put("/settings")
-def put_settings(payload: SettingsIn, admin: RequireAdmin, session: SessionDep):
+def put_settings(payload: SettingsIn, admin: RequireAdmin, session: SessionDep, request: Request):
     if not backup._TIME_RE.match(payload.time):
         raise HTTPException(status_code=422, detail="Enter the time as HH:MM, for example 03:00")
     if not backup.valid_timezone(payload.timezone):
@@ -113,16 +113,18 @@ def put_settings(payload: SettingsIn, admin: RequireAdmin, session: SessionDep):
     backup.save_settings(session, {"enabled": payload.enabled, "time": payload.time, "timezone": payload.timezone, "keep": payload.keep,
                                    "keep_weekly": payload.keep_weekly, "keep_monthly": payload.keep_monthly})
     logger.warning("Backup schedule saved by %s", admin.username)
+    audit.record(admin.username, "backup.settings", "", f"{payload.time} {payload.timezone}, keep {payload.keep}/{payload.keep_weekly}/{payload.keep_monthly}, {'on' if payload.enabled else 'off'}", request)
     return _view(session)
 
 
 @router.post("/run")
-def run_now(admin: RequireAdmin, session: SessionDep):
+def run_now(admin: RequireAdmin, session: SessionDep, request: Request):
     try:
         made = backup.create_backup("manual")
     except backup.BackupError as exc:
         _fail(exc, 500)
     logger.warning("Manual backup by %s: %s", admin.username, made["name"])
+    audit.record(admin.username, "backup.run", made["name"], "", request)
     problems = backup.offsite_copy(session, made["name"])
     return {**_view(session), "made": made["name"], "offsite_errors": problems}
 
@@ -135,7 +137,7 @@ def _destination_or_404(session, dest_id: str) -> dict:
 
 
 @router.post("/offsite")
-def add_destination(payload: OffsiteIn, admin: RequireAdmin, session: SessionDep):
+def add_destination(payload: OffsiteIn, admin: RequireAdmin, session: SessionDep, request: Request):
     dests = backup_offsite.load(session)
     if len(dests) >= backup_offsite.MAX_DESTINATIONS:
         raise HTTPException(status_code=422, detail=f"At most {backup_offsite.MAX_DESTINATIONS} destinations")
@@ -145,11 +147,12 @@ def add_destination(payload: OffsiteIn, admin: RequireAdmin, session: SessionDep
         raise HTTPException(status_code=422, detail=str(exc))
     backup_offsite.save(session, dests + [new])
     logger.warning("Off-server destination %r (%s) added by %s", new["name"], new["kind"], admin.username)
+    audit.record(admin.username, "destination.add", new["name"], new["kind"], request)
     return _view(session)
 
 
 @router.put("/offsite/{dest_id}")
-def edit_destination(dest_id: str, payload: OffsiteIn, admin: RequireAdmin, session: SessionDep):
+def edit_destination(dest_id: str, payload: OffsiteIn, admin: RequireAdmin, session: SessionDep, request: Request):
     old = _destination_or_404(session, dest_id)
     try:
         new = backup_offsite.build(old, payload.model_dump())
@@ -157,14 +160,16 @@ def edit_destination(dest_id: str, payload: OffsiteIn, admin: RequireAdmin, sess
         raise HTTPException(status_code=422, detail=str(exc))
     backup_offsite.save(session, [new if d["id"] == dest_id else d for d in backup_offsite.load(session)])
     logger.warning("Off-server destination %r changed by %s", new["name"], admin.username)
+    audit.record(admin.username, "destination.edit", new["name"], new["kind"], request)
     return _view(session)
 
 
 @router.delete("/offsite/{dest_id}")
-def delete_destination(dest_id: str, admin: RequireAdmin, session: SessionDep):
+def delete_destination(dest_id: str, admin: RequireAdmin, session: SessionDep, request: Request):
     gone = _destination_or_404(session, dest_id)
     backup_offsite.save(session, [d for d in backup_offsite.load(session) if d["id"] != dest_id])
     logger.warning("Off-server destination %r removed by %s", gone.get("name"), admin.username)
+    audit.record(admin.username, "destination.delete", gone.get("name") or "", gone.get("kind") or "", request)
     return _view(session)
 
 
@@ -183,7 +188,7 @@ def test_destination(payload: OffsiteIn, admin: RequireAdmin, session: SessionDe
 
 
 @router.post("/{name}/offsite")
-def copy_offsite(name: str, admin: RequireAdmin, session: SessionDep, dest: str | None = None):
+def copy_offsite(name: str, admin: RequireAdmin, session: SessionDep, request: Request, dest: str | None = None):
     try:
         backup.path_of(name)                       # only names this app made
     except backup.BackupError as exc:
@@ -193,33 +198,36 @@ def copy_offsite(name: str, admin: RequireAdmin, session: SessionDep, dest: str 
     elif not backup_offsite.active(session):
         raise HTTPException(status_code=400, detail="No off-server copy is set up")
     problems = backup.offsite_copy(session, name, dest)
+    audit.record(admin.username, "backup.copy", name, "failed" if problems else "ok", request)
     if problems:
         raise HTTPException(status_code=502, detail="; ".join(f"{p['name']}: {p['error']}" for p in problems))
     return _view(session)
 
 
 @router.get("/{name}/download")
-def download(name: str, admin: RequireAdmin):
+def download(name: str, admin: RequireAdmin, request: Request):
     try:
         path = backup.path_of(name)
     except backup.BackupError as exc:
         _fail(exc, 404)
     logger.warning("Backup %s downloaded by %s", name, admin.username)
+    audit.record(admin.username, "backup.download", name, "", request)
     return FileResponse(path, media_type="application/gzip", filename=name, headers={"Cache-Control": "no-store"})
 
 
 @router.delete("/{name}")
-def remove(name: str, admin: RequireAdmin, session: SessionDep):
+def remove(name: str, admin: RequireAdmin, session: SessionDep, request: Request):
     try:
         backup.delete_backup(name)
     except backup.BackupError as exc:
         _fail(exc, 404)
     logger.warning("Backup %s deleted by %s", name, admin.username)
+    audit.record(admin.username, "backup.delete", name, "", request)
     return _view(session)
 
 
 @router.post("/{name}/restore")
-def restore_saved(name: str, payload: RestoreIn, admin: RequireAdmin, tasks: BackgroundTasks):
+def restore_saved(name: str, payload: RestoreIn, admin: RequireAdmin, tasks: BackgroundTasks, request: Request):
     if payload.confirm.strip().lower() != "restore":
         raise HTTPException(status_code=422, detail="Type restore to confirm")
     before = _alert_setup()
@@ -229,11 +237,12 @@ def restore_saved(name: str, payload: RestoreIn, admin: RequireAdmin, tasks: Bac
         _fail(exc)
     tasks.add_task(alerts.notify_backup_restored, admin.username, f"the saved backup {name}", before)
     logger.warning("Database restored from %s by %s", name, admin.username)
+    audit.record(admin.username, "backup.restore", name, "", request)
     return result
 
 
 @router.post("/restore-upload")
-def restore_upload(admin: RequireAdmin, tasks: BackgroundTasks, file: UploadFile = File(...), confirm: str = Form("")):
+def restore_upload(admin: RequireAdmin, tasks: BackgroundTasks, request: Request, file: UploadFile = File(...), confirm: str = Form("")):
     if confirm.strip().lower() != "restore":
         raise HTTPException(status_code=422, detail="Type restore to confirm")
     before = _alert_setup()
@@ -257,4 +266,5 @@ def restore_upload(admin: RequireAdmin, tasks: BackgroundTasks, file: UploadFile
             pass
     tasks.add_task(alerts.notify_backup_restored, admin.username, "an uploaded backup file", before)
     logger.warning("Database restored from an uploaded file by %s", admin.username)
+    audit.record(admin.username, "backup.restore", "uploaded file", "", request)
     return result

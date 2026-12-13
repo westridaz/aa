@@ -6,6 +6,7 @@ from fastapi.security import OAuth2PasswordBearer
 from sqlmodel import Session
 
 from .database import get_session
+from .config import settings
 from .models import AppSetting, Role, User
 from .security import decode_access_token
 
@@ -20,6 +21,24 @@ SessionDep = Annotated[Session, Depends(get_session)]
 SECURITY_KEY = "security"
 # What a person who still has to set up two-step sign-in may do: see who they are, set it up, and (admins) change the rule.
 _TWO_STEP_OK = ("/api/auth/me", "/api/auth/totp/setup", "/api/auth/totp/enable", "/api/security-settings")   # the last one lets an admin always switch the rule off
+
+
+SESSION_CHOICES = (1, 4, 12, 24, 168)          # hours a sign-in lasts; 12 is the long-standing default
+
+
+def session_hours(session: Session) -> int:
+    """How long a new sign-in stays valid, as the admin set it (existing tokens keep their own expiry)."""
+    row = session.get(AppSetting, SECURITY_KEY)
+    hours = row.value.get("session_hours") if row and isinstance(row.value, dict) else None
+    return hours if hours in SESSION_CHOICES else 12
+
+
+def session_minutes(session: Session) -> int:
+    """Token lifetime: the admin's choice if there is one, else ACCESS_TOKEN_EXPIRE_MINUTES (12 h by default)."""
+    row = session.get(AppSetting, SECURITY_KEY)
+    if row and isinstance(row.value, dict) and row.value.get("session_hours") in SESSION_CHOICES:
+        return row.value["session_hours"] * 60
+    return settings.access_token_expire_minutes
 
 
 def two_step_required(session: Session) -> bool:

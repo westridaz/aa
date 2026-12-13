@@ -49,7 +49,7 @@ const allSections = computed(() => [
     ...(auth.isAdmin ? [{ to: '/general', label: t('General') }, { to: '/backup', label: t('Backup & Recovery') }, { to: '/notifications', label: t('Notifications') }] : []),
     ...(auth.can('provision') ? [{ to: '/provision', label: t('Provisioning') }] : []),
     { to: '/updates', label: t('Updates') },
-    ...(auth.isAdmin ? [{ to: '/users', label: t('Users') }] : []),
+    ...(auth.isAdmin ? [{ to: '/users', label: t('Users') }, { to: '/audit', label: t('Audit log') }] : []),
   ] },
 ])
 // A guest sees the Overview, the list pages and the list insights, nothing else.

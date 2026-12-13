@@ -28,6 +28,7 @@ import ResetPassword from './views/ResetPassword.vue'
 import Activate from './views/Activate.vue'
 import Notifications from './views/Notifications.vue'
 import Backup from './views/Backup.vue'
+import Audit from './views/Audit.vue'
 import Profile from './views/Profile.vue'
 import General from './views/General.vue'
 
@@ -40,6 +41,7 @@ const routes = [
   { path: '/notifications', name: 'notifications', component: Notifications, meta: { admin: true } },
   { path: '/general', name: 'general', component: General, meta: { admin: true } },
   { path: '/backup', name: 'backup', component: Backup, meta: { admin: true } },
+  { path: '/audit', name: 'audit', component: Audit, meta: { admin: true } },
   { path: '/', name: 'dashboard', component: Home, meta: { guest: true } },
   { path: '/traffic', name: 'traffic', component: Traffic },
   { path: '/zones', name: 'zones', component: Zones },

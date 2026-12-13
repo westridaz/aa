@@ -165,6 +165,17 @@ def build(old: dict | None, data: dict) -> dict:
     return new
 
 
+def _refuse_own_folders(path: str) -> None:
+    """A copy next to the original protects nothing, and trimming there would touch the local backups."""
+    from .backup import backup_dir
+    here = Path(os.path.realpath(path))
+    local = Path(os.path.realpath(backup_dir()))
+    if here == Path(here.anchor):
+        raise OffsiteError("Pick a folder, not the root of the disk")
+    if here == local or local in here.parents or here in local.parents:
+        raise OffsiteError("That is the folder the local backups live in. Choose a different disk or share, so the copy is really somewhere else")
+
+
 def _validate(cfg: dict) -> None:
     kind = cfg["kind"]
     if kind == "folder":
@@ -173,6 +184,7 @@ def _validate(cfg: dict) -> None:
             raise OffsiteError("Enter the folder to copy the backups to")
         if not os.path.isabs(p):
             raise OffsiteError("The folder must be a full path, like /backups")
+        _refuse_own_folders(p)
     elif kind == "s3":
         s = cfg["s3"]
         if not s["bucket"]:

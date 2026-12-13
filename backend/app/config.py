@@ -33,6 +33,9 @@ class Settings(BaseSettings):
 
     # Security — MUST be overridden in production via .env
     secret_key: str = "change-me-please-generate-a-long-random-string"
+    # Proxies (IPs or CIDRs, comma separated) whose forwarded client address is believed, e.g. your
+    # Nginx Proxy Manager. Empty means the connecting address is used as it is.
+    trusted_proxies: str = ""
     # Fernet key used to encrypt AdGuard server passwords at rest.
     # Generate with:  python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
     fernet_key: str = ""

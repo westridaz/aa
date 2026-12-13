@@ -26,10 +26,16 @@ async function load() {
   try { const g = (await api.get('/auth/guest-settings')).data; guestOn.value = g.enabled; guestShow.value = g.show } catch { /* admin only */ }
 }
 // ---- two-step sign-in for everyone ----
-const sec = ref({ require_two_step: false, without_two_step: [] })
+const sec = ref({ require_two_step: false, without_two_step: [], session_hours: 12, session_choices: [1, 4, 12, 24, 168] })
 const secBusy = ref(false)
 const secError = ref('')
 async function loadSecurity() { try { sec.value = (await api.get('/security-settings')).data } catch { /* admin only */ } }
+const hoursLabel = (h) => (h === 168 ? t('7 days') : h === 24 ? t('24 hours') : h === 1 ? t('1 hour') : t('{n} hours', { n: h }))
+async function setSessionHours(h) {
+  secBusy.value = true; secError.value = ''
+  try { sec.value = (await api.put('/security-settings', { session_hours: Number(h) })).data }
+  catch (e) { secError.value = e.response?.data?.detail || t('Save failed') } finally { secBusy.value = false }
+}
 async function setRequireTwoStep(on) {
   if (on && !confirm(t('From now on everyone who signs in with a password must set up two-step sign-in before they can use the app. Continue?'))) return
   secBusy.value = true; secError.value = ''
@@ -187,6 +193,17 @@ onMounted(() => { load(); loadSecurity(); loadPermissions() })
         <button class="btn" :class="sec.require_two_step ? 'btn-primary' : ''" :disabled="secBusy" role="switch" :aria-checked="sec.require_two_step" @click="setRequireTwoStep(!sec.require_two_step)">
           {{ sec.require_two_step ? t('On') : t('Off') }}
         </button>
+      </div>
+    </div>
+    <div class="card" style="margin-bottom:18px">
+      <div class="card-body flex" style="justify-content:space-between;gap:16px;align-items:center;flex-wrap:wrap">
+        <div>
+          <strong>{{ t('Stay signed in for') }}</strong>
+          <div class="muted">{{ t('How long a new sign-in lasts before the password is asked again. People who are already signed in keep what they had.') }}</div>
+        </div>
+        <select style="width:auto;min-width:160px" :value="sec.session_hours" :disabled="secBusy" :aria-label="t('Stay signed in for')" @change="setSessionHours($event.target.value)">
+          <option v-for="h in sec.session_choices" :key="h" :value="h">{{ hoursLabel(h) }}</option>
+        </select>
       </div>
     </div>
     <div v-if="resent" class="alert alert-success" style="margin-bottom:12px">{{ resent }}</div>
