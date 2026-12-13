@@ -24,6 +24,8 @@ class SettingsIn(BaseModel):
     time: str = "03:00"
     timezone: str = "UTC"
     keep: int = 10
+    keep_weekly: int = 4
+    keep_monthly: int = 12
 
 
 class _FolderIn(BaseModel):
@@ -55,6 +57,8 @@ class OffsiteIn(BaseModel):
     enabled: bool = True
     kind: str = "smb"
     keep: int = backup_offsite.DEFAULT_KEEP
+    keep_weekly: int = backup_offsite.DEFAULT_WEEKLY
+    keep_monthly: int = backup_offsite.DEFAULT_MONTHLY
     folder: _FolderIn = _FolderIn()
     s3: _S3In = _S3In()
     smb: _SmbIn = _SmbIn()
@@ -104,7 +108,10 @@ def put_settings(payload: SettingsIn, admin: RequireAdmin, session: SessionDep):
         raise HTTPException(status_code=422, detail="That time zone is not known")
     if not 1 <= payload.keep <= 365:
         raise HTTPException(status_code=422, detail="Keep between 1 and 365 backups")
-    backup.save_settings(session, {"enabled": payload.enabled, "time": payload.time, "timezone": payload.timezone, "keep": payload.keep})
+    if not (0 <= payload.keep_weekly <= 520 and 0 <= payload.keep_monthly <= 240):
+        raise HTTPException(status_code=422, detail="Keep 0 to 520 weekly and 0 to 240 monthly backups")
+    backup.save_settings(session, {"enabled": payload.enabled, "time": payload.time, "timezone": payload.timezone, "keep": payload.keep,
+                                   "keep_weekly": payload.keep_weekly, "keep_monthly": payload.keep_monthly})
     logger.warning("Backup schedule saved by %s", admin.username)
     return _view(session)
 

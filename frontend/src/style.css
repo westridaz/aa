@@ -1170,3 +1170,6 @@ span.state-pill { cursor: default; }
 .dest-table th:last-child, .dest-table td:last-child { padding-right: 16px; }
 .dest-table td .dest-err { white-space: normal; max-width: 200px; overflow-wrap: anywhere; }
 .dest-table td.actions.tight { min-width: 0; }
+.keep-grid { display: flex; gap: 10px; flex-wrap: wrap; }
+.keep-grid label { display: flex; flex-direction: column; gap: 4px; font-size: .85em; color: var(--text-muted, inherit); }
+.keep-grid input { width: 96px; }

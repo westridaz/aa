@@ -1716,4 +1716,12 @@ export default {
   // Keeps
   '{n} days': '{n} dagen',
   'The newest {n} automatic backups are kept': 'De nieuwste {n} automatische back-ups blijven bewaard',
+
+  // Retention
+  'Retention: what to keep': 'Bewaren',
+  'Monthly': 'Maandelijks',
+  'Keeps the newest daily backups, then the newest one of each of the last weeks and months. Only older automatic backups are removed. Manual backups and the safety copies from restores are kept (the last 3 of those).': 'Bewaart de nieuwste dagelijkse back-ups, daarna de nieuwste van elke van de laatste weken en maanden. Alleen oudere automatische back-ups worden verwijderd. Handmatige back-ups en de veiligheidskopieën van herstelacties blijven bewaard (de laatste 3 daarvan).',
+  'Retention: what to keep there': 'Bewaren op die plek',
+  '{n} daily': '{n} dagelijks',
+  '+ {w} weekly, {m} monthly': '+ {w} wekelijks, {m} maandelijks',
 }

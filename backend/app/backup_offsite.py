@@ -27,6 +27,8 @@ logger = logging.getLogger("adguard_admin.backup.offsite")
 KEY = "backup_offsite"
 KINDS = ("folder", "s3", "smb")
 DEFAULT_KEEP = 30
+DEFAULT_WEEKLY = 4
+DEFAULT_MONTHLY = 12
 _TEST_NAME = ".adguard-admin-write-test"
 
 
@@ -96,6 +98,8 @@ def view(d: dict, status: dict | None = None) -> dict:
     out = {
         "id": d["id"], "name": d.get("name") or DEFAULT_NAMES[d["kind"]], "enabled": bool(d.get("enabled", True)),
         "kind": d["kind"], "keep": d.get("keep") if isinstance(d.get("keep"), int) else DEFAULT_KEEP,
+        "keep_weekly": d.get("keep_weekly") if isinstance(d.get("keep_weekly"), int) else DEFAULT_WEEKLY,
+        "keep_monthly": d.get("keep_monthly") if isinstance(d.get("keep_monthly"), int) else DEFAULT_MONTHLY,
         "folder": {"path": str(d.get("folder", {}).get("path", ""))},
         "s3": {"endpoint": str(s.get("endpoint", "")), "region": str(s.get("region", "")), "bucket": str(s.get("bucket", "")), "prefix": str(s.get("prefix", "")),
                "access_key": str(s.get("access_key", "")), "path_style": bool(s.get("path_style", False)), "has_secret": bool(s.get("secret_enc"))},
@@ -121,8 +125,15 @@ def build(old: dict | None, data: dict) -> dict:
         raise OffsiteError("Keep between 1 and 3650 copies")
     if not 1 <= keep <= 3650:
         raise OffsiteError("Keep between 1 and 3650 copies")
+    try:
+        weekly = int(data.get("keep_weekly", old.get("keep_weekly", DEFAULT_WEEKLY)))
+        monthly = int(data.get("keep_monthly", old.get("keep_monthly", DEFAULT_MONTHLY)))
+    except (TypeError, ValueError):
+        raise OffsiteError("Weekly and monthly copies must be numbers")
+    if not (0 <= weekly <= 520 and 0 <= monthly <= 240):
+        raise OffsiteError("Keep 0 to 520 weekly and 0 to 240 monthly copies")
     name = str(data.get("name") or "").strip()[:40] or DEFAULT_NAMES[kind]
-    new: dict = {"id": old.get("id") or _new_id(), "name": name, "enabled": bool(data.get("enabled", True)), "kind": kind, "keep": keep}
+    new: dict = {"id": old.get("id") or _new_id(), "name": name, "enabled": bool(data.get("enabled", True)), "kind": kind, "keep": keep, "keep_weekly": weekly, "keep_monthly": monthly}
 
     f = data.get("folder") or {}
     new["folder"] = {"path": str(f.get("path", "")).strip()}
@@ -409,8 +420,10 @@ def _push_one(dest: dict, local: Path, name: str, name_re) -> None:
     if sums.is_file():                           # the checksum goes along, so the copy can be checked there too
         target.put(sums, name + ".sha256")
     keep = dest["keep"] if isinstance(dest.get("keep"), int) else DEFAULT_KEEP
-    mine = sorted((n for n in target.names() if name_re.match(n) and n.endswith("-auto.db.gz")), reverse=True)
-    for old in mine[keep:]:
+    from . import retention
+    mine = [n for n in target.names() if name_re.match(n) and n.endswith("-auto.db.gz")]
+    kept = retention.keep_names(mine, name_re, keep, dest.get("keep_weekly", DEFAULT_WEEKLY), dest.get("keep_monthly", DEFAULT_MONTHLY))
+    for old in sorted(set(mine) - kept):
         try:
             target.delete(old)
             try:

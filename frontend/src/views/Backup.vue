@@ -14,8 +14,8 @@ import { usePaged } from '../utils/paged'
 
 const auth = useAuth()
 const router = useRouter()
-const d = ref({ supported: true, enabled: true, time: '03:00', timezone: 'UTC', keep: 10, saved: true, next_run: null, last_ok_at: null, last_error: null, folder: '', backups: [] })
-const form = ref({ enabled: true, time: '03:00', timezone: 'UTC', keep: 10 })
+const d = ref({ supported: true, enabled: true, time: '03:00', timezone: 'UTC', keep: 10, keep_weekly: 4, keep_monthly: 12, saved: true, next_run: null, last_ok_at: null, last_error: null, folder: '', backups: [] })
+const form = ref({ enabled: true, time: '03:00', timezone: 'UTC', keep: 10, keep_weekly: 4, keep_monthly: 12 })
 const loading = ref(true)
 const busy = ref(false)
 const msg = ref('')
@@ -34,7 +34,7 @@ const size = (n) => (n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1
 const kindLabel = (k) => ({ auto: t('Automatic'), manual: t('Manual'), 'pre-restore': t('Before a restore') }[k] || k)
 
 // ---- the copies that leave this server (3-2-1: keep a second and third copy somewhere else) ----
-const blankDest = () => ({ id: null, name: '', enabled: true, kind: 'smb', keep: 30, folder: { path: '' },
+const blankDest = () => ({ id: null, name: '', enabled: true, kind: 'smb', keep: 30, keep_weekly: 4, keep_monthly: 12, folder: { path: '' },
   s3: { endpoint: '', region: '', bucket: '', prefix: '', access_key: '', secret_key: '', path_style: false, has_secret: false },
   smb: { host: '', port: 445, share: '', path: '', username: '', password: '', has_password: false } })
 const dest = ref(null)                 // the destination open in the panel, or null
@@ -47,7 +47,7 @@ function openDest(x) {
   destError.value = ''; destTest.value = ''
   dest.value = x ? { ...blankDest(), ...JSON.parse(JSON.stringify(x)), s3: { ...blankDest().s3, ...x.s3, secret_key: '' }, smb: { ...blankDest().smb, ...x.smb, password: '' } } : blankDest()
 }
-const destBody = () => ({ id: dest.value.id, name: dest.value.name, enabled: dest.value.enabled, kind: dest.value.kind, keep: Number(dest.value.keep),
+const destBody = () => ({ id: dest.value.id, name: dest.value.name, enabled: dest.value.enabled, kind: dest.value.kind, keep: Number(dest.value.keep), keep_weekly: Number(dest.value.keep_weekly), keep_monthly: Number(dest.value.keep_monthly),
   folder: dest.value.folder, s3: { ...dest.value.s3, secret_key: dest.value.s3.secret_key || null },
   smb: { ...dest.value.smb, port: Number(dest.value.smb.port) || 445, password: dest.value.smb.password || null } })
 async function destCall(fn) {
@@ -68,7 +68,7 @@ const copyOff = (b) => run(async () => { take((await api.post(`/backups/${b.name
 
 function take(data) {
   d.value = data
-  form.value = { enabled: data.enabled, time: data.time, timezone: data.saved ? data.timezone : timeZone.value, keep: data.keep }
+  form.value = { enabled: data.enabled, time: data.time, timezone: data.saved ? data.timezone : timeZone.value, keep: data.keep, keep_weekly: data.keep_weekly, keep_monthly: data.keep_monthly }
 }
 async function load() {
   try { take((await api.get('/backups')).data) }
@@ -81,7 +81,7 @@ async function run(fn, ok) {
   error.value = ''; msg.value = ''; busy.value = true
   try { await fn(); if (ok) msg.value = ok } catch (e) { error.value = e.response?.data?.detail || t('Something went wrong') } finally { busy.value = false }
 }
-const save = () => run(async () => { take((await api.put('/backups/settings', { ...form.value, keep: Number(form.value.keep) })).data) }, t('Backup schedule saved'))
+const save = () => run(async () => { take((await api.put('/backups/settings', { ...form.value, keep: Number(form.value.keep), keep_weekly: Number(form.value.keep_weekly), keep_monthly: Number(form.value.keep_monthly) })).data) }, t('Backup schedule saved'))
 const backupNow = () => run(async () => {
   const r = (await api.post('/backups/run')).data
   take(r)
@@ -134,9 +134,13 @@ async function doRestore() {
             <div class="form-row"><label for="bk-tz">{{ t('Time zone') }}</label>
               <input id="bk-tz" v-model="form.timezone" list="bk-zones" required />
               <datalist id="bk-zones"><option v-for="z in zones" :key="z" :value="z" /></datalist></div>
-            <div class="form-row"><label for="bk-keep">{{ t('Retention: how many automatic backups to keep') }}</label>
-              <input id="bk-keep" v-model="form.keep" type="number" min="1" max="365" style="max-width:120px" />
-              <div class="hint">{{ t('When there are more, the oldest automatic ones are removed. Manual backups and the safety copies from restores are kept (the last 3 of those).') }}</div></div>
+            <div class="form-row"><label>{{ t('Retention: what to keep') }}</label>
+              <div class="keep-grid">
+                <label for="bk-keep">{{ t('Daily') }}<input id="bk-keep" v-model="form.keep" type="number" min="1" max="365" /></label>
+                <label for="bk-keep-w">{{ t('Weekly') }}<input id="bk-keep-w" v-model="form.keep_weekly" type="number" min="0" max="520" /></label>
+                <label for="bk-keep-m">{{ t('Monthly') }}<input id="bk-keep-m" v-model="form.keep_monthly" type="number" min="0" max="240" /></label>
+              </div>
+              <div class="hint">{{ t('Keeps the newest daily backups, then the newest one of each of the last weeks and months. Only older automatic backups are removed. Manual backups and the safety copies from restores are kept (the last 3 of those).') }}</div></div>
             <div class="flex" style="gap:8px;flex-wrap:wrap">
               <button class="btn btn-primary" type="submit" :disabled="busy">{{ t('Save') }}</button>
               <button class="btn" type="button" :disabled="busy" @click="backupNow">{{ t('Back up now') }}</button>
@@ -169,7 +173,7 @@ async function doRestore() {
                 <td><strong>{{ t('This host') }}</strong></td>
                 <td><span class="state-pill" :class="b.kind === 'manual' ? 'is-off' : 'is-on'">{{ kindLabel(b.kind) }}</span></td>
                 <td class="dest-where">{{ d.folder }}</td>
-                <td :title="t('The newest {n} automatic backups are kept', { n: d.keep })">{{ t('{n} days', { n: d.keep }) }}</td>
+                <td><div>{{ t('{n} daily', { n: d.keep }) }}</div><div class="muted small">{{ t('+ {w} weekly, {m} monthly', { w: d.keep_weekly, m: d.keep_monthly }) }}</div></td>
                 <td><div class="when"><Icon name="clock" :size="13" />{{ when(b.created_at) }}</div></td>
                 <td>{{ size(b.size) }}<div v-if="b.sha256" class="muted small sha" :title="'SHA-256 ' + b.sha256">SHA-256 {{ b.sha256.slice(0, 10) }}…</div></td>
                 <td class="actions">
@@ -211,7 +215,7 @@ async function doRestore() {
               <tr v-for="x in destinations" :key="x.id" :class="{ 'dest-off': !x.enabled }">
                 <td><strong>{{ x.name }}</strong><div class="muted small">{{ t(KIND_LABEL[x.kind]) }}</div></td>
                 <td class="dest-where long">{{ x.summary }}</td>
-                <td>{{ t('{n} days', { n: x.keep }) }}</td>
+                <td><div>{{ t('{n} daily', { n: x.keep }) }}</div><div class="muted small">{{ t('+ {w} weekly, {m} monthly', { w: x.keep_weekly, m: x.keep_monthly }) }}</div></td>
                 <td>
                   <span v-if="!x.enabled" class="state-pill is-off">{{ t('Paused') }}</span>
                   <template v-else-if="x.last_error"><span class="state-pill is-off">{{ t('Failed') }}</span><div class="muted small dest-err" :title="x.last_error">{{ x.last_error }}</div></template>
@@ -270,8 +274,12 @@ async function doRestore() {
       <label class="alert-switch"><input type="checkbox" v-model="dest.s3.path_style" /> {{ t('Use path-style addresses (needed by MinIO and some others)') }}</label>
     </template>
 
-    <div class="form-row"><label for="off-keep">{{ t('How many automatic copies to keep there') }}</label>
-      <input id="off-keep" v-model="dest.keep" type="number" min="1" max="3650" style="max-width:120px" />
+    <div class="form-row"><label>{{ t('Retention: what to keep there') }}</label>
+      <div class="keep-grid">
+        <label for="off-keep">{{ t('Daily') }}<input id="off-keep" v-model="dest.keep" type="number" min="1" max="3650" /></label>
+        <label for="off-keep-w">{{ t('Weekly') }}<input id="off-keep-w" v-model="dest.keep_weekly" type="number" min="0" max="520" /></label>
+        <label for="off-keep-m">{{ t('Monthly') }}<input id="off-keep-m" v-model="dest.keep_monthly" type="number" min="0" max="240" /></label>
+      </div>
       <div class="hint">{{ t('Older automatic copies are removed from there. Manual ones are never removed.') }}</div></div>
     <label class="alert-switch"><input type="checkbox" v-model="dest.enabled" /> {{ t('Send backups here') }}</label>
 

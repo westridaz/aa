@@ -38,7 +38,7 @@ NAME_RE = re.compile(r"^adguard-admin-(\d{8}-\d{6})-(auto|manual|pre-restore)\.d
 KEEP_PRE_RESTORE = 3
 MAX_RESTORE_BYTES = 4 * 1024**3
 REQUIRED_TABLES = {"user", "server", "appsetting"}
-DEFAULTS = {"enabled": True, "time": "03:00", "timezone": "UTC", "keep": 10}
+DEFAULTS = {"enabled": True, "time": "03:00", "timezone": "UTC", "keep": 10, "keep_weekly": 4, "keep_monthly": 12}
 _TIME_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 RETRY_AFTER_FAILURE = timedelta(minutes=30)
 
@@ -86,6 +86,10 @@ def valid_timezone(name: str) -> bool:
         return False
 
 
+def _count(v, default: int, lo: int, hi: int) -> int:
+    return v if isinstance(v, int) and not isinstance(v, bool) and lo <= v <= hi else default
+
+
 def get_settings(session: Session) -> dict:
     row = session.get(AppSetting, SETTINGS_KEY)
     saved = row.value if row and isinstance(row.value, dict) else {}
@@ -98,6 +102,8 @@ def get_settings(session: Session) -> dict:
         "time": t if isinstance(t, str) and _TIME_RE.match(t) else DEFAULTS["time"],
         "timezone": tz if isinstance(tz, str) and valid_timezone(tz) else DEFAULTS["timezone"],
         "keep": keep if isinstance(keep, int) and 1 <= keep <= 365 else DEFAULTS["keep"],
+        "keep_weekly": _count(saved.get("keep_weekly"), DEFAULTS["keep_weekly"], 0, 520),
+        "keep_monthly": _count(saved.get("keep_monthly"), DEFAULTS["keep_monthly"], 0, 240),
     }
 
 
@@ -278,17 +284,22 @@ def create_backup(kind: str = "manual") -> dict:
     return {"name": final.name, "kind": kind, "size": final.stat().st_size, "sha256": digest}
 
 
-def prune(keep: int) -> int:
-    """Keep the newest `keep` automatic backups and the last few pre-restore ones; manual ones stay."""
+def prune(keep: int, weekly: int = 0, monthly: int = 0) -> int:
+    """Automatic backups: keep the newest `keep`, then one per week and one per month (see retention.py).
+    The last few pre-restore ones stay too; manual ones are never removed."""
+    from . import retention
     removed = 0
-    for kind, limit in (("auto", keep), ("pre-restore", KEEP_PRE_RESTORE)):
-        for b in [b for b in list_backups() if b["kind"] == kind][limit:]:
-            try:
-                (backup_dir() / b["name"]).unlink()
-                sum_path(backup_dir() / b["name"]).unlink(missing_ok=True)
-                removed += 1
-            except OSError:
-                pass
+    autos = [b["name"] for b in list_backups() if b["kind"] == "auto"]
+    keepers = retention.keep_names(autos, NAME_RE, keep, weekly, monthly)
+    doomed = [n for n in autos if n not in keepers]
+    doomed += [b["name"] for b in [b for b in list_backups() if b["kind"] == "pre-restore"][KEEP_PRE_RESTORE:]]
+    for name in doomed:
+        try:
+            (backup_dir() / name).unlink()
+            sum_path(backup_dir() / name).unlink(missing_ok=True)
+            removed += 1
+        except OSError:
+            pass
     return removed
 
 
@@ -419,7 +430,7 @@ def run_scheduled(now: datetime | None = None) -> str | None:
         _set_state(session, last_attempt_at=_now_iso())
         try:
             made = create_backup("auto")
-            prune(s["keep"])
+            prune(s["keep"], s["keep_weekly"], s["keep_monthly"])
         except BackupError as exc:
             first = not state.get("last_error")
             _set_state(session, last_error=str(exc), last_error_at=_now_iso())
