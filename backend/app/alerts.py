@@ -317,11 +317,18 @@ def collect(session: Session, settings: dict) -> list[tuple[str, str, str]]:
         st["last_event_id"] = newest.id if newest else 0       # do not report history on the first look
     elif newest and newest.id > last:
         for e in session.exec(select(ListEvent).where(ListEvent.id > last).order_by(ListEvent.id)).all():
-            if e.ok and e.total and e.added is not None:
-                pct = (e.added + (e.removed or 0)) * 100 / max(e.total, 1)
-                if pct >= settings["change_percent"] and ev["list_change"] and (e.added + (e.removed or 0)) >= 100:
-                    found.append(("info", "list_change", f"{names.get(e.source_id, 'A source')} changed by {pct:.0f}%: "
-                                  f"{e.added:,} added, {(e.removed or 0):,} removed (now {e.total:,} rules)."))
+            if e.ok and e.total and e.added is not None and ev["list_change"]:
+                name = names.get(e.source_id, "A source")
+                added, removed = e.added, (e.removed or 0)
+                grew = added * 100 / max(e.total, 1) >= settings["change_percent"] and added >= 100
+                shrank = removed * 100 / max(e.total, 1) >= settings["change_percent"] and removed >= 100
+                if grew or shrank:                                     # each direction on its own: more rules, or fewer
+                    parts = []
+                    if grew:
+                        parts.append(f"grew by {added * 100 / max(e.total, 1):.0f}% ({added:,} added)")
+                    if shrank:
+                        parts.append(f"shrank by {removed * 100 / max(e.total, 1):.0f}% ({removed:,} removed)")
+                    found.append(("info", "list_change", f"{name} {' and '.join(parts)} (now {e.total:,} rules)."))
         st["last_event_id"] = newest.id
     found += _backup_checks(session, st, ev)
     _save_state(session, st)

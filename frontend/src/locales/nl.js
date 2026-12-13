@@ -1753,6 +1753,6 @@ export default {
   'Applies to every channel.': 'Geldt voor alle kanalen.',
 
   // Alert threshold
-  'Counts as big when added + removed ≥': 'Telt als groot wanneer toegevoegd + verwijderd ≥',
+  'Counts as big when added or removed ≥': 'Telt als groot wanneer toegevoegd of verwijderd ≥',
   '% of the list': '% van de lijst',
 }

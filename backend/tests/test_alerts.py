@@ -99,8 +99,13 @@ def test_big_list_change_is_reported_but_history_is_not(session):
     session.add(ListEvent(source_id=src.id, ok=True, added=20000, removed=500, total=100000))  # 20%
     session.commit()
     got = alerts.collect(session, st)
-    assert len(got) == 1 and got[0][1] == "list_change" and "20%" in got[0][2]
+    assert len(got) == 1 and got[0][1] == "list_change" and "grew by 20%" in got[0][2]
     assert alerts.collect(session, st) == []
+    session.add(ListEvent(source_id=src.id, ok=True, added=0, removed=30000, total=100000))   # a big drop counts too
+    session.add(ListEvent(source_id=src.id, ok=True, added=7000, removed=6000, total=100000))  # 7% and 6%: neither direction is big on its own
+    session.commit()
+    got = alerts.collect(session, st)
+    assert len(got) == 1 and "shrank by 30%" in got[0][2]
 
 
 def test_recipients_fall_back_to_admins_with_an_email(session):

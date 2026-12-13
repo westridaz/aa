@@ -173,7 +173,7 @@ def put_threshold(payload: ThresholdIn, admin: RequireAdmin, session: SessionDep
 
 _SAMPLE = [("bad", "backend_down", "Backend dns-1 is not answering (offline). This is only a sample."),
            ("ok", "backend_recovered", "Backend dns-2 is back online. This is only a sample."),
-           ("info", "list_change", "Block All changed by 12%: 240,000 added, 1,000 removed (now 2,000,000 rules). This is only a sample.")]
+           ("info", "list_change", "Block All grew by 12% (240,000 added) (now 2,000,000 rules). This is only a sample.")]
 
 
 async def _test(session, kind: str, recipients: list[str], urls: list[str], mail: mailer.MailConfig | None = None) -> dict:

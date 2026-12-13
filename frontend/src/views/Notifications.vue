@@ -177,7 +177,7 @@ async function toggle(c) {
         <template v-for="k in g.events" :key="k">
           <label class="event-row"><input type="checkbox" v-model="form.events[k]" /> {{ t(ov.event_labels[k]) }}</label>
           <div v-if="k === 'list_change'" class="event-extra">
-            <label for="al-pct">{{ t('Counts as big when added + removed ≥') }}</label>
+            <label for="al-pct">{{ t('Counts as big when added or removed ≥') }}</label>
             <input id="al-pct" v-model="pct" type="number" min="1" max="100" /> <span>{{ t('% of the list') }}</span>
             <span class="muted small">{{ t('Applies to every channel.') }}</span>
           </div>
