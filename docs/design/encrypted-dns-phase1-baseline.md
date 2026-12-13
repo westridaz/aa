@@ -84,17 +84,20 @@ when unused so these hashes do not move.
 
 ## Agent capabilities and compatibility
 
+- (Phase 1 state; Phase 2 added `capabilities`, see `encrypted-dns-phase2-service-model.md`.)
 - `GET /v1/info` reports `agent_version`, `agent_id`, `name`, `hostname`, `os`, `arch`, `kernel`,
   `uptime_s`, `ipv6_addresses`, `docker`, `systemd`, `package_manager`, `listen`, `cert_not_after`,
-  `roles` (enabled) and `desired_hashes`. **There is no capability list.**
+  `roles` (enabled) and `desired_hashes`. **There was no capability list.**
 - `Decode` ignores unknown JSON fields and the reported hash is the hash of the raw spec. A spec
-  with a field this agent does not understand renders the same and reports as converged. Pinned by
-  `TestGoldenUnknownSpecFieldsAreIgnoredToday`; the capability-negotiation checkpoint replaces it.
+  with a field this agent does not understand renders the same and reports as converged. Pinned in
+  Phase 1 by `TestGoldenUnknownSpecFieldsAreIgnoredToday`, which Phase 2 replaced with
+  `TestRejectedSpecNeverReplacesTheLastWorkingConfig`.
 - Desired specs are stored under the agent's state directory, reloaded at start, and every role
   converges again every 30 s and on every new spec.
 - The agent version is the hash of the last commit that changed `agent/`. Any change under
   `agent/`, including tests and test data, changes it, and a control plane serving that build
-  asks the fleet's agents to update. Nothing is deployed from this branch.
+  asks the fleet's agents to update. Nothing is deployed from this branch. See
+  `agent-release-versioning-roadmap.md`: this is recorded as a future item and not changed.
 
 ## Drain, standby and status behaviour today
 
