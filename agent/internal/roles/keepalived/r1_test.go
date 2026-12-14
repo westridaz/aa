@@ -51,7 +51,7 @@ func TestGateIsRenderedOnlyForEnabledEncryptedServices(t *testing.T) {
 	if !strings.Contains(enc, requiresHeader+" ipvs.dot-probe.v1 ipvs.services.v1\n") {
 		t.Fatalf("the requirement header is missing:\n%s", enc)
 	}
-	if !strings.Contains(enc, "script \""+ProbeBinary+" verify-services\"") || !strings.Contains(enc, "weight -200") {
+	if !strings.Contains(enc, "script \""+ProbeBinary+" verify-services\"") || !strings.Contains(enc, "init_fail") || strings.Contains(enc, "weight -") {
 		t.Fatalf("the check script is wrong:\n%s", enc)
 	}
 	// A disabled encrypted service is not a requirement.
@@ -370,4 +370,120 @@ func TestDrainsSurviveEveryFailureAndRecoveryPathOfAnEncryptedZone(t *testing.T)
 	drained("after a refused identical configuration")
 	e.must(s)
 	drained("after recovery")
+}
+
+// ---- R1.1: eligibility, not priority ----------------------------------------------
+
+func TestGateIsAHardFaultGateNotAPriorityPenalty(t *testing.T) {
+	unlockEncrypted(t)
+	conf := Render(decodeGolden(t, explicitSpec(withDoT)), gIface)
+	start := strings.Index(conf, "vrrp_script "+gateScript)
+	block := conf[start : start+strings.Index(conf[start:], "\n}\n")]
+	if strings.Contains(block, "weight") {
+		t.Fatalf("a weight turns FAULT into a priority change; the gate must have none:\n%s", block)
+	}
+	for _, want := range []string{"init_fail", "fall 3", "rise 2", "timeout 5", "interval 2"} {
+		if !strings.Contains(block, want) {
+			t.Fatalf("missing %q:\n%s", want, block)
+		}
+	}
+	// Both instances track it, and no tracking line gives it a weight.
+	for _, inst := range []string{"vrrp_instance adguard_admin_53 {", "vrrp_instance adguard_admin6_53 {"} {
+		i := strings.Index(conf, inst)
+		if i < 0 {
+			t.Fatalf("no %s in\n%s", inst, conf)
+		}
+		body := conf[i : i+strings.Index(conf[i:], "\n}\n")]
+		if !strings.Contains(body, "track_script {") || !strings.Contains(body, "    "+gateScript+"\n") {
+			t.Fatalf("%s does not track the gate:\n%s", inst, body)
+		}
+	}
+	if strings.Contains(conf, gateScript+" weight") {
+		t.Fatal("a tracking entry overrides the weight")
+	}
+}
+
+func TestGateExistsOnlyWhereTheZoneIsDualStackOrSingleStackAsRendered(t *testing.T) {
+	unlockEncrypted(t)
+	v4only := strings.Replace(explicitSpec(withDoT), `"vip6":"2001:db8:0:1::53/64",`, `"vip6":"",`, 1)
+	v4only = strings.Replace(v4only, `"vip6":"`+gv6VIP+`"`, `"vip6":""`, 1)
+	conf := Render(decodeGolden(t, v4only), gIface)
+	if strings.Count(conf, "    "+gateScript+"\n") != strings.Count(conf, "vrrp_instance ") {
+		t.Fatalf("every rendered VRRP instance must track the gate:\n%s", conf)
+	}
+}
+
+func TestMissingOrIncompatibleVerificationCommandCannotPass(t *testing.T) {
+	// The check is the agent binary itself. A binary that does not know the command exits 2
+	// in main (usage); a missing binary cannot run; both are non-zero, i.e. a failure.
+	// The command that does exist refuses an unreadable file, an unknown option and an unsupported capability.
+	if err := VerifyServicesCLI([]string{"--conf", t.TempDir() + "/none"}); err == nil {
+		t.Fatal("no configuration passed")
+	}
+	conf := "# adguard-admin-requires: ipvs.services.v9\n"
+	if p := ServiceProblems(conf, "", func(string) bool { return false }); len(p) == 0 {
+		t.Fatal("an unknown requirement passed")
+	}
+}
+
+func TestEnteringAndLeavingTheGateIsARestartAndServiceChangesInsideItAreReloads(t *testing.T) {
+	unlockEncrypted(t)
+	e := newTxnEnv(t)
+	e.must(e.explicit(plainTwo))
+	e.sys.resetCalls()
+	e.must(e.explicit(withDoT)) // the vrrp_script is outside any virtual_server: restart-class
+	if e.sys.called("systemctl restart") == 0 {
+		t.Fatalf("adding the gate must be a restart-class change: %v", mutating(e.sys.Calls))
+	}
+	e.sys.resetCalls()
+	e.must(e.explicit(strings.Replace(withDoT, `"port":853`, `"port":8853`, 1))) // virtual_server only
+	if e.sys.called("systemctl restart") != 0 || e.sys.called("systemctl reload") == 0 {
+		t.Fatalf("a service change under the gate must stay a reload: %v", mutating(e.sys.Calls))
+	}
+	e.sys.resetCalls()
+	e.must(e.explicit(plainTwo)) // removing the gate
+	if e.sys.called("systemctl restart") == 0 {
+		t.Fatalf("removing the gate must be a restart-class change: %v", mutating(e.sys.Calls))
+	}
+	if strings.Contains(e.active(), gateScript) {
+		t.Fatal("the gate survived its removal")
+	}
+}
+
+func TestRollbackFromAGatedConfigurationToAPlainOneAndBackKeepsLKGAndDrains(t *testing.T) {
+	unlockEncrypted(t)
+	e := newTxnEnv(t)
+	s := e.explicit(plainTwo)
+	e.must(s)
+	if err := e.role.SetDrained(context.Background(), s, "dns-a-1", true); err != nil {
+		t.Fatal(err)
+	}
+	plainConf := e.active()
+	e.sys.restartFails = 1 // entering the gate needs a restart: it fails, so the plain file must come back
+	if err := e.converge(e.explicit(withDoT)); err == nil {
+		t.Fatal("expected failure")
+	}
+	if e.active() != plainConf || e.lkg() != plainConf || strings.Contains(e.active(), gateScript) {
+		t.Fatal("the plain last known good was not restored")
+	}
+	if raw, _ := os.ReadFile(e.role.drainedPath()); !strings.Contains(string(raw), "dns-a-1") {
+		t.Fatal("drain lost")
+	}
+}
+
+func TestGateVerificationDoesNotDependOnVRRPOwnership(t *testing.T) {
+	// ServiceProblems takes only the file and the kernel listing: a standby (no VIP) and a master
+	// give the same answer, so VRRP readiness can depend on IPVS programming, never the reverse.
+	unlockEncrypted(t)
+	conf := Render(decodeGolden(t, explicitSpec(withDoT)), gIface)
+	e := newTxnEnv(t)
+	e.owner.Store(false)
+	e.must(e.explicit(withDoT))
+	if p := ServiceProblems(conf, listingFor(conf), func(string) bool { return true }); len(p) != 0 {
+		t.Fatal(p)
+	}
+	got, v := appliedOf(t, e.role, e.explicit(withDoT))
+	if len(got) != 3 || v["state"] != "verified" {
+		t.Fatalf("a standby director must verify its services: %v %v", got, v)
+	}
 }

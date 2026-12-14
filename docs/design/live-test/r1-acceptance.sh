@@ -7,6 +7,7 @@
 #   r1-acceptance.sh fresh3000  <host-ip>          B5: a fresh host provisioned with web port 3000
 #   r1-acceptance.sh rollback   <lb-ip>            B2: one failed application is rolled back
 #   r1-acceptance.sh reboot     <lb-ip>            B2: one host reboot recovers durably
+#   r1-acceptance.sh gate       <lb-ip>            R1.1: VRRP FAULT gate observations
 #   r1-acceptance.sh isolation  <container> <npm-ip> <agent-ip>...   B8: dev isolation, after the operator applied a reviewed ruleset
 #
 # Every check prints PASS or FAIL per assertion and exits non-zero on any FAIL. It reads and
@@ -59,6 +60,13 @@ reboot)    # one reboot: durable state, services re-verified, nothing reported b
   [ "$($SSH root@$H "cat $A/drained.json 2>/dev/null")" = "$drained" ] && ok "drain preserved" || bad "drain changed across the reboot"
   chk "VIP answers DNS"                      dig +time=3 +tries=2 @"$VIP4" example.com A
   echo "-> in the manager UI the zone must return to in-sync only AFTER the agent re-verified; record it"
+  ;;
+gate)      # R1.1: observe the VRRP gate on a director whose zone has an enabled encrypted service
+  H=${2:?lb ip}
+  chk "gate script is configured"           $SSH root@$H 'grep -q "vrrp_script chk_services" /etc/keepalived/keepalived.conf'
+  chk "no weight on the gate"               $SSH root@$H '! sed -n "/vrrp_script chk_services/,/^}/p" /etc/keepalived/keepalived.conf | grep -q weight'
+  chk "the check passes on a healthy director" $SSH root@$H '/usr/local/bin/adguard-admin-agent verify-services'
+  echo "MANUAL (record journal lines): make the check fail (ipvsadm -C on a non-production lab director), expect 'Entering FAULT state' for BOTH instances and no VIP; restore and expect leaving FAULT after rise=2; then reload keepalived on a gated MASTER and confirm no FAULT and no VIP loss"
   ;;
 isolation) # run from inside the KMS network namespace of the container via docker exec; ruleset applied beforehand by the operator
   C=${2:?container}; NPMIP=${3:?npm ip}; shift 3

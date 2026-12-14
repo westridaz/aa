@@ -9,14 +9,15 @@ package keepalived
 // keepalived enforces it whatever happens to the agent:
 //
 //   - a zone with an enabled encrypted service gets a vrrp_script, `chk_services`,
-//     tracked by every VRRP instance with a weight large enough to put the
-//     director behind any peer that passes;
+//     tracked by every VRRP instance (IPv4 and IPv6) with weight 0 and init_fail:
+//     a failing check puts the instance into FAULT, so the director cannot own the
+//     VIP at all (see renderGateScript for why a priority penalty is not enough);
 //   - the script is `adguard-admin-agent verify-services`: it reads the active
 //     keepalived.conf, which declares what it requires in its own header, and
 //     fails unless this binary supports every required capability and the kernel's
 //     IPVS table holds every virtual service the file defines;
 //   - an older agent binary has no `verify-services` command and exits non-zero,
-//     and a missing binary fails too, so a downgraded director is demoted by
+//     and a missing binary fails too, so a downgraded director is kept out of MASTER by
 //     construction instead of by a check it cannot run.
 //
 // The files this reads are the same ones keepalived runs, so there is no second
@@ -43,9 +44,6 @@ const (
 	requiresHeader = "# adguard-admin-requires:"
 	// gateScript is the vrrp_script name.
 	gateScript = "chk_services"
-	// gateWeight drops a failing director's priority below any peer (keepalived
-	// clamps the result to the 1..254 range).
-	gateWeight = -200
 )
 
 // capabilitySupported is what this build can apply. The encrypted bundle is
@@ -82,8 +80,22 @@ func gateRequires(s *Spec) []string {
 }
 
 // renderGateScript is the vrrp_script block.
+//
+// Eligibility, not preference. keepalived.conf(5): with weight 0 (the default) a
+// failing tracked script puts every instance that tracks it into FAULT after `fall`
+// failures, and it leaves FAULT after `rise` successes; a negative weight would only
+// lower the priority, which is not a guarantee (the only or every director failing
+// would still elect a MASTER). A FAULT instance never owns a VIP. `init_fail` starts
+// the script as failed, so a started, restarted or rebooted director is ineligible
+// until the check has actually passed. The block therefore carries no `weight` line
+// and the tracking entries carry none either.
+//
+// Ordering: the check reads the active file and the kernel IPVS table only. The IPVS
+// table is programmed by keepalived's checker from the virtual_server blocks and does
+// not depend on VRRP state, so VRRP readiness depends on IPVS programming and never
+// the other way round.
 func renderGateScript(b *strings.Builder) {
-	fmt.Fprintf(b, "vrrp_script %s {\n  script \"%s verify-services\"\n  interval 2\n  timeout 5\n  fall 2\n  rise 2\n  weight %d\n}\n", gateScript, ProbeBinary, gateWeight)
+	fmt.Fprintf(b, "vrrp_script %s {\n  script \"%s verify-services\"\n  interval 2\n  timeout 5\n  fall 3\n  rise 2\n  init_fail\n}\n", gateScript, ProbeBinary)
 }
 
 // renderTrack writes the track_script block of a VRRP instance.

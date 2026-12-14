@@ -16,14 +16,40 @@ Scope: roadmap item R1. **Encrypted services stay refused by the agent** (`encry
 | 8 | Drain preservation on every failure and recovery path | `TestDrainsSurviveEveryFailureAndRecoveryPathOfAnEncryptedZone` plus the existing drain tests |
 | 9 | Plain DNS zones unchanged | legacy and plain explicit zones render **byte-identical** files (only the encrypted golden changed, +15 lines); manager keeps using recorded peer info for non-encrypted specs |
 
-## 2. The older or downgraded agent problem
+## 2. The older or downgraded agent problem, and the R1.1 correction
 
-A new agent's own checks cannot protect against an older binary: the older binary does not run them. So the guarantee is placed in the **configuration keepalived runs**:
-- a zone with an enabled encrypted service (dot, doh, doq) renders `vrrp_script chk_services` (`script "<agent> verify-services"`, interval 2, timeout 5, fall 2, rise 2, `weight -200`) tracked by both the IPv4 and IPv6 VRRP instances, plus a header `# adguard-admin-requires: ipvs.dot-probe.v1 ipvs.services.v1`;
-- `verify-services` reads the **active** `keepalived.conf` (no manifest race during a reload), fails unless this binary supports every required capability (including the lock: a production binary does not support the bundle) and `ipvsadm -Ln` shows every virtual service the file defines;
-- an older binary has no `verify-services` command (usage, exit 2), and a missing binary also fails. Either way the check fails and the director's priority drops by 200, so it loses the election to any peer that passes.
+A new agent's own checks cannot protect against an older binary: it does not run them. So the guarantee is placed in the **configuration keepalived runs**.
 
-The encrypted bundle is the existing `ipvs.dot-probe.v1` capability; no new capability constant was added (existing capability assertions are unchanged).
+**R1.1 correction.** R1 first used `weight -200`. That is a priority penalty, not eligibility: with a single director, or when every director fails, some director would still be elected MASTER. keepalived.conf(5) (Debian trixie, keepalived 2.3.x; read during R1.1) says a tracked script with weight 0, the default, puts every instance that tracks it into FAULT after `fall` failures and out of it after `rise` successes, and that `init_fail` starts the script as failed. R1.1 therefore renders:
+
+```
+vrrp_script chk_services {
+  script "<agent> verify-services"
+  interval 2
+  timeout 5
+  fall 3
+  rise 2
+  init_fail
+}
+```
+tracked, with no weight, by **both** the IPv4 and IPv6 VRRP instances of any zone with an enabled encrypted service (dot, doh, doq), plus a header `# adguard-admin-requires: ipvs.dot-probe.v1 ipvs.services.v1`. Plain zones render exactly what they rendered before.
+
+| Situation | Result by design |
+|---|---|
+| healthy director (capabilities supported, every virtual service programmed) | script passes after `rise` runs: eligible |
+| required capability unsupported by the binary | `verify-services` exits 1: FAULT |
+| virtual service missing from `ipvsadm -Ln` | exit 1: FAULT |
+| binary has no `verify-services` (older), missing, or times out (5 s) | non-zero: FAULT |
+| freshly started, restarted or rebooted director | `init_fail`: FAULT until the script has passed `rise` times |
+| every director failing, or the only director failing | every instance is FAULT, no MASTER, **the VIP (including port 53) is down**: fail closed by design |
+
+`fall 3` x `interval 2` = 6 s of consecutive failure before FAULT, so a normal reload (the checker reprograms the table in well under a second) does not flap the VIP, and stays under the ten-second verification window.
+
+**Ordering, no circular dependency.** The check reads the active file and the kernel IPVS table only. The table is programmed by keepalived's checker from the `virtual_server` blocks and does not depend on VRRP state, so VRRP readiness depends on IPVS programming and never the reverse. A standby verifies the same way as a master (tested). Adding or removing the gate changes text outside any `virtual_server`, which the agent classifies restart-class (tested); a service change under an existing gate is still a reload (tested). A failed entry into the gate is rolled back to the plain last known good (tested). The agent's existing "a reload must not lose a VIP this host owned" check still applies to gated-to-gated reloads and is the safety net if keepalived did not preserve the script result across a reload (see residual requirements).
+
+**What this does NOT protect against (downgrade limitation).** The gate lives in the configuration file. If an incompatible binary **replaces or rewrites that file** (an older agent applying a spec, a manual edit, a restore of an older backup), the gate is gone and nothing remains to enforce it. The gate also cannot protect a director running a binary that never reads or applies this spec. What protects those paths is outside the gate: the manager withholds encrypted specs from agents without the capability, later binaries refuse unknown requirements, and agents must not be downgraded. No claim is made that the gate protects a configuration after an incompatible binary removed it.
+
+The encrypted bundle is the existing `ipvs.dot-probe.v1` capability; no new capability constant was added.
 
 ## 3. Durable applied-service state
 
@@ -36,7 +62,7 @@ The encrypted bundle is the existing `ipvs.dot-probe.v1` capability; no new capa
 
 1. An agent older than capability negotiation that accepts unknown spec fields could apply an encrypted spec **without** the gate. Mitigations: the manager withholds encrypted specs from agents with no `capabilities` and from any peer lacking the bundle; later binaries refuse a spec with an unknown requirement at load; a director whose `verify-services` is unavailable is demoted by the script **once the gated file is active**. The residual risk is a very old binary applying the file and then running without the script's protection being meaningful to it: **never downgrade agents and keep auto-update controlled.** Capability loss is detected and reported, not repaired.
 2. The check script proves the kernel table holds the configured virtual services. It does not prove the backends answer DoT/DoH/DoQ; that is R2/R3 (backend probes).
-3. `weight -200` demotes by priority arithmetic: with a single director there is no peer to take over, so a failing gate leaves that director without service rather than hiding the problem.
+3. A failing gate puts the VRRP instances into FAULT, so a zone whose only (or every) director fails has no VIP, for port 53 as well. That is the requested fail-closed behaviour, and the reason encrypted services are not activated before the live checks.
 4. Everything above is proven by unit and harness tests only. **No live behaviour is claimed.**
 
 ## 5. Test accounting
@@ -67,3 +93,13 @@ The docs commit that follows changes no agent code, so the agent version is unch
 - **B8** dev isolation: `dev-isolation-inspect.sh` (read-only) and `r1-acceptance.sh isolation`, **not executed**; the operator applies any ruleset.
 - IPv6 link-local VIP warning and the IPVS sync-daemon warning: documented in `encrypted-dns-r0.md`, accepted.
 - R2, R3, R5, R4, R6 and versioning remain. Encrypted-service activation additionally needs the live results above.
+
+## 8. R1.1 residual live acceptance (not executed, no live qualification claimed)
+
+Mocked and harness tests prove what the agent renders and decides. They do not prove keepalived behaviour. Still to be shown live, in the consolidated session:
+1. a gated director with a failing check is in FAULT and does not own either VIP; with a passing check it becomes MASTER or BACKUP normally;
+2. after a reboot the instance leaves FAULT only after the check passed (`init_fail`);
+3. **a reload of a gated, master director preserves the script result** (no VIP flap). If keepalived resets it, the agent's owner-kept check rolls the change back, and the design must be revisited;
+4. the single-director fail-closed case behaves as in the table above;
+5. `enable_script_security` accepts the check script path and ownership on the supported Ubuntu release.
+`live-test/r1-acceptance.sh gate` collects these observations; it is not executed.
