@@ -50,7 +50,7 @@ func TestCapabilityLossStopsTheGatewayFromBeingReady(t *testing.T) {
 	// The upstream stops being a working DoH endpoint (for example a downgraded AdGuard Home
 	// that dropped allow_unencrypted_doh answers 404): the gateway reports not ready.
 	g := startGateway(t)
-	g.ag.srv.Config.Handler = http.NotFoundHandler()
+	g.ag.setHandler(http.NotFoundHandler())
 	g.waitState(t, "not_ready")
 	if r := g.s.Status().Reasons; len(r) != 1 || r[0] != "forwarding" {
 		t.Fatalf("%v", r)
@@ -87,7 +87,7 @@ func TestExposureGuardChecks(t *testing.T) {
 			c.Close()
 		}
 	}()
-	gd := *g.s.guard
+	gd := g.s.guard.clone()
 	gd.AdminPorts = append([]int{admin.Addr().(*net.TCPAddr).Port}, gd.AdminPorts...)
 	err := gd.Check(context.Background())
 	if ee, ok := err.(*ExposureError); !ok || ee.Class != "management_port" {
@@ -103,7 +103,7 @@ func TestExposureGuardChecks(t *testing.T) {
 	imposter.TLS = &tls.Config{Certificates: []tls.Certificate{*leaf}}
 	imposter.StartTLS()
 	defer imposter.Close()
-	gd = *g.s.guard
+	gd = g.s.guard.clone()
 	gd.Listen = nil
 	for _, a := range []string{imposter.Listener.Addr().String()} {
 		ap, _ := parseAP(a)
@@ -114,7 +114,7 @@ func TestExposureGuardChecks(t *testing.T) {
 		t.Fatalf("an imposter listener passed the guard: %v", err)
 	}
 	// 3. A listener whose certificate does not match is not verified and so not trusted.
-	gd = *g.s.guard
+	gd = g.s.guard.clone()
 	gd.TLSName = "other.example.test"
 	if err := gd.Check(context.Background()); err == nil {
 		t.Fatal("a name mismatch passed the guard")
@@ -134,7 +134,7 @@ func TestExposureFailureTurnsReadinessOffAndSurfacesAsAReason(t *testing.T) {
 			c.Close()
 		}
 	}()
-	g.s.guard.AdminPorts = append(g.s.guard.AdminPorts, admin.Addr().(*net.TCPAddr).Port)
+	g.s.guard.addAdminPort(admin.Addr().(*net.TCPAddr).Port)
 	g.waitState(t, "not_ready")
 	if r := g.s.Status().Reasons; len(r) != 1 || r[0] != "exposure" {
 		t.Fatalf("%v", r)

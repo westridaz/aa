@@ -102,11 +102,12 @@ func freePort(t *testing.T) int {
 // fakeAdGuard is a stand-in for AdGuard Home: DoH on /dns-query and an
 // administration surface the gateway must never reach.
 type fakeAdGuard struct {
-	srv   *httptest.Server
-	mu    sync.Mutex
-	seen  []http.Header
-	paths []string
-	mode  string // "", "error", "badid", "html", "slow"
+	srv     *httptest.Server
+	mu      sync.Mutex
+	seen    []http.Header
+	paths   []string
+	mode    string       // "", "error", "badid", "html", "slow"
+	handler http.Handler // when set, replaces the default behaviour
 }
 
 func newFakeAdGuard(t *testing.T) *fakeAdGuard {
@@ -114,8 +115,24 @@ func newFakeAdGuard(t *testing.T) *fakeAdGuard {
 	f := &fakeAdGuard{}
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
-		f.seen = append(f.seen, r.Header.Clone())
-		f.paths = append(f.paths, r.URL.Path)
+		h := f.handler
+		f.mu.Unlock()
+		if h != nil {
+			h.ServeHTTP(w, r)
+			return
+		}
+		var peek []byte
+		if r.URL.Path == "/dns-query" && r.Body != nil {
+			peek, _ = io.ReadAll(io.LimitReader(r.Body, 65536))
+			r.Body = io.NopCloser(bytes.NewReader(peek))
+		}
+		// The gateway's own readiness self-check asks for the root name; it is not client traffic.
+		selfCheck := len(peek) > 12 && peek[12] == 0
+		f.mu.Lock()
+		if !selfCheck {
+			f.seen = append(f.seen, r.Header.Clone())
+			f.paths = append(f.paths, r.URL.Path)
+		}
 		mode := f.mode
 		f.mu.Unlock()
 		if r.URL.Path != "/dns-query" {
@@ -152,7 +169,8 @@ func newFakeAdGuard(t *testing.T) *fakeAdGuard {
 	return f
 }
 
-func (f *fakeAdGuard) setMode(m string) { f.mu.Lock(); f.mode = m; f.mu.Unlock() }
+func (f *fakeAdGuard) setHandler(h http.Handler) { f.mu.Lock(); f.handler = h; f.mu.Unlock() }
+func (f *fakeAdGuard) setMode(m string)          { f.mu.Lock(); f.mode = m; f.mu.Unlock() }
 func (f *fakeAdGuard) lastHeaders() http.Header {
 	f.mu.Lock()
 	defer f.mu.Unlock()

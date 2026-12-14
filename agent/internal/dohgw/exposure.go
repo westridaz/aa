@@ -24,6 +24,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -47,6 +48,7 @@ type Guard struct {
 	ClientAddrs []netip.Addr
 	Listen      []netip.AddrPort
 	AdminPorts  []int
+	mu          sync.Mutex
 	TLSName     string
 	Leaf        func() *x509.Certificate
 	Dial        func(ctx context.Context, network, addr string) (net.Conn, error)
@@ -56,6 +58,24 @@ type Guard struct {
 type ExposureError struct{ Class, Detail string }
 
 func (e *ExposureError) Error() string { return e.Class + ": " + e.Detail }
+
+// addAdminPort adds a port to check while the gateway runs (test hook; production sets them at start).
+func (g *Guard) addAdminPort(p int) {
+	g.mu.Lock()
+	g.AdminPorts = append(append([]int(nil), g.AdminPorts...), p)
+	g.mu.Unlock()
+}
+
+// clone returns an independent guard with the same settings (test helper).
+func (g *Guard) clone() Guard {
+	return Guard{ClientAddrs: g.ClientAddrs, Listen: g.Listen, AdminPorts: g.adminPorts(), TLSName: g.TLSName, Leaf: g.Leaf, Dial: g.Dial}
+}
+
+func (g *Guard) adminPorts() []int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.AdminPorts
+}
 
 func (g *Guard) dial(ctx context.Context, addr string) (net.Conn, error) {
 	if g.Dial != nil {
@@ -68,7 +88,7 @@ func (g *Guard) dial(ctx context.Context, addr string) (net.Conn, error) {
 // Check runs both checks. A nil error means the guard passed.
 func (g *Guard) Check(ctx context.Context) error {
 	for _, a := range g.ClientAddrs {
-		for _, p := range g.AdminPorts {
+		for _, p := range g.adminPorts() {
 			cctx, cancel := context.WithTimeout(ctx, time.Second)
 			c, err := g.dial(cctx, net.JoinHostPort(a.String(), strconv.Itoa(p)))
 			cancel()
