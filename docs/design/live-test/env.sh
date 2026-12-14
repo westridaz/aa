@@ -10,6 +10,6 @@ export VIP4=10.0.1.165
 export VIP6=2a02:a469:614a:1001::165
 export TLS_NAME=dns-test.fournine.cloud
 export NPM=10.0.10.115
-# Pinned image (run 49173808840). Never use the moving tag for this test.
-export AA_IMAGE=ghcr.io/westridaz/aa@sha256:9c015ba3e9cc105d43759957458a9115fd6e4cab5a138eb261d3db9735eac1b4
-export AA_AGENT_VERSION=7e9f6b53da528085206ee8e9329e1f903de21978
+# Pinned image (Phase 4A.1, image run 49243970785). Never use the moving tag for this test.
+export AA_IMAGE=ghcr.io/westridaz/aa@sha256:4e3cbaa5db0e841bbdf77e3aec4d470cc3cddc1d253979a65a7b26c62572e582
+export AA_AGENT_VERSION=ca4115d578bf47cbbd78a0239878cf9942e1ba37

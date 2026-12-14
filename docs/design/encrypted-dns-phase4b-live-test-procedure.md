@@ -1,6 +1,6 @@
 # Encrypted DNS — Phase 4B: live TEST deployment and acceptance procedure
 
-Status: **prepared, not executed** (revision 2, after review). Nothing in this document has been run against any server.
+Status: **prepared, not executed** (revision 3: Phase 4A.1 pin and preflight evidence). Nothing in this document has been run against any server.
 It refines `encrypted-dns-phase4a-live-acceptance.md` for the real TEST environment. The
 operator (you) runs every command by hand. Nothing deploys itself.
 
@@ -31,34 +31,34 @@ Variables come from `. ./env.sh`.
 
 ## 0. Identity of what is being tested
 
-### 0.1 Image (run 49173808840, workflow "Build and publish image", success)
+### 0.1 Image (run 49243970785, workflow "Build and publish image", success)
 
 | | |
 |---|---|
-| Built from commit | `438d9858e3085f144956dd739dadc327d1d2bb13` (`org.opencontainers.image.revision`) |
+| Built from commit | `ca4115d578bf47cbbd78a0239878cf9942e1ba37` (`org.opencontainers.image.revision`) |
 | Repository | `ghcr.io/westridaz/aa` (private repository; the package needs a token with `read:packages`) |
-| Tags pushed by that run | `testing-encrypted-dns` and `sha-438d985` |
-| **Immutable digest (OCI index)** | `sha256:9c015ba3e9cc105d43759957458a9115fd6e4cab5a138eb261d3db9735eac1b4` |
-| Pin to use | `ghcr.io/westridaz/aa@sha256:9c015ba3e9cc105d43759957458a9115fd6e4cab5a138eb261d3db9735eac1b4` |
+| Tags pushed by that run | `testing-encrypted-dns` and `sha-ca4115d` |
+| **Immutable digest (OCI index)** | `sha256:4e3cbaa5db0e841bbdf77e3aec4d470cc3cddc1d253979a65a7b26c62572e582` |
+| Pin to use | `ghcr.io/westridaz/aa@sha256:4e3cbaa5db0e841bbdf77e3aec4d470cc3cddc1d253979a65a7b26c62572e582` |
 | Platform | built on the runner (linux/amd64); the agent binaries inside cover amd64, arm64 and arm |
 
 **Use the digest, not a tag.** `testing-encrypted-dns` is a moving tag: every push to the branch
 re-points it, including the push that adds this document (a docs-only commit gives a new image
-digest with identical agent binaries). `sha-438d985` is stable but still a tag. `latest` is only
+digest with identical agent binaries). `sha-ca4115d` is stable but still a tag. `latest` is only
 ever pushed from the default branch (`main`, unchanged), so `latest` has not moved.
 
-The digest above is taken from the job log of run 49173808840 (`pushing manifest for
-...@sha256:9c015b...`, `containerimage.digest`). The sandbox cannot query GHCR, so **step A1 below
+The digest above is taken from the job log of run 49243970785 (`pushing manifest for
+...@sha256:4e3cba...`, `containerimage.digest`). The sandbox cannot query GHCR, so **step A1 below
 re-verifies it from the registry** before anything else depends on it.
 
 ### 0.2 Agent version and artifacts
 
 The agent version is `git log -1 --format=%H -- agent` (see `.github/workflows/docker.yml`): the last
-commit that touched `agent/`. For this image that is **`7e9f6b53da528085206ee8e9329e1f903de21978`**
-(the Phase 4A implementation commit; `438d985` is docs only). It is linked into every binary
+commit that touched `agent/`. For this image that is **`ca4115d578bf47cbbd78a0239878cf9942e1ba37`**
+(the Phase 4A.1 renderer-correction commit; it supersedes the Phase 4A agent `7e9f6b53…` and the first Phase 4B image `sha256:9c015ba3…eac1b4`, which must **no longer be used**). It is linked into every binary
 (`-X ...server.Version=`) and written to `/app/agent-bin/VERSION`.
 
-This document adds files under `docs/` only, so **the agent version stays `7e9f6b5…` for as long as
+This document adds files under `docs/` only, so **the agent version stays `ca4115d…` for as long as
 no later commit touches `agent/`.** Any later `agent/` change (including a test-only one) produces
 a new version and a different binary; see 9.4.
 
@@ -152,15 +152,15 @@ you run it.
 echo "$GHCR_TOKEN" | docker login ghcr.io -u westridaz --password-stdin     # token with read:packages only; never paste it into a file
 docker pull "$AA_IMAGE"
 docker image inspect "$AA_IMAGE" --format '{{index .RepoDigests 0}}  {{.Os}}/{{.Architecture}}  rev={{index .Config.Labels "org.opencontainers.image.revision"}}'
-#   expect: ghcr.io/westridaz/aa@sha256:9c015ba3e9cc105d43759957458a9115fd6e4cab5a138eb261d3db9735eac1b4  linux/amd64  rev=438d9858e3085f144956dd739dadc327d1d2bb13
+#   expect: ghcr.io/westridaz/aa@sha256:4e3cbaa5db0e841bbdf77e3aec4d470cc3cddc1d253979a65a7b26c62572e582  linux/amd64  rev=ca4115d578bf47cbbd78a0239878cf9942e1ba37
 mkdir -p ~/aa-artifacts && cd ~/aa-artifacts
 CID=$(docker create "$AA_IMAGE") && docker cp "$CID:/app/agent-bin/." ./agent-bin && docker rm "$CID"
-cat agent-bin/VERSION                      # expect 7e9f6b53da528085206ee8e9329e1f903de21978
+cat agent-bin/VERSION                      # expect ca4115d578bf47cbbd78a0239878cf9942e1ba37
 sha256sum agent-bin/adguard-admin-agent-linux-*     # RECORD these three values
 chmod +x agent-bin/adguard-admin-agent-linux-amd64 && ./agent-bin/adguard-admin-agent-linux-amd64 version   # same value as VERSION
 ```
 
-PASS: the digest and revision match exactly and `VERSION` is `7e9f6b5…`. **FAIL (stop): any difference.** In that case the digest in this
+PASS: the digest and revision match exactly and `VERSION` is `ca4115d…`. **FAIL (stop): any difference.** In that case the digest in this
 document is wrong or the registry content changed; do not continue until it is explained. The amd64 binary is also what you copy to TEST-LB
 for T17 (`scp agent-bin/adguard-admin-agent-linux-amd64 <LB>:`).
 
@@ -187,7 +187,7 @@ database being created; no errors about keys. `restart: "no"` is deliberate.
 ### 2.3 Reachability: dev manager behind NPMplus only
 
 Decided: the dev manager is published at **`https://aa-dev.fournine.cloud`** through NPMplus (10.0.10.115). Plain HTTP (revision 1's option B)
-is dropped. The dev database, dev CA and dev keys are new (2.2). The image is the pinned digest of run 49173808840.
+is dropped. The dev database, dev CA and dev keys are new (2.2). The image is the pinned digest of run 49243970785.
 
 ```bash
 # [DEV] .env  (see dev-manager/env.example)
@@ -213,8 +213,8 @@ The two TEST hosts must resolve `aa-dev.fournine.cloud` to NPMplus and reach it 
 (any HTTP status proves reachability; a TLS error means the proxy certificate is not trusted by that host, so fix that, never use `-k`). The manager
 reaches an agent at the **address recorded at enrolment** (an IP: 3.4 sets it to `10.0.1.170` / `10.0.1.175`).
 
-**Compose variables, verified against the pinned image's source.** The pinned source `438d985` is identical to `HEAD` for
-`backend frontend agent Dockerfile .github` (`git diff --stat 438d985 HEAD -- backend frontend agent Dockerfile .github` is empty). All 17
+**Compose variables, verified against the pinned image's source.** The pinned source `ca4115d` is identical to `HEAD` for
+`backend frontend agent Dockerfile .github` (`git diff --stat ca4115d HEAD -- backend frontend agent Dockerfile .github` is empty). All 17
 variables set in `dev-manager/docker-compose.yml` (`DATABASE_URL SECRET_KEY FERNET_KEY ADMIN_USERNAME ADMIN_PASSWORD PUBLIC_BASE_URL FRONTEND_URL
 CORS_ORIGINS TRUSTED_PROXIES AGENT_AUTO_UPDATE AUTO_UPDATE_ENABLED AUTO_UPDATE_DEFAULT DEFAULT_PRUNE SYNC_INTERVAL_SECONDS OIDC_ENABLED
 HA_COMPAT_ENABLED METRICS_TOKEN`) are real fields of `app/config.py:Settings`, and `Settings()` instantiated with them. The settings class ignores
@@ -230,7 +230,7 @@ and `DEFAULT_PRUNE` to false: the compose file sets the first two to `"false"` e
 # A2.1 [DEV] the manager is the pinned image and serves its own agent build
 docker inspect aa-dev-manager --format '{{.Image}} {{.Config.Image}}'
 curl -s "$DEV_PUBLIC_BASE_URL/api/agents/download/manifest"
-#   expect: "version":"7e9f6b53da528085206ee8e9329e1f903de21978" and three linux/* entries. Record sha256 + size.
+#   expect: "version":"ca4115d578bf47cbbd78a0239878cf9942e1ba37" and three linux/* entries. Record sha256 + size.
 
 # A2.2 [DEV] separate data
 docker volume ls | grep aa_dev_data          # the dev volume exists
@@ -304,10 +304,10 @@ sysctl net.ipv6.conf.ens33.disable_ipv6          # must be 0 for the IPv6 VIP
 timeout 12 tcpdump -ni ens33 -c 20 'ip proto 112 or ip6 proto 112' 2>&1 | tail -8
 #   record every VRRP advertisement: vrid values already in use on this segment.
 # [DNS]
-ip -br addr; ss -lntup | grep -E ':(53|853|443|3000|5335) ' ; systemctl is-active adguard-admin-agent AdGuardHome unbound 2>&1
+ip -br addr; ss -lntup | grep -E ':(53|80|443|853|5335) ' ; systemctl is-active adguard-admin-agent AdGuardHome unbound 2>&1
 /usr/local/bin/adguard-admin-agent version 2>&1
 sudo grep -E 'control_plane_url|agent_id|name|listen|address' /etc/adguard-admin-agent/agent.json
-sudo ./dns-migration-precheck.py --dev-expose-web yes     # 3.4 step M1: read-only; prints NO CHANGE EXPECTED or CHANGES WOULD OCCUR
+sudo ./dns-migration-precheck.py --dev-expose-web yes --dev-web-port 80   # 3.4 step M1: read-only; prints NO CHANGE EXPECTED or CHANGES WOULD OCCUR
 # [OPS] who currently manages TEST-LB? Its recorded address and the manager URL are in /etc/adguard-admin-agent/agent.json on the LB
 sudo cat /etc/adguard-admin-agent/agent.json | grep -E 'control_plane_url|agent_id|name'   # [LB]
 ```
@@ -387,7 +387,7 @@ TEST-DNS is **not** added by hand: it arrives through its provisioning token (3.
 You have stated that TEST-DNS was provisioned by the production agent, that you prefer to keep agent management, and that no separate loopback
 VIP script is wanted. The source was read to decide whether the existing AdGuard Home can move to the dev manager without a wipe or reinstall.
 **Conclusion: yes, a re-enrolment is non-destructive provided the conditions in 3.4.2 hold, and `dns-migration-precheck.py` tells you before
-anything is touched whether they do.** Everything below is from the pinned source (`438d985`); the items marked *live-only* cannot be proven from here.
+anything is touched whether they do.** Everything below is from the pinned source (`ca4115d`); the items marked *live-only* cannot be proven from here.
 
 #### 3.4.1 What the source shows
 
@@ -398,7 +398,7 @@ anything is touched whether they do.** Everything below is from the pinned sourc
 | What does the agent change in AdGuard Home? | Only `dns.bind_hosts`, `dns.port` and `http.address` in `/opt/AdGuardHome/AdGuardHome.yaml` (`aghyaml.ApplyFile`, which re-serialises the YAML with yaml.v3 **and restarts AdGuard**) and **only when they differ** from the spec (`sameBinds`). It never writes `tls:` (DoT/DoQ/DoH), upstreams or certificates. Unbound and `adguard-cert-deploy` are not referenced anywhere in the agent or in the manager's sync: the receiver and Unbound are untouched by construction. |
 | Install/wizard? | If the binary exists at `/opt/AdGuardHome`, nothing is installed; if `AdGuardHome.yaml` exists, no setup wizard runs. A wrong `install_method` (e.g. `docker` for a bare-metal install) would start a second AdGuard in a container: it must be `bare_metal`. |
 | Credentials | After `enable --now AdGuardHome` the agent logs in with the spec's `admin_username` / `admin_password`. If that is rejected it fails ("configured before this agent managed it") **unless** the spec carries `admin_password_hash`, in which case it **overwrites the user's hash** in the YAML. The token supplies a password but no hash, so a wrong password means an error, not an overwrite. |
-| What the new manager will send | `hosts.adguard_spec`: `web_bind` 0.0.0.0 if the Server's *expose web UI* else 127.0.0.1, `web_port` (default 3000), `dns_bind ["0.0.0.0"]`, `dns_port` 53 for an IPVS zone, `install_method`, `admin_username`, `admin_password`. The token **hard-codes `admin_username = "admin"`** and `http_port = 3000`. The manager sends a spec only when its hash differs from `/v1/info` `desired_hashes`. |
+| What the new manager will send | `hosts.adguard_spec`: `web_bind` 0.0.0.0 if the Server's *expose web UI* else 127.0.0.1, `web_port` (the Server's field, default **3000**; TEST-DNS uses **80**), `dns_bind ["0.0.0.0"]`, `dns_port` 53 for an IPVS zone, `install_method`, `admin_username`, `admin_password`. The token **hard-codes `admin_username = "admin"`** and `http_port = 3000`. The manager sends a spec only when its hash differs from `/v1/info` `desired_hashes`. |
 | What the manager's sync writes into AdGuard | rewrites always; upstreams, filtering, settings, clients, DHCP **only** when the matching `manage_*` flag is on (all default **off**), and `prune` defaults off. There is no `/control/tls` call anywhere. |
 | Loopback VIP | The `ipvs_backend` role adds the VIP to `lo` (IPv6 with `nodad`) and owns `/etc/sysctl.d/90-adguard-admin-ipvs.conf` (`arp_ignore=1`, `arp_announce=2`). Its persisted spec keeps working across a re-enrolment; the dev manager re-sends an equal spec once the host is an enabled backend of an IPVS zone with a VIP (same hash, so no change). |
 | Auto-created records | `reconcile_hostname_records` registers a hostname rewrite only for servers whose URL host is a **name**; use the IP (`10.0.1.175`) as the connect address and none is created. |
@@ -432,7 +432,7 @@ sync flags are off, but the Server's rewrites are always pushed: keep the zone's
 #          and note its auto-update setting for this agent. Do not change anything in production.
 
 # M1 [DNS] read-only precheck. Prints what AdGuardHome.yaml says, what is persisted, what the dev manager will send. No password/hash is printed.
-sudo ./dns-migration-precheck.py --dev-expose-web yes     # or "no", whatever the live yaml has; the verdict must be: NO CHANGE EXPECTED
+sudo ./dns-migration-precheck.py --dev-expose-web yes --dev-web-port 80   # or "no", whatever the live yaml has; the verdict must be: NO CHANGE EXPECTED
 #   stop here on "CHANGES WOULD OCCUR" and read each listed line; 3.4.3 applies.
 #   the output also tells you the username, listen address and name to reuse below.
 
@@ -466,7 +466,7 @@ sudo ls -l /etc/adguard-admin-agent.dev; sudo sha256sum /var/lib/adguard-admin-a
 #   Enrolment makes the dev manager create the Agent and Server and fire a first reconcile: it cannot reach the agent (not running) and sends nothing. That is expected.
 
 # M5 [DEV] correct the Server record BEFORE the agent runs (Servers → test-dns → edit):
-#   username = the one from M1; password = the existing one; web port and expose-web-UI as M1; DNS port 53; install method bare metal;
+#   username = the one from M1; password = the existing one; **web port 80** (the provisioning token and the Server default are 3000: this field MUST be changed, otherwise the first reconcile rewrites `http.address` to `:3000` and restarts AdGuard) and expose-web-UI as M1; DNS port 53; install method bare metal;
 #   IPv6 address 2a02:a469:614a:1001::175; manage upstreams/filtering/settings/clients/DHCP all OFF; prune OFF; zone aa-test; connect address 10.0.1.175.
 #   Re-run in the dev UI "test connection" only after the agent is up. Re-check the Server record against the M1 output line by line.
 
@@ -512,14 +512,14 @@ sudo systemctl stop adguard-admin-agent                    # a stopped agent can
 sudo install -d -m 0755 /opt/aa-test
 sudo curl -fsSL https://aa-dev.fournine.cloud/api/agents/download/linux/amd64 -o /opt/aa-test/adguard-admin-agent-new && sudo chmod 755 /opt/aa-test/adguard-admin-agent-new
 sha256sum /opt/aa-test/adguard-admin-agent-new             # must equal the manifest's linux/amd64 (A2.1)
-/opt/aa-test/adguard-admin-agent-new version               # expect 7e9f6b53da528085206ee8e9329e1f903de21978
+/opt/aa-test/adguard-admin-agent-new version               # expect ca4115d578bf47cbbd78a0239878cf9942e1ba37
 sudo /opt/aa-test/adguard-admin-agent-new enroll --url https://aa-dev.fournine.cloud --token <dev token> --listen <same as agent.json> \
      --address 10.0.1.170 --name test-lb --config-dir /etc/adguard-admin-agent.dev --state-dir /tmp/aa-enroll-scratch
 sudo mv /etc/adguard-admin-agent /etc/adguard-admin-agent.stable-bak        # also in the 3.2 archive
 sudo mv /etc/adguard-admin-agent.dev /etc/adguard-admin-agent
 sudo cp -p /usr/local/bin/adguard-admin-agent /usr/local/bin/adguard-admin-agent.stable-bak     # the agent's self-update keeps NO backup of the old binary
 sudo install -m 0755 /opt/aa-test/adguard-admin-agent-new /usr/local/bin/adguard-admin-agent.new && sudo mv /usr/local/bin/adguard-admin-agent.new /usr/local/bin/adguard-admin-agent
-/usr/local/bin/adguard-admin-agent version                  # expect 7e9f6b53da528085206ee8e9329e1f903de21978
+/usr/local/bin/adguard-admin-agent version                  # expect ca4115d578bf47cbbd78a0239878cf9942e1ba37
 sudo grep control_plane_url /etc/adguard-admin-agent/agent.json   # expect the DEV manager URL
 # [LB] watch the first start in a second terminal:  journalctl -u adguard-admin-agent -f ; journalctl -u keepalived -f ; ip monitor address
 sudo systemctl start adguard-admin-agent && systemctl is-active adguard-admin-agent
@@ -538,7 +538,7 @@ Then `[DEV]`: the TEST-LB host appears under Hosts; fetch status with the dev cl
 # [DEV]/[OPS] helper used by every test below   (AAHOST defaults to TEST-LB; export AAHOST=10.0.1.175 for TEST-DNS)
 aa() { curl -sS --max-time 10 --cacert ~/aa-mtls/ca.crt --cert ~/aa-mtls/client.crt --key ~/aa-mtls/client.key "https://${AAHOST:-10.0.1.170}:8443$1"; }
 aa /v1/info | jq '{agent_version, arch, capabilities}'
-#   expect agent_version = 7e9f6b5…; capabilities contains "ipvs.services.v1" and does NOT contain "ipvs.dot-probe.v1"
+#   expect agent_version = ca4115d…; capabilities contains "ipvs.services.v1" and does NOT contain "ipvs.dot-probe.v1"
 aa /v1/keepalived | jq '.. | objects | select(has("config_transaction")) | .config_transaction'
 ```
 
@@ -966,7 +966,7 @@ Step 3 — the agent's own probe (the code the future health check will run), fr
 ```bash
 # [LB]
 sudo install -d /opt/aa-test && sudo install -m 0755 ./adguard-admin-agent-linux-amd64 /opt/aa-test/adguard-admin-agent-new
-P=/opt/aa-test/adguard-admin-agent-new; $P version      # expect 7e9f6b53…
+P=/opt/aa-test/adguard-admin-agent-new; $P version      # expect ca4115d5…
 $P probe-dns --proto dot --tls-name dns-test.fournine.cloud --timeout 5s 10.0.1.175:853;                    echo "v4 dot exit=$?"
 $P probe-dns --proto dot --tls-name dns-test.fournine.cloud --timeout 5s '[2a02:a469:614a:1001::175]:853'; echo "v6 dot exit=$?"
 $P probe-dns --proto dot --tls-name dns-test.fournine.cloud --avoid 10.0.1.165,2a02:a469:614a:1001::165 --timeout 5s 10.0.1.175:853; echo "avoid exit=$?"
@@ -1110,6 +1110,35 @@ test kept alongside it, I will add it with the next `agent/` change. T02 above i
 
 ---
 
+## 9.6 Phase 4A.1 — Keepalived `unicast_src_ip` correction and live preflight evidence
+
+**Live preflight on TEST-LB (reported by you, 2026-12-14; not reproduced by me):** Ubuntu 26.04.1 LTS amd64, Keepalived v2.3.4, stable agent `e77ed8707f731d5b916e858600dcfd8d7bbe36ad`,
+`ExecReload=/bin/kill -HUP $MAINPID`. Active configuration validation: `keepalived --config-test` printed *"A unicast keyword has been specified without any unicast peers. Defaulting to
+multicast. This usage is deprecated."* and **exited 5**. Script security checked: `enable_script_security` and `script_user root` present; the agent executable and every parent directory
+are `root:root` mode 0755. A temporary copy of the active configuration with **only the `unicast_src_ip` line removed** validated with **exit 0 and no warnings**; the active file was
+not modified and keepalived was not restarted. Cause: Keepalived 2.3.x treats `unicast_src_ip` without any `unicast_peer` as an invalid unicast setup.
+
+**Correction (agent commit `ca4115d578bf47cbbd78a0239878cf9942e1ba37`, `keepalived.Render`):**
+`unicast_src_ip` and the `unicast_peer` block are written **only when at least one peer exists**. IPv4: with peers, byte-identical to before; without peers neither keyword appears. IPv6
+instances never rendered either (VRRPv3 over link-local multicast), so that path is unchanged and is covered by tests. Nothing else changed: `enable_script_security`/`script_user root`, `vrrp_script`,
+authentication, `vrrp_sync_group`, the IPVS blocks, validation (`--config-test` exit ≠ 0 is still a failure; nothing ignores or maps an exit code), rollback, drains and capabilities are untouched;
+encrypted services remain refused. `src_ip` is still required in the spec because the agent uses it to find the interface.
+
+**Intentional configuration differences:**
+1. A **single director** renders one line fewer per IPv4 VRRP instance (`unicast_src_ip …`). Four golden files lost exactly that line and nothing else
+   (`render-ipv4-only-single-lb`, `render-dual-stack`, `render-dual-stack-backend-without-ipv6`, `render-explicit-five-services-dual-stack`); `render-ipv4-only-two-lb`, `render-vrrp-only-with-track-script`, `render-ipv6-only` and the status/drain goldens are unchanged.
+2. On a running single director that already has the old text, the first reconcile with this agent is classified **restart** (a VRRP-section difference; test `TestUnicastCorrectionIsRestartClassOnExistingDirector`): an announced VIP interruption. On TEST-LB the existing active configuration does not even pass
+   `--config-test` today, so the corrected candidate is what makes 4A's validation succeed at all.
+
+**Qualification of the new agent (run `49243970801`, image run `49243970785`):** all six CI jobs and the image build are green. Backend 790 passed. Go: 285 `--- PASS` events, 0 FAIL, 0 SKIP: the 276 existing
+events are unchanged and **9 are new** (`TestUnicastKeywordsOnlyWithPeers` with 7 subtests — single IPv4-only, single IPv6-only, single dual-stack, empty peers list, multi IPv4-only, multi IPv6-only, multi dual-stack —
+plus `TestUnicastCorrectionIsRestartClassOnExistingDirector`). Combined 790 + 285 = **1,075** regression events, of which the original 1,066 are untouched. Live behaviour is **not** shown by these tests; T01 and T03 are its live evidence.
+
+**TEST-DNS clarification (applied above):** AdGuard Home's web UI is on **TCP 80**, not 3000; TCP 443, TCP/UDP 853 and TCP/UDP 53 are active. The migration must keep `http.address` at port 80: the dev Server's **web port is set to 80** (M5), the
+precheck now requires `--dev-web-port` and compares it with the live `http.address`, and the sync, certificate, Unbound and loopback-VIP settings stay untouched (acceptance table in 3.4.4).
+
+---
+
 ## 10. Remaining blockers before live execution (status of this checkpoint)
 
 None of these is a code defect; each is a fact the sandbox cannot see. Step C does not start until they are closed.
@@ -1124,5 +1153,5 @@ None of these is a code defect; each is a fact the sandbox cannot see. Step C do
 8. The live agent's exact log wording for a rejected client certificate (A2.4 journal corroboration) is unobserved; the pass criteria do not depend on it.
 9. gpg on both TEST hosts (for encrypted backups), `jq`, `openssl` on the operator host and KMS, `docker` on the dev host.
 
-Unchanged by this revision: no file under `agent/` changed (agent version stays `7e9f6b53…`, pinned image `sha256:9c015ba3…eac1b4` unchanged, 790 + 276 = 1,066 regression events), the ten-second verification window,
+Unchanged by this revision: the ten-second verification window,
 encrypted services locked, `main` at `7f965a56`.

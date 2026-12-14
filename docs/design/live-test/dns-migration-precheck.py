@@ -3,7 +3,7 @@
 
 Run as root on TEST-DNS. Changes nothing, prints no password, no hash and no private key.
 
-  dns-migration-precheck.py --dev-expose-web yes|no [--dev-web-port 3000] [--dev-dns-port 53] [--zone-mode ipvs|plain]
+  dns-migration-precheck.py --dev-expose-web yes|no --dev-web-port <port> [--dev-dns-port 53] [--zone-mode ipvs|plain]
 
 What it compares (all from the agent's source, see docs/design/encrypted-dns-phase4b-live-test-procedure.md 3.4):
   * what the agent has persisted from its current manager (state/desired/*.json, state/status/*.json)
@@ -57,7 +57,7 @@ def main():
     ap.add_argument("--state", default="/var/lib/adguard-admin-agent")
     ap.add_argument("--config", default="/etc/adguard-admin-agent")
     ap.add_argument("--dev-expose-web", choices=["yes", "no"], required=True, help="the 'expose web UI' value the new manager will have")
-    ap.add_argument("--dev-web-port", type=int, default=3000)
+    ap.add_argument("--dev-web-port", type=int, required=True, help="the web port the new Server will carry; the provisioning token defaults to 3000, TEST-DNS uses 80")
     ap.add_argument("--dev-dns-port", type=int, default=53)
     ap.add_argument("--zone-mode", choices=["ipvs", "plain"], default="ipvs")
     a = ap.parse_args()
