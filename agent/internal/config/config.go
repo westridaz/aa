@@ -33,6 +33,9 @@ func (d Dirs) Status() string     { return filepath.Join(d.State, "status") }
 func (d Dirs) Dnsdist() string    { return filepath.Join(d.State, "dnsdist") }
 func (d Dirs) Keepalived() string { return filepath.Join(d.State, "keepalived") }
 
+// Certs is the root-only certificate generation store (R5): the last known good certificates.
+func (d Dirs) Certs() string { return filepath.Join(d.State, "certs") }
+
 // Agent is the content of agent.json.
 type Agent struct {
 	Listen            string `json:"listen"`

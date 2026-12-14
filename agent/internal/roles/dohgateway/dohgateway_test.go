@@ -140,7 +140,7 @@ func TestDecodeValidation(t *testing.T) {
 		})
 	}
 	s := g.decode(goodSpec)
-	if s.Port != 443 || s.WebBind != "127.0.0.1" || s.CertFile != DefaultCert || s.KeyFile != DefaultKey {
+	if s.Port != 443 || s.WebBind != "127.0.0.1" || s.CertFile != g.r.liveCert() || s.KeyFile != g.r.liveKey() || !strings.HasSuffix(s.CertFile, "/certs/live/fullchain.pem") {
 		t.Fatalf("defaults: %+v", s)
 	}
 }
@@ -168,19 +168,22 @@ func TestConvergeWritesCheckedConfigAndAHardenedUnitAndWaitsForReady(t *testing.
 			t.Fatal("a wildcard listener")
 		}
 	}
+	if !strings.Contains(string(raw), `"control_socket": "`+ControlSocket+`"`) || p.ControlSocket != ControlSocket {
+		t.Fatalf("the gateway has no control socket for certificate pushes:\n%s", raw)
+	}
 	if !strings.Contains(string(raw), `"http://127.0.0.1:3000"`) {
 		t.Fatalf("upstream:\n%s", raw)
 	}
 	unit, _ := os.ReadFile(g.r.UnitPath)
 	for _, want := range []string{"DynamicUser=yes", "NoNewPrivileges=yes", "ProtectSystem=strict", "CapabilityBoundingSet=CAP_NET_BIND_SERVICE",
-		"AmbientCapabilities=CAP_NET_BIND_SERVICE", "RestrictAddressFamilies=AF_INET AF_INET6", "MemoryDenyWriteExecute=yes",
-		"LoadCredential=fullchain.pem:/etc/adguardhome/certs/fullchain.pem", "LoadCredential=privkey.pem:/etc/adguardhome/certs/privkey.pem",
+		"AmbientCapabilities=CAP_NET_BIND_SERVICE", "RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX", "MemoryDenyWriteExecute=yes",
+		"LoadCredential=fullchain.pem:" + DefaultStoreDir + "/live/fullchain.pem", "LoadCredential=privkey.pem:" + DefaultStoreDir + "/live/privkey.pem",
 		"doh-gateway run --config /etc/adguard-admin-doh-gateway/config.json", "SystemCallFilter=@system-service", "MemoryMax="} {
 		if !strings.Contains(string(unit), want) {
 			t.Fatalf("the unit lacks %q:\n%s", want, unit)
 		}
 	}
-	if strings.Contains(string(unit), "User=root") || strings.Contains(string(unit), "AF_UNIX") {
+	if strings.Contains(string(unit), "User=root") || strings.Contains(string(unit), "AF_PACKET") {
 		t.Fatal("the unit is not restricted")
 	}
 	// order: check first, then enable and restart.

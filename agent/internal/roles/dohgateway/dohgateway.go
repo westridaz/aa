@@ -34,6 +34,7 @@ import (
 	"strings"
 	"time"
 
+	"adguard-admin/agent/internal/certstore"
 	"adguard-admin/agent/internal/config"
 	"adguard-admin/agent/internal/dnsprobe"
 	"adguard-admin/agent/internal/dohgw"
@@ -43,13 +44,17 @@ import (
 )
 
 const (
-	Binary      = "/usr/local/bin/adguard-admin-agent"
-	UnitName    = "adguard-admin-doh-gateway.service"
-	UnitPath    = "/etc/systemd/system/" + UnitName
-	ConfigDir   = "/etc/adguard-admin-doh-gateway"
-	StatusPath  = "/run/adguard-admin-doh-gateway/status.json"
-	DefaultCert = "/etc/adguardhome/certs/fullchain.pem" // the NPMplus receiver's paths (R5 reuses them)
-	DefaultKey  = "/etc/adguardhome/certs/privkey.pem"
+	Binary     = "/usr/local/bin/adguard-admin-agent"
+	UnitName   = "adguard-admin-doh-gateway.service"
+	UnitPath   = "/etc/systemd/system/" + UnitName
+	ConfigDir  = "/etc/adguard-admin-doh-gateway"
+	StatusPath = "/run/adguard-admin-doh-gateway/status.json"
+	// ControlSocket is where the agent pushes renewed certificates to the running gateway (R5).
+	ControlSocket = "/run/adguard-admin-doh-gateway/control.sock"
+	// DefaultStoreDir is the agent's certificate store; the gateway's credentials are its LIVE
+	// generation, never the receiver's raw files, so a restart can only ever load a certificate
+	// the agent has already validated.
+	DefaultStoreDir = config.DefaultStateDir + "/certs"
 )
 
 // Available says whether this build may run the gateway. False in every production
@@ -78,7 +83,18 @@ type Role struct {
 	Interval   time.Duration
 	Now        func() time.Time
 	Sleep      func(time.Duration)
+	StoreDir   string // the certificate store whose live generation the unit loads; default DefaultStoreDir
 }
+
+func (r *Role) store() string {
+	if r.StoreDir != "" {
+		return r.StoreDir
+	}
+	return DefaultStoreDir
+}
+
+func (r *Role) liveCert() string { return filepath.Join(r.store(), "live", certstore.CertFile) }
+func (r *Role) liveKey() string  { return filepath.Join(r.store(), "live", certstore.KeyFile) }
 
 // New builds a role with production defaults.
 func New(h services.Host) *Role {
@@ -95,7 +111,7 @@ func (r *Role) lkgPath() string  { return filepath.Join(r.ConfigDir, "config.jso
 func (r *Role) Decode(raw []byte) (any, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
-	s := &Spec{Enabled: true, Port: 443, WebBind: "127.0.0.1", WebPort: 3000, CertFile: DefaultCert, KeyFile: DefaultKey}
+	s := &Spec{Enabled: true, Port: 443, WebBind: "127.0.0.1", WebPort: 3000, CertFile: r.liveCert(), KeyFile: r.liveKey()}
 	var in Spec
 	in = *s
 	if err := dec.Decode(&in); err != nil {
@@ -158,7 +174,7 @@ func (r *Role) config(s *Spec) ([]byte, error) {
 	c := dohgw.Config{TLSName: s.TLSName, CertFile: s.CertFile, KeyFile: s.KeyFile,
 		Upstream: "http://" + net.JoinHostPort(s.WebBind, fmt.Sprint(s.WebPort)),
 		// 3000 is also the first-run wizard port: nothing management-related may answer on a client address.
-		AdminPorts: adminPorts(s), StatusFile: r.StatusPath}
+		AdminPorts: adminPorts(s), StatusFile: r.StatusPath, ControlSocket: ControlSocket}
 	for _, a := range s.Addresses {
 		c.Listen = append(c.Listen, net.JoinHostPort(a, fmt.Sprint(s.Port)))
 	}
@@ -205,7 +221,7 @@ ProtectKernelLogs=yes
 ProtectControlGroups=yes
 ProtectClock=yes
 ProtectHostname=yes
-RestrictAddressFamilies=AF_INET AF_INET6
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 RestrictNamespaces=yes
 RestrictRealtime=yes
 RestrictSUIDSGID=yes

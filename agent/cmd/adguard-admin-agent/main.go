@@ -21,6 +21,7 @@ import (
 	"adguard-admin/agent/internal/pki"
 	"adguard-admin/agent/internal/roles"
 	"adguard-admin/agent/internal/roles/adguard"
+	"adguard-admin/agent/internal/roles/certificates"
 	"adguard-admin/agent/internal/roles/dnsdist"
 	"adguard-admin/agent/internal/roles/dohgateway"
 	"adguard-admin/agent/internal/roles/ipvsbackend"
@@ -170,18 +171,24 @@ func serve(d config.Dirs, logger *log.Logger) error {
 		execx.Debug = logger
 	}
 	host := services.Host{R: execx.Real{}}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	dohGW := dohgateway.New(host)
+	dohGW.StoreDir = d.Certs()           // the unit loads the agent's validated generation, never the receiver's files
+	certs := certificates.New(d, logger) // locked: refuses an enabled spec until its activation is approved
+	certs.Ctx = ctx
+	defer certs.Stop()
 	mgr := roles.NewManager(d, logger,
 		adguard.New(host),
 		dnsdist.New(host, d, cfg.DnsdistAPIKey, cfg.DnsdistConsoleKey),
 		keepalived.NewWithDirs(host, d),
 		ipvsbackend.New(host),
-		dohgateway.New(host), // locked: refuses an enabled spec until R5
+		dohGW, // locked: refuses an enabled spec until its activation is approved
+		certs,
 	)
 	if err := mgr.Load(); err != nil {
 		return err
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
 	mgr.Start(ctx)
 	srv := &server.Server{
 		Dirs: d, Cfg: cfg, Host: host, Manager: mgr, Holder: holder, Logger: logger,
