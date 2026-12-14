@@ -255,7 +255,9 @@ def evaluate(config: EncryptedZoneConfig, grants: dict[str, EncryptedActivation]
             klass = classify_cert(days, config.cert_warn_days, config.cert_critical_days)
             certs.append({"backend": b["name"], "days_left": None if days is None else round(days, 1),
                           "class": klass, "fingerprint": fp,
-                          "lkg_retained": bool(((b.get("encrypted") or {}).get("certificates") or {}).get("certificate", {}).get("last_known_good")),
+                          # A failed renewal while the live certificate is still valid means the
+                          # last known good one is what clients get.
+                          "lkg_retained": bool(((b.get("encrypted") or {}).get("certificates") or {}).get("certificate", {}).get("renewal_failure")) and days is not None and days > 0,
                           "renewal_failure": ((b.get("encrypted") or {}).get("certificates") or {}).get("certificate", {}).get("renewal_failure"),
                           "problems": problems})
             if problems or klass in ("unknown", "expired", "critical"):

@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import logging
+import re
 import urllib.parse
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -475,6 +476,12 @@ class AgentPlan:
     pending_password: dict[int, str] = field(default_factory=dict)
     # ipvs_backend spec when this host's AdGuard is a direct-routing backend
     ipvs_backend: dict | None = None
+    # Other directors of the zones this host directs, as (name, online, upgrade phase): an
+    # automatic upgrade waits while any of them is offline or still unconfirmed, so a zone
+    # never has all its directors changing at once.
+    peer_directors: list[tuple[str, bool, str | None]] = field(default_factory=list)
+    activation: dict | None = None
+    encrypted_roles: dict[str, dict] = field(default_factory=dict)
 
 
 @dataclass
@@ -490,6 +497,8 @@ class AgentOutcome:
     password_applied: set[int] = field(default_factory=set)
     ipvs_backend_status: dict | None = None
     renewed_cert: str | None = None
+    # Observed status of the encrypted-DNS roles (certificates, DoH gateway) and activation.
+    encrypted_status: dict[str, dict] = field(default_factory=dict)
     # Set when a self-update was requested this pass (success or refusal).
     update_requested: bool = False
     update_error: str | None = None
@@ -519,7 +528,81 @@ def _agent_plan(session: Session, agent_id: int) -> AgentPlan | None:
             plan.pending_password[s.id] = spec_hash(spec)
         if ipvs and s.enabled:
             plan.ipvs_backend = ipvs_backend_spec(zone, enabled=True)
+        if zone is not None:
+            roles = encrypted.backend_roles(session, zone, s)
+            _merge_encrypted_backend(plan, spec, roles, s, zone, agent)
+    # Directors sharing a zone with this host's balancers (for one-at-a-time upgrades).
+    seen: set[int] = set()
+    for lb in session.exec(select(LoadBalancer).where(LoadBalancer.agent_id == agent.id)).all():
+        for other in session.exec(select(LoadBalancer).where(
+                LoadBalancer.zone_id == lb.zone_id, LoadBalancer.enabled == True)).all():  # noqa: E712
+            if other.agent_id == agent.id or other.agent_id in seen:
+                continue
+            seen.add(other.agent_id)
+            oa = session.get(Agent, other.agent_id)
+            if oa is not None:
+                up = (oa.info or {}).get("upgrade") if oa.info else None
+                plan.peer_directors.append((oa.name, oa.status == SyncStatus.online,
+                                            up.get("phase") if isinstance(up, dict) else None))
+    # The operator's authorizations go to every host that runs a role needing them, and are
+    # kept on a host that still holds one so that revoking really revokes.
+    grants = encrypted.activation_spec(session)
+    holds = bool((agent.info or {}).get("activation"))
+    if grants["grants"] or holds:
+        plan.activation = grants
     return plan
+
+
+STORE_DIR = "/var/lib/adguard-admin-agent/certs"
+
+
+def _merge_encrypted_backend(plan: AgentPlan, spec: dict, roles: dict[str, dict], server: Server, zone: Zone, agent: Agent) -> None:
+    """Fold a backend's encrypted-DNS roles into the host plan (R6.1).
+
+    The AdGuard spec only gains ``tls_listeners``/``doh_backend`` when the role set says the
+    certificate stage is done, so a zone nobody configured keeps its exact AdGuard spec.
+    """
+    tls = roles.get("adguard_tls")
+    if tls:
+        if "tls_listeners" in tls:
+            spec["tls_listeners"] = dict(tls["tls_listeners"], store_dir=STORE_DIR)
+        if tls.get("doh_backend"):
+            spec["doh_backend"] = True
+    if "certificates" in roles:
+        plan.encrypted_roles["certificates"] = roles["certificates"]
+    if "dohgateway" in roles:
+        gw = dict(roles["dohgateway"])
+        addrs = [a for a in (zone_vip_address(zone), zone_vip6_address(zone) if zone.vip6 else "", agent.address, backend_address6(server, agent, zone)) if a]
+        gw.update({"addresses": addrs, "web_bind": "127.0.0.1", "web_port": int(server.web_port or 3000)})
+        plan.encrypted_roles["doh-gateway"] = gw
+
+
+_RELEASE = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$")
+
+
+def _release_key(version: str | None):
+    """(major, minor, patch, is_final, prerelease-label) for an explicit release version, else None.
+
+    Legacy agent versions are commit hashes: they do not order, so they never block an upgrade
+    to the first explicit release.
+    """
+    m = _RELEASE.match((version or "").strip())
+    if not m:
+        return None
+    pre = m.group(4)
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3)), pre is None, pre or "")
+
+
+def is_downgrade(reported: str | None, shipped: str | None) -> bool:
+    """Whether installing ``shipped`` over ``reported`` would go to an older release (R6.5).
+
+    Only versions that order are compared; a development suffix (-dev.<tree>) ranks with its
+    base release, so two builds of one release are never ordered against each other.
+    """
+    a, b = _release_key(reported), _release_key(shipped)
+    if a is None or b is None:
+        return False
+    return b[:3] < a[:3]
 
 
 def update_due(plan_version: str | None, reported: str | None, attempted_at: datetime | None,
@@ -536,11 +619,24 @@ def update_due(plan_version: str | None, reported: str | None, attempted_at: dat
                 attempted_at = attempted_at.replace(tzinfo=timezone.utc)
             if (now or _now()) - attempted_at < timedelta(minutes=settings.agent_update_retry_minutes):
                 return False
+    if not force and is_downgrade(reported, shipped):
+        # Never an automatic downgrade: an operator forces it, and the agent still refuses
+        # one that would lose a capability its configuration needs.
+        return False
     return (reported or "").strip() != shipped
+
+
+def upgrade_peer_blockers(plan: AgentPlan) -> list[str]:
+    return [f"{n}: {'offline' if not up else 'upgrade not confirmed yet'}"
+            for n, up, phase in plan.peer_directors if not up or phase in ("prepared", "installed")]
 
 
 async def _self_update_if_due(client: AgentClient, plan: AgentPlan, outcome: AgentOutcome, *, force: bool = False) -> bool:
     reported = str((outcome.info or {}).get("agent_version") or plan.version or "")
+    if not force and plan.peer_directors and upgrade_peer_blockers(plan):
+        if update_due(plan.version, reported, plan.update_attempted_at):
+            outcome.update_error = "upgrade waits: " + "; ".join(upgrade_peer_blockers(plan))
+        return False
     arch = str((outcome.info or {}).get("arch") or plan.arch or "")
     if not update_due(plan.version, reported, plan.update_attempted_at, force=force):
         return False
@@ -559,6 +655,41 @@ async def _self_update_if_due(client: AgentClient, plan: AgentPlan, outcome: Age
         return False
     logger.info("agent %s (%s) is updating to %s: %s", plan.name, reported, version, reply)
     return bool((reply or {}).get("ok", True))
+
+
+async def _provision_encrypted(client: AgentClient, plan: AgentPlan, outcome: AgentOutcome, desired: dict) -> None:
+    """Send the activation grants and the encrypted-DNS roles, in provisioning order, and observe them.
+
+    Order: activation first (no role acts without it), then the certificate role, then the DoH
+    gateway. Roles are sent only if the agent offers them (``capabilities``/``roles`` in info),
+    so an older agent is left alone and the zone simply stays blocked. Revocation or teardown
+    sends the reverse: the gateway and certificate roles are stood down before the grants go.
+    Status is only recorded, never trusted as convergence: ``app.encrypted.evaluate`` decides.
+    """
+    info = outcome.info or {}
+    known_roles = set(info.get("desired_hashes") or {})  # every registered role, enabled or not
+    if plan.activation is not None and "activation" in known_roles:
+        if desired.get("activation") != spec_hash(plan.activation):
+            await client.put_role("activation", plan.activation)
+        try:
+            outcome.encrypted_status["activation"] = await client.get_role("activation")
+        except AgentError as exc:
+            outcome.encrypted_status["activation"] = {"state": "error", "message": str(exc)}
+    for name, role in (("certificates", "certificates"), ("doh-gateway", "doh_gateway")):
+        if role not in known_roles:
+            continue
+        spec = plan.encrypted_roles.get(name)
+        held = bool(desired.get(role))
+        if spec is None and not held:
+            continue
+        if spec is None:
+            spec = {"enabled": False, "tls_name": "disabled.invalid"} if name == "certificates" else {"enabled": False}
+        if desired.get(role) != spec_hash(spec):
+            await client.put_role(name, spec)
+        try:
+            outcome.encrypted_status["dohgateway" if name == "doh-gateway" else name] = await client.get_role(name)
+        except AgentError as exc:
+            outcome.encrypted_status[name] = {"state": "error", "message": str(exc)}
 
 
 async def _confirm_upgrade_if_verified(client: AgentClient, plan: AgentPlan, outcome: AgentOutcome) -> None:
@@ -653,6 +784,7 @@ async def _run_agent_plan(plan: AgentPlan) -> AgentOutcome:
                 outcome.ipvs_backend_status = {"state": "error", "message": str(exc)}
         elif desired.get("ipvs_backend"):
             await client.put_role("ipvs-backend", DISABLED_IPVS_BACKEND)
+        await _provision_encrypted(client, plan, outcome, desired)
         try:
             await _renew_if_due(client, plan, outcome)
         except AgentError as exc:
@@ -686,6 +818,8 @@ def _record_agent(outcome: AgentOutcome) -> None:
             agent.arch = str(outcome.info.get("arch") or agent.arch or "")[:50] or None
         if outcome.health is not None:
             agent.health = outcome.health
+        if outcome.encrypted_status or agent.encrypted_state:
+            agent.encrypted_state = outcome.encrypted_status or None
         if outcome.status == SyncStatus.online:
             agent.last_seen = _now()
         if outcome.renewed_cert:

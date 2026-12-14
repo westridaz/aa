@@ -19,6 +19,9 @@ KEEP_DAYS = 365
 KEEP_MAX = 50_000
 
 ACTIONS = {
+    "encrypted.authorize": "Authorized an encrypted DNS protocol",
+    "encrypted.revoke": "Revoked an encrypted DNS authorization",
+    "encrypted.config": "Changed a zone's encrypted DNS settings",
     "auth.login": "Signed in",
     "auth.locked": "Sign-ins locked after repeated failures",
     "auth.password_change": "Changed their own password",
