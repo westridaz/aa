@@ -92,12 +92,26 @@ class AgentClient:
         """Wipe the AdGuard instance on the host and re-run its first-run setup."""
         return await self._request("POST", "/v1/adguard/reset")
 
-    async def self_update(self, version: str, url: str, sha256: str) -> dict:
-        """Ask the agent to replace its own binary; it restarts on success."""
-        return await self._request(
-            "POST", "/v1/self-update", json={"version": version, "url": url, "sha256": sha256},
-            timeout=180.0,
-        )
+    async def self_update(self, version: str, url: str, sha256: str, *, arch: str | None = None, commit: str | None = None) -> dict:
+        """Ask the agent to replace its own binary; it restarts on success.
+
+        arch and commit come from the release manifest (R6.4): the agent refuses a
+        candidate that is not exactly that build, before replacing anything.
+        """
+        body: dict = {"version": version, "url": url, "sha256": sha256}
+        if arch:
+            body["arch"] = arch
+        if commit:
+            body["commit"] = commit
+        return await self._request("POST", "/v1/self-update", json=body, timeout=180.0)
+
+    async def confirm_upgrade(self) -> dict:
+        """Tell the agent its upgrade was verified, so the preserved binary may rest."""
+        return await self._request("POST", "/v1/self-update/confirm", json={}, timeout=30.0)
+
+    async def rollback_upgrade(self) -> dict:
+        """Restore the preserved previous binary (refused if it would lose a needed capability)."""
+        return await self._request("POST", "/v1/self-update/rollback", json={}, timeout=30.0)
 
     async def drain(self, backend: str, *, undrain: bool = False, role: str = "dnsdist") -> dict:
         """Take a backend out of rotation on dnsdist or on the IPVS table (keepalived)."""

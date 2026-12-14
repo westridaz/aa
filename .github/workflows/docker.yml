@@ -18,10 +18,24 @@ jobs:
         with:
           fetch-depth: 0
 
-      # The agent version is the last commit that changed agent/, so hosts only
-      # update (and restart their agent) when the agent code really changed.
+      # R6.4: the agent version is explicit (agent/RELEASE), not "the last commit that touched agent/".
+      #  - release tag vX: the version is exactly agent/RELEASE, and the tag must match it;
+      #  - any other build: agent/RELEASE plus "-dev.<agent source tree>", which changes only
+      #    when the contents of agent/ change, so documentation-only commits do not.
+      # The build commit and the agent tree are recorded in the manifest either way.
       - id: agentver
-        run: echo "version=$(git log -1 --format=%H -- agent)" >> "$GITHUB_OUTPUT"
+        run: |
+          set -euo pipefail
+          rel="$(tr -d ' \n' < agent/RELEASE)"
+          tree="$(git rev-parse HEAD:agent)"
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            [[ "${GITHUB_REF_NAME#v}" == "${rel}" ]] || { echo "tag ${GITHUB_REF_NAME} does not match agent/RELEASE ${rel}"; exit 1; }
+            ver="${rel}"
+          else
+            ver="${rel}-dev.${tree:0:12}"
+          fi
+          echo "version=${ver}" >> "$GITHUB_OUTPUT"
+          echo "tree=${tree}" >> "$GITHUB_OUTPUT"
 
       - uses: docker/setup-buildx-action@v3
 
@@ -49,5 +63,7 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
             AGENT_VERSION=${{ steps.agentver.outputs.version }}
+            AGENT_COMMIT=${{ github.sha }}
+            AGENT_TREE=${{ steps.agentver.outputs.tree }}
           cache-from: type=gha
           cache-to: type=gha,mode=max

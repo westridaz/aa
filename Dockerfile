@@ -46,7 +46,11 @@ RUN npm run build
 # The stdlib is linked into each binary, so the Go here decides which Go CVEs
 # the agents carry. Keep it on a supported release, in step with GO_IMAGE in CI.
 FROM golang:1.26-alpine AS agent
+# AGENT_VERSION is the explicit release version (agent/RELEASE, plus a source-tree
+# suffix on development builds); AGENT_COMMIT and AGENT_TREE identify the build input.
 ARG AGENT_VERSION=dev
+ARG AGENT_COMMIT=unknown
+ARG AGENT_TREE=unknown
 WORKDIR /src
 ENV CGO_ENABLED=0 GOFLAGS=-buildvcs=false
 COPY agent/go.mod agent/go.sum ./
@@ -55,10 +59,11 @@ COPY agent/ ./
 RUN set -eux; mkdir -p /out; \
     for arch in amd64 arm64 arm; do \
       GOOS=linux GOARCH=$arch GOARM=7 go build -trimpath \
-        -ldflags="-s -w -X adguard-admin/agent/internal/server.Version=${AGENT_VERSION}" \
+        -ldflags="-s -w -X adguard-admin/agent/internal/server.Version=${AGENT_VERSION} -X adguard-admin/agent/internal/server.Commit=${AGENT_COMMIT}" \
         -o /out/adguard-admin-agent-linux-$arch ./cmd/adguard-admin-agent; \
     done; \
-    printf '%s\n' "${AGENT_VERSION}" > /out/VERSION
+    printf '%s\n' "${AGENT_VERSION}" > /out/VERSION; \
+    go run ./cmd/release-manifest -dir /out -version "${AGENT_VERSION}" -commit "${AGENT_COMMIT}" -tree "${AGENT_TREE}"
 
 # ---- Stage 3: install the backend's Python dependencies ----
 FROM ${PYTHON_BUILDER_IMAGE} AS python-deps

@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -37,6 +38,10 @@ func harness(t *testing.T, payload []byte) (*Updater, string, chan int) {
 		ExitDelay:    time.Millisecond,
 		// The payload is not a real binary; stand in for `<exe>.new version`.
 		Probe: func(ctx context.Context, path string) (string, error) { return "0.2.0", nil },
+		// R6.4: the candidate must also describe itself; a stand-in for `<exe>.new info`.
+		ProbeInfo: func(ctx context.Context, path string) (Info, error) {
+			return Info{Version: "0.2.0", GoOS: "linux", GoArch: runtime.GOARCH}, nil
+		},
 	}
 	u.HTTP = ts.Client()
 	t.Setenv("SELFUPDATE_TEST_URL", ts.URL)

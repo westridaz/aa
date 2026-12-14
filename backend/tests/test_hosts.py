@@ -93,7 +93,7 @@ class FakeAgent:
     async def renew_csr(self):
         raise AssertionError("renewal should not run in these tests")
 
-    async def self_update(self, version, url, sha256):
+    async def self_update(self, version, url, sha256, **kw):
         FakeAgent.puts.append(("self-update", {"version": version, "url": url, "sha256": sha256}))
         if FakeAgent.update_reply is not None:
             return FakeAgent.update_reply
@@ -589,7 +589,7 @@ async def test_update_agent_now_reports_refusal(session, zone, fake_agent, shipp
     agent = make_agent(session, zone=zone)
     fake_agent.reply_info["agent_version"] = "0.1.0"
 
-    async def refuse(self, version, url, sha256):
+    async def refuse(self, version, url, sha256, **kw):
         raise AgentError("POST /v1/self-update -> HTTP 409: checksum mismatch", status_code=409)
 
     fake_agent.self_update = refuse

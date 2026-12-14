@@ -4,6 +4,7 @@ package main
 import (
 	"adguard-admin/agent/internal/roles/activation"
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"log"
@@ -37,6 +38,7 @@ func usage() {
 
 Usage:
   adguard-admin-agent version
+  adguard-admin-agent info
   adguard-admin-agent enroll --url <control plane> --token <token> [--listen 0.0.0.0:8443] [--address <ip>] [--name <name>]
   adguard-admin-agent serve
   adguard-admin-agent verify-services [--conf <keepalived.conf>]
@@ -72,6 +74,10 @@ func main() {
 	switch os.Args[1] {
 	case "version", "--version", "-V":
 		fmt.Println(server.Version)
+	case "info":
+		// Build identity for the release manifest and the self-updater's pre-install probe.
+		raw, _ := json.Marshal(server.BuildInfo())
+		fmt.Println(string(raw))
 	case "verify-services":
 		// The body of the keepalived chk_services check: exit 0 only when every service the
 		// active configuration requires is programmed and supported by this build.
@@ -173,6 +179,19 @@ func serve(d config.Dirs, logger *log.Logger) error {
 		// Full stderr of failed commands; errors themselves carry one line.
 		execx.Debug = logger
 	}
+	// R6.5: restart recovery. An upgraded binary that keeps restarting without the control plane
+	// confirming it is replaced by the preserved previous one.
+	if exe, err := os.Executable(); err == nil {
+		rec, restored, rerr := selfupdate.Recover(d.State, exe, server.Version)
+		switch {
+		case rerr != nil:
+			logger.Printf("upgrade recovery: %v", rerr)
+		case restored:
+			logger.Printf("upgrade recovery: %s", rec.Reason)
+			logger.Printf("restored the previous agent binary (%s); exiting so the service manager starts it", rec.From)
+			os.Exit(0)
+		}
+	}
 	host := services.Host{R: execx.Real{}}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -197,7 +216,8 @@ func serve(d config.Dirs, logger *log.Logger) error {
 	mgr.Start(ctx)
 	srv := &server.Server{
 		Dirs: d, Cfg: cfg, Host: host, Manager: mgr, Holder: holder, Logger: logger,
-		Updater: &selfupdate.Updater{Version: server.Version, Logger: logger},
+		Updater: &selfupdate.Updater{Version: server.Version, Logger: logger, StateDir: d.State,
+			Required: func() []string { return keepalived.ActiveRequires(keepalived.ConfPath) }},
 	}
 	return srv.ListenAndServe(ctx)
 }

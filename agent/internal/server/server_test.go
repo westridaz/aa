@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -552,6 +553,9 @@ func TestSelfUpdateRouteReplacesBinaryAndExits(t *testing.T) {
 		ExitDelay:    time.Millisecond,
 		// The payload is not a runnable binary; answer for `<exe>.new version`.
 		Probe: func(ctx context.Context, path string) (string, error) { return "9.9.9", nil },
+		ProbeInfo: func(ctx context.Context, path string) (selfupdate.Info, error) {
+			return selfupdate.Info{Version: "9.9.9", GoOS: "linux", GoArch: runtime.GOARCH}, nil
+		},
 	}
 	sum := sha256Hex(payload)
 	body := `{"version":"9.9.9","url":"` + dl.URL + `/linux/amd64","sha256":"` + sum + `"}`

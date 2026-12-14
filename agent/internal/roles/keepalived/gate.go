@@ -153,6 +153,17 @@ func requiresOf(conf string) []string {
 	return nil
 }
 
+// ActiveRequires lists the capabilities the active keepalived configuration declares it needs.
+// An unreadable or absent file needs nothing. The self-updater uses it to refuse a candidate
+// binary that cannot apply the configured services (an unsupported downgrade).
+func ActiveRequires(confPath string) []string {
+	raw, err := os.ReadFile(confPath)
+	if err != nil {
+		return nil
+	}
+	return requiresOf(string(raw))
+}
+
 // ServiceProblems says what keeps a director from serving the configuration's
 // required services: an unsupported capability, a configuration that cannot be
 // read, or a virtual service that is not programmed in the kernel. Empty means

@@ -14,6 +14,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -33,6 +34,10 @@ import (
 
 // Version is set by the build (ldflags) and read by /v1/info.
 var Version = "0.1.0-dev"
+
+// Commit is the build commit, set by ldflags with the release version (R6.4). The
+// version identifies the release; the commit says exactly which source it was built from.
+var Commit = "unknown"
 
 // Server holds everything the handlers need.
 type Server struct {
@@ -59,6 +64,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/adguard/update", s.adguardUpdate)
 	mux.HandleFunc("POST /v1/adguard/reset", s.adguardReset)
 	mux.HandleFunc("POST /v1/self-update", s.selfUpdate)
+	mux.HandleFunc("POST /v1/self-update/confirm", s.selfUpdateConfirm)
+	mux.HandleFunc("POST /v1/self-update/rollback", s.selfUpdateRollback)
 	mux.HandleFunc("/v1/adguard/api/", s.adguardProxy)
 	mux.HandleFunc("PUT /v1/dnsdist", s.putRole("dnsdist"))
 	mux.HandleFunc("GET /v1/dnsdist", s.getRole("dnsdist"))
@@ -118,6 +125,8 @@ func (s *Server) info(w http.ResponseWriter, r *http.Request) {
 		// What this build can apply. The control plane gates new spec features on
 		// this list, never on agent_version; an older agent has no such key.
 		"capabilities": capabilities.Effective(),
+		"build":        map[string]any{"version": Version, "commit": Commit, "goarch": runtime.GOARCH, "goos": runtime.GOOS, "go_version": runtime.Version()},
+		"upgrade":      s.upgradeRecord(),
 		// R6.3: what the binary contains versus what the operator has authorized. A binary that
 		// contains a protocol does not run it: only an unexpired per-protocol grant does.
 		"artifact_capabilities": capabilities.Artifact(),
@@ -482,4 +491,70 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 		return nil
 	}
 	return err
+}
+
+// BuildInfo is what `adguard-admin-agent info` prints and what a candidate binary is probed for.
+func BuildInfo() selfupdate.Info {
+	return selfupdate.Info{Version: Version, Commit: Commit, GoArch: runtime.GOARCH, GoOS: runtime.GOOS,
+		GoVersion: runtime.Version(), Artifact: capabilities.Artifact(), FormatInfo: 1}
+}
+
+func (s *Server) upgradeRecord() any {
+	r, err := selfupdate.ReadRecord(s.Dirs.State)
+	if err != nil {
+		return map[string]any{"error": err.Error()}
+	}
+	if r == nil {
+		return nil
+	}
+	return r
+}
+
+// selfUpdateConfirm is called by the control plane once it has freshly verified this agent's
+// runtime after an upgrade. Until then the previous binary stays ready to be restored.
+func (s *Server) selfUpdateConfirm(w http.ResponseWriter, r *http.Request) {
+	rec, err := selfupdate.Confirm(s.Dirs.State, Version)
+	if err != nil {
+		writeErr(w, 409, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "upgrade": rec})
+}
+
+// selfUpdateRollback restores the preserved previous binary, unless that would drop a
+// capability the active configuration needs (the same downgrade refusal as an upgrade).
+func (s *Server) selfUpdateRollback(w http.ResponseWriter, r *http.Request) {
+	exe, err := os.Executable()
+	if err != nil {
+		writeErr(w, 500, err)
+		return
+	}
+	if s.Updater != nil && s.Updater.Required != nil {
+		if rec, _ := selfupdate.ReadRecord(s.Dirs.State); rec != nil && rec.PrevPath != "" {
+			info, ierr := s.Updater.ProbeInfoOrDefault(r.Context(), rec.PrevPath)
+			if ierr != nil {
+				writeErr(w, 409, fmt.Errorf("the preserved binary cannot describe itself: %w", ierr))
+				return
+			}
+			have := map[string]bool{}
+			for _, c := range info.Artifact {
+				have[c] = true
+			}
+			for _, c := range s.Updater.Required() {
+				if !have[c] {
+					writeErr(w, 409, fmt.Errorf("unsupported downgrade: the preserved binary lacks %s, which the active configuration needs", c))
+					return
+				}
+			}
+		}
+	}
+	rec, rerr := selfupdate.Rollback(s.Dirs.State, exe, "requested by the control plane")
+	if rerr != nil {
+		writeErr(w, 409, rerr)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "upgrade": rec, "restarting": s.Updater != nil && s.Updater.UnderSystemd != nil && s.Updater.UnderSystemd()})
+	if s.Updater != nil {
+		s.Updater.ScheduleRestart()
+	}
 }

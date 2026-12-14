@@ -551,13 +551,43 @@ async def _self_update_if_due(client: AgentClient, plan: AgentPlan, outcome: Age
     version, url, sha256 = target
     outcome.update_requested = True
     try:
-        reply = await client.self_update(version, url, sha256)
+        reply = await client.self_update(version, url, sha256, arch=arch or None, commit=agent_bin.release_commit())
     except AgentError as exc:
         outcome.update_error = str(exc)
         logger.warning("agent %s refused the update to %s: %s", plan.name, version, exc)
         return False
     logger.info("agent %s (%s) is updating to %s: %s", plan.name, reported, version, reply)
     return bool((reply or {}).get("ok", True))
+
+
+async def _confirm_upgrade_if_verified(client: AgentClient, plan: AgentPlan, outcome: AgentOutcome) -> None:
+    """Release the preserved previous binary only after a fresh runtime verification (R6.5).
+
+    "Fresh" means this pass: the agent reports the shipped version as running, its
+    health answered, and every role it runs reports ``ready`` right now. Anything
+    else leaves the upgrade unconfirmed, so a crash-looping or degraded new binary
+    is rolled back by the agent itself instead of being declared a success.
+    """
+    info = outcome.info or {}
+    upgrade = info.get("upgrade")
+    if not isinstance(upgrade, dict) or upgrade.get("phase") != "installed":
+        return
+    shipped = agent_bin.shipped_version()
+    if not shipped or str(info.get("agent_version") or "") != shipped or upgrade.get("to") != shipped:
+        return
+    if not outcome.health:
+        return
+    for role in info.get("roles") or []:
+        try:
+            status = await client.get_role(str(role))
+        except AgentError:
+            return
+        if (status or {}).get("state") != "ready":
+            return
+    try:
+        await client.confirm_upgrade()
+    except AgentError as exc:
+        logger.warning("could not confirm the upgrade of agent %s: %s", plan.name, exc)
 
 
 async def _renew_if_due(client: AgentClient, plan: AgentPlan, outcome: AgentOutcome) -> None:
@@ -626,6 +656,7 @@ async def _run_agent_plan(plan: AgentPlan) -> AgentOutcome:
             await _renew_if_due(client, plan, outcome)
         except AgentError as exc:
             logger.warning("certificate renewal for %s failed: %s", plan.name, exc)
+        await _confirm_upgrade_if_verified(client, plan, outcome)
         outcome.status = SyncStatus.online
     except AgentError as exc:
         outcome.status = SyncStatus.error if exc.status_code else SyncStatus.offline
