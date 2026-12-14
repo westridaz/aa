@@ -27,6 +27,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: "1.26"
+          check-latest: true
           cache: false
       - name: resolve in a scratch copy
         run: |
@@ -36,6 +37,9 @@ jobs:
           mkdir -p cmd/zzprobe && mv zz_deps_probe.go cmd/zzprobe/main.go
           printf 'func main() {}\n' >> cmd/zzprobe/main.go
           go get github.com/quic-go/quic-go@${QUIC_GO_VERSION}
+          # quic-go pins older golang.org/x releases than the current fixes;
+          # take the newest of each (Go's minimal version selection allows it).
+          go get golang.org/x/net@latest golang.org/x/crypto@latest golang.org/x/sys@latest
           go mod tidy
           go mod verify
           cp go.mod /tmp/resolved.go.mod; cp go.sum /tmp/resolved.go.sum
