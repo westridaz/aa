@@ -18,6 +18,7 @@
 package certificates
 
 import (
+	"adguard-admin/agent/internal/activation"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -107,7 +108,7 @@ func (r *Role) Decode(raw []byte) (any, error) {
 	if !s.Enabled {
 		return &Spec{Enabled: false}, nil
 	}
-	if !Available {
+	if !Available && !activation.Any() {
 		return nil, errors.New("certificate management is not available in this agent build (encrypted DNS services are locked until the activation requirements are met)")
 	}
 	if _, err := dnsprobe.ValidTLSName(s.TLSName); err != nil {

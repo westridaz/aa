@@ -18,6 +18,7 @@ package keepalived
 // the service port and ignores the backend's own `port`.
 
 import (
+	"adguard-admin/agent/internal/activation"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -95,7 +96,21 @@ func kindAvailable(kind string) bool {
 	if !kinds[kind].encrypted {
 		return true
 	}
-	return encryptedKindsAvailable || (kind == "dot" && dotAvailable) || (kind == "doh" && dohAvailable) || (kind == "doq" && doqAvailable)
+	return encryptedKindsAvailable || (kind == "dot" && dotAvailable) || (kind == "doh" && dohAvailable) || (kind == "doq" && doqAvailable) || (kinds[kind].encrypted && activation.Authorized(kind))
+}
+
+func init() {
+	// The effective capability list includes each encrypted kind only while its own lock
+	// or an operator authorization allows it.
+	capabilities.RegisterDynamic(func() []string {
+		var out []string
+		for kind, rule := range kinds {
+			if rule.encrypted && kindAvailable(kind) {
+				out = append(out, rule.capability)
+			}
+		}
+		return out
+	})
 }
 
 // capabilityAvailable says whether this build lists the capability: the one of

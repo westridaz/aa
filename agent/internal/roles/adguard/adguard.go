@@ -3,6 +3,7 @@
 package adguard
 
 import (
+	"adguard-admin/agent/internal/activation"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -235,7 +236,7 @@ func (r *Role) Decode(raw []byte) (any, error) {
 	}
 	if in.DoHBackend {
 		switch {
-		case !DoHBackendAvailable:
+		case !DoHBackendAvailable && !activation.Authorized("doh"):
 			return nil, errors.New("doh_backend is not available in this agent build (encrypted DNS services are locked until the activation requirements are met)")
 		case s.InstallMethod == "docker" && s.Network != "host":
 			return nil, errors.New("doh_backend needs docker host networking or a native install: a bridged container's published ports are rewritten before IPVS and before the gateway's exposure guard can see them")
@@ -248,7 +249,7 @@ func (r *Role) Decode(raw []byte) (any, error) {
 	if in.TLS != nil {
 		t := *in.TLS
 		switch {
-		case !EncryptedListenersAvailable:
+		case !EncryptedListenersAvailable && !(activation.Authorized("dot") && (t.DoQPort == 0 || activation.Authorized("doq"))):
 			return nil, errors.New("tls_listeners is not available in this agent build (encrypted DNS services are locked until the activation requirements are met)")
 		case s.InstallMethod == "docker" && s.Network != "host":
 			return nil, errors.New("tls_listeners needs docker host networking or a native install: a bridged container's published ports are rewritten before IPVS")

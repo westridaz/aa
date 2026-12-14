@@ -2,6 +2,7 @@
 package server
 
 import (
+	"adguard-admin/agent/internal/activation"
 	"context"
 	"crypto/ecdsa"
 	"encoding/json"
@@ -116,7 +117,11 @@ func (s *Server) info(w http.ResponseWriter, r *http.Request) {
 		"roles": rolesOn, "desired_hashes": hashes,
 		// What this build can apply. The control plane gates new spec features on
 		// this list, never on agent_version; an older agent has no such key.
-		"capabilities": capabilities.Supported(),
+		"capabilities": capabilities.Effective(),
+		// R6.3: what the binary contains versus what the operator has authorized. A binary that
+		// contains a protocol does not run it: only an unexpired per-protocol grant does.
+		"artifact_capabilities": capabilities.Artifact(),
+		"activation":            activation.Grants(),
 	})
 }
 

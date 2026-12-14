@@ -19,6 +19,7 @@
 package dohgateway
 
 import (
+	"adguard-admin/agent/internal/activation"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -121,7 +122,7 @@ func (r *Role) Decode(raw []byte) (any, error) {
 	if !s.Enabled {
 		return &Spec{Enabled: false}, nil
 	}
-	if !Available {
+	if !Available && !activation.Authorized("doh") {
 		return nil, errors.New("the DoH gateway is not available in this agent build (encrypted DNS services are locked until the activation requirements are met)")
 	}
 	if _, err := dnsprobe.ValidTLSName(s.TLSName); err != nil {

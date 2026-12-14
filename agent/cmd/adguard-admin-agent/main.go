@@ -2,6 +2,7 @@
 package main
 
 import (
+	"adguard-admin/agent/internal/roles/activation"
 	"context"
 	"flag"
 	"fmt"
@@ -177,6 +178,7 @@ func serve(d config.Dirs, logger *log.Logger) error {
 	defer stop()
 	dohGW := dohgateway.New(host)
 	dohGW.StoreDir = d.Certs()           // the unit loads the agent's validated generation, never the receiver's files
+	activ := activation.New(d, logger)   // every encrypted protocol is off until the operator authorizes it
 	certs := certificates.New(d, logger) // locked: refuses an enabled spec until its activation is approved
 	certs.Ctx = ctx
 	defer certs.Stop()
@@ -187,6 +189,7 @@ func serve(d config.Dirs, logger *log.Logger) error {
 		ipvsbackend.New(host),
 		dohGW, // locked: refuses an enabled spec until its activation is approved
 		certs,
+		activ,
 	)
 	if err := mgr.Load(); err != nil {
 		return err

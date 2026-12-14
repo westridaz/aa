@@ -51,3 +51,39 @@ func Supported() []string {
 
 // Has reports whether this build supports the capability.
 func Has(name string) bool { return supported[name] }
+
+// Artifact lists everything this binary contains the code for, whether or not
+// the operator has authorized it. It is what the control plane uses to decide
+// whether an upgrade is needed; it is NOT what makes a spec acceptable (that is
+// Effective) and it never activates anything (R6.3).
+func Artifact() []string {
+	out := []string{IPVSServicesV1, IPVSDoTProbeV1, IPVSDoHV1, IPVSDoQV1}
+	sort.Strings(out)
+	return out
+}
+
+var dynamic []func() []string
+
+// RegisterDynamic adds a provider of capabilities that are in force only while
+// something outside the build allows them (an operator authorization).
+func RegisterDynamic(f func() []string) { dynamic = append(dynamic, f) }
+
+// Effective is what this agent will apply right now: the always-on capabilities
+// plus those currently authorized. This is what /v1/info lists as `capabilities`.
+func Effective() []string {
+	set := map[string]bool{}
+	for c := range supported {
+		set[c] = true
+	}
+	for _, f := range dynamic {
+		for _, c := range f() {
+			set[c] = true
+		}
+	}
+	out := make([]string, 0, len(set))
+	for c := range set {
+		out = append(out, c)
+	}
+	sort.Strings(out)
+	return out
+}
