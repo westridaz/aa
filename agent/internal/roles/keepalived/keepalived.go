@@ -584,8 +584,8 @@ func renderIPVSFamily(b *strings.Builder, v *IPVSSpec, fam ipvsFamily) {
 			fmt.Fprintf(b, "    weight %d\n", be.Weight)
 			b.WriteString("    inhibit_on_failure\n")
 			b.WriteString("    MISC_CHECK {\n")
-			if svc.kind == "dot" || (svc.kind == "doh" && svc.tlsName != "") {
-				// A native encrypted probe (DoT, or DoH against the backend gateway): connects to the backend IP, verifies the
+			if svc.kind == "dot" || ((svc.kind == "doh" || svc.kind == "doq") && svc.tlsName != "") {
+				// A native encrypted probe (DoT, DoH against the backend gateway, or DoQ against the backend): connects to the backend IP, verifies the
 				// certificate for tls_name and sends a framed DNS query. tls_name was
 				// validated to letters, digits, hyphens and dots, so it is safe to put
 				// in this command line.

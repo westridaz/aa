@@ -32,6 +32,9 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: "1.26"
+          # The newest 1.26 patch, not the runner's cached one: the vulnerability scan
+          # below flags standard-library fixes the cached toolchain lacks.
+          check-latest: true
           cache-dependency-path: agent/go.sum
       - run: go version
       - run: go mod download

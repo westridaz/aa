@@ -55,7 +55,11 @@ func TestLiftingDoHDoesNotLiftDoTOrDoQ(t *testing.T) {
 		t.Fatalf("DoH must decode once its own gate is open: %v", err)
 	}
 	for _, kind := range []struct{ k, p, extra string }{{"dot", "tcp", `,"tls_name":"dns-test.example.test"`}, {"doq", "udp", ""}} {
-		raw := explicitSpec(`[{"id":"x","kind":"` + kind.k + `","proto":"` + kind.p + `","port":8443` + kind.extra + `}]`)
+		port := "8443"
+		if kind.k == "doq" { // R4: native DoQ is fixed to UDP 853, so the fixture uses it
+			port = "853"
+		}
+		raw := explicitSpec(`[{"id":"x","kind":"` + kind.k + `","proto":"` + kind.p + `","port":` + port + kind.extra + `}]`)
 		if err := decodeErr(t, raw); err == nil || !strings.Contains(err.Error(), "not available") {
 			t.Fatalf("%s must stay refused while only DoH is lifted, got %v", kind.k, err)
 		}

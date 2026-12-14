@@ -59,7 +59,7 @@ var kinds = map[string]kindRule{
 	"dns": {protos: []string{"udp", "tcp"}, fixedPort: 53, rank: 0},
 	"doh": {protos: []string{"tcp"}, encrypted: true, capability: capabilities.IPVSDoHV1, rank: 1},
 	"dot": {protos: []string{"tcp"}, encrypted: true, capability: capabilities.IPVSDoTProbeV1, rank: 2},
-	"doq": {protos: []string{"udp"}, encrypted: true, capability: capabilities.IPVSDoQV1, rank: 3},
+	"doq": {protos: []string{"udp"}, fixedPort: 853, encrypted: true, capability: capabilities.IPVSDoQV1, rank: 3},
 }
 
 // encryptedKindsAvailable gates dot, doh and doq. They are modelled, validated
@@ -82,13 +82,20 @@ var dotAvailable = false
 // switch it on.
 var dohAvailable = false
 
+// doqAvailable lifts the lock for the doq kind alone (R4). It is false in every
+// production build: the native DoQ probe, renderer and validation exist, but the
+// live qualification of DoQ through IPVS (and R5's live certificate acceptance)
+// is open, so a real host still refuses DoQ. dot and doh stay refused even when
+// it is true, and it lifts neither of their locks. Only tests switch it on.
+var doqAvailable = false
+
 // kindAvailable says whether this build may apply a service of this kind. Each
 // encrypted kind is gated on its own: lifting DoT does not lift DoH or DoQ.
 func kindAvailable(kind string) bool {
 	if !kinds[kind].encrypted {
 		return true
 	}
-	return encryptedKindsAvailable || (kind == "dot" && dotAvailable) || (kind == "doh" && dohAvailable)
+	return encryptedKindsAvailable || (kind == "dot" && dotAvailable) || (kind == "doh" && dohAvailable) || (kind == "doq" && doqAvailable)
 }
 
 // capabilityAvailable says whether this build lists the capability: the one of
@@ -160,7 +167,10 @@ func parseServices(raw json.RawMessage) (list []IPVSService, present bool, err e
 			return nil, true, fmt.Errorf("%s (%s): port %d is not a port", where, s.ID, s.Port)
 		}
 		if rule.fixedPort != 0 && s.Port != rule.fixedPort {
-			return nil, true, fmt.Errorf("%s (%s): plain DNS stays on port %d", where, s.ID, rule.fixedPort)
+			if s.Kind == "dns" {
+				return nil, true, fmt.Errorf("%s (%s): plain DNS stays on port %d", where, s.ID, rule.fixedPort)
+			}
+			return nil, true, fmt.Errorf("%s (%s): native DoQ stays on UDP port %d (RFC 9250)", where, s.ID, rule.fixedPort)
 		}
 		slot := fmt.Sprintf("%s %d", proto, s.Port)
 		if other, clash := slots[slot]; clash {
@@ -177,15 +187,16 @@ func parseServices(raw json.RawMessage) (list []IPVSService, present bool, err e
 			if tlsName, err = dnsprobe.ValidTLSName(s.TLSName); err != nil {
 				return nil, true, fmt.Errorf("%s (%s): tls_name: %w", where, s.ID, err)
 			}
-		case s.Kind == "doh" && s.TLSName != "":
-			// Optional for doh: with a name the service gets the native DoH probe; without
-			// one it keeps failing closed, because a gateway cannot be verified unnamed.
+		case (s.Kind == "doh" || s.Kind == "doq") && s.TLSName != "":
+			// Optional for doh and doq: with a name the service gets its native probe
+			// (the DoH gateway probe, or the DoQ probe against the backend); without one
+			// it keeps failing closed, because an endpoint cannot be verified unnamed.
 			var err error
 			if tlsName, err = dnsprobe.ValidTLSName(s.TLSName); err != nil {
 				return nil, true, fmt.Errorf("%s (%s): tls_name: %w", where, s.ID, err)
 			}
 		case s.TLSName != "":
-			return nil, true, fmt.Errorf("%s (%s): tls_name only applies to dot and doh services", where, s.ID)
+			return nil, true, fmt.Errorf("%s (%s): tls_name only applies to dot, doh and doq services", where, s.ID)
 		}
 		enabled := s.Enabled == nil || *s.Enabled
 		list = append(list, IPVSService{ID: s.ID, Kind: s.Kind, Proto: proto, Port: s.Port, TLSName: tlsName, Enabled: enabled})
