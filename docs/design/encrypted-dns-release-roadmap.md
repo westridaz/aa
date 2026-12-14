@@ -71,6 +71,8 @@ Hardest because QUIC connections are bound to 4-tuples and clients may migrate.
 4. Live: DoQ client against real AdGuard through the VIP; failover and backend removal behaviour recorded.
 
 ## R5 — Certificates
+
+**Status: implemented (disabled by default) and CI-green at the R5 checkpoint (`encrypted-dns-r5.md`); live qualification and activation outstanding.**
 1. Hot reload with last-good retention: a failed renewal must never replace a working certificate; the previous one is kept and used.
 2. Expiry monitoring surfaced in status; alert before expiry (threshold decided by operator).
 3. Test: renewal, bad renewal (mismatched key, wrong name, expired), recovery. Existing receiver (`adguard-cert-deploy`) behaviour preserved.
