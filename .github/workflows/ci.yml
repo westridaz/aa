@@ -36,6 +36,10 @@ jobs:
       - run: go version
       - run: go mod download
       - run: go vet ./...
+      # Dependency and standard-library vulnerability check (the agent now carries a
+      # QUIC dependency). A reachable vulnerability fails the job; see
+      # docs/design/encrypted-dns-r4.md for how findings are handled.
+      - run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
       - run: go test -race -count=1 -v ./... 2>&1 | tee ../agent-test.log
         shell: bash
         env:

@@ -40,7 +40,7 @@ Usage:
   adguard-admin-agent serve
   adguard-admin-agent verify-services [--conf <keepalived.conf>]
   adguard-admin-agent doh-gateway run|check [--config <file>]
-  adguard-admin-agent probe-dns [--proto udp|tcp|dot|doh] [--tls-name <name>] [--avoid <addr>[,<addr>]] <host:port>
+  adguard-admin-agent probe-dns [--proto udp|tcp|dot|doh|doq] [--tls-name <name>] [--avoid <addr>[,<addr>]] <host:port>
 
 Global flags (also AGENT_CONFIG_DIR / AGENT_STATE_DIR):
   --config-dir   default %s
@@ -88,8 +88,8 @@ func main() {
 		fs := flag.NewFlagSet("probe-dns", flag.ExitOnError)
 		name := fs.String("name", "a.root-servers.net.", "query name")
 		timeout := fs.Duration("timeout", 2*time.Second, "timeout")
-		proto := fs.String("proto", "udp", "transport: udp (default), tcp, dot or doh; never falls back to another")
-		tlsName := fs.String("tls-name", "", "dot and doh only: DNS name for SNI and certificate verification (the backend is dialled by IP)")
+		proto := fs.String("proto", "udp", "transport: udp (default), tcp, dot, doh or doq; never falls back to another")
+		tlsName := fs.String("tls-name", "", "dot, doh and doq: DNS name for SNI and certificate verification (the backend is dialled by IP)")
 		avoidFlag := fs.String("avoid", "", "comma-separated local addresses never to send from (virtual IPs)")
 		_ = fs.Parse(os.Args[2:])
 		var avoid []net.IP
@@ -105,6 +105,8 @@ func main() {
 		var err error
 		if strings.EqualFold(*proto, dnsprobe.DoH) {
 			err = dnsprobe.ProbeDoH(fs.Arg(0), *tlsName, *name, *timeout, avoid)
+		} else if strings.EqualFold(*proto, dnsprobe.DoQ) {
+			err = dnsprobe.ProbeDoQ(fs.Arg(0), *tlsName, *name, *timeout, avoid)
 		} else if p, perr := dnsprobe.ParseProto(*proto); perr == nil && p == dnsprobe.DoT {
 			err = dnsprobe.ProbeDoT(fs.Arg(0), *tlsName, *name, *timeout, avoid)
 		} else {
