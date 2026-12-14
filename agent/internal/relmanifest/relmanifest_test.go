@@ -74,3 +74,14 @@ func TestIncompleteManifestsAreRejected(t *testing.T) {
 		}
 	}
 }
+
+func TestSameModules(t *testing.T) {
+	a := []Module{{Path: "a", Version: "v1"}, {Path: "b", Version: "v2"}}
+	b := []Module{{Path: "b", Version: "v2"}, {Path: "a", Version: "v1"}}
+	if !SameModules(a, b) {
+		t.Fatal("order must not matter")
+	}
+	if SameModules(a, []Module{{Path: "a", Version: "v1"}, {Path: "b", Version: "v3"}}) || SameModules(a, a[:1]) {
+		t.Fatal("a different version or count must differ")
+	}
+}

@@ -5,11 +5,11 @@
 package main
 
 import (
+	"debug/buildinfo"
 	"flag"
 	"fmt"
 	"os"
-	"runtime"
-	"runtime/debug"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -26,16 +26,31 @@ func main() {
 	flag.Parse()
 	m := &relmanifest.Manifest{
 		Schema: relmanifest.Schema, Version: *version, Commit: *commit, SourceTree: *tree,
-		GoVersion: runtime.Version(), Artifact: capabilities.Artifact(), Compat: relmanifest.Compat{MinManagerSchema: 1},
+		Artifact: capabilities.Artifact(), Compat: relmanifest.Compat{MinManagerSchema: 1},
 		GeneratedAt: time.Now().UTC().Truncate(time.Second),
 	}
-	if bi, ok := debug.ReadBuildInfo(); ok {
+	// The toolchain and the modules are read from the built agent binaries themselves, not from
+	// this tool: that is what the artifact was really linked from. Every architecture must agree.
+	for _, a := range strings.Split(*arch, ",") {
+		bi, err := buildinfo.ReadFile(filepath.Join(*dir, relmanifest.BinaryName(a)))
+		if err != nil {
+			fail(fmt.Sprintf("%s: %v", a, err))
+		}
+		var mods []relmanifest.Module
 		for _, d := range bi.Deps {
-			m.Modules = append(m.Modules, relmanifest.Module{Path: d.Path, Version: d.Version, Sum: d.Sum})
+			if d.Replace != nil {
+				fail(fmt.Sprintf("%s: module %s is replaced; a release is built from unmodified modules", a, d.Path))
+			}
+			mods = append(mods, relmanifest.Module{Path: d.Path, Version: d.Version, Sum: d.Sum})
+		}
+		if m.GoVersion == "" {
+			m.GoVersion, m.Modules = bi.GoVersion, mods
+		} else if m.GoVersion != bi.GoVersion || !relmanifest.SameModules(m.Modules, mods) {
+			fail(fmt.Sprintf("%s was built from a different toolchain or module set than the others", a))
 		}
 	}
 	if len(m.Modules) == 0 {
-		fail("no module information is embedded in this tool")
+		fail("the agent binaries embed no module information")
 	}
 	if err := relmanifest.Build(*dir, m, strings.Split(*arch, ",")); err != nil {
 		fail(err.Error())

@@ -77,6 +77,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/keepalived/backends/{name}/undrain", s.ipvsDrain(false))
 	mux.HandleFunc("PUT /v1/ipvs-backend", s.putRole("ipvs_backend"))
 	mux.HandleFunc("GET /v1/ipvs-backend", s.getRole("ipvs_backend"))
+	// Encrypted-DNS roles (R6.1). Reachable, but each refuses to act until its protocol is
+	// authorized by the activation role, so exposing the route changes nothing by itself.
+	mux.HandleFunc("PUT /v1/activation", s.putRole("activation"))
+	mux.HandleFunc("GET /v1/activation", s.getRole("activation"))
+	mux.HandleFunc("PUT /v1/certificates", s.putRole("certificates"))
+	mux.HandleFunc("GET /v1/certificates", s.getRole("certificates"))
+	mux.HandleFunc("PUT /v1/doh-gateway", s.putRole("doh_gateway"))
+	mux.HandleFunc("GET /v1/doh-gateway", s.getRole("doh_gateway"))
 	mux.HandleFunc("POST /v1/services/{name}/restart", s.restart)
 	mux.HandleFunc("GET /v1/logs", s.logs)
 	mux.HandleFunc("POST /v1/cert/renew", s.certRenew)

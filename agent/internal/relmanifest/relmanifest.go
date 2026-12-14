@@ -60,6 +60,23 @@ type Compat struct {
 	RollbackSafeTo []string `json:"rollback_safe_to,omitempty"`
 }
 
+// SameModules reports whether two module lists are identical.
+func SameModules(a, b []Module) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	x := append([]Module(nil), a...)
+	y := append([]Module(nil), b...)
+	sort.Slice(x, func(i, j int) bool { return x[i].Path < x[j].Path })
+	sort.Slice(y, func(i, j int) bool { return y[i].Path < y[j].Path })
+	for i := range x {
+		if x[i] != y[i] {
+			return false
+		}
+	}
+	return true
+}
+
 // BinaryName is the shipped file name for an architecture.
 func BinaryName(arch string) string { return "adguard-admin-agent-linux-" + arch }
 

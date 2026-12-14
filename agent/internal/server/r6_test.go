@@ -62,3 +62,21 @@ func TestSelfUpdateRoutesNeedTheManagersCertificate(t *testing.T) {
 		}
 	}
 }
+
+func TestEncryptedRolesAreRoutedForTheManagerOnly(t *testing.T) {
+	// The routes exist (the manager needs them); an anonymous client gets nothing from them.
+	f := newFixture(t, nil)
+	for _, path := range []string{"/v1/activation", "/v1/certificates", "/v1/doh-gateway"} {
+		resp, err := f.good(t).Get(f.srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed {
+			t.Errorf("GET %s is not routed (%d)", path, resp.StatusCode)
+		}
+		if anon, err := (&http.Client{}).Get(f.srv.URL + path); err == nil && anon.StatusCode == 200 {
+			t.Errorf("%s answered an anonymous client", path)
+		}
+	}
+}
