@@ -584,8 +584,8 @@ func renderIPVSFamily(b *strings.Builder, v *IPVSSpec, fam ipvsFamily) {
 			fmt.Fprintf(b, "    weight %d\n", be.Weight)
 			b.WriteString("    inhibit_on_failure\n")
 			b.WriteString("    MISC_CHECK {\n")
-			if svc.kind == "dot" {
-				// A native DNS-over-TLS probe: connects to the backend IP, verifies the
+			if svc.kind == "dot" || (svc.kind == "doh" && svc.tlsName != "") {
+				// A native encrypted probe (DoT, or DoH against the backend gateway): connects to the backend IP, verifies the
 				// certificate for tls_name and sends a framed DNS query. tls_name was
 				// validated to letters, digits, hyphens and dots, so it is safe to put
 				// in this command line.
@@ -593,7 +593,7 @@ func renderIPVSFamily(b *strings.Builder, v *IPVSSpec, fam ipvsFamily) {
 				if strings.Contains(fam.vip, ":") {
 					avoid = "--avoid " + strings.SplitN(fam.vip, "/", 2)[0] + " "
 				}
-				fmt.Fprintf(b, "      misc_path \"%s probe-dns --proto dot --tls-name %s %s%s\"\n", ProbeBinary, svc.tlsName, avoid, net.JoinHostPort(address, strconv.Itoa(port)))
+				fmt.Fprintf(b, "      misc_path \"%s probe-dns --proto %s --tls-name %s %s%s\"\n", ProbeBinary, svc.kind, svc.tlsName, avoid, net.JoinHostPort(address, strconv.Itoa(port)))
 			} else if kinds[svc.kind].encrypted {
 				// The plain DNS probe proves nothing about TLS or QUIC, so it is never
 				// used for these services. Until a protocol-aware probe exists the

@@ -46,7 +46,9 @@ def spec_requirements(spec: dict | None) -> set[str]:
         for svc in ipvs.get("services") or []:
             if not isinstance(svc, dict):
                 continue
-            if svc.get("tls_name"):
+            # Only a dot service needs the DoT probe. A doh service may carry a tls_name too,
+            # and that must not make it require (or be satisfied by) the DoT capability.
+            if svc.get("kind") == "dot" and svc.get("tls_name"):
                 needs.add(CAP_IPVS_DOT_PROBE)
             if svc.get("kind") in KIND_CAPABILITY:
                 needs.add(KIND_CAPABILITY[svc["kind"]])
@@ -230,7 +232,7 @@ def validate_services(services: list[dict]) -> list[dict]:
             except ValueError as exc:
                 raise ValueError(f"{where} ({sid}): tls_name: {exc}") from None
         elif svc.get("tls_name"):
-            raise ValueError(f"{where} ({sid}): tls_name only applies to dot services")
+            raise ValueError(f"{where} ({sid}): tls_name only applies to dot and doh services")
         out.append(item)
     if any(s["kind"] in ENCRYPTED_KINDS and s.get("enabled", True) for s in out):
         have = {(s["proto"], s["port"]) for s in out if s["kind"] == "dns" and s.get("enabled", True)}

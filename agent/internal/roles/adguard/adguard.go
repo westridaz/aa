@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -57,7 +58,16 @@ type Spec struct {
 	// everything itself and nothing is balanced. It also needs Docker's
 	// userland proxy to reach a loopback-published port.
 	Network string `json:"network"`
+	// DoHBackend prepares AdGuard Home to sit behind the restricted DoH gateway
+	// (tls.allow_unencrypted_doh, loopback in dns.trusted_proxies, no tls.port_https, admin
+	// on loopback). It is refused by every production build; see DoHBackendAvailable.
+	DoHBackend bool `json:"doh_backend,omitempty"`
 }
+
+// DoHBackendAvailable says whether this build may prepare AdGuard Home for the DoH
+// gateway. False in every production build (R5 has not delivered certificate hot reload,
+// validation and last-known-good retention); only tests switch it on.
+var DoHBackendAvailable = false
 
 // WizardBase is where a fresh instance's first-run wizard listens on the host
 // network (the wizard always binds :3000 until configured).
@@ -134,6 +144,7 @@ func (r *Role) Decode(raw []byte) (any, error) {
 		AdminPassword string   `json:"admin_password"`
 		PasswordHash  string   `json:"admin_password_hash"`
 		Network       string   `json:"network"`
+		DoHBackend    bool     `json:"doh_backend"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	if err := dec.Decode(&in); err != nil {
@@ -199,6 +210,18 @@ func (r *Role) Decode(raw []byte) (any, error) {
 	if s.Enabled && (s.AdminUsername == "" || s.AdminPassword == "") {
 		return nil, fmt.Errorf("admin_username and admin_password are required")
 	}
+	if in.DoHBackend {
+		switch {
+		case !DoHBackendAvailable:
+			return nil, errors.New("doh_backend is not available in this agent build (encrypted DNS services are locked until the activation requirements are met)")
+		case s.InstallMethod == "docker" && s.Network != "host":
+			return nil, errors.New("doh_backend needs docker host networking or a native install: a bridged container's published ports are rewritten before IPVS and before the gateway's exposure guard can see them")
+		}
+		if ip, perr := netip.ParseAddr(s.WebBind); perr != nil || !ip.IsLoopback() {
+			return nil, fmt.Errorf("doh_backend needs web_bind on a loopback address, not %q: no client-facing address may answer the admin interface", s.WebBind)
+		}
+		s.DoHBackend = true
+	}
 	return s, nil
 }
 
@@ -226,6 +249,7 @@ func (r *Role) Status(ctx context.Context, spec any, c roles.Common) (any, error
 	if s, ok := spec.(*Spec); ok && s != nil {
 		out["web_url_local"] = s.LocalBase()
 		out["install_method"] = s.InstallMethod
+		out["doh_backend"] = s.DoHBackend
 		if s.InstallMethod == "docker" {
 			out["container"] = ContainerName
 		}
@@ -354,7 +378,15 @@ func (r *Role) convergeHostNetwork(ctx context.Context, s *Spec, report roles.Re
 	}
 	want := aghyaml.Binds{DNSBindHosts: s.DNSBind, DNSPort: s.DNSPort, HTTPAddress: net.JoinHostPort(s.WebBind, strconv.Itoa(s.WebPort))}
 	if sameBinds(have, want) {
-		return roles.Outcome{Version: version, Enabled: true}, nil
+		return r.finishDoHPolicy(ctx, s, yamlPath, version, report,
+			func(ctx context.Context) error {
+				_, _, e := r.Host.R.Run(ctx, "docker", "stop", ContainerName)
+				return e
+			},
+			func(ctx context.Context) error {
+				_, _, e := r.Host.R.Run(ctx, "docker", "start", ContainerName)
+				return e
+			})
 	}
 	report("configuring", "applying listen addresses")
 	if _, _, err := r.Host.R.Run(ctx, "docker", "stop", ContainerName); err != nil {
@@ -375,7 +407,15 @@ func (r *Role) convergeHostNetwork(ctx context.Context, s *Spec, report roles.Re
 	if err != nil {
 		return roles.Outcome{}, err
 	}
-	return roles.Outcome{Version: version, Enabled: true}, nil
+	return r.finishDoHPolicy(ctx, s, yamlPath, version, report,
+		func(ctx context.Context) error {
+			_, _, e := r.Host.R.Run(ctx, "docker", "stop", ContainerName)
+			return e
+		},
+		func(ctx context.Context) error {
+			_, _, e := r.Host.R.Run(ctx, "docker", "start", ContainerName)
+			return e
+		})
 }
 
 // fixConfiguredBinds applies the spec's listen addresses to an already
@@ -573,7 +613,12 @@ func (r *Role) convergeBare(ctx context.Context, s *Spec, hash string, report ro
 	if err != nil {
 		return roles.Outcome{}, err
 	}
-	return roles.Outcome{Version: version, Enabled: true}, nil
+	return r.finishDoHPolicy(ctx, s, yamlPath, version, report,
+		func(ctx context.Context) error { _, _, e := r.Host.R.Run(ctx, "systemctl", "stop", UnitName); return e },
+		func(ctx context.Context) error {
+			_, _, e := r.Host.R.Run(ctx, "systemctl", "start", UnitName)
+			return e
+		})
 }
 
 // bareFirstRun starts a freshly installed service and runs its wizard. The

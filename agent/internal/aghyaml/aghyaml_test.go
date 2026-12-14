@@ -104,3 +104,83 @@ func TestSetUserPasswordRefusesEmptyInput(t *testing.T) {
 		t.Fatal("empty hash accepted")
 	}
 }
+
+// ---- R3: the DoH backend policy ------------------------------------------------------
+
+func TestDoHPolicyIsAppliedMinimallyAndIdempotently(t *testing.T) {
+	out, changed, err := ApplyDoHBackendPolicy([]byte(sample))
+	if err != nil || !changed {
+		t.Fatalf("changed=%v err=%v", changed, err)
+	}
+	p, err := ReadDoHPolicy(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Problems()) != 0 {
+		t.Fatalf("still has problems: %v\n%s", p.Problems(), out)
+	}
+	// Everything that was not the policy is preserved, comments included.
+	for _, keep := range []string{"# AdGuard Home config", "session_ttl: 720h", "anonymize_client_ip: false", "ratelimit: 20", "protection_enabled: true", "schema_version: 29", "$2a$10$hash"} {
+		if !strings.Contains(string(out), keep) {
+			t.Fatalf("lost %q:\n%s", keep, out)
+		}
+	}
+	again, changed, err := ApplyDoHBackendPolicy(out)
+	if err != nil || changed || string(again) != string(out) {
+		t.Fatalf("not idempotent: changed=%v err=%v", changed, err)
+	}
+}
+
+func TestDoHPolicyKeepsExistingTrustedProxies(t *testing.T) {
+	in := sample + "tls:\n  enabled: true\n  server_name: dns.example.test\n  port_https: 0\n"
+	in = strings.Replace(in, "  ratelimit: 20\n", "  ratelimit: 20\n  trusted_proxies:\n    - 203.0.113.0/24\n", 1)
+	out, changed, err := ApplyDoHBackendPolicy([]byte(in))
+	if err != nil || !changed {
+		t.Fatalf("changed=%v err=%v", changed, err)
+	}
+	p, _ := ReadDoHPolicy(out)
+	if len(p.TrustedProxies) != 3 || p.TrustedProxies[0] != "203.0.113.0/24" {
+		t.Fatalf("existing proxy not kept first: %v", p.TrustedProxies)
+	}
+	if !strings.Contains(string(out), "server_name: dns.example.test") || !strings.Contains(string(out), "enabled: true") {
+		t.Fatalf("the user's TLS settings changed:\n%s", out)
+	}
+}
+
+func TestDoHPolicyRefusesToChangeAnHTTPSAdminPort(t *testing.T) {
+	in := sample + "tls:\n  enabled: true\n  port_https: 443\n"
+	if _, _, err := ApplyDoHBackendPolicy([]byte(in)); err != ErrPortHTTPS {
+		t.Fatalf("got %v", err)
+	}
+	p, _ := ReadDoHPolicy([]byte(in))
+	found := false
+	for _, x := range p.Problems() {
+		found = found || x == ProblemPortHTTPSSet
+	}
+	if !found {
+		t.Fatalf("the problem is not reported: %v", p.Problems())
+	}
+}
+
+func TestDoHPolicyReportsEachProblem(t *testing.T) {
+	p, err := ReadDoHPolicy([]byte(sample))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(p.Problems(), ",")
+	if got != ProblemUnencryptedDoHOff+","+ProblemLoopbackUntrusted {
+		t.Fatalf("%q", got)
+	}
+	if p.HTTPAddress != "0.0.0.0:3000" {
+		t.Fatalf("admin address %q", p.HTTPAddress)
+	}
+}
+
+func TestDoHPolicyRejectsABrokenFile(t *testing.T) {
+	if _, _, err := ApplyDoHBackendPolicy([]byte("- a\n- b\n")); err == nil {
+		t.Fatal("a list document was accepted")
+	}
+	if _, _, err := ApplyDoHBackendPolicy([]byte("a: [unterminated")); err == nil {
+		t.Fatal("invalid YAML was accepted")
+	}
+}

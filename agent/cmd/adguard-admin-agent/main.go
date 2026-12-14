@@ -22,6 +22,7 @@ import (
 	"adguard-admin/agent/internal/roles"
 	"adguard-admin/agent/internal/roles/adguard"
 	"adguard-admin/agent/internal/roles/dnsdist"
+	"adguard-admin/agent/internal/roles/dohgateway"
 	"adguard-admin/agent/internal/roles/ipvsbackend"
 	"adguard-admin/agent/internal/roles/keepalived"
 	"adguard-admin/agent/internal/selfupdate"
@@ -174,6 +175,7 @@ func serve(d config.Dirs, logger *log.Logger) error {
 		dnsdist.New(host, d, cfg.DnsdistAPIKey, cfg.DnsdistConsoleKey),
 		keepalived.NewWithDirs(host, d),
 		ipvsbackend.New(host),
+		dohgateway.New(host), // locked: refuses an enabled spec until R5
 	)
 	if err := mgr.Load(); err != nil {
 		return err

@@ -75,13 +75,20 @@ var encryptedKindsAvailable = false
 // doh and doq stay refused even when it is true. Only tests switch it on.
 var dotAvailable = false
 
+// dohAvailable lifts the lock for the doh kind alone (R3). It is false in every
+// production build: the gateway, its probe and its renderer exist, but R5 (certificate
+// hot reload, validation and last-known-good retention) is not delivered, so a real
+// host still refuses DoH. dot and doq stay refused even when it is true. Only tests
+// switch it on.
+var dohAvailable = false
+
 // kindAvailable says whether this build may apply a service of this kind. Each
 // encrypted kind is gated on its own: lifting DoT does not lift DoH or DoQ.
 func kindAvailable(kind string) bool {
 	if !kinds[kind].encrypted {
 		return true
 	}
-	return encryptedKindsAvailable || (kind == "dot" && dotAvailable)
+	return encryptedKindsAvailable || (kind == "dot" && dotAvailable) || (kind == "doh" && dohAvailable)
 }
 
 // capabilityAvailable says whether this build lists the capability: the one of
@@ -170,8 +177,15 @@ func parseServices(raw json.RawMessage) (list []IPVSService, present bool, err e
 			if tlsName, err = dnsprobe.ValidTLSName(s.TLSName); err != nil {
 				return nil, true, fmt.Errorf("%s (%s): tls_name: %w", where, s.ID, err)
 			}
+		case s.Kind == "doh" && s.TLSName != "":
+			// Optional for doh: with a name the service gets the native DoH probe; without
+			// one it keeps failing closed, because a gateway cannot be verified unnamed.
+			var err error
+			if tlsName, err = dnsprobe.ValidTLSName(s.TLSName); err != nil {
+				return nil, true, fmt.Errorf("%s (%s): tls_name: %w", where, s.ID, err)
+			}
 		case s.TLSName != "":
-			return nil, true, fmt.Errorf("%s (%s): tls_name only applies to dot services", where, s.ID)
+			return nil, true, fmt.Errorf("%s (%s): tls_name only applies to dot and doh services", where, s.ID)
 		}
 		enabled := s.Enabled == nil || *s.Enabled
 		list = append(list, IPVSService{ID: s.ID, Kind: s.Kind, Proto: proto, Port: s.Port, TLSName: tlsName, Enabled: enabled})

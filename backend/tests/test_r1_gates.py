@@ -185,3 +185,22 @@ def test_dot_spec_is_pushed_only_to_directors_that_list_the_dot_capability(sessi
     assert [p[1] for p in world.puts] == ["keepalived"] and out.error is None
     sent = world.puts[0]
     assert "ipvs.dot-probe.v1" in str(sent) and "ipvs.doh.v1" not in str(sent)
+
+
+# ---- R3: a DoH name never turns into a DoT requirement ------------------------------
+
+def test_a_doh_tls_name_does_not_require_the_dot_capability():
+    spec = {"ipvs": {"services": [{"id": "doh", "kind": "doh", "proto": "tcp", "port": 443,
+                                   "tls_name": "dns-test.example.test"}]}}
+    needs = caps.spec_requirements(spec)
+    assert "ipvs.doh.v1" in needs
+    assert "ipvs.dot-probe.v1" not in needs
+    dot = {"ipvs": {"services": [DOT]}}
+    assert "ipvs.dot-probe.v1" in caps.spec_requirements(dot)
+    assert "ipvs.doh.v1" not in caps.spec_requirements(dot)
+
+
+def test_doh_stays_unsendable_even_with_a_name():
+    import pytest
+    with pytest.raises(ValueError, match="not available"):
+        caps.validate_services(DNS_ONLY + [{**DOH, "tls_name": "dns-test.example.test"}])

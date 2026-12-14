@@ -35,7 +35,7 @@ func unlockEncrypted(t *testing.T) {
 // ports and protocols.
 func explicitSpec(servicesJSON string) string {
 	requires := `"ipvs.services.v1"`
-	if strings.Contains(servicesJSON, `"tls_name"`) {
+	if strings.Contains(servicesJSON, `"kind":"dot"`) {
 		requires += `,"ipvs.dot-probe.v1"`
 	}
 	// Each encrypted kind declares its own capability.
@@ -227,7 +227,8 @@ func TestServiceValidation(t *testing.T) {
 		{"dot with a hostile tls_name", `[{"id":"a","kind":"dot","proto":"tcp","port":853,"tls_name":"x.test\" ; rm -rf / #"}]`, "tls_name"},
 		{"dot with a newline in tls_name", `[{"id":"a","kind":"dot","proto":"tcp","port":853,"tls_name":"x.test\nvirtual_server 1.1.1.1 53 {"}]`, "tls_name"},
 		{"tls_name on plain dns", `[{"id":"a","kind":"dns","proto":"udp","port":53,"tls_name":"x.test"}]`, "only applies to dot"},
-		{"tls_name on doh", `[{"id":"a","kind":"doh","proto":"tcp","port":443,"tls_name":"x.test"}]`, "only applies to dot"},
+		{"tls_name on doq", `[{"id":"a","kind":"doq","proto":"udp","port":853,"tls_name":"x.test"}]`, "only applies to dot and doh"},
+		{"doh with a hostile tls_name", `[{"id":"a","kind":"doh","proto":"tcp","port":443,"tls_name":"x.test\" ; rm -rf / #"}]`, "tls_name"},
 		{"not a list", `{"id":"a"}`, "list"},
 	}
 	for _, c := range cases {
