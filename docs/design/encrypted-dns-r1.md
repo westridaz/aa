@@ -49,7 +49,7 @@ tracked, with no weight, by **both** the IPv4 and IPv6 VRRP instances of any zon
 
 **What this does NOT protect against (downgrade limitation).** The gate lives in the configuration file. If an incompatible binary **replaces or rewrites that file** (an older agent applying a spec, a manual edit, a restore of an older backup), the gate is gone and nothing remains to enforce it. The gate also cannot protect a director running a binary that never reads or applies this spec. What protects those paths is outside the gate: the manager withholds encrypted specs from agents without the capability, later binaries refuse unknown requirements, and agents must not be downgraded. No claim is made that the gate protects a configuration after an incompatible binary removed it.
 
-The encrypted bundle is the existing `ipvs.dot-probe.v1` capability; no new capability constant was added.
+*Superseded in R2:* the R1 "bundle" idea (one capability for all encrypted kinds) is replaced by one capability per kind (`encrypted-dns-r2.md`); the R1 manager tests that asserted the bundle for DoH and DoQ were updated for that, deliberately.
 
 ## 3. Durable applied-service state
 

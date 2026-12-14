@@ -36,6 +36,8 @@ Starting point (done): explicit service model and capability negotiation (P2), T
 6. Live (operator-approved minimum, both must pass): one focused scripted rollback test and one reboot test on TEST-LB; around each reload also record `ipvsadm -Ln --daemon` and `net.ipv4.vs.backup_only` before and after (R0 finding 2). Not the full T01–T17 programme.
 
 ## R2 — Native DoT (TCP 853) activation
+
+**Status: implemented (disabled by default) and CI-green at the R2 checkpoint (`encrypted-dns-r2.md`); live qualification and R3 activation outstanding.**
 Design: IPVS direct routing for TCP/853 to backends terminating TLS themselves (AdGuard Home), health via the existing DoT probe. The director never holds private keys.
 1. Lift the agent refusal for `dot` only, behind R1 gates and the capability.
 2. Renderer: virtual_server TCP/853 with the DoT probe; both address families; reload/restart classification covered by goldens.
