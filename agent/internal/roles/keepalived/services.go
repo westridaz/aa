@@ -48,17 +48,18 @@ type IPVSService struct {
 
 // kindRule says what a service kind may be.
 type kindRule struct {
-	protos    []string
-	fixedPort int  // 0: any port
-	encrypted bool // not available yet, see encryptedKindsAvailable
-	rank      int  // canonical render order
+	protos     []string
+	fixedPort  int    // 0: any port
+	encrypted  bool   // not available yet, see kindAvailable
+	capability string // the capability a spec using this kind must declare ("" for plain DNS)
+	rank       int    // canonical render order
 }
 
 var kinds = map[string]kindRule{
 	"dns": {protos: []string{"udp", "tcp"}, fixedPort: 53, rank: 0},
-	"doh": {protos: []string{"tcp"}, encrypted: true, rank: 1},
-	"dot": {protos: []string{"tcp"}, encrypted: true, rank: 2},
-	"doq": {protos: []string{"udp"}, encrypted: true, rank: 3},
+	"doh": {protos: []string{"tcp"}, encrypted: true, capability: capabilities.IPVSDoHV1, rank: 1},
+	"dot": {protos: []string{"tcp"}, encrypted: true, capability: capabilities.IPVSDoTProbeV1, rank: 2},
+	"doq": {protos: []string{"udp"}, encrypted: true, capability: capabilities.IPVSDoQV1, rank: 3},
 }
 
 // encryptedKindsAvailable gates dot, doh and doq. They are modelled, validated
@@ -68,6 +69,31 @@ var kinds = map[string]kindRule{
 // Only tests switch this on. The checkpoint that delivers the probes and the
 // gateway is the one that changes the default.
 var encryptedKindsAvailable = false
+
+// dotAvailable lifts the lock for the dot kind alone (R2). It is false in every
+// production build, so DoT is implemented and tested but refused on a real host;
+// doh and doq stay refused even when it is true. Only tests switch it on.
+var dotAvailable = false
+
+// kindAvailable says whether this build may apply a service of this kind. Each
+// encrypted kind is gated on its own: lifting DoT does not lift DoH or DoQ.
+func kindAvailable(kind string) bool {
+	if !kinds[kind].encrypted {
+		return true
+	}
+	return encryptedKindsAvailable || (kind == "dot" && dotAvailable)
+}
+
+// capabilityAvailable says whether this build lists the capability: the one of
+// each encrypted kind follows that kind's own lock.
+func capabilityAvailable(name string) bool {
+	for kind, rule := range kinds {
+		if rule.capability == name {
+			return kindAvailable(kind)
+		}
+	}
+	return false
+}
 
 var serviceIDRE = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 
@@ -134,8 +160,8 @@ func parseServices(raw json.RawMessage) (list []IPVSService, present bool, err e
 			return nil, true, fmt.Errorf("%s (%s): %s port %d is already used by service %q", where, s.ID, strings.ToUpper(proto), s.Port, other)
 		}
 		slots[slot] = s.ID
-		if rule.encrypted && !encryptedKindsAvailable {
-			return nil, true, fmt.Errorf("%s (%s): encrypted DNS services (dot, doh, doq) are not available in this agent build", where, s.ID)
+		if rule.encrypted && !kindAvailable(s.Kind) {
+			return nil, true, fmt.Errorf("%s (%s): %s services are not available in this agent build (encrypted DNS services are locked until the activation requirements are met)", where, s.ID, s.Kind)
 		}
 		tlsName := ""
 		switch {
@@ -155,7 +181,7 @@ func parseServices(raw json.RawMessage) (list []IPVSService, present bool, err e
 
 // checkRequires refuses a requirement this build does not know, and a spec
 // that uses the explicit model without declaring it.
-func checkRequires(requires []string, explicit, usesDoT bool) error {
+func checkRequires(requires []string, explicit bool, needed []string) error {
 	declared := map[string]bool{}
 	for _, c := range requires {
 		// The DoT probe capability exists only while the encrypted lock is lifted (tests).
@@ -167,8 +193,10 @@ func checkRequires(requires []string, explicit, usesDoT bool) error {
 	if explicit && !declared[capabilities.IPVSServicesV1] {
 		return fmt.Errorf("ipvs.services needs requires: [%q]", capabilities.IPVSServicesV1)
 	}
-	if usesDoT && !declared[capabilities.IPVSDoTProbeV1] {
-		return fmt.Errorf("a dot service needs requires: [%q]", capabilities.IPVSDoTProbeV1)
+	for _, c := range needed {
+		if !declared[c] {
+			return fmt.Errorf("this service kind needs requires: [%q]", c)
+		}
 	}
 	return nil
 }

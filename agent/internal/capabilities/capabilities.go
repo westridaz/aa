@@ -24,6 +24,13 @@ const (
 	// it, and the control plane therefore never sends a spec that needs it. Only
 	// tests, which lift the lock, treat it as available.
 	IPVSDoTProbeV1 = "ipvs.dot-probe.v1"
+
+	// IPVSDoHV1 and IPVSDoQV1 are the capabilities of the DoH and DoQ service
+	// kinds. They are independent of the DoT one: an agent that implements DoT
+	// does not thereby list, or satisfy a requirement for, DoH or DoQ. No build
+	// supports either yet, so no agent lists them and a spec needing one is never sent.
+	IPVSDoHV1 = "ipvs.doh.v1"
+	IPVSDoQV1 = "ipvs.doq.v1"
 )
 
 // supported is what this build can apply. A capability is added here in the

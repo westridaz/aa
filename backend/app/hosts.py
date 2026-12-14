@@ -31,8 +31,8 @@ from sqlmodel import Session, select
 from . import agent_bin
 from .agent_client import AgentClient, AgentError
 from .capabilities import (
-    CAP_IPVS_DOT_PROBE, CAP_IPVS_SERVICES, ENCRYPTED_KINDS, PeerAgent, capability_loss, missing_capabilities,
-    needs_fresh_verification, services_applied, zone_blockers,
+    CAP_IPVS_SERVICES, PeerAgent, capability_loss, missing_capabilities,
+    needs_fresh_verification, services_applied, spec_requirements, validate_services, zone_blockers,
 )
 from .config import settings
 from .database import engine
@@ -432,11 +432,11 @@ def keepalived_spec(
         if zone.vip6:
             spec["ipvs"]["vip6"] = zone_vip6_address(zone)
         if services is not None:
+            services = validate_services(services)
             del spec["ipvs"]["ports"], spec["ipvs"]["protocols"]
             spec["ipvs"]["services"] = services
-            spec["requires"] = [CAP_IPVS_SERVICES]
-            if any(s.get("tls_name") or s.get("kind") in ENCRYPTED_KINDS for s in services):
-                spec["requires"].append(CAP_IPVS_DOT_PROBE)
+            need = spec_requirements({"ipvs": {"services": services}})
+            spec["requires"] = [CAP_IPVS_SERVICES] + sorted(need - {CAP_IPVS_SERVICES})
     return spec
 
 

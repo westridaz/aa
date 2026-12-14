@@ -15,18 +15,24 @@ Only application counts as in sync.
 """
 from __future__ import annotations
 
+import ipaddress
+import re
 from dataclasses import dataclass
 
 CAP_IPVS_SERVICES = "ipvs.services.v1"
 # The native DNS-over-TLS probe and the `tls_name` of a dot service. No agent
 # lists it while encrypted services are locked, so a spec needing it is never sent.
 CAP_IPVS_DOT_PROBE = "ipvs.dot-probe.v1"
-# Encrypted kinds. `ipvs.dot-probe.v1` is the capability bundle for every one of
-# them: an agent lists it only when it also implements the encrypted-service gate
-# (the `verify-services` check that keeps a director with an incomplete service
-# set from holding the VIPs). A spec with any enabled encrypted service therefore
-# needs it, and so needs freshly verified capabilities on every director.
-ENCRYPTED_KINDS = frozenset({"dot", "doh", "doq"})
+# Each encrypted kind has its own capability and none implies another: an agent
+# that implements DoT lists only `ipvs.dot-probe.v1` (which names the DoT service,
+# its probe and the `tls_name` field) and does not thereby satisfy a DoH or DoQ
+# requirement. No agent lists DoH or DoQ yet. Any spec with an encrypted service needs
+# freshly verified capabilities on every director.
+CAP_IPVS_DOH = "ipvs.doh.v1"
+CAP_IPVS_DOQ = "ipvs.doq.v1"
+KIND_CAPABILITY = {"dot": CAP_IPVS_DOT_PROBE, "doh": CAP_IPVS_DOH, "doq": CAP_IPVS_DOQ}
+ENCRYPTED_KINDS = frozenset(KIND_CAPABILITY)
+ENCRYPTED_CAPABILITIES = frozenset(KIND_CAPABILITY.values())
 
 
 def spec_requirements(spec: dict | None) -> set[str]:
@@ -38,8 +44,12 @@ def spec_requirements(spec: dict | None) -> set[str]:
     if isinstance(ipvs, dict) and "services" in ipvs:
         needs.add(CAP_IPVS_SERVICES)
         for svc in ipvs.get("services") or []:
-            if isinstance(svc, dict) and (svc.get("tls_name") or svc.get("kind") in ENCRYPTED_KINDS):
+            if not isinstance(svc, dict):
+                continue
+            if svc.get("tls_name"):
                 needs.add(CAP_IPVS_DOT_PROBE)
+            if svc.get("kind") in KIND_CAPABILITY:
+                needs.add(KIND_CAPABILITY[svc["kind"]])
     return needs
 
 
@@ -61,7 +71,7 @@ def needs_fresh_verification(spec: dict | None) -> bool:
     True for a spec with an encrypted service. Plain DNS specs keep using what the
     control plane last recorded, exactly as before.
     """
-    return CAP_IPVS_DOT_PROBE in spec_requirements(spec)
+    return bool(spec_requirements(spec) & ENCRYPTED_CAPABILITIES)
 
 
 @dataclass
@@ -146,3 +156,84 @@ def capability_loss(spec: dict | None, info: dict | None, role_state: dict | Non
         return (f"capability lost: the agent applied services {sorted(applied)} but no longer lists "
                 f"{', '.join(gap)}; the configured services were not changed")
     return None
+
+
+# ----------------------------------------------------------------- service list validation
+_SERVICE_ID = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
+_LABEL = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
+_KIND_PROTO = {"dns": "udp tcp", "dot": "tcp", "doh": "tcp", "doq": "udp"}
+# Kinds the control plane will send. DoH and DoQ are refused here as they are by the agent.
+SENDABLE_ENCRYPTED_KINDS = frozenset({"dot"})
+
+
+def valid_tls_name(name: object) -> str:
+    """The name used for SNI and certificate verification of a DoT service.
+
+    Same rules as the agent: a plain lower-case DNS name, no IP literal, wildcard,
+    trailing dot, port or quoting. Returns the normalised name or raises ValueError.
+    """
+    if not isinstance(name, str) or not name:
+        raise ValueError("the TLS name is empty")
+    n = name.lower()
+    if len(n) > 253:
+        raise ValueError("the TLS name is longer than 253 bytes")
+    try:
+        ipaddress.ip_address(n.strip("[]"))
+    except ValueError:
+        pass
+    else:
+        raise ValueError("the TLS name must be a DNS name, not an IP address")
+    for label in n.split("."):
+        if not _LABEL.match(label):
+            raise ValueError(f"the TLS name has an invalid label {label!r}")
+    return n
+
+
+def validate_services(services: list[dict]) -> list[dict]:
+    """Check an explicit service list before it is put in a spec; raise ValueError.
+
+    Returns the list with dot names normalised. Rules: known kinds on their protocols,
+    unique ids and one service per protocol and port, a valid ``tls_name`` for dot and
+    none elsewhere, DoH and DoQ refused, and plain DNS on UDP and TCP 53 kept whenever an
+    encrypted service is enabled (an encrypted service never replaces port 53).
+    """
+    out: list[dict] = []
+    ids: set[str] = set()
+    slots: dict[tuple[str, int], str] = {}
+    for i, svc in enumerate(services):
+        where = f"services[{i}]"
+        if not isinstance(svc, dict):
+            raise ValueError(f"{where}: must be an object")
+        sid, kind, proto, port = svc.get("id"), svc.get("kind"), svc.get("proto"), svc.get("port")
+        if not isinstance(sid, str) or not _SERVICE_ID.match(sid):
+            raise ValueError(f"{where}: invalid id {sid!r}")
+        if sid in ids:
+            raise ValueError(f"{where}: duplicate id {sid!r}")
+        ids.add(sid)
+        if kind not in _KIND_PROTO:
+            raise ValueError(f"{where} ({sid}): unsupported kind {kind!r}")
+        if proto not in _KIND_PROTO[kind].split():
+            raise ValueError(f"{where} ({sid}): {kind} runs over {_KIND_PROTO[kind]}, not {proto!r}")
+        if not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535:
+            raise ValueError(f"{where} ({sid}): invalid port {port!r}")
+        if kind == "dns" and port != 53:
+            raise ValueError(f"{where} ({sid}): plain DNS stays on port 53")
+        if (proto, port) in slots:
+            raise ValueError(f"{where} ({sid}): {proto} port {port} is already used by {slots[(proto, port)]!r}")
+        slots[(proto, port)] = sid
+        if kind in ENCRYPTED_KINDS and kind not in SENDABLE_ENCRYPTED_KINDS:
+            raise ValueError(f"{where} ({sid}): {kind} services are not available")
+        item = dict(svc)
+        if kind == "dot":
+            try:
+                item["tls_name"] = valid_tls_name(svc.get("tls_name"))
+            except ValueError as exc:
+                raise ValueError(f"{where} ({sid}): tls_name: {exc}") from None
+        elif svc.get("tls_name"):
+            raise ValueError(f"{where} ({sid}): tls_name only applies to dot services")
+        out.append(item)
+    if any(s["kind"] in ENCRYPTED_KINDS and s.get("enabled", True) for s in out):
+        have = {(s["proto"], s["port"]) for s in out if s["kind"] == "dns" and s.get("enabled", True)}
+        if {("udp", 53), ("tcp", 53)} - have:
+            raise ValueError("an encrypted service needs plain DNS enabled on UDP and TCP port 53 as well")
+    return out

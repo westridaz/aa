@@ -49,7 +49,25 @@ const (
 // capabilitySupported is what this build can apply. The encrypted bundle is
 // listed only while the encrypted lock is lifted, exactly like the DoT probe.
 func capabilitySupported(name string) bool {
-	return capabilities.Has(name) || (name == capabilities.IPVSDoTProbeV1 && encryptedKindsAvailable)
+	return capabilities.Has(name) || capabilityAvailable(name)
+}
+
+// neededCapabilities lists, sorted, the capability each listed service kind needs.
+// Each encrypted kind has its own, so a spec with only DoT never requires (and a
+// DoT agent never satisfies) the DoH or DoQ capability.
+func neededCapabilities(list []IPVSService) []string {
+	set := map[string]bool{}
+	for _, svc := range list {
+		if c := kinds[svc.Kind].capability; c != "" {
+			set[c] = true
+		}
+	}
+	out := make([]string, 0, len(set))
+	for c := range set {
+		out = append(out, c)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // needsServiceGate reports whether the services include an enabled encrypted one.
@@ -67,9 +85,15 @@ func (v *IPVSSpec) needsServiceGate() bool {
 
 // gateRequires is the capability list written into the configuration header.
 func gateRequires(s *Spec) []string {
-	set := map[string]bool{capabilities.IPVSServicesV1: true, capabilities.IPVSDoTProbeV1: true}
-	for _, c := range s.Requires {
-		set[c] = true
+	set := map[string]bool{capabilities.IPVSServicesV1: true}
+	// The header states what the enabled services need, not what the spec declared, so a
+	// disabled service and a removed one render the same file.
+	if s.IPVSOn() {
+		for _, svc := range s.IPVS.services() {
+			if c := kinds[svc.kind].capability; c != "" {
+				set[c] = true
+			}
+		}
 	}
 	out := make([]string, 0, len(set))
 	for c := range set {

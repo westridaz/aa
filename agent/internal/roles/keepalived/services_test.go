@@ -38,6 +38,13 @@ func explicitSpec(servicesJSON string) string {
 	if strings.Contains(servicesJSON, `"tls_name"`) {
 		requires += `,"ipvs.dot-probe.v1"`
 	}
+	// Each encrypted kind declares its own capability.
+	if strings.Contains(servicesJSON, `"kind":"doh"`) {
+		requires += `,"ipvs.doh.v1"`
+	}
+	if strings.Contains(servicesJSON, `"kind":"doq"`) {
+		requires += `,"ipvs.doq.v1"`
+	}
 	return `{"enabled":true,"requires":[` + requires + `],"vip":"192.0.2.53/24","vip6":"2001:db8:0:1::53/64","router_id":53,"priority":100,"auth_pass":"` + gAuth + `","peers":[],"src_ip":"192.0.2.10","check_dns":"",` +
 		`"ipvs":{"enabled":true,"vip":"` + gv4VIP + `","vip6":"` + gv6VIP + `","services":` + servicesJSON + `,"algo":"wlc",` +
 		`"backends":[{"name":"dns-a-1","address":"` + gv4A + `","address6":"` + gv6A + `","port":53,"weight":1},{"name":"dns-b-2","address":"` + gv4B + `","address6":"` + gv6B + `","port":53,"weight":2}],` + gCheck + `}`

@@ -259,11 +259,7 @@ func (r *Role) Decode(raw []byte) (any, error) {
 			return nil, err
 		}
 	}
-	usesDoT := false
-	for _, svc := range services {
-		usesDoT = usesDoT || svc.TLSName != ""
-	}
-	if err := checkRequires(in.Requires, explicit, usesDoT); err != nil {
+	if err := checkRequires(in.Requires, explicit, neededCapabilities(services)); err != nil {
 		return nil, err
 	}
 	s.Requires = append([]string(nil), in.Requires...)
