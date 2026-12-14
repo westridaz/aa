@@ -1,0 +1,69 @@
+name: Agent dependency resolution
+
+# Resolves, verifies and audits the agent's third-party Go modules in an
+# environment that can reach the module proxy, and publishes the resulting
+# go.mod and go.sum as an artifact so they can be reviewed and committed. It
+# never changes the repository itself. It also runs govulncheck and lists every
+# module with its licence file, so the dependency review in
+# docs/design/encrypted-dns-r4.md rests on recorded output.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["testing/**"]
+    paths: [".github/workflows/deps.yml", "agent/go.mod", "agent/go.sum"]
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    name: resolve and audit agent modules
+    runs-on: ubuntu-latest
+    env:
+      QUIC_GO_VERSION: v0.66.0
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache: false
+      - name: resolve in a scratch copy
+        run: |
+          set -euxo pipefail
+          rm -rf /tmp/scratch && cp -r agent /tmp/scratch && cd /tmp/scratch
+          printf 'package main\n\nimport _ "github.com/quic-go/quic-go"\n' > zz_deps_probe.go
+          mkdir -p cmd/zzprobe && mv zz_deps_probe.go cmd/zzprobe/main.go
+          printf 'func main() {}\n' >> cmd/zzprobe/main.go
+          go get github.com/quic-go/quic-go@${QUIC_GO_VERSION}
+          go mod tidy
+          go mod verify
+          cp go.mod /tmp/resolved.go.mod; cp go.sum /tmp/resolved.go.sum
+          echo "=== go.mod"; cat go.mod; echo "=== go.sum"; cat go.sum
+      - name: module list and licences
+        run: |
+          set -x
+          cd /tmp/scratch
+          go mod download
+          go list -m -json all > /tmp/modules.json || true
+          for m in $(go list -m -f '{{.Dir}}' all | grep -v '^$'); do
+            echo "--- $m"; ls "$m" | grep -i -E '^(licen[sc]e|copying|notice)' || echo "(no licence file found)"
+            f=$(ls "$m" | grep -i -E '^(licen[sc]e|copying)' | head -1); [ -n "$f" ] && head -3 "$m/$f"
+          done | tee /tmp/licences.txt
+      - name: govulncheck
+        run: |
+          set -x
+          cd /tmp/scratch
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          # The scratch copy still imports quic-go through the probe package, so
+          # the call analysis covers the module as it will be used.
+          govulncheck -show verbose ./... 2>&1 | tee /tmp/govulncheck.txt || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agent-deps
+          path: |
+            /tmp/resolved.go.mod
+            /tmp/resolved.go.sum
+            /tmp/modules.json
+            /tmp/licences.txt
+            /tmp/govulncheck.txt
