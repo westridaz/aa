@@ -1,6 +1,6 @@
 # Encrypted DNS — Phase 4B: live TEST deployment and acceptance procedure
 
-Status: **prepared, not executed** (revision 3: Phase 4A.1 pin and preflight evidence). Nothing in this document has been run against any server.
+Status: **closed with operator-approved waivers** (see `encrypted-dns-phase4b-closure.md`; T05 partial, T06–T17 waived or not executed). Revision 3: Phase 4A.1 pin and preflight evidence. Only the evidence in the closure record was run live; nothing else in this document has been run against any server.
 It refines `encrypted-dns-phase4a-live-acceptance.md` for the real TEST environment. The
 operator (you) runs every command by hand. Nothing deploys itself.
 
