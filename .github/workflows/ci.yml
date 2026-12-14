@@ -100,6 +100,8 @@ jobs:
         run: |
           python -m pytest -p no:warnings -rs | tee pytest.log
           if grep -Eq '[0-9]+ skipped' pytest.log; then echo "::error::tests were skipped"; exit 1; fi
+      # The acceptance framework's own rules (result vocabulary, resumability, no PASS without a run).
+      - run: bash ../docs/design/live-test/r6-acceptance-selftest.sh
 
   frontend:
     name: frontend build

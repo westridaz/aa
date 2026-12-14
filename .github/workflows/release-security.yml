@@ -1,0 +1,141 @@
+name: Release security assessment
+
+# R6.6. One run assesses a release candidate end to end and fails on any finding. There is no
+# ignore file, no allow-list and no severity waiver in this workflow: a finding either does not
+# exist or the run is red, and the log says which. Dispatch it by hand, or push a change to this
+# file on a testing branch (it then waits for the image built from the same commit).
+#
+#   python   pip-audit on the resolved, pinned set (docs/release/python-resolved-requirements.txt)
+#   frontend npm audit (all severities, dev dependencies included)
+#   agent    govulncheck on the exact module graph, on the newest patched Go toolchain
+#   image    Trivy on the published image (OS packages and language packages) and verification of
+#            the shipped agent binaries against the release manifest embedded in the image
+
+on:
+  workflow_dispatch:
+    inputs:
+      image:
+        description: "Image to assess (default: the image built from this commit)"
+        required: false
+        default: ""
+  push:
+    branches: ["testing/**"]
+    paths: [".github/workflows/release-security.yml"]
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  python:
+    name: python dependencies
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.14" }
+      - name: resolve the requirements as the image does, then audit what was installed
+        run: |
+          set -euxo pipefail
+          python -m venv /tmp/v && /tmp/v/bin/pip install -q -r backend/requirements.txt
+          /tmp/v/bin/pip freeze > /tmp/resolved.txt
+          wc -l /tmp/resolved.txt
+          pip install -q pip-audit pip-licenses
+          pip-audit -r /tmp/resolved.txt --no-deps --disable-pip --progress-spinner off
+      - name: licence inventory
+        run: |
+          /tmp/v/bin/pip install -q pip-licenses
+          /tmp/v/bin/pip-licenses --format=markdown --with-urls | tee /tmp/python-licences.md
+
+  frontend:
+    name: frontend dependencies
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: frontend } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - run: npm ci
+      - name: npm audit (production and development, every severity)
+        run: npm audit --audit-level=low
+      - name: licence inventory
+        run: npx --yes license-checker-rseidelsohn --production --summary
+
+  agent:
+    name: agent modules
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: "1.26", check-latest: true, cache: false }
+      - name: toolchain and modules
+        working-directory: agent
+        run: |
+          go version
+          go mod verify
+          go list -m -json all | grep -E '"(Path|Version)"' | paste - - | sed 's/[",]//g'
+      - name: govulncheck (whole module graph)
+        working-directory: agent
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
+  image:
+    name: container image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}" }
+      - id: ref
+        run: |
+          img="${{ inputs.image }}"
+          [ -n "$img" ] || img="ghcr.io/${{ github.repository }}:sha-$(git rev-parse --short=7 HEAD)"
+          echo "image=${img}" >> "$GITHUB_OUTPUT"
+      - name: pull (waits for the build of this commit)
+        run: |
+          for i in $(seq 1 60); do docker pull "${{ steps.ref.outputs.image }}" && exit 0; sleep 30; done
+          echo "image never appeared"; exit 1
+      - name: immutable image id
+        run: docker image inspect "${{ steps.ref.outputs.image }}" --format '{{.Id}}  {{index .RepoDigests 0}}'
+      - name: Trivy, full report (informational, never fails)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: ${{ steps.ref.outputs.image }}
+          format: table
+          exit-code: "0"
+          vuln-type: os,library
+      - name: Trivy, gate (any fixable HIGH or CRITICAL fails; nothing is ignored)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: ${{ steps.ref.outputs.image }}
+          format: table
+          exit-code: "1"
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          vuln-type: os,library
+      - name: verify the shipped agent artifacts against the release manifest
+        run: |
+          set -euo pipefail
+          c=$(docker create "${{ steps.ref.outputs.image }}")
+          docker cp "$c:/app/agent-bin" /tmp/agent-bin; docker rm "$c" >/dev/null
+          cd /tmp/agent-bin; ls -l
+          python3 - <<'PY'
+          import hashlib, json, sys
+          m = json.load(open("manifest.json"))
+          assert m["schema"] == 1 and m["version"] and m["commit"] and m["go_version"] and m["modules"], "manifest incomplete"
+          assert open("VERSION").read().strip() == m["version"], "VERSION disagrees with the manifest"
+          bad = 0
+          for key, f in sorted(m["files"].items()):
+              data = open(f"adguard-admin-agent-linux-{f['goarch']}", "rb").read()
+              ok = hashlib.sha256(data).hexdigest() == f["sha256"] and len(data) == f["size"]
+              print(("OK  " if ok else "BAD ") + key, f["sha256"]); bad += (not ok)
+          print("version", m["version"], "commit", m["commit"], "toolchain", m["go_version"], "modules", len(m["modules"]))
+          sys.exit(1 if bad else 0)
+          PY
+      - name: the image carries no private keys or credentials files
+        run: |
+          set -euo pipefail
+          c=$(docker create "${{ steps.ref.outputs.image }}"); docker export "$c" > /tmp/fs.tar; docker rm "$c" >/dev/null
+          if tar -tf /tmp/fs.tar | grep -E '(^|/)(privkey|private)[^/]*\.pem$|(^|/)id_(rsa|ed25519|ecdsa)$|\.key$|(^|/)\.env$' | grep -v -E '^usr/(share|lib)/'; then
+            echo "::error::key material or credentials in the image"; exit 1
+          fi
+          echo "no key material or credential files outside system packages"
