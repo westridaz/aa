@@ -64,6 +64,8 @@ Design:
 Tests: path/method allowlist matrix (encoded paths, `//`, `..`, smuggling, `Host` mismatch, absolute-form, `Upgrade`), forwarded-header replacement, size and timeout limits, HTTP/2, readiness gating, admin-port non-exposure, certificate reload and last-good retention, probe positive and negative. Security review before activation.
 
 ## R4 — Native DoQ (UDP 853)
+
+**Status: implemented (disabled by default) and CI-green at the R4 checkpoint (`encrypted-dns-r4.md`); live qualification outstanding. The affinity design differs from item 1: see that document, section 5 (no IPVS persistence; per-flow mapping, documented limits).**
 Hardest because QUIC connections are bound to 4-tuples and clients may migrate.
 1. Affinity: IPVS UDP persistence (source-based) so a connection stays on one backend. **Operator decision: connection resets during client address migration are accepted for the first release and documented as a limitation; transparent QUIC connection migration is not promised.** Failover behaviour is defined and tested (backend removal resets its connections; clients retry), and security limits (rate, amplification, handshake limits) are set.
 2. Strict QUIC health probe (QUIC handshake with certificate and name verification + one query), modelled on the DoT probe; fail closed.
