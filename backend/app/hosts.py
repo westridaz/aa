@@ -30,7 +30,10 @@ from sqlmodel import Session, select
 
 from . import agent_bin
 from .agent_client import AgentClient, AgentError
-from .capabilities import CAP_IPVS_DOT_PROBE, CAP_IPVS_SERVICES, PeerAgent, missing_capabilities, services_applied, zone_blockers
+from .capabilities import (
+    CAP_IPVS_DOT_PROBE, CAP_IPVS_SERVICES, ENCRYPTED_KINDS, PeerAgent, capability_loss, missing_capabilities,
+    needs_fresh_verification, services_applied, zone_blockers,
+)
 from .config import settings
 from .database import engine
 from .models import (
@@ -432,7 +435,7 @@ def keepalived_spec(
             del spec["ipvs"]["ports"], spec["ipvs"]["protocols"]
             spec["ipvs"]["services"] = services
             spec["requires"] = [CAP_IPVS_SERVICES]
-            if any(s.get("tls_name") or s.get("kind") == "dot" for s in services):
+            if any(s.get("tls_name") or s.get("kind") in ENCRYPTED_KINDS for s in services):
                 spec["requires"].append(CAP_IPVS_DOT_PROBE)
     return spec
 
@@ -837,7 +840,8 @@ def _lb_plan(session: Session, lb_id: int) -> LbPlan | None:
                 if other_agent is not None:
                     peers.append(other_agent.address)
                     peer_agents.append(PeerAgent(
-                        other_agent.name, other_agent.status == SyncStatus.online, other_agent.info))
+                        other_agent.name, other_agent.status == SyncStatus.online, other_agent.info,
+                        url=other_agent.url))
             ka = keepalived_spec(lb, zone, agent, peers, backends)
     ipvs = lb.mode == LbMode.ipvs
     return LbPlan(
@@ -846,6 +850,29 @@ def _lb_plan(session: Session, lb_id: int) -> LbPlan | None:
         dnsdist=None if ipvs else dnsdist_spec(lb, backends, zone),
         keepalived=ka, backends=backends, peer_agents=peer_agents,
     )
+
+
+async def _fresh_peers(peers: list[PeerAgent]) -> list[PeerAgent]:
+    """Read every other director's capabilities from the agent itself, now.
+
+    The recorded info of a poll can be minutes old and can describe a binary that
+    has since been replaced. A peer that does not answer is unknown, and an
+    unknown director blocks an encrypted spec (fail closed).
+    """
+    async def one(peer: PeerAgent) -> PeerAgent:
+        if not peer.url:
+            return PeerAgent(peer.name, False, None, url=peer.url, fresh=False)
+        try:
+            client = AgentClient(peer.url)
+        except Exception:  # noqa: BLE001
+            return PeerAgent(peer.name, False, None, url=peer.url, fresh=False)
+        try:
+            return PeerAgent(peer.name, True, await client.info(), url=peer.url, fresh=True)
+        except Exception:  # noqa: BLE001 - unreachable, refused, malformed: all "unknown"
+            return PeerAgent(peer.name, False, None, url=peer.url, fresh=False)
+        finally:
+            await client.aclose()
+    return list(await asyncio.gather(*(one(p) for p in peers)))
 
 
 async def _run_lb_plan(plan: LbPlan) -> LbOutcome:
@@ -877,7 +904,9 @@ async def _run_lb_plan(plan: LbPlan) -> LbOutcome:
             blockers = [
                 f"{plan.agent_name}: does not support {', '.join(missing_capabilities(plan.keepalived, info))}"
             ] if missing_capabilities(plan.keepalived, info) else []
-            blockers += zone_blockers(plan.keepalived, plan.peer_agents)
+            fresh = needs_fresh_verification(plan.keepalived)
+            peers = await _fresh_peers(plan.peer_agents) if fresh else plan.peer_agents
+            blockers += zone_blockers(plan.keepalived, peers, require_fresh=fresh)
             ka_hash = spec_hash(plan.keepalived)
             if blockers:
                 logger.warning("keepalived spec for %s withheld: %s", plan.name, "; ".join(blockers))
@@ -887,6 +916,11 @@ async def _run_lb_plan(plan: LbPlan) -> LbOutcome:
                 outcome.keepalived_state = await client.get_role("keepalived")
             except AgentError as exc:
                 outcome.keepalived_state = {"state": "error", "message": str(exc)}
+            lost = capability_loss(plan.keepalived, info, outcome.keepalived_state)
+            if lost:
+                # Reported, never "fixed" by removing the services: see capability_loss.
+                logger.error("%s: %s", plan.name, lost)
+                blockers.append(lost)
         elif desired.get("keepalived"):
             # The zone lost its VIP: tell the host to stand down.
             await client.put_role("keepalived", DISABLED_KEEPALIVED)

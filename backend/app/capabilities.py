@@ -21,6 +21,12 @@ CAP_IPVS_SERVICES = "ipvs.services.v1"
 # The native DNS-over-TLS probe and the `tls_name` of a dot service. No agent
 # lists it while encrypted services are locked, so a spec needing it is never sent.
 CAP_IPVS_DOT_PROBE = "ipvs.dot-probe.v1"
+# Encrypted kinds. `ipvs.dot-probe.v1` is the capability bundle for every one of
+# them: an agent lists it only when it also implements the encrypted-service gate
+# (the `verify-services` check that keeps a director with an incomplete service
+# set from holding the VIPs). A spec with any enabled encrypted service therefore
+# needs it, and so needs freshly verified capabilities on every director.
+ENCRYPTED_KINDS = frozenset({"dot", "doh", "doq"})
 
 
 def spec_requirements(spec: dict | None) -> set[str]:
@@ -32,7 +38,7 @@ def spec_requirements(spec: dict | None) -> set[str]:
     if isinstance(ipvs, dict) and "services" in ipvs:
         needs.add(CAP_IPVS_SERVICES)
         for svc in ipvs.get("services") or []:
-            if isinstance(svc, dict) and (svc.get("tls_name") or svc.get("kind") == "dot"):
+            if isinstance(svc, dict) and (svc.get("tls_name") or svc.get("kind") in ENCRYPTED_KINDS):
                 needs.add(CAP_IPVS_DOT_PROBE)
     return needs
 
@@ -49,15 +55,28 @@ def missing_capabilities(spec: dict | None, info: dict | None) -> list[str]:
     return sorted(spec_requirements(spec) - agent_capabilities(info))
 
 
+def needs_fresh_verification(spec: dict | None) -> bool:
+    """Whether the capabilities of every director must be read just now.
+
+    True for a spec with an encrypted service. Plain DNS specs keep using what the
+    control plane last recorded, exactly as before.
+    """
+    return CAP_IPVS_DOT_PROBE in spec_requirements(spec)
+
+
 @dataclass
 class PeerAgent:
     """Another director in the same zone, as the control plane last saw it."""
     name: str
     online: bool
     info: dict | None
+    url: str = ""
+    # True only when `info` was read from the agent for this decision, not taken
+    # from what an earlier poll recorded.
+    fresh: bool = False
 
 
-def zone_blockers(spec: dict | None, peers: list[PeerAgent]) -> list[str]:
+def zone_blockers(spec: dict | None, peers: list[PeerAgent], *, require_fresh: bool = False) -> list[str]:
     """Why a spec must not be pushed yet because of the *other* directors.
 
     A VRRP standby takes over the VIPs when the owner fails. If it cannot apply
@@ -72,6 +91,9 @@ def zone_blockers(spec: dict | None, peers: list[PeerAgent]) -> list[str]:
     for peer in peers:
         if not peer.online:
             out.append(f"{peer.name}: not reachable, so its capabilities are unknown")
+            continue
+        if require_fresh and not peer.fresh:
+            out.append(f"{peer.name}: capabilities were not verified just now")
             continue
         gap = sorted(needs - agent_capabilities(peer.info))
         if gap:
@@ -105,3 +127,22 @@ def services_applied(spec: dict | None, role_state: dict | None) -> tuple[bool, 
     if not isinstance(got, list) or sorted(got) != want:
         return False, f"the agent applied {sorted(got) if isinstance(got, list) else 'no'} services, expected {want}"
     return True, None
+
+
+def capability_loss(spec: dict | None, info: dict | None, role_state: dict | None) -> str | None:
+    """Describe an agent that applied a spec and no longer lists what it needs.
+
+    That is a downgrade (an older binary, a rollback of the agent) or an agent
+    whose capability list went wrong. The configured services are never removed
+    because of it: the control plane stops pushing, reports the loss, and the
+    director's own check script keeps it from holding the VIPs. Only meaningful
+    for specs that need capabilities and agents that report applied services.
+    """
+    gap = missing_capabilities(spec, info)
+    if not gap:
+        return None
+    applied = (role_state or {}).get("applied_services")
+    if isinstance(applied, list) and applied:
+        return (f"capability lost: the agent applied services {sorted(applied)} but no longer lists "
+                f"{', '.join(gap)}; the configured services were not changed")
+    return None

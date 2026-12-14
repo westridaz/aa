@@ -1,0 +1,178 @@
+package keepalived
+
+// The encrypted-service gate (R1).
+//
+// A director that does not serve every service the zone requires must never hold
+// the VIPs. The agent that renders the configuration cannot be the only thing
+// enforcing that: an older binary, or one that crashed, does not run the newer
+// agent's checks. So the guarantee lives in the configuration itself, where
+// keepalived enforces it whatever happens to the agent:
+//
+//   - a zone with an enabled encrypted service gets a vrrp_script, `chk_services`,
+//     tracked by every VRRP instance with a weight large enough to put the
+//     director behind any peer that passes;
+//   - the script is `adguard-admin-agent verify-services`: it reads the active
+//     keepalived.conf, which declares what it requires in its own header, and
+//     fails unless this binary supports every required capability and the kernel's
+//     IPVS table holds every virtual service the file defines;
+//   - an older agent binary has no `verify-services` command and exits non-zero,
+//     and a missing binary fails too, so a downgraded director is demoted by
+//     construction instead of by a check it cannot run.
+//
+// The files this reads are the same ones keepalived runs, so there is no second
+// source of truth that could drift from the configuration.
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"adguard-admin/agent/internal/capabilities"
+)
+
+const (
+	// requiresHeader is the comment that makes a configuration declare what it needs.
+	requiresHeader = "# adguard-admin-requires:"
+	// gateScript is the vrrp_script name.
+	gateScript = "chk_services"
+	// gateWeight drops a failing director's priority below any peer (keepalived
+	// clamps the result to the 1..254 range).
+	gateWeight = -200
+)
+
+// capabilitySupported is what this build can apply. The encrypted bundle is
+// listed only while the encrypted lock is lifted, exactly like the DoT probe.
+func capabilitySupported(name string) bool {
+	return capabilities.Has(name) || (name == capabilities.IPVSDoTProbeV1 && encryptedKindsAvailable)
+}
+
+// needsServiceGate reports whether the services include an enabled encrypted one.
+func (v *IPVSSpec) needsServiceGate() bool {
+	if v == nil || !v.Explicit {
+		return false
+	}
+	for _, svc := range v.services() {
+		if kinds[svc.kind].encrypted {
+			return true
+		}
+	}
+	return false
+}
+
+// gateRequires is the capability list written into the configuration header.
+func gateRequires(s *Spec) []string {
+	set := map[string]bool{capabilities.IPVSServicesV1: true, capabilities.IPVSDoTProbeV1: true}
+	for _, c := range s.Requires {
+		set[c] = true
+	}
+	out := make([]string, 0, len(set))
+	for c := range set {
+		out = append(out, c)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// renderGateScript is the vrrp_script block.
+func renderGateScript(b *strings.Builder) {
+	fmt.Fprintf(b, "vrrp_script %s {\n  script \"%s verify-services\"\n  interval 2\n  timeout 5\n  fall 2\n  rise 2\n  weight %d\n}\n", gateScript, ProbeBinary, gateWeight)
+}
+
+// renderTrack writes the track_script block of a VRRP instance.
+func renderTrack(b *strings.Builder, s *Spec) {
+	var names []string
+	if s.CheckDNS != "" {
+		names = append(names, "chk_dns")
+	}
+	if s.IPVSOn() && s.IPVS.needsServiceGate() {
+		names = append(names, gateScript)
+	}
+	if len(names) == 0 {
+		return
+	}
+	b.WriteString("  track_script {\n")
+	for _, n := range names {
+		fmt.Fprintf(b, "    %s\n", n)
+	}
+	b.WriteString("  }\n")
+}
+
+// requiresOf reads the capabilities a configuration declares in its header.
+func requiresOf(conf string) []string {
+	sc := bufio.NewScanner(strings.NewReader(conf))
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if strings.HasPrefix(line, requiresHeader) {
+			return strings.Fields(strings.TrimPrefix(line, requiresHeader))
+		}
+	}
+	return nil
+}
+
+// ServiceProblems says what keeps a director from serving the configuration's
+// required services: an unsupported capability, a configuration that cannot be
+// read, or a virtual service that is not programmed in the kernel. Empty means
+// complete. listing is the output of `ipvsadm -Ln`.
+func ServiceProblems(conf, listing string, supported func(string) bool) []string {
+	var problems []string
+	for _, c := range requiresOf(conf) {
+		if !supported(c) {
+			problems = append(problems, "this agent build does not support the required capability "+c)
+		}
+	}
+	model, err := parseConf(conf)
+	if err != nil {
+		return append(problems, "cannot read the configuration: "+err.Error())
+	}
+	kernel := map[string]*ipvsService{}
+	parseListing(listing, "plain", kernel)
+	for _, v := range model.VS {
+		key := v.Proto + " " + net.JoinHostPort(v.VIP, strconv.Itoa(v.Port))
+		if _, ok := kernel[key]; !ok {
+			problems = append(problems, "virtual service "+key+" is not programmed")
+		}
+	}
+	sort.Strings(problems)
+	return problems
+}
+
+// VerifyServicesCLI is `adguard-admin-agent verify-services [--conf path]`, the
+// body of the chk_services script. It returns nil only when the required service
+// set is complete on this host right now.
+func VerifyServicesCLI(args []string) error {
+	conf := ConfPath
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--conf":
+			if i+1 >= len(args) {
+				return errors.New("--conf needs a path")
+			}
+			conf = args[i+1]
+			i++
+		default:
+			return fmt.Errorf("unknown argument %q", args[i])
+		}
+	}
+	raw, err := os.ReadFile(conf)
+	if err != nil {
+		return fmt.Errorf("cannot read %s: %w", conf, err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "ipvsadm", "-Ln").Output()
+	if err != nil {
+		return fmt.Errorf("cannot read the IPVS table: %w", err)
+	}
+	if problems := ServiceProblems(string(raw), string(out), capabilitySupported); len(problems) > 0 {
+		return errors.New(strings.Join(problems, "; "))
+	}
+	return nil
+}

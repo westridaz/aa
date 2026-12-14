@@ -35,6 +35,7 @@ Usage:
   adguard-admin-agent version
   adguard-admin-agent enroll --url <control plane> --token <token> [--listen 0.0.0.0:8443] [--address <ip>] [--name <name>]
   adguard-admin-agent serve
+  adguard-admin-agent verify-services [--conf <keepalived.conf>]
   adguard-admin-agent probe-dns [--proto udp|tcp|dot] [--tls-name <name>] [--avoid <addr>[,<addr>]] <host:port>
 
 Global flags (also AGENT_CONFIG_DIR / AGENT_STATE_DIR):
@@ -66,6 +67,13 @@ func main() {
 	switch os.Args[1] {
 	case "version", "--version", "-V":
 		fmt.Println(server.Version)
+	case "verify-services":
+		// The body of the keepalived chk_services check: exit 0 only when every service the
+		// active configuration requires is programmed and supported by this build.
+		if err := keepalived.VerifyServicesCLI(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "verify-services failed:", err)
+			os.Exit(1)
+		}
 	case "probe-dns":
 		fs := flag.NewFlagSet("probe-dns", flag.ExitOnError)
 		name := fs.String("name", "a.root-servers.net.", "query name")

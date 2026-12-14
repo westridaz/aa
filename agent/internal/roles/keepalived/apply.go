@@ -479,11 +479,54 @@ func (r *Role) readLKG() ([]byte, bool) {
 	return raw, true
 }
 
-func (r *Role) commitLKG(conf []byte) error {
+// lkgMeta is the record kept next to the last known good. Services is the
+// explicit-model service ids the file was verified to serve: it is what
+// survives an agent restart or a reboot, and is believed again only after the
+// runtime has been checked against the file (see verifiedServices).
+type lkgMeta struct {
+	SHA      string   `json:"sha"`
+	At       string   `json:"at"`
+	Services []string `json:"services,omitempty"`
+}
+
+func (r *Role) commitLKG(conf []byte, services []string) error {
 	if err := writeFileDurable(r.lkgPath(), conf, 0o600); err != nil {
 		return err
 	}
-	return r.saveJSON(r.lkgMetaPath(), map[string]string{"sha": sha(conf), "at": r.Now().UTC().Format(time.RFC3339)})
+	return r.saveJSON(r.lkgMetaPath(), lkgMeta{SHA: sha(conf), At: r.Now().UTC().Format(time.RFC3339), Services: services})
+}
+
+// readLKGMeta returns the record when it belongs to the stored last known good.
+func (r *Role) readLKGMeta() (lkgMeta, []byte, bool) {
+	conf, ok := r.readLKG()
+	if !ok {
+		return lkgMeta{}, nil, false
+	}
+	var m lkgMeta
+	raw, err := os.ReadFile(r.lkgMetaPath())
+	if err != nil || json.Unmarshal(raw, &m) != nil || m.SHA != sha(conf) {
+		return lkgMeta{}, nil, false
+	}
+	return m, conf, true
+}
+
+// verifiedServices returns the services recorded with the last known good, but
+// only when the file the host is running is that very file and the kernel table
+// matches it right now. After a restart, a reboot or any drift the answer is
+// therefore "none, and here is why", never the remembered value.
+func (r *Role) verifiedServices(ctx context.Context) ([]string, string) {
+	m, conf, ok := r.readLKGMeta()
+	if !ok {
+		return nil, "no verified configuration is recorded"
+	}
+	active, err := os.ReadFile(r.ConfPath)
+	if err != nil || string(active) != string(conf) {
+		return nil, "the active configuration is not the last known good"
+	}
+	if problems := r.verifyOnce(ctx, string(conf), verifyOptions{}); len(problems) > 0 {
+		return nil, "the runtime does not match the last known good: " + strings.Join(problems, "; ")
+	}
+	return append([]string{}, m.Services...), ""
 }
 
 // ---- the transaction -------------------------------------------------------------
@@ -526,12 +569,19 @@ func (r *Role) applyConfig(ctx context.Context, s *Spec, candidate string, repor
 
 	if change.Kind == changeIdentical {
 		if isActive {
-			// Nothing to apply, nothing restarted. Record the file as known good when the
-			// runtime shows it is (read-only, no waiting, never an error).
-			if lkg, ok := r.readLKG(); !ok || string(lkg) != candidate {
-				if len(r.verifyOnce(ctx, candidate, verifyOptions{spec: s})) == 0 {
-					_ = r.commitLKG([]byte(candidate))
+			// Nothing to apply, nothing restarted.
+			// An identical file is not proof that the host serves it: after a reboot or a
+			// crash keepalived can be active with an empty table. The runtime is checked
+			// (bounded, like any apply); if it does not match, this is not a convergence.
+			// When it matches nothing is touched, not even a drain.
+			if len(r.verifyOnce(ctx, candidate, verifyOptions{spec: s})) > 0 {
+				if err := r.verify(ctx, candidate, verifyOptions{spec: s, drains: true}); err != nil {
+					r.setTxn(configTxnStatus{Result: "unverified", Detail: firstLine(err.Error()), Candidate: short(candSHA), At: r.Now().UTC().Format(time.RFC3339)})
+					return fmt.Errorf("the configuration is already active but the runtime does not match it, so it is not reported as applied: %w", err)
 				}
+			}
+			if m, lkg, ok := r.readLKGMeta(); !ok || string(lkg) != candidate || !sameStrings(m.Services, s.IPVS.ServiceIDs()) {
+				_ = r.commitLKG([]byte(candidate), s.IPVS.ServiceIDs())
 			}
 			r.clearMemo()
 			r.setTxn(configTxnStatus{Result: "unchanged", Candidate: short(candSHA), LastGood: short(candSHA), At: r.Now().UTC().Format(time.RFC3339)})
@@ -601,7 +651,7 @@ func (r *Role) applyConfig(ctx context.Context, s *Spec, candidate string, repor
 	}
 
 	// 6. Commit: only now does the candidate become the last known good.
-	if err := r.commitLKG([]byte(candidate)); err != nil {
+	if err := r.commitLKG([]byte(candidate), s.IPVS.ServiceIDs()); err != nil {
 		return fail("commit", fmt.Errorf("recording the last known good: %w", err))
 	}
 	_ = os.Remove(r.journalPath())
@@ -738,4 +788,16 @@ func (r *Role) cleanStaleCandidates() {
 	for _, m := range matches {
 		_ = os.Remove(m)
 	}
+}
+
+func sameStrings(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }

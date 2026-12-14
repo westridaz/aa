@@ -159,8 +159,7 @@ func checkRequires(requires []string, explicit, usesDoT bool) error {
 	declared := map[string]bool{}
 	for _, c := range requires {
 		// The DoT probe capability exists only while the encrypted lock is lifted (tests).
-		have := capabilities.Has(c) || (c == capabilities.IPVSDoTProbeV1 && encryptedKindsAvailable)
-		if !have {
+		if !capabilitySupported(c) {
 			return fmt.Errorf("this agent does not support the required capability %q (it supports: %s)", c, strings.Join(capabilities.Supported(), ", "))
 		}
 		declared[c] = true
