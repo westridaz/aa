@@ -233,12 +233,14 @@ func TestEncryptedListenersDecodeRules(t *testing.T) {
 		t.Fatalf("%+v", s)
 	}
 	for name, tc := range map[string]struct{ spec, want string }{
-		"bridge":        {dohBase + `,"network":"bridge","tls_listeners":{"server_name":"dns-test.example.test","store_dir":"` + storeDir + `"}}`, "host networking"},
-		"ip name":       {dohBase + `,"tls_listeners":{"server_name":"192.0.2.1","store_dir":"` + storeDir + `"}}`, "server_name"},
-		"relative dir":  {dohBase + `,"tls_listeners":{"server_name":"dns-test.example.test","store_dir":"certs"}}`, "store_dir"},
-		"quoted dir":    {dohBase + `,"tls_listeners":{"server_name":"dns-test.example.test","store_dir":"/a\"b"}}`, "store_dir"},
-		"dot on 53":     {tlsSpec(`,"dot_port":53`), "collides"},
-		"doq on 443":    {tlsSpec(`,"doq_port":443`), "collides"},
+		"bridge":       {dohBase + `,"network":"bridge","tls_listeners":{"server_name":"dns-test.example.test","store_dir":"` + storeDir + `"}}`, "host networking"},
+		"ip name":      {dohBase + `,"tls_listeners":{"server_name":"192.0.2.1","store_dir":"` + storeDir + `"}}`, "server_name"},
+		"relative dir": {dohBase + `,"tls_listeners":{"server_name":"dns-test.example.test","store_dir":"certs"}}`, "store_dir"},
+		"quoted dir":   {dohBase + `,"tls_listeners":{"server_name":"dns-test.example.test","store_dir":"/a\"b"}}`, "store_dir"},
+		"dot on 53":    {tlsSpec(`,"dot_port":53`), "collides"},
+		"doq on 443":   {tlsSpec(`,"doq_port":443`), "collides"},
+		// R4: a DoQ listener anywhere but UDP 853 would never be reached through the virtual service.
+		"doq on 8853":   {tlsSpec(`,"doq_port":8853`), "must be 853"},
 		"dot on admin":  {tlsSpec(`,"dot_port":3000`), "collides"},
 		"port too high": {tlsSpec(`,"dot_port":70000`), "out of range"},
 	} {

@@ -269,6 +269,11 @@ func (r *Role) Decode(raw []byte) (any, error) {
 			if p != 0 && (p == s.DNSPort || p == s.WebPort || p == 443) {
 				return nil, fmt.Errorf("tls_listeners.%s %d collides with plain DNS, the admin port or the DoH gateway's port", name, p)
 			}
+			if name == "doq_port" && p != 0 && p != 853 {
+				// IPVS direct routing cannot remap a port, and the virtual DoQ service is UDP 853
+				// only (RFC 9250's default), so a backend listener elsewhere would never be reached.
+				return nil, fmt.Errorf("tls_listeners.doq_port must be 853 (or 0 for off): native DoQ is UDP 853 through IPVS direct routing, got %d", p)
+			}
 		}
 		s.TLS = &t
 	}

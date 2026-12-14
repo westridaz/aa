@@ -196,7 +196,7 @@ def validate_services(services: list[dict]) -> list[dict]:
 
     Returns the list with dot names normalised. Rules: known kinds on their protocols,
     unique ids and one service per protocol and port, a valid ``tls_name`` for dot and
-    none elsewhere, DoH and DoQ refused, and plain DNS on UDP and TCP 53 kept whenever an
+    none elsewhere (DoH and DoQ may carry one for their native probe), native DoQ on UDP 853 only, DoH and DoQ refused, and plain DNS on UDP and TCP 53 kept whenever an
     encrypted service is enabled (an encrypted service never replaces port 53).
     """
     out: list[dict] = []
@@ -220,6 +220,8 @@ def validate_services(services: list[dict]) -> list[dict]:
             raise ValueError(f"{where} ({sid}): invalid port {port!r}")
         if kind == "dns" and port != 53:
             raise ValueError(f"{where} ({sid}): plain DNS stays on port 53")
+        if kind == "doq" and port != 853:
+            raise ValueError(f"{where} ({sid}): native DoQ stays on UDP port 853 (RFC 9250)")
         if (proto, port) in slots:
             raise ValueError(f"{where} ({sid}): {proto} port {port} is already used by {slots[(proto, port)]!r}")
         slots[(proto, port)] = sid
@@ -232,7 +234,7 @@ def validate_services(services: list[dict]) -> list[dict]:
             except ValueError as exc:
                 raise ValueError(f"{where} ({sid}): tls_name: {exc}") from None
         elif svc.get("tls_name"):
-            raise ValueError(f"{where} ({sid}): tls_name only applies to dot and doh services")
+            raise ValueError(f"{where} ({sid}): tls_name only applies to dot, doh and doq services")
         out.append(item)
     if any(s["kind"] in ENCRYPTED_KINDS and s.get("enabled", True) for s in out):
         have = {(s["proto"], s["port"]) for s in out if s["kind"] == "dns" and s.get("enabled", True)}
