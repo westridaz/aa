@@ -15,6 +15,7 @@ import (
 
 	"adguard-admin/agent/internal/config"
 	"adguard-admin/agent/internal/dnsprobe"
+	"adguard-admin/agent/internal/dohgw"
 	"adguard-admin/agent/internal/enroll"
 	"adguard-admin/agent/internal/execx"
 	"adguard-admin/agent/internal/pki"
@@ -36,7 +37,8 @@ Usage:
   adguard-admin-agent enroll --url <control plane> --token <token> [--listen 0.0.0.0:8443] [--address <ip>] [--name <name>]
   adguard-admin-agent serve
   adguard-admin-agent verify-services [--conf <keepalived.conf>]
-  adguard-admin-agent probe-dns [--proto udp|tcp|dot] [--tls-name <name>] [--avoid <addr>[,<addr>]] <host:port>
+  adguard-admin-agent doh-gateway run|check [--config <file>]
+  adguard-admin-agent probe-dns [--proto udp|tcp|dot|doh] [--tls-name <name>] [--avoid <addr>[,<addr>]] <host:port>
 
 Global flags (also AGENT_CONFIG_DIR / AGENT_STATE_DIR):
   --config-dir   default %s
@@ -74,12 +76,18 @@ func main() {
 			fmt.Fprintln(os.Stderr, "verify-services failed:", err)
 			os.Exit(1)
 		}
+	case "doh-gateway":
+		// The restricted DoH gateway process (run by its own systemd unit, never by the agent itself).
+		if err := dohgw.RunCLI(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "doh-gateway:", err)
+			os.Exit(1)
+		}
 	case "probe-dns":
 		fs := flag.NewFlagSet("probe-dns", flag.ExitOnError)
 		name := fs.String("name", "a.root-servers.net.", "query name")
 		timeout := fs.Duration("timeout", 2*time.Second, "timeout")
-		proto := fs.String("proto", "udp", "transport: udp (default), tcp or dot; never falls back to another")
-		tlsName := fs.String("tls-name", "", "dot only: DNS name for SNI and certificate verification (the backend is dialled by IP)")
+		proto := fs.String("proto", "udp", "transport: udp (default), tcp, dot or doh; never falls back to another")
+		tlsName := fs.String("tls-name", "", "dot and doh only: DNS name for SNI and certificate verification (the backend is dialled by IP)")
 		avoidFlag := fs.String("avoid", "", "comma-separated local addresses never to send from (virtual IPs)")
 		_ = fs.Parse(os.Args[2:])
 		var avoid []net.IP
@@ -93,7 +101,9 @@ func main() {
 			os.Exit(2)
 		}
 		var err error
-		if p, perr := dnsprobe.ParseProto(*proto); perr == nil && p == dnsprobe.DoT {
+		if strings.EqualFold(*proto, dnsprobe.DoH) {
+			err = dnsprobe.ProbeDoH(fs.Arg(0), *tlsName, *name, *timeout, avoid)
+		} else if p, perr := dnsprobe.ParseProto(*proto); perr == nil && p == dnsprobe.DoT {
 			err = dnsprobe.ProbeDoT(fs.Arg(0), *tlsName, *name, *timeout, avoid)
 		} else {
 			err = dnsprobe.ProbeProto(*proto, fs.Arg(0), *name, *timeout, avoid)
