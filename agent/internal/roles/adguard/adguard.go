@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -332,7 +333,7 @@ func (r *Role) convergeHostNetwork(ctx context.Context, s *Spec, report roles.Re
 	if err := r.waitWebAny(ctx, r.WizardBase, s.LocalBase()); err != nil {
 		return roles.Outcome{}, err
 	}
-	body := configureBody(s, s.WebBind, s.WebPort, s.DNSBind[0], s.DNSPort)
+	body := r.wizardBody(s)
 	version, err := r.verifyOrSetLogin(ctx, s, report, r.dockerLogin(), func() (string, error) {
 		return r.wizardOrVerify(ctx, s, r.WizardBase, s.LocalBase(), body)
 	})
@@ -538,16 +539,7 @@ func (r *Role) convergeBare(ctx context.Context, s *Spec, hash string, report ro
 	}
 	yamlPath := filepath.Join(r.BareDir, "AdGuardHome.yaml")
 	if _, err := os.Stat(yamlPath); err != nil {
-		// First run: the wizard listens on :3000 until configured.
-		if _, _, err := r.Host.R.Run(ctx, "systemctl", "start", UnitName); err != nil {
-			return roles.Outcome{}, err
-		}
-		report("configuring", "running the first-run wizard")
-		if err := r.waitWeb(ctx, "http://127.0.0.1:3000"); err != nil {
-			return roles.Outcome{}, err
-		}
-		body := configureBody(s, s.WebBind, s.WebPort, s.DNSBind[0], s.DNSPort)
-		if _, err := r.wizardOrVerify(ctx, s, "http://127.0.0.1:3000", s.LocalBase(), body); err != nil {
+		if err := r.bareFirstRun(ctx, s, report); err != nil {
 			return roles.Outcome{}, err
 		}
 	}
@@ -576,12 +568,56 @@ func (r *Role) convergeBare(ctx context.Context, s *Spec, hash string, report ro
 		return roles.Outcome{}, err
 	}
 	version, err := r.verifyOrSetLogin(ctx, s, report, r.bareLogin(yamlPath), func() (string, error) {
-		return r.wizardOrVerify(ctx, s, s.LocalBase(), s.LocalBase(), configureBody(s, s.WebBind, s.WebPort, s.DNSBind[0], s.DNSPort))
+		return r.wizardOrVerify(ctx, s, s.LocalBase(), s.LocalBase(), r.wizardBody(s))
 	})
 	if err != nil {
 		return roles.Outcome{}, err
 	}
 	return roles.Outcome{Version: version, Enabled: true}, nil
+}
+
+// bareFirstRun starts a freshly installed service and runs its wizard. The
+// wizard listens on WizardBase until configured; the spec's real web address is
+// applied afterwards by the bind fix in convergeBare.
+func (r *Role) bareFirstRun(ctx context.Context, s *Spec, report roles.Reporter) error {
+	if _, _, err := r.Host.R.Run(ctx, "systemctl", "start", UnitName); err != nil {
+		return err
+	}
+	report("configuring", "running the first-run wizard")
+	if err := r.waitWeb(ctx, r.WizardBase); err != nil {
+		return err
+	}
+	_, err := r.wizardOrVerify(ctx, s, r.WizardBase, s.LocalBase(), r.wizardBody(s))
+	return err
+}
+
+// wizardBody is the first-run configuration. AdGuard refuses a web address
+// whose port is the one its wizard is listening on (0.0.0.0:3000) unless the
+// address is identical, because it checks that the new address can be bound
+// and the wildcard listener is in the way ("port 3000 is not available"). A
+// spec with web port 3000 and a loopback bind (the default) therefore failed
+// on a fresh host while any other port worked. For that port the wizard is
+// given the wizard's own address; the bind fix that follows every wizard run
+// (sameBinds, then aghyaml.ApplyFile and a restart) moves it to the spec's.
+func (r *Role) wizardBody(s *Spec) []byte {
+	ip, port := s.WebBind, s.WebPort
+	if wp := r.wizardPort(); port == wp {
+		ip = "0.0.0.0"
+	}
+	return configureBody(s, ip, port, s.DNSBind[0], s.DNSPort)
+}
+
+// wizardPort is the port the first-run wizard listens on.
+func (r *Role) wizardPort() int {
+	u, err := url.Parse(r.WizardBase)
+	if err != nil {
+		return 3000
+	}
+	p, err := strconv.Atoi(u.Port())
+	if err != nil {
+		return 3000
+	}
+	return p
 }
 
 func (r *Role) installBare(ctx context.Context) error {

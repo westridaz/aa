@@ -270,8 +270,11 @@ func TestHostNetworkConvergeRunsWizardWithRealBindsAndFixesYAML(t *testing.T) {
 		} `json:"dns"`
 	}
 	_ = json.Unmarshal((*bodies)[0], &cfg)
-	if cfg.Web.IP != "127.0.0.1" || cfg.Web.Port != port || cfg.DNS.IP != "0.0.0.0" || cfg.DNS.Port != 53 {
-		t.Fatalf("wizard body must carry the spec's binds, got %s", (*bodies)[0])
+	// The mock's listener is both the wizard and the final address (the
+	// web-port-3000 case), so the wizard is given the wizard's own wildcard
+	// address and the yaml fix below moves it to the spec's 127.0.0.1.
+	if cfg.Web.IP != "0.0.0.0" || cfg.Web.Port != port || cfg.DNS.IP != "0.0.0.0" || cfg.DNS.Port != 53 {
+		t.Fatalf("wizard body must carry the wizard's address on the wizard port, got %s", (*bodies)[0])
 	}
 	calls := dockerCalls(fake)
 	want := []string{
@@ -469,5 +472,137 @@ func TestConfiguredInstanceIsMovedToANewWebPort(t *testing.T) {
 	calls := strings.Join(dockerCalls(fake), "|")
 	if !strings.Contains(calls, "docker stop adguardhome|docker start adguardhome") {
 		t.Fatalf("expected a restart around the edit: %s", calls)
+	}
+}
+
+// strictWizardMock imitates AdGuard Home's first-run check: the wizard listens
+// on the wildcard address of its port, and a configure request for the same
+// port with any other address fails with HTTP 400 "port is not available",
+// because the new address cannot be bound while the wildcard listener holds
+// the port. A request for that port on the wildcard address, or for any other
+// port, is accepted.
+func strictWizardMock(t *testing.T, onConfigure func(port int)) (*httptest.Server, int, *[][]byte) {
+	t.Helper()
+	configured := false
+	var bodies [][]byte
+	var port int
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/control/install/get_addresses":
+			if configured {
+				w.WriteHeader(404)
+				return
+			}
+			w.WriteHeader(200)
+		case "/control/install/configure":
+			body, _ := io.ReadAll(r.Body)
+			var cfg struct {
+				Web struct {
+					IP   string `json:"ip"`
+					Port int    `json:"port"`
+				} `json:"web"`
+			}
+			_ = json.Unmarshal(body, &cfg)
+			if cfg.Web.Port == port && cfg.Web.IP != "0.0.0.0" {
+				w.WriteHeader(400)
+				_, _ = w.Write([]byte("port is not available"))
+				return
+			}
+			bodies = append(bodies, body)
+			configured = true
+			if onConfigure != nil {
+				onConfigure(cfg.Web.Port)
+			}
+			w.WriteHeader(200)
+		case "/control/status":
+			if !configured {
+				http.Redirect(w, r, "/install.html", http.StatusFound)
+				return
+			}
+			if u, p, ok := r.BasicAuth(); !ok || u != "admin" || p != "pw" {
+				w.WriteHeader(403)
+				return
+			}
+			_, _ = w.Write([]byte(`{"version":"v0.107.80"}`))
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	t.Cleanup(ts.Close)
+	_, portStr, _ := net.SplitHostPort(strings.TrimPrefix(ts.URL, "http://"))
+	port, _ = strconv.Atoi(portStr)
+	return ts, port, &bodies
+}
+
+func TestFreshHostNetworkOnTheWizardPortWithLoopbackBindConverges(t *testing.T) {
+	confDir := t.TempDir() // no yaml yet: a fresh install
+	yamlPath := filepath.Join(confDir, "AdGuardHome.yaml")
+	// What AdGuard writes when the wizard is applied: the address it was given.
+	ts, port, bodies := strictWizardMock(t, func(p int) {
+		_ = os.WriteFile(yamlPath, []byte("http:\n  address: 0.0.0.0:"+strconv.Itoa(p)+"\ndns:\n  bind_hosts:\n    - 0.0.0.0\n  port: 53\n"), 0o600)
+	})
+	fake, _ := hostFake(confDir)
+	r := quietRole(fake)
+	r.WizardBase = ts.URL
+	s := &Spec{Enabled: true, InstallMethod: "docker", Image: DefaultImage, WebBind: "127.0.0.1", WebPort: port,
+		DNSBind: []string{"0.0.0.0"}, DNSPort: 53, AdminUsername: "admin", AdminPassword: "pw", Network: "host"}
+	if _, err := r.Converge(context.Background(), s, "h1", func(string, string) {}); err != nil {
+		t.Fatalf("fresh provisioning on the wizard port must succeed: %v", err)
+	}
+	if len(*bodies) != 1 {
+		t.Fatalf("wizard ran %d times", len(*bodies))
+	}
+	raw, _ := os.ReadFile(yamlPath)
+	have, err := aghyaml.Read(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if have.HTTPAddress != "127.0.0.1:"+strconv.Itoa(port) {
+		t.Fatalf("the spec's loopback web address must be applied after the wizard, yaml has %q", have.HTTPAddress)
+	}
+}
+
+func TestBareFirstRunOnTheWizardPortSendsTheWizardAddress(t *testing.T) {
+	ts, port, bodies := strictWizardMock(t, nil)
+	r := quietRole(&execx.Fake{})
+	r.WizardBase = ts.URL
+	s := &Spec{Enabled: true, InstallMethod: "bare_metal", WebBind: "127.0.0.1", WebPort: port,
+		DNSBind: []string{"0.0.0.0"}, DNSPort: 53, AdminUsername: "admin", AdminPassword: "pw"}
+	if err := r.bareFirstRun(context.Background(), s, func(string, string) {}); err != nil {
+		t.Fatalf("bare first run on the wizard port must succeed: %v", err)
+	}
+	if len(*bodies) != 1 || !strings.Contains(string((*bodies)[0]), `"ip":"0.0.0.0","port":`+strconv.Itoa(port)) {
+		t.Fatalf("wizard body: %q", *bodies)
+	}
+}
+
+func TestWizardBodyKeepsTheSpecAddressOffTheWizardPort(t *testing.T) {
+	r := quietRole(&execx.Fake{}) // WizardBase is the default, :3000
+	web := func(s *Spec) (string, int) {
+		var cfg struct {
+			Web struct {
+				IP   string `json:"ip"`
+				Port int    `json:"port"`
+			} `json:"web"`
+		}
+		_ = json.Unmarshal(r.wizardBody(s), &cfg)
+		return cfg.Web.IP, cfg.Web.Port
+	}
+	for _, c := range []struct {
+		bind     string
+		port     int
+		wantIP   string
+		wantPort int
+	}{
+		{"127.0.0.1", 3000, "0.0.0.0", 3000}, // the failing case: now the wizard's own address
+		{"0.0.0.0", 3000, "0.0.0.0", 3000},
+		{"127.0.0.1", 80, "127.0.0.1", 80}, // any other port: the spec's address, as before
+		{"0.0.0.0", 80, "0.0.0.0", 80},
+		{"127.0.0.1", 8080, "127.0.0.1", 8080},
+	} {
+		ip, port := web(&Spec{WebBind: c.bind, WebPort: c.port, DNSBind: []string{"0.0.0.0"}, DNSPort: 53, AdminUsername: "a", AdminPassword: "p"})
+		if ip != c.wantIP || port != c.wantPort {
+			t.Errorf("bind %s port %d: wizard gets %s:%d, want %s:%d", c.bind, c.port, ip, port, c.wantIP, c.wantPort)
+		}
 	}
 }

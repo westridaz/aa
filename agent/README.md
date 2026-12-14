@@ -238,3 +238,11 @@ The wait-loop timeout now carries the last transport error.
 Command errors: `execx.Real` reports only the last meaningful stderr line
 (skipping docker's "Run '... --help'" hint); set `AGENT_DEBUG=1` on the service
 to log the full stderr of every failed command.
+
+### Fresh install on web port 3000
+
+AdGuard Home's first-run wizard listens on `0.0.0.0:3000`. When the spec's web
+port is also 3000 the agent gives the wizard that wildcard address and applies
+the spec's `web_bind` afterwards through the usual `AdGuardHome.yaml` bind fix;
+asking the wizard for `127.0.0.1:3000` directly is refused (the port is held by
+the wizard itself). Any other web port is sent to the wizard unchanged.
