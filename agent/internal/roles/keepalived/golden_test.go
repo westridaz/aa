@@ -8,7 +8,7 @@ package keepalived
 // stood at the start of the encrypted-DNS work (see
 // docs/design/encrypted-dns-phase1-baseline.md). They are the contract that a
 // legacy specification (no `services`) keeps producing the same bytes. They
-// also record today's known quirks on purpose (unicast_src_ip without peers, a global first IPv6 VIP): a change
+// also record today's known quirks on purpose (a global first IPv6 VIP; the unicast_src_ip-without-peers quirk was corrected in Phase 4A.1): a change
 // to any of them is a deliberate, separately approved checkpoint, and it
 // regenerates the affected files in the same commit:
 //

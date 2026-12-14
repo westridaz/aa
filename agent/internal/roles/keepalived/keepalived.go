@@ -501,8 +501,12 @@ func Render(s *Spec, iface string) string {
 		fmt.Fprintf(&b, "  priority %d\n", s.Priority)
 		b.WriteString("  advert_int 1\n")
 		fmt.Fprintf(&b, "  authentication {\n    auth_type PASS\n    auth_pass %s\n  }\n", s.AuthPass)
-		fmt.Fprintf(&b, "  unicast_src_ip %s\n", s.SrcIP)
+		// A single director has no peers. keepalived treats unicast_src_ip
+		// without any unicast_peer as "unicast with no peers, defaulting to
+		// multicast" (deprecated warning, config-test exit 5), so the source
+		// address is written only together with at least one peer.
 		if len(s.Peers) > 0 {
+			fmt.Fprintf(&b, "  unicast_src_ip %s\n", s.SrcIP)
 			b.WriteString("  unicast_peer {\n")
 			for _, p := range s.Peers {
 				fmt.Fprintf(&b, "    %s\n", p)
