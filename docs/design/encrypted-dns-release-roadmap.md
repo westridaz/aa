@@ -26,6 +26,8 @@ Starting point (done): explicit service model and capability negotiation (P2), T
 4. Operator records the dev isolation deviation (B8).
 
 ## R1 — Activation gates and failure-path automation (no new protocol yet)
+
+**Status: implemented and CI-green at the R1 checkpoint (`encrypted-dns-r1.md`); live qualification (B2, B5, B8) still outstanding.**
 1. Manager: before any encrypted service is pushed, re-verify capability on **every enabled director** with a fresh `info`; stale or missing = refuse.
 2. Capability loss or downgrade after apply: stop pushing, report not-in-sync, never silently drop an encrypted service.
 3. Agent: a director that lacks the encrypted capabilities must not become MASTER with an incomplete service set (VRRP priority drop / `track_script` that fails when the applied service set is incomplete). This is the failure mode that causes outages.
