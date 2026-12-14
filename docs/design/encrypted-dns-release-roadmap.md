@@ -45,6 +45,8 @@ Design: IPVS direct routing for TCP/853 to backends terminating TLS themselves (
 4. Live lab (single scripted run): real AdGuard DoT through the VIPs from an external client with system trust store; IPv4 and IPv6.
 
 ## R3 — Restricted DoH gateway on each DNS backend (agent-managed)
+
+**Status: implemented (disabled by default) and CI-green at the R3 checkpoint (`encrypted-dns-r3.md`); live qualification and R5 certificate handling outstanding.**
 Operator decision: **no TLS termination on the directors.** The IPVS Direct Routing architecture is preserved; directors stay lightweight and never hold a private TLS key. TCP/443 is load balanced by IPVS next to the other services,
 and each backend runs the gateway.
 
