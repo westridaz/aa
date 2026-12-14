@@ -31,34 +31,34 @@ Variables come from `. ./env.sh`.
 
 ## 0. Identity of what is being tested
 
-### 0.1 Image (run 49243970785, workflow "Build and publish image", success)
+### 0.1 Image (run 49345760648, workflow "Build and publish image", success)
 
 | | |
 |---|---|
-| Built from commit | `ca4115d578bf47cbbd78a0239878cf9942e1ba37` (`org.opencontainers.image.revision`) |
+| Built from commit | `e8042baac5e8eb3954a20d1773070fb1e4cf833a` (`org.opencontainers.image.revision`) |
 | Repository | `ghcr.io/westridaz/aa` (private repository; the package needs a token with `read:packages`) |
-| Tags pushed by that run | `testing-encrypted-dns` and `sha-ca4115d` |
-| **Immutable digest (OCI index)** | `sha256:4e3cbaa5db0e841bbdf77e3aec4d470cc3cddc1d253979a65a7b26c62572e582` |
-| Pin to use | `ghcr.io/westridaz/aa@sha256:4e3cbaa5db0e841bbdf77e3aec4d470cc3cddc1d253979a65a7b26c62572e582` |
+| Tags pushed by that run | `testing-encrypted-dns` and `sha-e8042ba` |
+| **Immutable digest (OCI index)** | `sha256:a39c2caf2715b19bfefaa9759737e3f5ed7308092633429f79cb2dfb80889701` |
+| Pin to use | `ghcr.io/westridaz/aa@sha256:a39c2caf2715b19bfefaa9759737e3f5ed7308092633429f79cb2dfb80889701` |
 | Platform | built on the runner (linux/amd64); the agent binaries inside cover amd64, arm64 and arm |
 
 **Use the digest, not a tag.** `testing-encrypted-dns` is a moving tag: every push to the branch
 re-points it, including the push that adds this document (a docs-only commit gives a new image
-digest with identical agent binaries). `sha-ca4115d` is stable but still a tag. `latest` is only
+digest with identical agent binaries). `sha-e8042ba` is stable but still a tag. `latest` is only
 ever pushed from the default branch (`main`, unchanged), so `latest` has not moved.
 
-The digest above is taken from the job log of run 49243970785 (`pushing manifest for
-...@sha256:4e3cba...`, `containerimage.digest`). The sandbox cannot query GHCR, so **step A1 below
+The digest above is taken from the job log of run 49345760648 (`pushing manifest for
+...@sha256:a39c2c...`, `containerimage.digest`). The sandbox cannot query GHCR, so **step A1 below
 re-verifies it from the registry** before anything else depends on it.
 
 ### 0.2 Agent version and artifacts
 
 The agent version is `git log -1 --format=%H -- agent` (see `.github/workflows/docker.yml`): the last
-commit that touched `agent/`. For this image that is **`ca4115d578bf47cbbd78a0239878cf9942e1ba37`**
-(the Phase 4A.1 renderer-correction commit; it supersedes the Phase 4A agent `7e9f6b53…` and the first Phase 4B image `sha256:9c015ba3…eac1b4`, which must **no longer be used**). It is linked into every binary
+commit that touched `agent/`. For this image that is **`e8042baac5e8eb3954a20d1773070fb1e4cf833a`**
+(the R0 commit (web port 3000 wizard fix); it supersedes the Phase 4A.1 agent `ca4115d5…`, which is the artifact that was actually tested live, and the Phase 4A agent `7e9f6b53…` and the first Phase 4B image `sha256:9c015ba3…eac1b4`, which must **no longer be used**). It is linked into every binary
 (`-X ...server.Version=`) and written to `/app/agent-bin/VERSION`.
 
-This document adds files under `docs/` only, so **the agent version stays `ca4115d…` for as long as
+This document adds files under `docs/` only, so **the agent version stays `e8042baa…` for as long as
 no later commit touches `agent/`.** Any later `agent/` change (including a test-only one) produces
 a new version and a different binary; see 9.4.
 
@@ -152,15 +152,15 @@ you run it.
 echo "$GHCR_TOKEN" | docker login ghcr.io -u westridaz --password-stdin     # token with read:packages only; never paste it into a file
 docker pull "$AA_IMAGE"
 docker image inspect "$AA_IMAGE" --format '{{index .RepoDigests 0}}  {{.Os}}/{{.Architecture}}  rev={{index .Config.Labels "org.opencontainers.image.revision"}}'
-#   expect: ghcr.io/westridaz/aa@sha256:4e3cbaa5db0e841bbdf77e3aec4d470cc3cddc1d253979a65a7b26c62572e582  linux/amd64  rev=ca4115d578bf47cbbd78a0239878cf9942e1ba37
+#   expect: ghcr.io/westridaz/aa@sha256:a39c2caf2715b19bfefaa9759737e3f5ed7308092633429f79cb2dfb80889701  linux/amd64  rev=e8042baac5e8eb3954a20d1773070fb1e4cf833a
 mkdir -p ~/aa-artifacts && cd ~/aa-artifacts
 CID=$(docker create "$AA_IMAGE") && docker cp "$CID:/app/agent-bin/." ./agent-bin && docker rm "$CID"
-cat agent-bin/VERSION                      # expect ca4115d578bf47cbbd78a0239878cf9942e1ba37
+cat agent-bin/VERSION                      # expect e8042baac5e8eb3954a20d1773070fb1e4cf833a
 sha256sum agent-bin/adguard-admin-agent-linux-*     # RECORD these three values
 chmod +x agent-bin/adguard-admin-agent-linux-amd64 && ./agent-bin/adguard-admin-agent-linux-amd64 version   # same value as VERSION
 ```
 
-PASS: the digest and revision match exactly and `VERSION` is `ca4115d…`. **FAIL (stop): any difference.** In that case the digest in this
+PASS: the digest and revision match exactly and `VERSION` is `e8042baa…`. **FAIL (stop): any difference.** In that case the digest in this
 document is wrong or the registry content changed; do not continue until it is explained. The amd64 binary is also what you copy to TEST-LB
 for T17 (`scp agent-bin/adguard-admin-agent-linux-amd64 <LB>:`).
 
@@ -187,7 +187,7 @@ database being created; no errors about keys. `restart: "no"` is deliberate.
 ### 2.3 Reachability: dev manager behind NPMplus only
 
 Decided: the dev manager is published at **`https://aa-dev.fournine.cloud`** through NPMplus (10.0.10.115). Plain HTTP (revision 1's option B)
-is dropped. The dev database, dev CA and dev keys are new (2.2). The image is the pinned digest of run 49243970785.
+is dropped. The dev database, dev CA and dev keys are new (2.2). The image is the pinned digest of run 49345760648.
 
 ```bash
 # [DEV] .env  (see dev-manager/env.example)
@@ -213,8 +213,8 @@ The two TEST hosts must resolve `aa-dev.fournine.cloud` to NPMplus and reach it 
 (any HTTP status proves reachability; a TLS error means the proxy certificate is not trusted by that host, so fix that, never use `-k`). The manager
 reaches an agent at the **address recorded at enrolment** (an IP: 3.4 sets it to `10.0.1.170` / `10.0.1.175`).
 
-**Compose variables, verified against the pinned image's source.** The pinned source `ca4115d` is identical to `HEAD` for
-`backend frontend agent Dockerfile .github` (`git diff --stat ca4115d HEAD -- backend frontend agent Dockerfile .github` is empty). All 17
+**Compose variables, verified against the pinned image's source.** The pinned source `e8042ba` is identical to `HEAD` for
+`backend frontend agent Dockerfile .github` (`git diff --stat e8042ba HEAD -- backend frontend agent Dockerfile .github` is empty). All 17
 variables set in `dev-manager/docker-compose.yml` (`DATABASE_URL SECRET_KEY FERNET_KEY ADMIN_USERNAME ADMIN_PASSWORD PUBLIC_BASE_URL FRONTEND_URL
 CORS_ORIGINS TRUSTED_PROXIES AGENT_AUTO_UPDATE AUTO_UPDATE_ENABLED AUTO_UPDATE_DEFAULT DEFAULT_PRUNE SYNC_INTERVAL_SECONDS OIDC_ENABLED
 HA_COMPAT_ENABLED METRICS_TOKEN`) are real fields of `app/config.py:Settings`, and `Settings()` instantiated with them. The settings class ignores
@@ -230,7 +230,7 @@ and `DEFAULT_PRUNE` to false: the compose file sets the first two to `"false"` e
 # A2.1 [DEV] the manager is the pinned image and serves its own agent build
 docker inspect aa-dev-manager --format '{{.Image}} {{.Config.Image}}'
 curl -s "$DEV_PUBLIC_BASE_URL/api/agents/download/manifest"
-#   expect: "version":"ca4115d578bf47cbbd78a0239878cf9942e1ba37" and three linux/* entries. Record sha256 + size.
+#   expect: "version":"e8042baac5e8eb3954a20d1773070fb1e4cf833a" and three linux/* entries. Record sha256 + size.
 
 # A2.2 [DEV] separate data
 docker volume ls | grep aa_dev_data          # the dev volume exists
@@ -387,7 +387,7 @@ TEST-DNS is **not** added by hand: it arrives through its provisioning token (3.
 You have stated that TEST-DNS was provisioned by the production agent, that you prefer to keep agent management, and that no separate loopback
 VIP script is wanted. The source was read to decide whether the existing AdGuard Home can move to the dev manager without a wipe or reinstall.
 **Conclusion: yes, a re-enrolment is non-destructive provided the conditions in 3.4.2 hold, and `dns-migration-precheck.py` tells you before
-anything is touched whether they do.** Everything below is from the pinned source (`ca4115d`); the items marked *live-only* cannot be proven from here.
+anything is touched whether they do.** Everything below is from the pinned source (`e8042ba`); the items marked *live-only* cannot be proven from here.
 
 #### 3.4.1 What the source shows
 
@@ -512,14 +512,14 @@ sudo systemctl stop adguard-admin-agent                    # a stopped agent can
 sudo install -d -m 0755 /opt/aa-test
 sudo curl -fsSL https://aa-dev.fournine.cloud/api/agents/download/linux/amd64 -o /opt/aa-test/adguard-admin-agent-new && sudo chmod 755 /opt/aa-test/adguard-admin-agent-new
 sha256sum /opt/aa-test/adguard-admin-agent-new             # must equal the manifest's linux/amd64 (A2.1)
-/opt/aa-test/adguard-admin-agent-new version               # expect ca4115d578bf47cbbd78a0239878cf9942e1ba37
+/opt/aa-test/adguard-admin-agent-new version               # expect e8042baac5e8eb3954a20d1773070fb1e4cf833a
 sudo /opt/aa-test/adguard-admin-agent-new enroll --url https://aa-dev.fournine.cloud --token <dev token> --listen <same as agent.json> \
      --address 10.0.1.170 --name test-lb --config-dir /etc/adguard-admin-agent.dev --state-dir /tmp/aa-enroll-scratch
 sudo mv /etc/adguard-admin-agent /etc/adguard-admin-agent.stable-bak        # also in the 3.2 archive
 sudo mv /etc/adguard-admin-agent.dev /etc/adguard-admin-agent
 sudo cp -p /usr/local/bin/adguard-admin-agent /usr/local/bin/adguard-admin-agent.stable-bak     # the agent's self-update keeps NO backup of the old binary
 sudo install -m 0755 /opt/aa-test/adguard-admin-agent-new /usr/local/bin/adguard-admin-agent.new && sudo mv /usr/local/bin/adguard-admin-agent.new /usr/local/bin/adguard-admin-agent
-/usr/local/bin/adguard-admin-agent version                  # expect ca4115d578bf47cbbd78a0239878cf9942e1ba37
+/usr/local/bin/adguard-admin-agent version                  # expect e8042baac5e8eb3954a20d1773070fb1e4cf833a
 sudo grep control_plane_url /etc/adguard-admin-agent/agent.json   # expect the DEV manager URL
 # [LB] watch the first start in a second terminal:  journalctl -u adguard-admin-agent -f ; journalctl -u keepalived -f ; ip monitor address
 sudo systemctl start adguard-admin-agent && systemctl is-active adguard-admin-agent
@@ -538,7 +538,7 @@ Then `[DEV]`: the TEST-LB host appears under Hosts; fetch status with the dev cl
 # [DEV]/[OPS] helper used by every test below   (AAHOST defaults to TEST-LB; export AAHOST=10.0.1.175 for TEST-DNS)
 aa() { curl -sS --max-time 10 --cacert ~/aa-mtls/ca.crt --cert ~/aa-mtls/client.crt --key ~/aa-mtls/client.key "https://${AAHOST:-10.0.1.170}:8443$1"; }
 aa /v1/info | jq '{agent_version, arch, capabilities}'
-#   expect agent_version = ca4115d…; capabilities contains "ipvs.services.v1" and does NOT contain "ipvs.dot-probe.v1"
+#   expect agent_version = e8042baa…; capabilities contains "ipvs.services.v1" and does NOT contain "ipvs.dot-probe.v1"
 aa /v1/keepalived | jq '.. | objects | select(has("config_transaction")) | .config_transaction'
 ```
 
@@ -966,7 +966,7 @@ Step 3 — the agent's own probe (the code the future health check will run), fr
 ```bash
 # [LB]
 sudo install -d /opt/aa-test && sudo install -m 0755 ./adguard-admin-agent-linux-amd64 /opt/aa-test/adguard-admin-agent-new
-P=/opt/aa-test/adguard-admin-agent-new; $P version      # expect ca4115d5…
+P=/opt/aa-test/adguard-admin-agent-new; $P version      # expect e8042baa…
 $P probe-dns --proto dot --tls-name dns-test.fournine.cloud --timeout 5s 10.0.1.175:853;                    echo "v4 dot exit=$?"
 $P probe-dns --proto dot --tls-name dns-test.fournine.cloud --timeout 5s '[2a02:a469:614a:1001::175]:853'; echo "v6 dot exit=$?"
 $P probe-dns --proto dot --tls-name dns-test.fournine.cloud --avoid 10.0.1.165,2a02:a469:614a:1001::165 --timeout 5s 10.0.1.175:853; echo "avoid exit=$?"

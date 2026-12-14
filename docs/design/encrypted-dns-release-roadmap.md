@@ -11,15 +11,15 @@ Starting point (done): explicit service model and capability negotiation (P2), T
 | # | Blocker | Closed by |
 |---|---|---|
 | B1 | Activation gates 1–5 and 7 from the 3B list (fresh capability check across all directors, capability loss/downgrade, no incompatible MASTER, applied-service verification after restart, no false convergence) | R1 |
-| B2 | No live-qualified rollback/recovery (waived in P4B) | R1 fault-injection tests **and** one live rollback + one live reboot test on TEST-LB (small, scripted) |
-| B3 | DoH gateway exposing anything but `/dns-query` | R3 |
+| B2 | No live-qualified rollback/recovery (waived in P4B) | R1 fault-injection tests **and** one focused scripted live rollback test and one live reboot test; **both must actually pass** (no return to T01–T17) |
+| B3 | DoH gateway exposing anything but `/dns-query`, or AdGuard administration reachable through a VIP | R3 |
 | B4 | Certificate renewal with no hot reload / no last-good retention | R5 |
-| B5 | Fresh AdGuard provisioning failure on web port 3000 | R0 |
+| B5 | Fresh AdGuard provisioning failure on web port 3000 | R0: corrected, **live verification pending** |
 | B6 | No real AdGuard DoT/DoQ/DoH listener ever exercised through IPVS | R2/R4 lab |
 | B7 | Agent release versioning is commit-based, not artifact-based | R6 |
-| B8 | Dev/lab isolation not verified (P4B finding 5) | R0 |
+| B8 | Dev manager network isolation not established; no audit evidence that production agents were not contacted (P4B finding 5) | `encrypted-dns-r0.md` section 4: evidence + re-established isolation, without touching the production manager or NPMplus |
 
-## R0 — Close known findings (small, first)
+## R0 — Close known findings (implemented; see `encrypted-dns-r0.md`)
 1. Root-cause and fix the web-port-3000 provisioning failure (finding 1); regression test; keep port 80 documented until fixed.
 2. Understand the "sync daemon already running" reload warning; make reload idempotent or document it as benign with a test.
 3. Decide the IPv6 link-local VIP correction (finding 2): implement with tests or record as accepted for Keepalived 2.3.x.
@@ -31,7 +31,7 @@ Starting point (done): explicit service model and capability negotiation (P2), T
 3. Agent: a director that lacks the encrypted capabilities must not become MASTER with an incomplete service set (VRRP priority drop / `track_script` that fails when the applied service set is incomplete). This is the failure mode that causes outages.
 4. Applied-service verification after agent restart (persist and re-verify, not just in memory); no false "in sync" during recovery.
 5. Fault-injection tests (mocked service manager) for rollback, LKG restore, verification timeout, power loss mid-transaction. Keep the 10 s window.
-6. Live: one scripted rollback test and one reboot test on TEST-LB (the minimum that replaces the waived T-tests; not the full programme).
+6. Live (operator-approved minimum, both must pass): one focused scripted rollback test and one reboot test on TEST-LB; around each reload also record `ipvsadm -Ln --daemon` and `net.ipv4.vs.backup_only` before and after (R0 finding 2). Not the full T01–T17 programme.
 
 ## R2 — Native DoT (TCP 853) activation
 Design: IPVS direct routing for TCP/853 to backends terminating TLS themselves (AdGuard Home), health via the existing DoT probe. The director never holds private keys.
@@ -40,17 +40,27 @@ Design: IPVS direct routing for TCP/853 to backends terminating TLS themselves (
 3. Tests: renderer goldens, status/drain, gate refusal when capability is missing, probe failure removes the real server.
 4. Live lab (single scripted run): real AdGuard DoT through the VIPs from an external client with system trust store; IPv4 and IPv6.
 
-## R3 — Restricted DoH gateway
-Problem: DoH is HTTPS on 443; passing 443 straight through would expose AdGuard's admin UI/API through the client-facing VIP. Required: a gateway on the director (small reverse proxy, TLS terminated with the service certificate) that allows **only** `GET/POST /dns-query` (and nothing else: no `/control`, no UI, no redirects), forwards to a backend DoH or to plain DNS, with request-size and rate limits, and no admin credentials ever forwarded.
-1. Agent role `doh_gateway` with an allowlist-by-construction route table; everything else returns 404 without touching a backend.
-2. Tests: path/method allowlist (including encoded paths, `//`, `..`, HTTP/1.1 smuggling, `Host` mismatch), body size, timeouts, HTTP/2; an explicit test that every AdGuard admin path is unreachable.
-3. Security review before activation (see Security checks).
-4. Live: DoH through the VIP; admin path through the VIP must fail.
+## R3 — Restricted DoH gateway on each DNS backend (agent-managed)
+Operator decision: **no TLS termination on the directors.** The IPVS Direct Routing architecture is preserved; directors stay lightweight and never hold a private TLS key. TCP/443 is load balanced by IPVS next to the other services,
+and each backend runs the gateway.
+
+Design:
+1. **Agent-managed component** (`doh_gateway` role) on every DNS backend. It terminates TLS with the **existing backend service certificate** (the one AdGuard Home's DoT/DoQ use; same files, read-only, no second key).
+2. **Request allowlist by construction:** only `GET` and `POST` on exactly `/dns-query` (RFC 8484: `GET ?dns=…`, `POST application/dns-message`). Everything else is answered locally with 404/405 and **never forwarded**: no `/control`, no UI, no other path, no `CONNECT`, no `Upgrade`, no
+   absolute-form targets, no encoded or dot-segment variants. Bounded header and body sizes, request and idle timeouts, connection and rate limits.
+3. **Forwarding only to a protected local AdGuard Home DNS endpoint** (loopback/Unix socket DNS-over-HTTP or plain DNS on `127.0.0.1`), never to AdGuard's administration listener. No admin credentials are ever sent.
+4. **Client identity:** the gateway replaces `X-Forwarded-For`/`Forwarded`/`X-Real-IP` from the client with the real peer address (trusted local proxy integration, e.g. AdGuard's trusted-proxies setting limited to the loopback hop); inbound values are discarded, never appended to.
+5. **Exposure guard:** AdGuard's web/admin listener must not be reachable on the VIP. The agent verifies that TCP/443 on the VIP address is served by the gateway and that the admin port is not bound on a client-facing address (bind guard on the backend, and a negative probe from the director side); activation is refused otherwise. IPVS and the director firewall never expose the admin port.
+6. **Direct-node health probe:** the director probes each backend's own address (not the VIP) with a strict TLS handshake (system trust store, name verification, no skip-verify) followed by a real DoH query on `/dns-query`, plus a negative check that a non-DNS path is refused. The backend reports **gateway readiness** (listening, certificate loaded and valid, upstream reachable) and is only added to IPVS when ready.
+7. **Certificate hot reload:** the gateway reloads on renewal without dropping established connections, keeps the last good certificate if the new one is invalid or mismatched, and reports certificate state in status (R5).
+8. **Strict TLS validation:** TLS 1.2+ (1.3 preferred), no weak ciphers, ALPN `h2`/`http/1.1`, no renegotiation, no session tickets across certificates beyond the standard lifetime.
+9. **Activation is gated:** DoH stays refused until the gateway, certificate handling (R5) and exposure protections all exist and pass their tests. R3 activation is explicitly gated on the R5 certificate requirements.
+Tests: path/method allowlist matrix (encoded paths, `//`, `..`, smuggling, `Host` mismatch, absolute-form, `Upgrade`), forwarded-header replacement, size and timeout limits, HTTP/2, readiness gating, admin-port non-exposure, certificate reload and last-good retention, probe positive and negative. Security review before activation.
 
 ## R4 — Native DoQ (UDP 853)
 Hardest because QUIC connections are bound to 4-tuples and clients may migrate.
-1. Decide affinity: IPVS UDP persistence (source-hash/`persistent`) so a connection stays on one backend; document that connection migration to a new source address may reset the connection (client retries).
-2. DoQ health probe (QUIC handshake + one query), modelled on the DoT probe; fail closed.
+1. Affinity: IPVS UDP persistence (source-based) so a connection stays on one backend. **Operator decision: connection resets during client address migration are accepted for the first release and documented as a limitation; transparent QUIC connection migration is not promised.** Failover behaviour is defined and tested (backend removal resets its connections; clients retry), and security limits (rate, amplification, handshake limits) are set.
+2. Strict QUIC health probe (QUIC handshake with certificate and name verification + one query), modelled on the DoT probe; fail closed.
 3. Renderer for UDP/853 alongside TCP/853 (coexist, already allowed by the service model); tests and goldens.
 4. Live: DoQ client against real AdGuard through the VIP; failover and backend removal behaviour recorded.
 
@@ -80,8 +90,8 @@ Hardest because QUIC connections are bound to 4-tuples and clients may migrate.
 - Certificate distribution through the existing receiver; firewall rules for 53, 853 (TCP/UDP) and 443 (gateway only).
 - Manager and all agents at a capability-compatible version before activation; activation per zone, canary first.
 
-## Decisions needed from the operator
-1. Is one live rollback and one live reboot test (R1.6) acceptable as the minimum to close B2, or is a documented permanent waiver preferred (it would stay a release-note limitation)?
-2. DoH gateway: terminate TLS on the director (needs the key there) or relay to a backend DoH endpoint? Recommendation: terminate on the director with a dedicated certificate, forwarding plain DNS to backends.
-3. DoQ affinity: accept "migration may reset" (recommended) or require migration-safe routing (large work, not recommended for first release).
-4. Order: recommended R0, R1, R2 (DoT), R3 (DoH), R5, R4 (DoQ), R6. DoQ last because it is the riskiest and least essential.
+## Operator decisions (approved)
+1. Live recovery minimum: one focused scripted live rollback test and one live reboot test; both must pass before blocker B2 closes. No return to the extended manual programme.
+2. DoH: **no director-side TLS termination.** Gateway on each backend, agent-managed, IPVS-load-balanced TCP/443 (R3 above).
+3. DoQ: connection resets on client address migration accepted for the first release and documented; affinity, failover, strict QUIC probes and security limits implemented.
+4. Order: R0, R1, R2, R3, R5, R4, R6. R3 activation stays gated until the R5 certificate requirements are satisfied.
