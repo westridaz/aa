@@ -89,14 +89,32 @@ func newPKI(t *testing.T) *testPKI {
 	return p
 }
 
+var (
+	portsMu   sync.Mutex
+	portsUsed = map[int]bool{}
+)
+
+// freePort returns a free loopback port that no earlier call in this test binary returned,
+// so two ports requested for one configuration can never be the same number.
 func freePort(t *testing.T) int {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	for i := 0; i < 50; i++ {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := l.Addr().(*net.TCPAddr).Port
+		l.Close()
+		portsMu.Lock()
+		dup := portsUsed[p]
+		portsUsed[p] = true
+		portsMu.Unlock()
+		if !dup {
+			return p
+		}
 	}
-	defer l.Close()
-	return l.Addr().(*net.TCPAddr).Port
+	t.Fatal("no unused port")
+	return 0
 }
 
 // fakeAdGuard is a stand-in for AdGuard Home: DoH on /dns-query and an

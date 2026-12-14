@@ -26,6 +26,11 @@ import (
 type CertState struct {
 	Loaded   bool      `json:"loaded"`
 	NotAfter time.Time `json:"not_after,omitempty"`
+	// Fingerprint (SHA-256 of the serving leaf) lets the agent see which generation is live.
+	Fingerprint string `json:"fingerprint,omitempty"`
+	// Reloads counts accepted replacements; LastReject is the reason word of the latest refused one.
+	Reloads    int    `json:"reloads,omitempty"`
+	LastReject string `json:"last_reject,omitempty"`
 	// Reason is a fixed vocabulary word when not loaded or not valid, never a path or key detail.
 	Reason string `json:"reason,omitempty"`
 }

@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -89,7 +90,10 @@ type Config struct {
 	AdminPorts []int `json:"admin_ports"`
 	// StatusFile receives the gateway's readiness as JSON, atomically.
 	StatusFile string `json:"status_file,omitempty"`
-	Limits     Limits `json:"limits,omitempty"`
+	// ControlSocket is the unix socket on which the agent (root) pushes renewed certificates (R5).
+	// Only uid 0 may use it. Empty disables hot reload: the certificate is then fixed at start.
+	ControlSocket string `json:"control_socket,omitempty"`
+	Limits        Limits `json:"limits,omitempty"`
 
 	// allowLoopbackListen exists for tests only: nothing in a file can set it.
 	allowLoopbackListen bool
@@ -168,6 +172,11 @@ func (c Config) Validate() (*Parsed, error) {
 		return nil, fmt.Errorf("upstream %q must be a loopback IP literal with a port: the gateway never forwards anywhere else", c.Upstream)
 	}
 	p.UpstreamAP = netip.AddrPortFrom(ip, uint16(pn))
+	if c.ControlSocket != "" {
+		if !filepath.IsAbs(c.ControlSocket) || len(c.ControlSocket) > 100 || strings.ContainsAny(c.ControlSocket, "\x00\n\r") || filepath.Clean(c.ControlSocket) != c.ControlSocket {
+			return nil, errors.New("control_socket must be a clean absolute path of at most 100 characters")
+		}
+	}
 	for _, port := range c.AdminPorts {
 		if port < 1 || port > 65535 {
 			return nil, fmt.Errorf("admin port %d out of range", port)

@@ -2,10 +2,10 @@ package dohgw
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	"log"
 	"os"
 	"os/signal"
 	"syscall"
@@ -16,7 +16,7 @@ import (
 //
 //	check  validate the configuration and the certificate once and exit 0 only if both are good
 //	       (the agent runs it on a candidate before replacing the live configuration)
-//	run    serve until SIGTERM/SIGINT; on a certificate failure write the status file and exit non-zero
+//	run    serve until SIGTERM/SIGINT; without a usable certificate it stays up, not ready, and accepts a push
 func RunCLI(args []string) error {
 	if len(args) == 0 || (args[0] != "run" && args[0] != "check") {
 		return errors.New("usage: doh-gateway run|check --config <file>")
@@ -34,18 +34,16 @@ func RunCLI(args []string) error {
 	if err != nil {
 		return err
 	}
-	certs, cerr := LoadFileCerts(p.CertFile, p.KeyFile, p.TLSName, time.Now(), nil)
+	certs := NewHotCerts(p.TLSName, nil, nil)
+	cerr := certs.LoadFiles(p.CertFile, p.KeyFile)
 	if args[0] == "check" {
 		return cerr
 	}
+	// run: a missing or bad start-up certificate does NOT stop the process. It stays up, not ready
+	// (every handshake fails, readiness says "certificate"), and becomes ready the moment the agent
+	// pushes a valid certificate over the control socket. Exiting would only make systemd loop.
 	if cerr != nil {
-		if p.StatusFile != "" {
-			st := Status{State: "not_ready", Reasons: []string{"certificate"}, Cert: certs.Check(time.Now()), UpdatedAt: time.Now().UTC()}
-			if b, err := json.Marshal(st); err == nil {
-				WriteStatusFile(p.StatusFile, b)
-			}
-		}
-		return cerr
+		log.Printf("doh-gateway: starting without a usable certificate (%s); waiting for the agent", certs.Check(time.Now()).Reason)
 	}
 	s, err := New(p, Options{Certs: certs})
 	if err != nil {

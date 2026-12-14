@@ -39,6 +39,9 @@ type Options struct {
 	ReadyInterval time.Duration
 	Logger        *log.Logger
 	GuardDial     func(ctx context.Context, network, addr string) (net.Conn, error)
+	// ControlAllowUID decides which peer uid may use the control socket; nil means root only.
+	// Tests set it to the running user; nothing in a configuration file can.
+	ControlAllowUID func(uid int) bool
 }
 
 // Server is the gateway process.
@@ -52,6 +55,7 @@ type Server struct {
 	mu     sync.Mutex
 	status Status
 	srvs   []*http.Server
+	ctl    *http.Server
 	addrs  []string
 }
 
@@ -212,6 +216,10 @@ func (s *Server) Run(ctx context.Context) error {
 		}
 		lns = append(lns, newLimitListener(l, s.p.Lim.MaxConns, s.p.Lim.MaxConnsPerIP))
 		s.addrs = append(s.addrs, ap.String())
+	}
+	if err := s.serveControl(ctx); err != nil {
+		closeAll()
+		return fmt.Errorf("control socket: %w", err)
 	}
 	errc := make(chan error, len(lns))
 	for _, l := range lns {
