@@ -184,3 +184,74 @@ func TestDoHPolicyRejectsABrokenFile(t *testing.T) {
 		t.Fatal("invalid YAML was accepted")
 	}
 }
+
+// ---- R5: AdGuard Home's encrypted listeners -------------------------------------------
+
+var encWant = EncryptedSettings{ServerName: "dns-test.example.test", CertPath: "/var/lib/adguard-admin-agent/certs/live/fullchain.pem",
+	KeyPath: "/var/lib/adguard-admin-agent/certs/live/privkey.pem", DoTPort: 853, DoQPort: 853}
+
+func TestEncryptedListenersAreAppliedMinimallyAndIdempotently(t *testing.T) {
+	in := sample + "tls:\n  enabled: false\n  port_https: 0\n  allow_unencrypted_doh: true\n  force_https: false\n"
+	out, changed, err := ApplyEncryptedListeners([]byte(in), encWant)
+	if err != nil || !changed {
+		t.Fatalf("changed=%v err=%v", changed, err)
+	}
+	st, err := ReadEncrypted(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := st.Problems(encWant); len(p) != 0 {
+		t.Fatalf("%v\n%s", p, out)
+	}
+	for _, keep := range []string{"# AdGuard Home config", "$2a$10$hash", "ratelimit: 20", "allow_unencrypted_doh: true", "force_https: false", "schema_version: 29"} {
+		if !strings.Contains(string(out), keep) {
+			t.Fatalf("lost %q:\n%s", keep, out)
+		}
+	}
+	again, changed, err := ApplyEncryptedListeners(out, encWant)
+	if err != nil || changed || string(again) != string(out) {
+		t.Fatalf("not idempotent: %v %v", changed, err)
+	}
+}
+
+func TestEncryptedListenersCreateTheTLSSectionWhenAbsent(t *testing.T) {
+	out, changed, err := ApplyEncryptedListeners([]byte(sample), encWant)
+	if err != nil || !changed {
+		t.Fatalf("%v %v", changed, err)
+	}
+	st, _ := ReadEncrypted(out)
+	if len(st.Problems(encWant)) != 0 || !strings.Contains(string(out), "$2a$10$hash") {
+		t.Fatalf("%v\n%s", st.Problems(encWant), out)
+	}
+}
+
+func TestEncryptedListenersRefuseAnHTTPSAdminPortAndEmbeddedMaterial(t *testing.T) {
+	if _, _, err := ApplyEncryptedListeners([]byte(sample+"tls:\n  port_https: 443\n"), encWant); err != ErrPortHTTPS {
+		t.Fatalf("%v", err)
+	}
+	for _, key := range []string{"certificate_chain: abc", "private_key: abc"} {
+		in := sample + "tls:\n  enabled: true\n  " + key + "\n"
+		out, _, err := ApplyEncryptedListeners([]byte(in), encWant)
+		if err != ErrEmbeddedMaterial || out != nil {
+			t.Fatalf("%s: %v", key, err)
+		}
+	}
+	for _, bad := range []EncryptedSettings{{}, {ServerName: "x", CertPath: "/c", KeyPath: "/k", DoTPort: 0}, {ServerName: "x", CertPath: "/c", KeyPath: "/k", DoTPort: 853, DoQPort: 70000}} {
+		if _, _, err := ApplyEncryptedListeners([]byte(sample), bad); err == nil {
+			t.Fatalf("%+v accepted", bad)
+		}
+	}
+}
+
+func TestEncryptedProblemsAreReported(t *testing.T) {
+	in := sample + "tls:\n  enabled: true\n  server_name: other.example.test\n  port_dns_over_tls: 8853\n  certificate_path: /etc/old.pem\n"
+	st, _ := ReadEncrypted([]byte(in))
+	got := strings.Join(st.Problems(encWant), ",")
+	want := ProblemServerName + "," + ProblemCertPath + "," + ProblemKeyPath + "," + ProblemDoTPort + "," + ProblemDoQPort
+	if got != want {
+		t.Fatalf("%q != %q", got, want)
+	}
+	if _, _, err := ApplyEncryptedListeners([]byte("- a\n"), encWant); err == nil {
+		t.Fatal("a list document was accepted")
+	}
+}

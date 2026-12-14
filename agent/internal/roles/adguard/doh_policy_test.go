@@ -192,3 +192,158 @@ func TestPolicyIsRolledBackWhenAdGuardDoesNotComeBackOrDropsIt(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 }
+
+// ---- R5: AdGuard Home's encrypted listeners ---------------------------------------------
+
+const storeDir = "/var/lib/adguard-admin-agent/certs"
+
+func unlockEncrypted(t *testing.T) {
+	t.Helper()
+	EncryptedListenersAvailable = true
+	t.Cleanup(func() { EncryptedListenersAvailable = false })
+}
+
+func tlsSpec(extra string) string {
+	return dohBase + `,"tls_listeners":{"server_name":"dns-test.example.test","store_dir":"` + storeDir + `"` + extra + `}}`
+}
+
+func TestEncryptedListenersAreRefusedByAProductionBuild(t *testing.T) {
+	r := New(services.Host{R: &execx.Fake{}})
+	if EncryptedListenersAvailable {
+		t.Fatal("the production lock must be closed by default")
+	}
+	if _, err := r.Decode([]byte(tlsSpec(""))); err == nil || !strings.Contains(err.Error(), "not available") {
+		t.Fatalf("%v", err)
+	}
+	// DoH backend policy and encrypted listeners are separate locks.
+	unlockDoHBackend(t)
+	if _, err := r.Decode([]byte(tlsSpec(""))); err == nil || !strings.Contains(err.Error(), "not available") {
+		t.Fatalf("lifting the DoH backend lock lifted the listener lock: %v", err)
+	}
+}
+
+func TestEncryptedListenersDecodeRules(t *testing.T) {
+	unlockEncrypted(t)
+	r := New(services.Host{R: &execx.Fake{}})
+	got, err := r.Decode([]byte(tlsSpec("")))
+	if err != nil || got.(*Spec).TLS == nil || got.(*Spec).TLS.DoTPort != 853 || got.(*Spec).TLS.DoQPort != 0 {
+		t.Fatalf("%v", err)
+	}
+	if s := got.(*Spec).TLS.settings(); s.CertPath != storeDir+"/live/fullchain.pem" || s.KeyPath != storeDir+"/live/privkey.pem" {
+		t.Fatalf("%+v", s)
+	}
+	for name, tc := range map[string]struct{ spec, want string }{
+		"bridge":        {dohBase + `,"network":"bridge","tls_listeners":{"server_name":"dns-test.example.test","store_dir":"` + storeDir + `"}}`, "host networking"},
+		"ip name":       {dohBase + `,"tls_listeners":{"server_name":"192.0.2.1","store_dir":"` + storeDir + `"}}`, "server_name"},
+		"relative dir":  {dohBase + `,"tls_listeners":{"server_name":"dns-test.example.test","store_dir":"certs"}}`, "store_dir"},
+		"quoted dir":    {dohBase + `,"tls_listeners":{"server_name":"dns-test.example.test","store_dir":"/a\"b"}}`, "store_dir"},
+		"dot on 53":     {tlsSpec(`,"dot_port":53`), "collides"},
+		"doq on 443":    {tlsSpec(`,"doq_port":443`), "collides"},
+		"dot on admin":  {tlsSpec(`,"dot_port":3000`), "collides"},
+		"port too high": {tlsSpec(`,"dot_port":70000`), "out of range"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := r.Decode([]byte(tc.spec)); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got %v, want %q", err, tc.want)
+			}
+		})
+	}
+	// DoQ on 853 next to DoT on 853 is the standard layout (UDP and TCP).
+	if _, err := r.Decode([]byte(tlsSpec(`,"doq_port":853`))); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDockerMountsTheCertificateStoreReadOnlyOnlyWhenEncryptedListenersAreRequested(t *testing.T) {
+	unlockEncrypted(t)
+	r := New(services.Host{R: &execx.Fake{}})
+	plain, _ := r.Decode([]byte(dohBase + `}`))
+	withTLS, _ := r.Decode([]byte(tlsSpec("")))
+	for _, a := range RunArgs(plain.(*Spec), "h") {
+		if strings.Contains(a, storeDir) {
+			t.Fatal("a plain spec mounts the certificate store")
+		}
+	}
+	args := strings.Join(RunArgs(withTLS.(*Spec), "h"), " ")
+	if !strings.Contains(args, "-v "+storeDir+":"+storeDir+":ro") {
+		t.Fatalf("the store is not mounted read-only: %s", args)
+	}
+}
+
+func (p *policyRig) runTLS(t *testing.T) error {
+	t.Helper()
+	r := New(services.Host{R: &execx.Fake{}})
+	stop := func(context.Context) error { p.stops++; return nil }
+	start := func(context.Context) error {
+		p.starts++
+		if p.rewrite {
+			return os.WriteFile(p.path, []byte(aghBase), 0o600)
+		}
+		return nil
+	}
+	wait := func(context.Context) error {
+		if p.failWait && p.starts == 1 {
+			return errors.New("AdGuard Home did not answer")
+		}
+		return nil
+	}
+	return r.ensureEncryptedListeners(context.Background(), p.path, &TLSListeners{ServerName: "dns-test.example.test", StoreDir: storeDir, DoTPort: 853, DoQPort: 853},
+		func(string, string) {}, stop, start, wait)
+}
+
+func TestEncryptedListenersAreAppliedOnceAndPointAtTheStore(t *testing.T) {
+	p := newPolicyRig(t, aghBase)
+	if err := p.runTLS(t); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(p.path)
+	st, _ := aghyaml.ReadEncrypted(raw)
+	if st.CertPath != storeDir+"/live/fullchain.pem" || st.KeyPath != storeDir+"/live/privkey.pem" || st.DoTPort != 853 || st.DoQPort != 853 || !st.Enabled {
+		t.Fatalf("%+v", st)
+	}
+	if strings.Contains(string(raw), "/etc/adguardhome/certs") {
+		t.Fatal("AdGuard Home was pointed at the receiver's files")
+	}
+	for _, keep := range []string{"$2a$10$hash", "ratelimit: 20", "192.0.2.11"} {
+		if !strings.Contains(string(raw), keep) {
+			t.Fatalf("lost %q", keep)
+		}
+	}
+	if err := p.runTLS(t); err != nil || p.stops != 1 || p.starts != 1 {
+		t.Fatalf("not idempotent: %v %d %d", err, p.stops, p.starts)
+	}
+}
+
+func TestEncryptedListenersRefuseExposedAdminHTTPSPortAndEmbeddedMaterialUntouched(t *testing.T) {
+	for name, content := range map[string]string{
+		"admin on a wildcard": strings.Replace(aghBase, "127.0.0.1:3000", "0.0.0.0:3000", 1),
+		"https port":          aghBase + "tls:\n  port_https: 443\n",
+		"embedded key":        aghBase + "tls:\n  private_key: abc\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newPolicyRig(t, content)
+			if err := p.runTLS(t); err == nil {
+				t.Fatal("accepted")
+			}
+			if raw, _ := os.ReadFile(p.path); string(raw) != content || p.stops != 0 {
+				t.Fatal("the file or the service changed for a refused edit")
+			}
+		})
+	}
+}
+
+func TestEncryptedListenersAreRolledBack(t *testing.T) {
+	p := newPolicyRig(t, aghBase)
+	p.failWait = true
+	if err := p.runTLS(t); err == nil || !strings.Contains(err.Error(), "restored") {
+		t.Fatalf("%v", err)
+	}
+	if raw, _ := os.ReadFile(p.path); string(raw) != aghBase {
+		t.Fatalf("not restored:\n%s", raw)
+	}
+	p = newPolicyRig(t, aghBase)
+	p.rewrite = true
+	if err := p.runTLS(t); err == nil || !strings.Contains(err.Error(), "does not carry the encrypted listener") {
+		t.Fatalf("%v", err)
+	}
+}

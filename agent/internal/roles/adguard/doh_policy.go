@@ -17,12 +17,18 @@ import (
 	"adguard-admin/agent/internal/roles"
 )
 
-// finishDoHPolicy is the last step of a converge: it applies the DoH policy when the spec
-// asks for it and otherwise changes nothing.
+// finishDoHPolicy is the last step of a converge: it applies the DoH backend policy and the
+// encrypted listener settings when the spec asks for them (both are locked in production) and
+// otherwise changes nothing.
 func (r *Role) finishDoHPolicy(ctx context.Context, s *Spec, yamlPath, version string, report roles.Reporter, stop, start func(context.Context) error) (roles.Outcome, error) {
+	wait := func(ctx context.Context) error { return r.waitWeb(ctx, s.LocalBase()) }
 	if s.DoHBackend {
-		wait := func(ctx context.Context) error { return r.waitWeb(ctx, s.LocalBase()) }
 		if err := r.ensureDoHPolicy(ctx, yamlPath, report, stop, start, wait); err != nil {
+			return roles.Outcome{}, err
+		}
+	}
+	if s.TLS != nil {
+		if err := r.ensureEncryptedListeners(ctx, yamlPath, s.TLS, report, stop, start, wait); err != nil {
 			return roles.Outcome{}, err
 		}
 	}
@@ -43,35 +49,33 @@ func checkAdminAddress(hostport string) error {
 	return nil
 }
 
-// ensureDoHPolicy makes AdGuardHome.yaml match the DoH gateway's needs. It edits only the
-// policy keys, keeps a copy of the file, stops AdGuard Home around the edit, verifies the
-// result after the restart, and restores the copy when anything fails.
-func (r *Role) ensureDoHPolicy(ctx context.Context, yamlPath string, report roles.Reporter, stop, start func(context.Context) error, wait func(context.Context) error) error {
+// yamlEdit is one policy edit of AdGuardHome.yaml.
+type yamlEdit struct {
+	message  string
+	precheck func(raw []byte) error                 // refuse, before anything changes
+	apply    func(raw []byte) ([]byte, bool, error) // the minimal edit; changed=false means nothing to do
+	verify   func(raw []byte) error                 // the file after the restart must still carry it
+}
+
+// ensureYAMLPolicy makes AdGuardHome.yaml match an edit. It edits only the policy keys, keeps a
+// copy of the file, stops AdGuard Home around the edit, verifies the result after the restart, and
+// restores the copy when anything fails.
+func (r *Role) ensureYAMLPolicy(ctx context.Context, yamlPath string, report roles.Reporter, stop, start func(context.Context) error, wait func(context.Context) error, e yamlEdit) error {
 	raw, err := os.ReadFile(yamlPath)
 	if err != nil {
 		return fmt.Errorf("read %s: %w", yamlPath, err)
 	}
-	cur, err := aghyaml.ReadDoHPolicy(raw)
-	if err != nil {
-		return fmt.Errorf("read %s: %w", yamlPath, err)
-	}
-	if err := checkAdminAddress(cur.HTTPAddress); err != nil {
+	if err := e.precheck(raw); err != nil {
 		return err
 	}
-	if cur.PortHTTPS != 0 {
-		return aghyaml.ErrPortHTTPS
-	}
-	if len(cur.Problems()) == 0 {
-		return nil
-	}
-	next, changed, err := aghyaml.ApplyDoHBackendPolicy(raw)
+	next, changed, err := e.apply(raw)
 	if err != nil {
 		return err
 	}
 	if !changed {
 		return nil
 	}
-	report("configuring", "preparing AdGuard Home for the DoH gateway")
+	report("configuring", e.message)
 	backup := yamlPath + ".pre-doh-policy"
 	if err := config.WriteFileAtomic(backup, raw, 0o600); err != nil {
 		return err
@@ -107,9 +111,61 @@ func (r *Role) ensureDoHPolicy(ctx context.Context, yamlPath string, report role
 	if err != nil {
 		return restore(err)
 	}
-	p, err := aghyaml.ReadDoHPolicy(after)
-	if err != nil || len(p.Problems()) != 0 {
-		return restore(fmt.Errorf("AdGuardHome.yaml does not carry the DoH policy after the restart (AdGuard Home rewrote it): %v", p.Problems()))
+	if err := e.verify(after); err != nil {
+		return restore(err)
 	}
 	return nil
+}
+
+// ensureDoHPolicy makes AdGuardHome.yaml match the DoH gateway's needs.
+func (r *Role) ensureDoHPolicy(ctx context.Context, yamlPath string, report roles.Reporter, stop, start func(context.Context) error, wait func(context.Context) error) error {
+	return r.ensureYAMLPolicy(ctx, yamlPath, report, stop, start, wait, yamlEdit{
+		message: "preparing AdGuard Home for the DoH gateway",
+		precheck: func(raw []byte) error {
+			cur, err := aghyaml.ReadDoHPolicy(raw)
+			if err != nil {
+				return err
+			}
+			if err := checkAdminAddress(cur.HTTPAddress); err != nil {
+				return err
+			}
+			if cur.PortHTTPS != 0 {
+				return aghyaml.ErrPortHTTPS
+			}
+			return nil
+		},
+		apply: aghyaml.ApplyDoHBackendPolicy,
+		verify: func(after []byte) error {
+			p, err := aghyaml.ReadDoHPolicy(after)
+			if err != nil || len(p.Problems()) != 0 {
+				return fmt.Errorf("AdGuardHome.yaml does not carry the DoH policy after the restart (AdGuard Home rewrote it): %v", p.Problems())
+			}
+			return nil
+		},
+	})
+}
+
+// ensureEncryptedListeners points AdGuard Home's DoT and DoQ at the agent's certificate store.
+// AdGuard Home reloads those files when they change, so later renewals need no call from here.
+func (r *Role) ensureEncryptedListeners(ctx context.Context, yamlPath string, t *TLSListeners, report roles.Reporter, stop, start func(context.Context) error, wait func(context.Context) error) error {
+	want := t.settings()
+	return r.ensureYAMLPolicy(ctx, yamlPath, report, stop, start, wait, yamlEdit{
+		message: "configuring AdGuard Home's encrypted listeners",
+		precheck: func(raw []byte) error {
+			pol, err := aghyaml.ReadDoHPolicy(raw)
+			if err != nil {
+				return err
+			}
+			// DoT and DoQ are served on the DNS addresses; the admin interface must stay on loopback.
+			return checkAdminAddress(pol.HTTPAddress)
+		},
+		apply: func(raw []byte) ([]byte, bool, error) { return aghyaml.ApplyEncryptedListeners(raw, want) },
+		verify: func(after []byte) error {
+			st, err := aghyaml.ReadEncrypted(after)
+			if err != nil || len(st.Problems(want)) != 0 {
+				return fmt.Errorf("AdGuardHome.yaml does not carry the encrypted listener settings after the restart: %v", st.Problems(want))
+			}
+			return nil
+		},
+	})
 }

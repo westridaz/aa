@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"adguard-admin/agent/internal/aghyaml"
+	"adguard-admin/agent/internal/dnsprobe"
 	"adguard-admin/agent/internal/roles"
 	"adguard-admin/agent/internal/services"
 )
@@ -62,6 +63,27 @@ type Spec struct {
 	// (tls.allow_unencrypted_doh, loopback in dns.trusted_proxies, no tls.port_https, admin
 	// on loopback). It is refused by every production build; see DoHBackendAvailable.
 	DoHBackend bool `json:"doh_backend,omitempty"`
+	// TLS points AdGuard Home's DoT and DoQ at the agent's certificate store (R5). Refused by every
+	// production build; see EncryptedListenersAvailable.
+	TLS *TLSListeners `json:"tls_listeners,omitempty"`
+}
+
+// EncryptedListenersAvailable says whether this build may configure AdGuard Home's DoT and DoQ
+// listeners. False in every production build; only tests switch it on.
+var EncryptedListenersAvailable = false
+
+// TLSListeners is the encrypted listener request.
+type TLSListeners struct {
+	ServerName string `json:"server_name"`
+	StoreDir   string `json:"store_dir"`          // the agent's certificate store (its live generation is used)
+	DoTPort    int    `json:"dot_port,omitempty"` // default 853
+	DoQPort    int    `json:"doq_port,omitempty"` // 0 = off; default off
+}
+
+func (t *TLSListeners) settings() aghyaml.EncryptedSettings {
+	return aghyaml.EncryptedSettings{ServerName: t.ServerName,
+		CertPath: filepath.Join(t.StoreDir, "live", "fullchain.pem"), KeyPath: filepath.Join(t.StoreDir, "live", "privkey.pem"),
+		DoTPort: t.DoTPort, DoQPort: t.DoQPort}
 }
 
 // DoHBackendAvailable says whether this build may prepare AdGuard Home for the DoH
@@ -133,18 +155,19 @@ func (r *Role) Name() string { return "adguard" }
 // Decode validates the spec and fills defaults.
 func (r *Role) Decode(raw []byte) (any, error) {
 	var in struct {
-		Enabled       *bool    `json:"enabled"`
-		InstallMethod string   `json:"install_method"`
-		Image         string   `json:"image"`
-		WebBind       string   `json:"web_bind"`
-		WebPort       int      `json:"web_port"`
-		DNSBind       []string `json:"dns_bind"`
-		DNSPort       int      `json:"dns_port"`
-		AdminUsername string   `json:"admin_username"`
-		AdminPassword string   `json:"admin_password"`
-		PasswordHash  string   `json:"admin_password_hash"`
-		Network       string   `json:"network"`
-		DoHBackend    bool     `json:"doh_backend"`
+		Enabled       *bool         `json:"enabled"`
+		InstallMethod string        `json:"install_method"`
+		Image         string        `json:"image"`
+		WebBind       string        `json:"web_bind"`
+		WebPort       int           `json:"web_port"`
+		DNSBind       []string      `json:"dns_bind"`
+		DNSPort       int           `json:"dns_port"`
+		AdminUsername string        `json:"admin_username"`
+		AdminPassword string        `json:"admin_password"`
+		PasswordHash  string        `json:"admin_password_hash"`
+		Network       string        `json:"network"`
+		DoHBackend    bool          `json:"doh_backend"`
+		TLS           *TLSListeners `json:"tls_listeners"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	if err := dec.Decode(&in); err != nil {
@@ -222,6 +245,33 @@ func (r *Role) Decode(raw []byte) (any, error) {
 		}
 		s.DoHBackend = true
 	}
+	if in.TLS != nil {
+		t := *in.TLS
+		switch {
+		case !EncryptedListenersAvailable:
+			return nil, errors.New("tls_listeners is not available in this agent build (encrypted DNS services are locked until the activation requirements are met)")
+		case s.InstallMethod == "docker" && s.Network != "host":
+			return nil, errors.New("tls_listeners needs docker host networking or a native install: a bridged container's published ports are rewritten before IPVS")
+		}
+		if _, err := dnsprobe.ValidTLSName(t.ServerName); err != nil {
+			return nil, fmt.Errorf("tls_listeners.server_name: %w", err)
+		}
+		if !filepath.IsAbs(t.StoreDir) || filepath.Clean(t.StoreDir) != t.StoreDir || strings.ContainsAny(t.StoreDir, " \t\r\n\"'") {
+			return nil, errors.New("tls_listeners.store_dir must be a clean absolute path without spaces or quotes")
+		}
+		if t.DoTPort == 0 {
+			t.DoTPort = 853
+		}
+		for name, p := range map[string]int{"dot_port": t.DoTPort, "doq_port": t.DoQPort} {
+			if p < 0 || p > 65535 || (name == "dot_port" && p < 1) {
+				return nil, fmt.Errorf("tls_listeners.%s out of range", name)
+			}
+			if p != 0 && (p == s.DNSPort || p == s.WebPort || p == 443) {
+				return nil, fmt.Errorf("tls_listeners.%s %d collides with plain DNS, the admin port or the DoH gateway's port", name, p)
+			}
+		}
+		s.TLS = &t
+	}
 	return s, nil
 }
 
@@ -250,6 +300,7 @@ func (r *Role) Status(ctx context.Context, spec any, c roles.Common) (any, error
 		out["web_url_local"] = s.LocalBase()
 		out["install_method"] = s.InstallMethod
 		out["doh_backend"] = s.DoHBackend
+		out["tls_listeners"] = s.TLS != nil
 		if s.InstallMethod == "docker" {
 			out["container"] = ContainerName
 		}
@@ -278,6 +329,11 @@ func RunArgs(s *Spec, hash string) []string {
 		"-l", labelManaged + "=true", "-l", labelHash + "=" + hash,
 		"-v", "adguardhome-work:/opt/adguardhome/work",
 		"-v", "adguardhome-conf:/opt/adguardhome/conf",
+	}
+	if s.TLS != nil {
+		// The container reads the agent's certificate store (read only); AdGuard Home reloads
+		// the live generation by itself when a renewal replaces it.
+		args = append(args, "-v", s.TLS.StoreDir+":"+s.TLS.StoreDir+":ro")
 	}
 	if s.Network != "bridge" {
 		return append(append(args, "--network", "host"), s.Image)
