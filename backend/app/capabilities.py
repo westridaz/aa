@@ -191,12 +191,16 @@ def valid_tls_name(name: object) -> str:
     return n
 
 
-def validate_services(services: list[dict]) -> list[dict]:
+def validate_services(services: list[dict], allow: frozenset[str] = frozenset()) -> list[dict]:
     """Check an explicit service list before it is put in a spec; raise ValueError.
+
+    ``allow`` names encrypted kinds beyond the always-sendable ones that the caller has
+    verified are operator-authorized and fully provisioned (app.encrypted.director_services).
+    Nothing else passes it, so DoH and DoQ stay refused everywhere by default.
 
     Returns the list with dot names normalised. Rules: known kinds on their protocols,
     unique ids and one service per protocol and port, a valid ``tls_name`` for dot and
-    none elsewhere (DoH and DoQ may carry one for their native probe), native DoQ on UDP 853 only, DoH and DoQ refused, and plain DNS on UDP and TCP 53 kept whenever an
+    none elsewhere (DoH and DoQ may carry one for their native probe), native DoQ on UDP 853 only, DoH and DoQ refused unless allowed, and plain DNS on UDP and TCP 53 kept whenever an
     encrypted service is enabled (an encrypted service never replaces port 53).
     """
     out: list[dict] = []
@@ -225,7 +229,7 @@ def validate_services(services: list[dict]) -> list[dict]:
         if (proto, port) in slots:
             raise ValueError(f"{where} ({sid}): {proto} port {port} is already used by {slots[(proto, port)]!r}")
         slots[(proto, port)] = sid
-        if kind in ENCRYPTED_KINDS and kind not in SENDABLE_ENCRYPTED_KINDS:
+        if kind in ENCRYPTED_KINDS and kind not in SENDABLE_ENCRYPTED_KINDS and kind not in allow:
             raise ValueError(f"{where} ({sid}): {kind} services are not available")
         item = dict(svc)
         if kind == "dot":

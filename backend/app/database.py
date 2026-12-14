@@ -133,6 +133,7 @@ _ADDED_COLUMNS = {
     "agent": {
         "update_attempted_at": "TIMESTAMP",
         "update_error": "TEXT",
+        "encrypted_state": "JSON",
     },
 }
 

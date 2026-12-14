@@ -28,7 +28,7 @@ from datetime import datetime, timedelta, timezone
 
 from sqlmodel import Session, select
 
-from . import agent_bin
+from . import agent_bin, encrypted
 from .agent_client import AgentClient, AgentError
 from .capabilities import (
     CAP_IPVS_SERVICES, PeerAgent, capability_loss, missing_capabilities,
@@ -384,6 +384,7 @@ def keepalived_spec(
     lb: LoadBalancer, zone: Zone, agent: Agent, peers: list[str],
     backends: list[BackendTarget] | None = None,
     services: list[dict] | None = None,
+    allow_encrypted: frozenset[str] = frozenset(),
 ) -> dict | None:
     """The keepalived role spec.
 
@@ -432,7 +433,7 @@ def keepalived_spec(
         if zone.vip6:
             spec["ipvs"]["vip6"] = zone_vip6_address(zone)
         if services is not None:
-            services = validate_services(services)
+            services = validate_services(services, allow_encrypted)
             del spec["ipvs"]["ports"], spec["ipvs"]["protocols"]
             spec["ipvs"]["services"] = services
             need = spec_requirements({"ipvs": {"services": services}})
@@ -873,7 +874,11 @@ def _lb_plan(session: Session, lb_id: int) -> LbPlan | None:
                     peer_agents.append(PeerAgent(
                         other_agent.name, other_agent.status == SyncStatus.online, other_agent.info,
                         url=other_agent.url))
-            ka = keepalived_spec(lb, zone, agent, peers, backends)
+            # Encrypted services reach a director only after the staged gate of app.encrypted
+            # passed for them (None for every zone nobody configured: the legacy spec and hash).
+            services = encrypted.director_services(session, zone) if lb.mode == LbMode.ipvs else None
+            allow = frozenset(sv["kind"] for sv in services or [] if sv["kind"] != "dns")
+            ka = keepalived_spec(lb, zone, agent, peers, backends, services, allow)
     ipvs = lb.mode == LbMode.ipvs
     return LbPlan(
         lb_id=lb.id, name=lb.name, agent_url=agent.url, agent_name=agent.name,

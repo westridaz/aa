@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Optional
 
-from sqlalchemy import JSON, Index
+from sqlalchemy import JSON, Index, UniqueConstraint
 from sqlmodel import Field, Relationship, SQLModel
 
 
@@ -501,6 +501,9 @@ class Agent(SQLModel, table=True):
     update_attempted_at: Optional[datetime] = None
     update_error: Optional[str] = None
     created_at: datetime = Field(default_factory=utcnow)
+    # Observed status of the encrypted-DNS roles on this host (certificates, DoH gateway),
+    # recorded by the reconcile pass. Status only: never key material.
+    encrypted_state: Optional[dict] = Field(default=None, sa_type=JSON)
 
 
 # --------------------------------------------------------------------------- #
@@ -550,6 +553,42 @@ class LoadBalancer(SQLModel, table=True):
     state: Optional[dict] = Field(default=None, sa_type=JSON)
     keepalived_state: Optional[dict] = Field(default=None, sa_type=JSON)
     created_at: datetime = Field(default_factory=utcnow)
+
+
+class EncryptedZoneConfig(SQLModel, table=True):
+    """One encrypted protocol of one zone (R6.1). DoT, DoH and DoQ are independent rows.
+
+    Nothing here is key material: the certificate is referred to by the service
+    hostname, and the private key lives only on the backends (agent certificate store).
+    A row is inert until the operator also authorizes its protocol (EncryptedActivation).
+    """
+    __table_args__ = (UniqueConstraint("zone_id", "protocol", name="uq_encrypted_zone_protocol"),)
+    id: Optional[int] = Field(default=None, primary_key=True)
+    zone_id: int = Field(foreign_key="zone.id", index=True)
+    protocol: str = Field(index=True)             # dot | doh | doq
+    enabled: bool = False
+    service_hostname: str = ""                    # SNI / certificate name
+    port: int = 0                                 # 0 = the protocol's default
+    cert_warn_days: int = 14
+    cert_critical_days: int = 5
+    created_at: datetime = Field(default_factory=utcnow)
+    updated_at: datetime = Field(default_factory=utcnow)
+
+
+class EncryptedActivation(SQLModel, table=True):
+    """The operator's authorization of one protocol, separate from artifact capability (R6.3).
+
+    Absent, disabled or expired means off. ``scope`` is ``test`` (short, for qualification)
+    or ``release``. Nothing in the artifact turns this on.
+    """
+    id: Optional[int] = Field(default=None, primary_key=True)
+    protocol: str = Field(index=True, unique=True)
+    enabled: bool = False
+    scope: str = "test"
+    grant_id: str = ""
+    authorized_by: str = ""
+    authorized_at: Optional[datetime] = None
+    expires_at: Optional[datetime] = None
 
 
 class MetricSample(SQLModel, table=True):
