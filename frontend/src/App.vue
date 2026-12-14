@@ -36,6 +36,7 @@ const allSections = computed(() => [
     { to: '/hosts', label: t('Hosts') },
     { to: '/servers', label: t('Servers') },
     { to: '/load-balancers', label: t('Load Balancers') },
+    { to: '/encrypted-dns', label: t('Encrypted DNS') },
   ] },
   { id: 'dns', label: t('DNS'), icon: 'servers', items: [
     { to: '/clients', label: t('Clients') },

@@ -1,0 +1,80 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import {
+  stateBadge, certBadge, daysLeft, convergence, firstBlocker, canEnable, planeRisk, compatibility, upgradeText,
+  PROTOCOLS, STAGES, FORBIDDEN_FIELDS,
+} from './encrypted.js'
+
+test('every server state has a badge and unknown states are not shown as success', () => {
+  for (const s of ['off', 'blocked', 'provisioning', 'verified', 'degraded', 'failed', 'draining']) {
+    assert.ok(stateBadge(s).label)
+  }
+  assert.equal(stateBadge('verified').cls, 'synced')
+  assert.equal(stateBadge('failed').cls, 'error')
+  assert.equal(stateBadge('whatever').cls, 'unknown')
+  assert.equal(stateBadge(undefined).label, 'Unknown')
+})
+
+test('certificate classes map to the thresholds the server computed', () => {
+  assert.equal(certBadge('ok').label, 'Valid')
+  assert.equal(certBadge('warning').label, 'Expiring')
+  assert.equal(certBadge('critical').cls, 'error')
+  assert.equal(certBadge('expired').cls, 'error')
+  assert.equal(certBadge('nonsense').cls, 'unknown')
+  assert.equal(daysLeft({ days_left: 13.9 }), 13)
+  assert.equal(daysLeft({ days_left: null }), null)
+  assert.equal(daysLeft(null), null)
+})
+
+test('applied is never presented as verified', () => {
+  assert.equal(convergence({ desired: true, applied: true, verified: false }), 'applied, not verified')
+  assert.equal(convergence({ desired: true, applied: true, verified: true }), 'verified')
+  assert.equal(convergence({ desired: true, applied: false, verified: false }), 'not applied')
+  assert.equal(convergence({ desired: false, applied: true, verified: true }), 'off')
+  assert.equal(convergence(null), 'off')
+})
+
+test('the first blocker explains a protocol that is not serving', () => {
+  assert.equal(firstBlocker({ blockers: ['activation: dot is not authorized'] }), 'activation: dot is not authorized')
+  assert.equal(firstBlocker({ blockers: [] }), null)
+  assert.equal(firstBlocker(undefined), null)
+})
+
+test('a protocol can only be offered once authorized', () => {
+  const a = [{ protocol: 'dot', authorized: true }, { protocol: 'doh', authorized: false }]
+  assert.equal(canEnable(a, 'dot'), true)
+  assert.equal(canEnable(a, 'doh'), false)
+  assert.equal(canEnable(a, 'doq'), false)
+  assert.equal(canEnable(undefined, 'dot'), false)
+})
+
+test('the plain DNS risk is surfaced at two levels', () => {
+  assert.equal(planeRisk({ plain_dns_at_risk: true, ineligible: ['d1'] }), 'critical')
+  assert.equal(planeRisk({ plain_dns_at_risk: false, ineligible: ['d2'] }), 'warning')
+  assert.equal(planeRisk({ plain_dns_at_risk: false, ineligible: [] }), null)
+  assert.equal(planeRisk(null), null)
+})
+
+test('agent compatibility and upgrade wording', () => {
+  assert.equal(compatibility({ compatibility: 'current' }).label, 'Current')
+  assert.equal(compatibility({ compatibility: 'upgrade_available' }).cls, 'drift')
+  assert.equal(compatibility({}).label, 'Unknown')
+  assert.equal(upgradeText({ phase: 'installed' }), 'new version running, not confirmed')
+  assert.equal(upgradeText({ phase: 'rolled_back' }), 'rolled back')
+  assert.equal(upgradeText(null), null)
+})
+
+test('the three protocols and five stages are fixed and in provisioning order', () => {
+  assert.deepEqual(PROTOCOLS, ['dot', 'doh', 'doq'])
+  assert.deepEqual(STAGES, ['activation', 'certificates', 'backends', 'readiness', 'directors'])
+})
+
+test('the view never binds key material or credential fields', () => {
+  const src = readFileSync(fileURLToPath(new URL('../views/EncryptedDns.vue', import.meta.url)), 'utf8').toLowerCase()
+  for (const f of FORBIDDEN_FIELDS) {
+    assert.ok(!new RegExp(`\\.${f}\\b|\\['${f}'\\]`).test(src), `the view binds ${f}`)
+  }
+  assert.ok(!src.includes('begin private key'))
+})

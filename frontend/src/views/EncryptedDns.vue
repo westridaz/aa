@@ -1,0 +1,250 @@
+<script setup>
+import { ref, computed, onMounted } from 'vue'
+import api from '../api'
+import { useAuth } from '../stores/auth'
+import { fmtDateTime } from '../format'
+import { t } from '../i18n'
+import {
+  PROTOCOLS, PROTOCOL_LABEL, STAGES, stateBadge, certBadge, daysLeft, convergence, firstBlocker,
+  canEnable, planeRisk, compatibility, upgradeText,
+} from '../utils/encrypted'
+
+const auth = useAuth()
+const data = ref(null)
+const msg = ref('')
+const error = ref('')
+const busy = ref('')
+const editing = ref(null)       // { zoneId, protocol, form }
+const authForm = ref({ protocol: 'dot', scope: 'test', days: 7 })
+
+const zones = computed(() => data.value?.zones || [])
+const authorization = computed(() => data.value?.authorization || [])
+const limits = computed(() => data.value?.limits || { test_days: 30, release_days: 365 })
+const canConfigure = computed(() => auth.can('load_balancers'))
+
+async function load() {
+  try {
+    data.value = (await api.get('/encrypted-dns')).data
+  } catch (e) {
+    error.value = e.response?.data?.detail || t('Could not load the encrypted DNS status')
+  }
+}
+
+function edit(zone, p) {
+  editing.value = {
+    zoneId: zone.zone.id, protocol: p.protocol,
+    form: { enabled: p.enabled, service_hostname: p.service_hostname, port: p.port, cert_warn_days: p.cert_warn_days, cert_critical_days: p.cert_critical_days },
+  }
+  error.value = ''
+}
+
+async function save() {
+  const e = editing.value
+  busy.value = 'save'
+  error.value = ''
+  try {
+    await api.put(`/encrypted-dns/zones/${e.zoneId}/${e.protocol}`, e.form)
+    msg.value = t('Saved. Nothing is sent to the directors until every earlier step is verified.')
+    editing.value = null
+    await load()
+  } catch (err) {
+    error.value = err.response?.data?.detail || t('Save failed')
+  } finally { busy.value = '' }
+}
+
+async function authorize() {
+  const a = authForm.value
+  if (!confirm(t('Authorize {p} for {n} day(s) ({scope})? Directors and backends may then configure it once they are ready.', { p: PROTOCOL_LABEL[a.protocol], n: a.days, scope: a.scope }))) return
+  busy.value = 'auth'
+  error.value = ''
+  try {
+    await api.post(`/encrypted-dns/authorization/${a.protocol}`, { scope: a.scope, days: Number(a.days) })
+    msg.value = t('Authorized.')
+    await load()
+  } catch (err) {
+    error.value = err.response?.data?.detail || t('Authorization failed')
+  } finally { busy.value = '' }
+}
+
+async function revoke(p) {
+  if (!confirm(t('Revoke the authorization for {p}? Its services are taken out of service, directors first.', { p: PROTOCOL_LABEL[p] }))) return
+  busy.value = 'auth'
+  try {
+    await api.delete(`/encrypted-dns/authorization/${p}`)
+    msg.value = t('Revoked.')
+    await load()
+  } catch (err) {
+    error.value = err.response?.data?.detail || t('Revoke failed')
+  } finally { busy.value = '' }
+}
+
+const stageLabel = (s) => ({
+  activation: t('Authorization applied'), certificates: t('Certificates valid'), backends: t('Backend listeners applied'),
+  readiness: t('Backends ready'), directors: t('Directors serving'),
+}[s])
+const stageState = (status, name) => status.stages.find((s) => s.name === name)?.state || 'pending'
+const stageClass = (s) => ({ done: 'synced', pending: 'provisioning', blocked: 'offline', failed: 'error' }[s] || 'unknown')
+
+onMounted(load)
+</script>
+
+<template>
+  <div class="topbar">
+    <h1>{{ t('Encrypted DNS') }}</h1>
+    <button class="btn" :disabled="busy" @click="load">{{ t('Refresh') }}</button>
+  </div>
+  <div class="content">
+    <div v-if="msg" class="alert alert-success" @click="msg = ''">{{ msg }}</div>
+    <div v-if="error" class="alert alert-error" @click="error = ''">{{ error }}</div>
+
+    <div class="card" style="margin-bottom:16px">
+      <div class="card-header"><h2>{{ t('Operator authorization') }}</h2></div>
+      <div class="card-body">
+        <p class="hint">{{ t('Each protocol is off until an administrator authorizes it, separately, for a limited time. A build that contains a protocol does not turn it on.') }}</p>
+        <table>
+          <thead><tr><th>{{ t('Protocol') }}</th><th>{{ t('Status') }}</th><th>{{ t('Scope') }}</th><th>{{ t('Expires') }}</th><th>{{ t('By') }}</th><th></th></tr></thead>
+          <tbody>
+            <tr v-for="a in authorization" :key="a.protocol">
+              <td><strong>{{ PROTOCOL_LABEL[a.protocol] }}</strong> <span class="muted mono">{{ a.capability }}</span></td>
+              <td><span class="badge" :class="a.authorized ? 'synced' : 'offline'">{{ a.authorized ? t('Authorized') : t('Off') }}</span></td>
+              <td>{{ a.scope || '—' }}</td>
+              <td>{{ a.expires_at ? fmtDateTime(a.expires_at) : '—' }}</td>
+              <td>{{ a.authorized_by || '—' }}</td>
+              <td class="row-actions"><button v-if="auth.isAdmin && a.authorized" class="btn btn-sm btn-danger" :disabled="busy" @click="revoke(a.protocol)">{{ t('Revoke') }}</button></td>
+            </tr>
+          </tbody>
+        </table>
+        <div v-if="auth.isAdmin" style="display:flex;gap:8px;align-items:center;margin-top:12px;flex-wrap:wrap">
+          <select v-model="authForm.protocol"><option v-for="p in PROTOCOLS" :key="p" :value="p">{{ PROTOCOL_LABEL[p] }}</option></select>
+          <select v-model="authForm.scope"><option value="test">{{ t('test') }}</option><option value="release">{{ t('release') }}</option></select>
+          <input v-model.number="authForm.days" type="number" min="1" :max="authForm.scope === 'test' ? limits.test_days : limits.release_days" style="width:80px" />
+          <span class="muted">{{ t('days') }}</span>
+          <button class="btn btn-primary" :disabled="busy" @click="authorize">{{ t('Authorize') }}</button>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="data && !zones.length" class="card"><div class="card-body muted">{{ t('No zones yet.') }}</div></div>
+
+    <div v-for="z in zones" :key="z.zone.id" class="card" style="margin-bottom:16px">
+      <div class="card-header">
+        <h2>{{ z.zone.name }}</h2>
+        <span class="muted">
+          <span class="badge" :class="z.zone.ipv4_ready ? 'synced' : 'offline'">IPv4 {{ z.zone.vip || t('no VIP') }}</span>
+          <span class="badge" :class="z.zone.ipv6_ready ? 'synced' : 'offline'" style="margin-left:6px">IPv6 {{ z.zone.vip6 || t('no VIP') }}</span>
+        </span>
+      </div>
+      <div class="card-body">
+        <div v-if="planeRisk(z.plain_dns) === 'critical'" class="alert alert-error">
+          {{ t('Plain DNS is down for this zone: every director is ineligible. The eligibility check is fail-closed on purpose, so it stays down until a check passes.') }}
+        </div>
+        <div v-else-if="planeRisk(z.plain_dns) === 'warning'" class="alert" style="background:#fdf4e3;color:var(--amber)">
+          {{ t('Some directors are ineligible ({names}). Plain DNS is served by the others.', { names: z.plain_dns.ineligible.join(', ') }) }}
+        </div>
+        <div v-for="c in z.conflicts" :key="c" class="alert alert-error">{{ c }}</div>
+
+        <table>
+          <thead><tr><th>{{ t('Protocol') }}</th><th>{{ t('State') }}</th><th>{{ t('Hostname') }}</th><th>{{ t('Port') }}</th><th>{{ t('Certificate alerts') }}</th><th>{{ t('Progress') }}</th><th></th></tr></thead>
+          <tbody>
+            <tr v-for="p in z.protocols" :key="p.protocol">
+              <td><strong>{{ PROTOCOL_LABEL[p.protocol] }}</strong></td>
+              <td>
+                <span class="badge" :class="stateBadge(p.status.state).cls"><span class="dot"></span>{{ t(stateBadge(p.status.state).label) }}</span>
+                <div class="hint">{{ t(convergence(p.status)) }}</div>
+                <div v-if="firstBlocker(p.status)" class="hint" style="color:var(--red)">{{ firstBlocker(p.status) }}</div>
+              </td>
+              <td class="mono">{{ p.service_hostname || '—' }}</td>
+              <td class="mono">{{ p.port }}</td>
+              <td>{{ t('{w} / {c} days', { w: p.cert_warn_days, c: p.cert_critical_days }) }}</td>
+              <td>
+                <span v-for="s in STAGES" :key="s" class="badge" :class="stageClass(stageState(p.status, s))" style="margin:0 4px 4px 0" :title="stageState(p.status, s)">{{ stageLabel(s) }}</span>
+              </td>
+              <td class="row-actions"><button v-if="canConfigure" class="btn btn-sm" @click="edit(z, p)">{{ t('Settings') }}</button></td>
+            </tr>
+          </tbody>
+        </table>
+
+        <div v-if="editing && editing.zoneId === z.zone.id" class="card" style="margin-top:12px">
+          <div class="card-body">
+            <h3>{{ PROTOCOL_LABEL[editing.protocol] }}</h3>
+            <label class="check"><input type="checkbox" v-model="editing.form.enabled" :disabled="!canEnable(authorization, editing.protocol) && !editing.form.enabled" /> {{ t('Enabled') }}</label>
+            <div v-if="!canEnable(authorization, editing.protocol)" class="hint">{{ t('Not authorized yet: the setting is saved but nothing is provisioned.') }}</div>
+            <div class="form-row"><label>{{ t('Service hostname') }}</label><input v-model="editing.form.service_hostname" placeholder="dns.example.net" /></div>
+            <div class="form-row"><label>{{ t('Port') }}</label><input v-model.number="editing.form.port" type="number" :disabled="editing.protocol === 'doq'" /></div>
+            <div class="form-row"><label>{{ t('Warn when a certificate has this many days left') }}</label><input v-model.number="editing.form.cert_warn_days" type="number" min="1" max="365" /></div>
+            <div class="form-row"><label>{{ t('Critical at this many days') }}</label><input v-model.number="editing.form.cert_critical_days" type="number" min="1" max="365" /></div>
+            <div style="display:flex;gap:8px;margin-top:12px">
+              <button class="btn btn-primary" :disabled="busy" @click="save">{{ t('Save') }}</button>
+              <button class="btn" @click="editing = null">{{ t('Cancel') }}</button>
+            </div>
+          </div>
+        </div>
+
+        <h3 style="margin-top:20px">{{ t('Certificates on backends') }}</h3>
+        <table>
+          <thead><tr><th>{{ t('Protocol') }}</th><th>{{ t('Backend') }}</th><th>{{ t('Status') }}</th><th>{{ t('Days left') }}</th><th>{{ t('Active fingerprint') }}</th><th>{{ t('Notes') }}</th></tr></thead>
+          <tbody>
+            <template v-for="p in z.protocols" :key="p.protocol">
+              <tr v-for="r in p.status.certificates" :key="p.protocol + r.backend">
+                <td>{{ PROTOCOL_LABEL[p.protocol] }}</td>
+                <td>{{ r.backend }}</td>
+                <td><span class="badge" :class="certBadge(r.class).cls">{{ t(certBadge(r.class).label) }}</span></td>
+                <td>{{ daysLeft(r) ?? '—' }}</td>
+                <td class="mono">{{ r.fingerprint || '—' }}</td>
+                <td>
+                  <span v-if="r.lkg_retained" class="badge drift" :title="t('A renewal failed; the last known good certificate is still being served.')">{{ t('last known good kept') }}</span>
+                  <span v-if="r.renewal_failure" class="hint" style="color:var(--red)">{{ r.renewal_failure.reason || t('renewal failed') }}</span>
+                  <span v-for="x in r.problems" :key="x" class="hint" style="color:var(--red)">{{ x }}</span>
+                </td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+
+        <h3 style="margin-top:20px">{{ t('Directors') }}</h3>
+        <table>
+          <thead><tr><th>{{ t('Director') }}</th><th>{{ t('Reachable') }}</th><th>DoT</th><th>DoH</th><th>DoQ</th><th>{{ t('Eligible') }}</th><th>{{ t('Agent') }}</th></tr></thead>
+          <tbody>
+            <tr v-for="d in z.directors" :key="d.name">
+              <td><strong>{{ d.name }}</strong><div class="muted">{{ d.agent }}</div></td>
+              <td><span class="badge" :class="d.online ? 'online' : 'offline'">{{ d.online ? t('online') : t('offline') }}</span></td>
+              <td v-for="p in PROTOCOLS" :key="p"><span class="badge" :class="d.supports_encrypted[p] ? 'synced' : 'offline'">{{ d.supports_encrypted[p] ? t('capable') : t('no') }}</span></td>
+              <td><span v-if="d.eligible === null" class="muted">—</span><span v-else class="badge" :class="d.eligible ? 'synced' : 'error'">{{ d.eligible ? t('eligible') : t('not eligible') }}</span></td>
+              <td>
+                <span class="badge" :class="compatibility(d).cls">{{ t(compatibility(d).label) }}</span>
+                <div class="muted mono">{{ d.version || '—' }}<span v-if="d.build_commit"> · {{ d.build_commit.slice(0, 8) }}</span></div>
+                <div v-if="upgradeText(d.upgrade)" class="hint">{{ t(upgradeText(d.upgrade)) }}</div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+
+        <h3 style="margin-top:20px">{{ t('Backends') }}</h3>
+        <table>
+          <thead><tr><th>{{ t('Backend') }}</th><th>{{ t('Health') }}</th><th>IPv4</th><th>IPv6</th><th>{{ t('Listeners') }}</th><th>{{ t('DoH gateway') }}</th><th>{{ t('Agent') }}</th></tr></thead>
+          <tbody>
+            <tr v-for="b in z.backends" :key="b.name">
+              <td><strong>{{ b.name }}</strong><span v-if="!b.enabled" class="badge offline" style="margin-left:6px">{{ t('disabled') }}</span></td>
+              <td><span class="badge" :class="b.online ? 'online' : 'offline'">{{ b.state || (b.online ? t('online') : t('offline')) }}</span></td>
+              <td><span class="badge" :class="b.ipv4 ? 'synced' : 'offline'">{{ b.ipv4 ? t('yes') : t('no') }}</span></td>
+              <td><span class="badge" :class="b.ipv6 ? 'synced' : 'offline'">{{ b.ipv6 ? t('yes') : t('no') }}</span></td>
+              <td><span class="badge" :class="b.tls_listeners ? 'synced' : 'offline'">{{ b.tls_listeners ? t('applied') : t('not applied') }}</span></td>
+              <td>
+                <template v-if="b.gateway">
+                  <span class="badge" :class="b.gateway.ready ? 'synced' : 'error'">{{ b.gateway.ready ? t('ready') : (b.gateway.state || t('not ready')) }}</span>
+                  <div v-for="r in b.gateway.reasons || []" :key="r" class="hint" style="color:var(--red)">{{ r }}</div>
+                </template>
+                <span v-else class="muted">—</span>
+              </td>
+              <td>
+                <span class="badge" :class="compatibility(b).cls">{{ t(compatibility(b).label) }}</span>
+                <div class="muted mono">{{ b.version || '—' }}</div>
+                <div v-if="upgradeText(b.upgrade)" class="hint">{{ t(upgradeText(b.upgrade)) }}</div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</template>
