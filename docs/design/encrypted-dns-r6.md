@@ -8,6 +8,8 @@ No behaviour of a live system is claimed anywhere in this document: every statem
 behaviour is listed as UNVERIFIED in the blocker matrix (section 12) until the consolidated
 acceptance procedure (section 10) has run and reported PASS.
 
+> **Superseded in part by R6.1 (`encrypted-dns-r61.md`):** the F-1/F-2 findings recorded here are resolved or recorded there, the 18-check acceptance procedure became 20 checks bound to the candidate, and the candidate image changed. This document stays as the history of the R6 checkpoint.
+
 ## 1. Starting checkpoint and the complete CI history
 
 R4 (native DoQ) was approved: agent commit `75afe80ee67622bc1145441a16df097392b25683`, docs `5be9ff3`,
