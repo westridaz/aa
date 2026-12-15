@@ -1,0 +1,27 @@
+name: Resolve base images
+
+# R6 final: prints the current digest of every base image and the exact toolchain inside it, so
+# the Dockerfile can pin them. Run by hand or by a change to this file.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["testing/**"]
+    paths: [".github/workflows/bases.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    steps:
+      - name: digests and contents
+        run: |
+          set -euo pipefail
+          for img in python:3.14-slim golang:1.26-alpine node:22-alpine; do
+            docker pull -q "$img" >/dev/null
+            echo "BASE $img $(docker image inspect "$img" --format '{{index .RepoDigests 0}}')"
+          done
+          echo "PY $(docker run --rm python:3.14-slim python -V)  debian $(docker run --rm python:3.14-slim cat /etc/debian_version)"
+          echo "GO $(docker run --rm golang:1.26-alpine go version)"
+          echo "NODE $(docker run --rm node:22-alpine node -v)"
