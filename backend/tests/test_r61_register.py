@@ -49,3 +49,52 @@ def test_an_unregistered_or_fixable_finding_fails(tmp_path):
     r = run([finding(e["id"], e["package"], FixedVersion="9")], tmp_path)
     assert r.returncode == 1 and "FIXABLE (fail): 1" in r.stdout, "a registered entry never excuses a finding that has a fix"
     assert run([finding(e["id"], "some-other-package")], tmp_path).returncode == 1, "no package-wide or id-wide waiver"
+
+
+# ---- R6.2.4: CVE-2026-91094 (dpkg), conditional acceptance for isolated TEST qualification only ----------------
+
+def _dpkg_entry():
+    found = [e for e in entries() if e["id"] == "CVE-2026-91094" and e["package"] == "dpkg"]
+    assert len(found) == 1, "exactly one reviewed entry for this finding"
+    return found[0]
+
+
+def test_cve_2026_91094_is_accepted_for_isolated_test_only_and_expires():
+    import datetime
+
+    e = _dpkg_entry()
+    assert e["applicability"] == "limited" and e["installed"] == "1.22.22"
+    assert "ISOLATED TEST" in e["reviewed"] and "NOT approved for production" in e["reviewed"]
+    datetime.date.fromisoformat(e["expires"])                      # a real date
+    assert e["expires"] > "2026-12-15", "the review must not already be expired"
+    for word in ("fixed dpkg", "base image digest", "expiry"):
+        assert word in e["reassess_when"], f"the reassessment trigger names: {word}"
+
+
+def test_the_dpkg_finding_passes_for_test_but_a_fix_or_another_package_never_does(tmp_path):
+    assert "ACCEPTED FOR TEST ONLY: 1" in run([finding("CVE-2026-91094", "dpkg")], tmp_path).stdout
+    assert run([finding("CVE-2026-91094", "dpkg")], tmp_path).returncode == 0
+    r = run([finding("CVE-2026-91094", "dpkg", FixedVersion="1.22.23")], tmp_path)
+    assert r.returncode == 1 and "FIXABLE (fail): 1" in r.stdout, "once a fix exists the entry excuses nothing"
+    assert run([finding("CVE-2026-91094", "dpkg-dev")], tmp_path).returncode == 1, "no package-wide waiver"
+
+
+def test_an_entry_with_an_expiry_stops_accepting_the_finding_once_it_has_passed(tmp_path):
+    import copy
+
+    reg = json.loads(REGISTER.read_text())
+    for e in reg["findings"]:
+        if e["id"] == "CVE-2026-91094":
+            e["expires"] = "2020-01-01"
+    old = tmp_path / "register.json"
+    old.write_text(json.dumps(reg))
+    rep = tmp_path / "r.json"
+    rep.write_text(json.dumps({"Results": [{"Target": "t", "Vulnerabilities": [finding("CVE-2026-91094", "dpkg")]}]}))
+    r = subprocess.run([sys.executable, str(SCRIPT), str(rep), str(old)], capture_output=True, text=True)
+    assert r.returncode == 1 and "UNREVIEWED (fail): 1" in r.stdout and "expired on 2020-01-01" in r.stdout
+    # the same entry without an expiry behaves exactly as before (no entry from R6.1 has one)
+    reg2 = copy.deepcopy(reg)
+    for e in reg2["findings"]:
+        e.pop("expires", None)
+    old.write_text(json.dumps(reg2))
+    assert subprocess.run([sys.executable, str(SCRIPT), str(rep), str(old)], capture_output=True, text=True).returncode == 0

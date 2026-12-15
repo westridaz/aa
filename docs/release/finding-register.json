@@ -521,6 +521,19 @@
    "mitigation": "Archive/Tar.pm is absent from the image (verified from the exported filesystem).",
    "evidence": "release-security: applicability evidence step",
    "reviewed": "R6.1 engineering review 2026-12-15; operator conditional acceptance for TEST qualification only (F-2)"
+  },
+  {
+   "id": "CVE-2026-91094",
+   "package": "dpkg",
+   "installed": "1.22.22",
+   "fix_status": "affected, no Debian fix at scan time",
+   "applicability": "limited",
+   "rationale": "Directory traversal when unpacking 3.0 (quilt) SOURCE packages: a crafted .pc directory with symlinks lets the backup-restore code of dpkg-source modify or remove files. It needs dpkg-source (Dpkg::Source perl modules) to unpack an attacker-supplied Debian source package. In the published image only the dpkg and apt binary packages are installed: dpkg-dev, libdpkg-perl, quilt and patch are absent and there is no dpkg-source or Dpkg::Source module. The application never runs dpkg, apt or any program (no process execution in the 78 shipped Python files or the entrypoint, which only execs its fixed command), has no path that accepts or processes Debian packages (the one upload endpoint is the admin-only backup restore, which reads gzip/SQLite data), and the agent's apt-get use runs on managed hosts, not in this image. Debian tracker: trixie dpkg 1.22.22 vulnerable, fixed only in forky/sid 1.23.12, so no fixed package exists for the supported base (Debian 13).",
+   "mitigation": "Every set-id bit is cleared in the image (0 found); the entrypoint starts as root only to repair the data volume and then drops to uid 10001; compose adds no-new-privileges and cap_drop ALL with only the capabilities the one-time uid drop needs; no package manager is invoked at runtime. The release-security evidence step fails the run if dpkg-source, quilt or Dpkg::Source appear in the image, or if the application starts to reference dpkg/apt or execute a program.",
+   "evidence": "release-security dispatch run 49659498507 on the published image ghcr.io/westridaz/aa@sha256:d3e802c104b98c5cbe5ff2c955ebcbd9ff91c0c53f946389aee7930c1ed010b1 (step: evidence for the applicability statements); Debian security tracker CVE-2026-91094; source review of backend/app, backend/docker-entrypoint.py and docker-compose.yml (docs/design/encrypted-dns-r624.md section 9)",
+   "reviewed": "R6.2.4 engineering review 2026-12-15; operator conditional acceptance for ISOLATED TEST qualification only, given 2026-12-15 on the stated verification; NOT approved for production",
+   "expires": "2027-01-15",
+   "reassess_when": "a fixed dpkg for Debian 13 is published (the check then fails by itself: a finding with a fix is never excusable); the base image digest changes; dpkg-dev, libdpkg-perl or quilt appear in the image (the evidence step fails); the application starts to execute programs or to accept package files; or the expiry date passes (the check then fails)"
   }
  ]
 }
