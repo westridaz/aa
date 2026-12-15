@@ -126,7 +126,7 @@ def zone_status(session, zone: Zone) -> dict:
         v = _agent_view(session.get(Agent, lb.agent_id))
         ks = lb.keepalived_state or {}
         v.update({"name": lb.name, "enabled": lb.enabled,
-                  "eligible": next((x["gate_ok"] for x in dirs if x["name"] == lb.name), None) if ks.get("service_model") == "explicit" else None,
+                  "eligible": next((x["gate_ok"] for x in dirs if x["name"] == lb.name), None),
                   "runtime": scrub(views.get(lb.name)),
                   "kernel_services_verified": (ks.get("service_verification") or {}).get("state") == "verified" if ks.get("service_model") == "explicit" else None,
                   "applied_services": ks.get("applied_services") or [],
