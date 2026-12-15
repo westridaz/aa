@@ -6,10 +6,12 @@ import { useAuth } from '../stores/auth'
 import { fmtDateTime, fmtTime } from '../format'
 import { t } from '../i18n'
 import { createPoller } from '../utils/poll'
-import { STAGE_LABEL, opState, progressText, stageView, ageSeconds, ageText, clocks, anythingInProgress, failureHeading } from '../utils/operations'
+import EncZone from '../components/EncZone.vue'
+import { pageSummary, defaultOpen } from '../utils/zoneview'
+import { anythingInProgress } from '../utils/operations'
 import {
-  PROTOCOLS, PROTOCOL_LABEL, STAGES, stateBadge, effectiveState, roleBadge, vipText, availabilityBadge, familyBadge, certBadge, daysLeft, convergence,
-  validateForm, coverageNote, authBadge, withdrawalText, worstWithdrawal, ENVIRONMENTS, planeRisk, compatibility, upgradeText,
+  PROTOCOLS, PROTOCOL_LABEL,
+  validateForm, coverageNote, authBadge, withdrawalText, worstWithdrawal, ENVIRONMENTS,
 } from '../utils/encrypted'
 
 const auth = useAuth()
@@ -32,6 +34,8 @@ const withdrawals = computed(() => {
   }
   return out
 })
+const authOpen = ref(true)
+const authSummary = computed(() => authorization.value.map((a) => `${PROTOCOL_LABEL[a.protocol]}: ${t(authBadge(a).label)}`).join(' · '))
 const canConfigure = computed(() => auth.can('load_balancers'))
 
 // Live status (R6.2.2). The page reads the manager's stored view every ~5 s while anything is in progress and
@@ -48,7 +52,7 @@ const poller = createPoller({
   makeState: reactive,
   read: async () => (await api.get('/encrypted-dns')).data,
   isActive: () => anythingInProgress(zones.value, null),
-  onData: (d) => { data.value = d; refreshedAt.value = Date.now(); loadError.value = ''; pollNote.value = '' },
+  onData: (d) => { ensureUi(d); applyLink(); data.value = d; refreshedAt.value = Date.now(); loadError.value = ''; pollNote.value = '' },
   onError: (e, info) => {
     if (info.kind === 'auth') {
       loadError.value = t('Your session has expired or you no longer have access. Sign in again to resume live updates.')
@@ -59,19 +63,25 @@ const poller = createPoller({
     }
   },
 })
+// What the operator chose per zone survives every refresh: open/closed, tab, search, filter and which details are
+// open live here, never in the data a refresh replaces. A zone's first-seen default opens it when it needs
+// attention (or it is the only zone) and is fixed from then on, so nothing moves by itself.
+const uiState = reactive({})
+function ensureUi(d) {
+  const zs = d?.zones || []
+  for (const z of zs) {
+    if (!uiState[z.zone.id]) uiState[z.zone.id] = { open: defaultOpen(z, zs.length), tab: 'overview', bq: '', bf: 'all', dq: '', df: 'all', diag: {}, detail: {} }
+  }
+}
+const uiFor = (z) => uiState[z.zone.id]
+const setAll = (v) => { for (const z of zones.value) uiState[z.zone.id].open = v }
+const summary = computed(() => pageSummary(zones.value))
+const ctx = computed(() => ({ authorization: authorization.value, canConfigure: canConfigure.value, isAdmin: auth.isAdmin, busy: busy.value, refreshedAt: refreshedAt.value, nowMs: nowMs.value }))
 const load = () => poller.refresh()
 const paused = computed(() => poller.state.paused)
 const pollMode = computed(() => (anythingInProgress(zones.value, null) ? t('every 5 s while something is in progress') : t('every 30 s when idle')))
 const lastUpdated = computed(() => (refreshedAt.value ? fmtTime(refreshedAt.value) : null))
-const ageOf = (sec) => { const a = ageText(sec); return a ? t(a.key, { n: a.n }) : null }
-const zoneClocks = (z) => clocks(z.observation, refreshedAt.value, nowMs.value)
 
-const open = reactive({})           // which provisioning details are expanded, by `${zone}-${protocol}`
-const keyOf = (z, p) => `${z.zone.id}-${p.protocol}`
-const toggle = (z, p) => { open[keyOf(z, p)] = !open[keyOf(z, p)] }
-const dohOn = (z) => !!(z.protocols || []).find((p) => p.protocol === 'doh')?.enabled
-const detailActive = (p) => !!(p.status?.desired || (p.status?.failures || []).length)
-const heldFailures = (p) => (p.status?.failures || []).filter((f) => f.held && f.retryable !== false)
 
 async function retry(z, p) {
   busy.value = 'retry'
@@ -148,18 +158,20 @@ async function revoke(p) {
   } finally { busy.value = '' }
 }
 
-const stageLabel = (s) => ({
-  activation: t('Authorization applied'), certificates: t('Certificates valid'), backends: t('Backend listeners applied'),
-  readiness: t('Backends ready'), directors: t('Directors serving'),
-}[s])
-const stageState = (status, name) => status.stages.find((s) => s.name === name)?.state || 'pending'
-const stageClass = (s) => ({ done: 'synced', pending: 'provisioning', blocked: 'offline', failed: 'error' }[s] || 'unknown')
-
+let pendingLink = null
+function applyLink() {
+  if (!pendingLink || !uiState[pendingLink.zone]) return
+  const u = uiState[pendingLink.zone]
+  u.open = true
+  u.tab = 'overview'
+  if (pendingLink.protocol) u.detail[pendingLink.protocol] = true
+  pendingLink = null
+}
 onMounted(() => {
   // A link from the Overview (?zone=&protocol=) opens that provisioning detail.
   const zq = Number(route.query.zone)
   const pq = String(route.query.protocol || '')
-  if (zq && PROTOCOLS.includes(pq)) open[`${zq}-${pq}`] = true
+  if (zq) { pendingLink = { zone: zq, protocol: PROTOCOLS.includes(pq) ? pq : null } }
   poller.start()
   clockTimer = setInterval(() => { nowMs.value = Date.now() }, 1000)
 })
@@ -175,14 +187,25 @@ onBeforeUnmount(() => { poller.stop(); if (clockTimer) clearInterval(clockTimer)
       <button class="btn" :disabled="!!busy" data-testid="refresh" @click="load">{{ t('Refresh') }}</button>
     </div>
   </div>
-  <div class="content">
+  <div class="content enc">
     <div v-if="msg" class="alert alert-success" data-testid="msg" @click="msg = ''">{{ msg }}</div>
     <div v-if="error" class="alert alert-error" data-testid="error" @click="error = ''">{{ error }}</div>
     <div v-if="loadError" class="alert alert-error" data-testid="load-error">{{ loadError }}<span v-if="data"> {{ t('Showing the last answer received.') }}</span></div>
 
-    <div class="card" style="margin-bottom:16px">
-      <div class="card-header"><h2>{{ t('Operator authorization') }}</h2></div>
-      <div class="card-body">
+    <div v-if="data" class="summary" data-testid="page-summary" role="group" :aria-label="t('Summary')">
+      <span class="chip"><strong>{{ summary.zones }}</strong> {{ t('zones') }}</span>
+      <span class="chip"><strong>{{ summary.enabledProtocols }}</strong> {{ t('protocols enabled') }}</span>
+      <span class="chip" :class="summary.active ? 'warning' : ''" data-testid="sum-active"><strong>{{ summary.active }}</strong> {{ t('provisioning') }}</span>
+      <span class="chip" :class="summary.blocked ? 'critical' : ''" data-testid="sum-blocked"><strong>{{ summary.blocked }}</strong> {{ t('blocked or failed') }}</span>
+      <span class="chip" :class="summary.certWarn ? 'warning' : ''" data-testid="sum-certs"><strong>{{ summary.certWarn }}</strong> {{ t('certificate warnings') }}</span>
+      <span class="spacer"></span>
+      <button v-if="zones.length > 1" class="btn btn-sm" data-testid="expand-all" @click="setAll(true)">{{ t('Expand all') }}</button>
+      <button v-if="zones.length > 1" class="btn btn-sm" data-testid="collapse-all" @click="setAll(false)">{{ t('Collapse all') }}</button>
+    </div>
+
+    <div class="card" style="margin-bottom:12px">
+      <div class="card-header"><button class="zone-toggle" :aria-expanded="authOpen" data-testid="auth-toggle" @click="authOpen = !authOpen"><span aria-hidden="true">{{ authOpen ? '▾' : '▸' }}</span><h2>{{ t('Operator authorization') }}</h2></button><span class="muted">{{ authSummary }}</span></div>
+      <div v-if="authOpen" class="card-body">
         <p class="hint">{{ t('Each protocol is off until an administrator authorizes it, separately, for a limited time. A build that contains a protocol does not turn it on.') }}</p>
         <table>
           <thead><tr><th>{{ t('Protocol') }}</th><th>{{ t('Status') }}</th><th>{{ t('Scope') }}</th><th>{{ t('Expires') }}</th><th>{{ t('By') }}</th><th></th></tr></thead>
@@ -211,226 +234,43 @@ onBeforeUnmount(() => { poller.stop(); if (clockTimer) clearInterval(clockTimer)
       </div>
     </div>
 
+
     <div v-if="data && !zones.length" class="card"><div class="card-body muted">{{ t('No zones yet.') }}</div></div>
 
-    <div v-for="z in zones" :key="z.zone.id" class="card" style="margin-bottom:16px">
-      <div class="card-header">
-        <h2>{{ z.zone.name }}</h2>
-        <span class="muted">
-          <span class="badge" :class="z.zone.ipv4_ready ? 'synced' : 'offline'">IPv4 {{ z.zone.vip || t('no VIP') }}</span>
-          <span class="badge" :class="z.zone.ipv6_ready ? 'synced' : 'offline'" style="margin-left:6px">IPv6 {{ z.zone.vip6 || t('no VIP') }}</span>
-        </span>
-      </div>
-      <div class="card-body">
-        <div v-if="planeRisk(z.plain_dns) === 'critical'" class="alert alert-error" data-testid="plain-dns-outage">
-          <template v-if="z.plain_dns.plain_dns_outage">{{ t('Plain DNS is down for this zone: no director is a confirmed eligible owner of the VIPs. To restore it, turn off the encrypted protocol (uncheck Enabled and save); that removes the encrypted services from the directors without any manual change.') }}</template>
-          <template v-else>{{ t('Plain DNS is down for this zone: every director is ineligible. The eligibility check is fail-closed on purpose, so it stays down until a check passes.') }}</template>
+    <EncZone v-for="z in zones" :key="z.zone.id" :z="z" :ui="uiFor(z)" :ctx="ctx" @edit="edit" @retry="retry" @revoke="revoke" />
+
+    <div v-if="editing" class="modal-overlay" data-testid="settings-dialog" @click.self="editing = null">
+      <div class="modal" role="dialog" aria-modal="true" :aria-label="PROTOCOL_LABEL[editing.protocol]" style="max-width:560px;width:calc(100% - 24px)"><div class="modal-body" style="max-height:85vh;overflow:auto">
+        <h3>{{ PROTOCOL_LABEL[editing.protocol] }}</h3>
+        <label class="check"><input type="checkbox" data-testid="enabled" v-model="editing.form.enabled" /> {{ t('Enabled (desired setting)') }}</label>
+        <div class="hint">{{ t('Saving records what you want. It never activates the protocol: that needs an administrator\'s authorization, a scope that covers the environment below, and every earlier step verified.') }}</div>
+        <div v-if="coverageNote(authorization, editing.protocol, editing.form.environment)" class="hint" data-testid="coverage" style="color:var(--amber-text)">{{ t(coverageNote(authorization, editing.protocol, editing.form.environment)) }}</div>
+        <div class="form-row"><label>{{ t('Environment') }}</label>
+          <select v-model="editing.form.environment" data-testid="environment"><option v-for="e in ENVIRONMENTS" :key="e" :value="e">{{ t(e) }}</option></select>
         </div>
-        <div v-else-if="planeRisk(z.plain_dns) === 'unknown'" class="alert" style="background:#fdf4e3;color:var(--amber)" data-testid="plain-dns-unknown">
-          {{ t('The VIP owner cannot be confirmed from fresh observations, so plain DNS may be unavailable. Directors that have not reported recently are shown as unknown, never as healthy.') }}
+        <div class="hint">{{ t('A TEST authorization only covers a zone marked test. A production zone needs a release authorization.') }}</div>
+        <div class="form-row"><label>{{ t('Service hostname') }}</label><input v-model="editing.form.service_hostname" data-testid="hostname" placeholder="dns.example.net" /></div>
+        <div class="form-row"><label>{{ t('Port') }}</label><input v-model.number="editing.form.port" data-testid="port" type="number" :disabled="editing.protocol === 'doq'" /></div>
+        <div class="form-row"><label>{{ t('Warn when a certificate has this many days left') }}</label><input v-model.number="editing.form.cert_warn_days" type="number" min="1" max="365" /></div>
+        <div class="form-row"><label>{{ t('Critical at this many days') }}</label><input v-model.number="editing.form.cert_critical_days" type="number" min="1" max="365" /></div>
+        <div style="display:flex;gap:8px;margin-top:12px">
+          <button class="btn btn-primary" data-testid="save" :disabled="!!busy || formErrors.length > 0" @click="save">{{ t('Save') }}</button>
+          <button class="btn" data-testid="cancel" @click="editing = null">{{ t('Cancel') }}</button>
         </div>
-        <div v-else-if="planeRisk(z.plain_dns) === 'warning'" class="alert" style="background:#fdf4e3;color:var(--amber)">
-          {{ t('Some directors are ineligible ({names}). Plain DNS is served by the others.', { names: z.plain_dns.ineligible.join(', ') }) }}
-        </div>
-        <div v-for="c in z.conflicts" :key="c" class="alert alert-error">{{ c }}</div>
-
-        <div v-if="z.availability" class="hint" style="margin-bottom:12px" :data-testid="`availability-${z.zone.id}`">
-          <strong>{{ t('Client reachability (runtime evidence)') }}</strong>:
-          <span class="badge" :class="availabilityBadge(z.availability).cls">{{ t(availabilityBadge(z.availability).label) }}</span>
-          <span class="badge" :class="familyBadge(z.availability, 'ipv4').cls" style="margin-left:6px">IPv4 {{ t(familyBadge(z.availability, 'ipv4').label) }}</span>
-          <span class="badge" :class="familyBadge(z.availability, 'ipv6').cls" style="margin-left:6px">IPv6 {{ t(familyBadge(z.availability, 'ipv6').label) }}</span>
-          <div v-for="n in z.availability.notes" :key="n" style="color:var(--red)">{{ n }}</div>
-          <div class="muted">{{ t('No end-to-end client query has been performed. This is what the directors report: eligibility from a separate verification process, VRRP state and VIP ownership.') }}</div>
-        </div>
-
-        <div class="hint clocks" :data-testid="`clocks-${z.zone.id}`">
-          <span>{{ t('Page refreshed') }}: <strong>{{ ageOf(zoneClocks(z).page) ?? '—' }}</strong></span>
-          <span>{{ t('Manager collected from the agents') }}: <strong>{{ ageOf(zoneClocks(z).collected) ?? '—' }}</strong></span>
-          <span>{{ t('Agent runtime observed (oldest director)') }}: <strong :class="zoneClocks(z).observed == null || zoneClocks(z).staleHosts.length ? 'tone-amber' : ''">{{ ageOf(zoneClocks(z).observed) ?? t('not reported') }}</strong></span>
-          <span v-if="zoneClocks(z).staleHosts.length" class="tone-amber">{{ t('Stale, treated as unknown: {names}', { names: zoneClocks(z).staleHosts.join(', ') }) }}</span>
-        </div>
-
-        <table>
-          <thead><tr><th>{{ t('Protocol') }}</th><th>{{ t('State') }}</th><th>{{ t('Environment') }}</th><th>{{ t('Hostname') }}</th><th>{{ t('Port') }}</th><th>{{ t('Certificate alerts') }}</th><th>{{ t('Progress') }}</th><th></th></tr></thead>
-          <tbody>
-            <tr v-for="p in z.protocols" :key="p.protocol" :data-testid="`row-${z.zone.id}-${p.protocol}`">
-              <td><strong>{{ PROTOCOL_LABEL[p.protocol] }}</strong></td>
-              <td>
-                <span class="badge" :class="stateBadge(effectiveState(p.status)).cls" :data-testid="`state-${z.zone.id}-${p.protocol}`"><span class="dot"></span>{{ t(stateBadge(effectiveState(p.status)).label) }}</span>
-                <div class="hint">{{ t(convergence(p.status)) }}</div>
-                <div v-for="b in (p.status.blockers || []).slice(0, 4)" :key="b" class="hint" style="color:var(--red)">{{ b }}</div>
-              </td>
-              <td>{{ t(p.environment || 'production') }}</td>
-              <td class="mono">{{ p.service_hostname || '—' }}</td>
-              <td class="mono">{{ p.port }}</td>
-              <td>{{ t('{w} / {c} days', { w: p.cert_warn_days, c: p.cert_critical_days }) }}</td>
-              <td>
-                <span v-for="s in STAGES" :key="s" class="badge" :class="stageClass(stageState(p.status, s))" style="margin:0 4px 4px 0" :title="stageState(p.status, s)">{{ stageLabel(s) }}</span>
-              </td>
-              <td class="row-actions"><button v-if="canConfigure" class="btn btn-sm" data-testid="settings" @click="edit(z, p)">{{ t('Settings') }}</button></td>
-            </tr>
-          </tbody>
-        </table>
-
-        <div v-for="p in z.protocols.filter(detailActive)" :key="'d' + p.protocol" class="op-detail" :data-testid="`detail-${z.zone.id}-${p.protocol}`">
-          <button class="btn btn-sm" :aria-expanded="!!open[keyOf(z, p)]" :data-testid="`detail-toggle-${z.zone.id}-${p.protocol}`" @click="toggle(z, p)">
-            {{ open[keyOf(z, p)] ? '▾' : '▸' }} {{ t('Provisioning detail') }}: {{ PROTOCOL_LABEL[p.protocol] }}
-          </button>
-          <span class="muted" style="margin-left:8px" :data-testid="`progress-${z.zone.id}-${p.protocol}`">{{ t('{done} of {total} stages complete — {percent}%', progressText(p.status.progress)) }}</span>
-          <div v-if="open[keyOf(z, p)]" class="detail-body">
-            <ol class="stages">
-              <li v-for="s in stageView(p.status.stages, p.status.progress)" :key="s.name" :class="s.role" :data-testid="`stage-${z.zone.id}-${p.protocol}-${s.name}`">
-                <span class="badge" :class="{ completed: 'synced', current: 'provisioning', blocked: 'offline', waiting: 'unknown' }[s.role]">{{ t({ completed: 'Completed', current: 'In progress', blocked: 'Blocked', waiting: 'Waiting' }[s.role]) }}</span>
-                <strong>{{ t(STAGE_LABEL[s.name]) }}</strong>
-                <div v-for="d in s.detail" :key="d" class="hint">{{ d }}</div>
-              </li>
-            </ol>
-            <div v-for="f in p.status.failures || []" :key="f.server + f.component" class="failure" :data-testid="`failure-${f.server}-${f.component}`">
-              <strong>{{ failureHeading({ server: f.server, title: t(f.title) }) }}</strong>
-              <span v-if="f.restored" class="badge synced" style="margin-left:8px">{{ t('Previous configuration restored') }}</span>
-              <div class="reason">{{ f.reason }}</div>
-              <div v-if="f.waiting_for" class="hint">{{ t('Waiting for {what} on this server.', { what: f.waiting_for }) }}</div>
-              <div v-if="f.component === 'director_spec'" class="hint">{{ t('Nothing was sent to this director; it keeps running its current configuration and is still observed.') }}</div>
-              <div v-else-if="f.held" class="hint">{{ f.attempts === 1 ? t('Held after 1 attempt: the agent does not retry an unchanged failure.') : t('Held after {n} attempts: the agent does not retry an unchanged failure.', { n: f.attempts }) }}
-                <template v-if="f.manual_retries"> {{ t('{n} manual retry', { n: f.manual_retries }) }}.</template>
-                <template v-if="f.next_auto_retry"> {{ t('Next automatic attempt: {time}', { time: fmtDateTime(f.next_auto_retry) }) }}.</template>
-              </div>
-              <div v-else class="hint">{{ t('Not held: the agent tries again every 30 seconds.') }}</div>
-              <div v-if="f.instructions" class="hint"><strong>{{ t('What to do') }}:</strong> {{ t(f.instructions) }}</div>
-            </div>
-            <div v-if="heldFailures(p).length && canConfigure" style="margin:8px 0">
-              <button class="btn btn-sm btn-primary" :disabled="!!busy" :data-testid="`retry-${z.zone.id}-${p.protocol}`" @click="retry(z, p)">{{ t('Retry now') }}</button>
-              <span class="hint" style="margin-left:8px">{{ t('Makes one attempt on the servers that hold a failure. It changes no setting.') }}</span>
-            </div>
-            <div class="hint">
-              {{ t('Desired') }}: <strong>{{ p.status.desired ? t('on') : t('off') }}</strong> ·
-              {{ t('Authorization') }}: <strong>{{ t((authorization.find((a) => a.protocol === p.protocol) || {}).state === 'active' ? 'active' : 'not active') }}</strong> ·
-              {{ t('Deployed on directors') }}: <strong>{{ (p.status.directors_serving || []).length ? p.status.directors_serving.join(', ') : t('none') }}</strong> ·
-              {{ t('End-to-end availability') }}: <strong>{{ p.status.verified ? t('verified by the evidence above') : t('not verified') }}</strong>
-            </div>
-            <div class="hint" v-for="d in z.directors" :key="'dd' + d.name">
-              {{ d.name }}: {{ d.eligible === true ? t('eligible') : d.eligible === false ? t('not eligible') : t('unknown') }} ·
-              {{ t('VRRP state') }} {{ roleBadge(d.runtime).label }} · IPv4 {{ t(vipText(d.runtime, 'ipv4').label) }} · IPv6 {{ t(vipText(d.runtime, 'ipv6').label) }} ·
-              {{ t('Kernel services') }} {{ d.kernel_services_verified == null ? '—' : d.kernel_services_verified ? t('programmed') : t('not programmed') }}
-            </div>
-            <div class="hint" v-for="b in z.backends" :key="'bb' + b.name">
-              {{ b.name }}: {{ b.online ? t('online') : t('offline') }} · {{ t('Listeners') }} {{ b.tls_listeners ? t('applied') : t('not applied') }}<template v-if="p.protocol === 'doh'"> · {{ t('DoH gateway') }} {{ b.gateway ? (b.gateway.ready ? t('ready') : (b.gateway.state || t('not ready'))) : '—' }}</template>
-            </div>
-          </div>
-        </div>
-
-        <div v-if="editing && editing.zoneId === z.zone.id" class="card" style="margin-top:12px">
-          <div class="card-body">
-            <h3>{{ PROTOCOL_LABEL[editing.protocol] }}</h3>
-            <label class="check"><input type="checkbox" data-testid="enabled" v-model="editing.form.enabled" /> {{ t('Enabled (desired setting)') }}</label>
-            <div class="hint">{{ t('Saving records what you want. It never activates the protocol: that needs an administrator\'s authorization, a scope that covers the environment below, and every earlier step verified.') }}</div>
-            <div v-if="coverageNote(authorization, editing.protocol, editing.form.environment)" class="hint" data-testid="coverage" style="color:var(--amber)">{{ t(coverageNote(authorization, editing.protocol, editing.form.environment)) }}</div>
-            <div class="form-row"><label>{{ t('Environment') }}</label>
-              <select v-model="editing.form.environment" data-testid="environment"><option v-for="e in ENVIRONMENTS" :key="e" :value="e">{{ t(e) }}</option></select>
-            </div>
-            <div class="hint">{{ t('A TEST authorization only covers a zone marked test. A production zone needs a release authorization.') }}</div>
-            <div class="form-row"><label>{{ t('Service hostname') }}</label><input v-model="editing.form.service_hostname" data-testid="hostname" placeholder="dns.example.net" /></div>
-            <div class="form-row"><label>{{ t('Port') }}</label><input v-model.number="editing.form.port" data-testid="port" type="number" :disabled="editing.protocol === 'doq'" /></div>
-            <div class="form-row"><label>{{ t('Warn when a certificate has this many days left') }}</label><input v-model.number="editing.form.cert_warn_days" type="number" min="1" max="365" /></div>
-            <div class="form-row"><label>{{ t('Critical at this many days') }}</label><input v-model.number="editing.form.cert_critical_days" type="number" min="1" max="365" /></div>
-            <div style="display:flex;gap:8px;margin-top:12px">
-              <button class="btn btn-primary" data-testid="save" :disabled="!!busy || formErrors.length > 0" @click="save">{{ t('Save') }}</button>
-              <button class="btn" data-testid="cancel" @click="editing = null">{{ t('Cancel') }}</button>
-            </div>
-            <ul v-if="formErrors.length" data-testid="form-errors" class="hint" style="color:var(--red);margin:8px 0 0 16px">
-              <li v-for="m in formErrors" :key="m">{{ t(m) }}</li>
-            </ul>
-            <div v-if="editing.error" class="alert alert-error" data-testid="dialog-error" style="margin-top:8px">{{ editing.error }}</div>
-          </div>
-        </div>
-
-        <h3 style="margin-top:20px">{{ t('Certificates on backends') }}</h3>
-        <table>
-          <thead><tr><th>{{ t('Protocol') }}</th><th>{{ t('Backend') }}</th><th>{{ t('Status') }}</th><th>{{ t('Days left') }}</th><th>{{ t('Active fingerprint') }}</th><th>{{ t('Notes') }}</th></tr></thead>
-          <tbody>
-            <template v-for="p in z.protocols" :key="p.protocol">
-              <tr v-for="r in p.status.certificates" :key="p.protocol + r.backend">
-                <td>{{ PROTOCOL_LABEL[p.protocol] }}</td>
-                <td>{{ r.backend }}</td>
-                <td><span class="badge" :class="certBadge(r.class).cls">{{ t(certBadge(r.class).label) }}</span></td>
-                <td>{{ daysLeft(r) ?? '—' }}</td>
-                <td class="mono">{{ r.fingerprint || '—' }}</td>
-                <td>
-                  <span v-if="r.lkg_retained" class="badge drift" :title="t('A renewal failed; the last known good certificate is still being served.')">{{ t('last known good kept') }}</span>
-                  <span v-if="r.renewal_failure" class="hint" style="color:var(--red)">{{ r.renewal_failure.reason || t('renewal failed') }}</span>
-                  <span v-for="x in r.problems" :key="x" class="hint" style="color:var(--red)">{{ x }}</span>
-                </td>
-              </tr>
-            </template>
-          </tbody>
-        </table>
-
-        <h3 style="margin-top:20px">{{ t('Directors') }}</h3>
-        <table>
-          <thead><tr><th>{{ t('Director') }}</th><th>{{ t('Reachable') }}</th><th>DoT</th><th>DoH</th><th>DoQ</th><th>{{ t('Eligible (standalone check)') }}</th><th>{{ t('VRRP state') }}</th><th>IPv4 VIP</th><th>IPv6 VIP</th><th>{{ t('Kernel services') }}</th><th>{{ t('Agent') }}</th></tr></thead>
-          <tbody>
-            <tr v-for="d in z.directors" :key="d.name" :data-testid="`director-${d.name}`">
-              <td><strong>{{ d.name }}</strong><div class="muted">{{ d.agent }}</div></td>
-              <td><span class="badge" :class="d.online ? 'online' : 'offline'">{{ d.online ? t('online') : t('offline') }}</span></td>
-              <td v-for="p in PROTOCOLS" :key="p"><span class="badge" :class="d.supports_encrypted[p] ? 'synced' : 'offline'">{{ d.supports_encrypted[p] ? t('capable') : t('no') }}</span></td>
-              <td><span v-if="d.eligible === null || d.eligible === undefined" class="badge unknown">{{ t('unknown') }}</span><span v-else class="badge" :class="d.eligible ? 'synced' : 'error'">{{ d.eligible ? t('eligible') : t('not eligible') }}</span>
-                <div v-if="d.runtime && d.runtime.eligibility_reason" class="hint" style="color:var(--red)">{{ d.runtime.eligibility_reason }}</div></td>
-              <td><span class="badge" :class="roleBadge(d.runtime).cls">{{ roleBadge(d.runtime).label }}</span>
-                <div v-if="d.runtime && d.runtime.vrrp_state_source" class="hint">{{ t('derived, not read from keepalived') }}</div></td>
-              <td><span class="badge" :class="vipText(d.runtime, 'ipv4').cls">{{ t(vipText(d.runtime, 'ipv4').label) }}</span></td>
-              <td><span class="badge" :class="vipText(d.runtime, 'ipv6').cls">{{ t(vipText(d.runtime, 'ipv6').label) }}</span></td>
-              <td><span v-if="d.kernel_services_verified === null || d.kernel_services_verified === undefined" class="muted">—</span><span v-else class="badge" :class="d.kernel_services_verified ? 'synced' : 'error'">{{ d.kernel_services_verified ? t('programmed') : t('not programmed') }}</span></td>
-              <td>
-                <span class="badge" :class="compatibility(d).cls">{{ t(compatibility(d).label) }}</span>
-                <div class="muted mono">{{ d.version || '—' }}<span v-if="d.build_commit"> · {{ d.build_commit.slice(0, 8) }}</span></div>
-                <div v-if="upgradeText(d.upgrade)" class="hint">{{ t(upgradeText(d.upgrade)) }}</div>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-
-        <h3 style="margin-top:20px">{{ t('Backends') }}</h3>
-        <table>
-          <thead><tr><th>{{ t('Backend') }}</th><th>{{ t('Health') }}</th><th>IPv4</th><th>IPv6</th><th>{{ t('Listeners') }}</th><th>{{ t('DoH gateway') }}</th><th>{{ t('Agent') }}</th></tr></thead>
-          <tbody>
-            <tr v-for="b in z.backends" :key="b.name">
-              <td><strong>{{ b.name }}</strong><span v-if="!b.enabled" class="badge offline" style="margin-left:6px">{{ t('disabled') }}</span></td>
-              <td><span class="badge" :class="b.online ? 'online' : 'offline'">{{ b.state || (b.online ? t('online') : t('offline')) }}</span></td>
-              <td><span class="badge" :class="b.ipv4 ? 'synced' : 'offline'">{{ b.ipv4 ? t('yes') : t('no') }}</span></td>
-              <td><span class="badge" :class="b.ipv6 ? 'synced' : 'offline'">{{ b.ipv6 ? t('yes') : t('no') }}</span></td>
-              <td><span class="badge" :class="b.tls_listeners ? 'synced' : 'offline'">{{ b.tls_listeners ? t('applied') : t('not applied') }}</span></td>
-              <td>
-                <template v-if="!dohOn(z)">
-                  <span class="badge offline">{{ t('Off') }}</span>
-                  <div class="hint">{{ t('DoH is not enabled for this zone.') }}</div>
-                </template>
-                <template v-else-if="b.gateway">
-                  <span class="badge" :class="b.gateway.ready ? 'synced' : 'error'">{{ b.gateway.ready ? t('ready') : (b.gateway.state || t('not ready')) }}</span>
-                  <div v-for="r in b.gateway.reasons || []" :key="r" class="hint" style="color:var(--red)">{{ r }}</div>
-                </template>
-                <span v-else class="muted">—</span>
-              </td>
-              <td>
-                <span class="badge" :class="compatibility(b).cls">{{ t(compatibility(b).label) }}</span>
-                <div class="muted mono">{{ b.version || '—' }}</div>
-                <div v-if="upgradeText(b.upgrade)" class="hint">{{ t(upgradeText(b.upgrade)) }}</div>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+        <ul v-if="formErrors.length" data-testid="form-errors" class="hint" style="color:var(--red-text);margin:8px 0 0 16px">
+          <li v-for="m in formErrors" :key="m">{{ t(m) }}</li>
+        </ul>
+        <div v-if="editing.error" class="alert alert-error" data-testid="dialog-error" style="margin-top:8px">{{ editing.error }}</div>
+      </div></div>
     </div>
+
   </div>
 </template>
 
 <style scoped>
 .live { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: flex-end; }
-.clocks { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 4px 0 12px; }
-.op-detail { margin-top: 10px; }
-.detail-body { margin-top: 8px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius); }
-.stages { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 8px; }
-.stages li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.stages li .hint { flex-basis: 100%; margin-left: 4px; overflow-wrap: anywhere; }
-.failure { border-left: 3px solid var(--red); padding: 6px 10px; margin: 8px 0; }
-.failure .reason { overflow-wrap: anywhere; }
+.summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
+.summary .spacer { flex: 1 1 auto; }
+.zone-toggle { display: inline-flex; align-items: center; gap: 8px; background: none; border: 0; color: var(--text); cursor: pointer; padding: 2px 4px; font: inherit; }
+.zone-toggle h2 { margin: 0; font-size: 16px; }
 </style>

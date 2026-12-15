@@ -1181,3 +1181,28 @@ span.state-pill { cursor: default; }
 .audit-table td.when { white-space: nowrap; }
 .audit-page .card-header { flex-wrap: wrap; gap: 10px; }
 .sync-list { max-height: 220px; overflow: auto; margin: 8px 0; padding-left: 20px; font-family: ui-monospace, monospace; font-size: .85em; overflow-wrap: anywhere; }
+
+/* ---------------- R6.2.4: theme-aware notices ----------------
+   Warning, unknown and info notices take their background, text and border from the theme, so they read
+   in light and dark alike. (The Encrypted DNS warning used a fixed light amber fill with the dark theme's pale
+   amber text: nearly unreadable.) */
+:root { --amber-light: #fdf4e3; --amber-text: #7a4f00; --amber-border: #ecd29a; --info-light: #eef3fa; --info-border: #cfdceb; }
+:root[data-theme="dark"] { --amber-light: rgba(232, 185, 74, 0.14); --amber-text: #f1cd78; --amber-border: rgba(232, 185, 74, 0.45); --info-light: rgba(106, 169, 230, 0.12); --info-border: rgba(106, 169, 230, 0.4); }
+.alert-warning { background: var(--amber-light); color: var(--amber-text); border: 1px solid var(--amber-border); }
+.alert-unknown { background: var(--info-light); color: var(--text); border: 1px solid var(--info-border); }
+:root[data-theme="dark"] .alert-success { border: 1px solid rgba(91, 211, 138, 0.35); }
+.enc .alert-error, .enc .failure .reason, .enc .hint.bad { color: var(--red-text); }
+:root { --red-text: #a62b23; }
+:root[data-theme="dark"] { --red-text: #ff9a92; }
+:root[data-theme="dark"] .tone-amber { color: var(--amber-text); }
+.enc .hint.bad { margin-top: 2px; }
+.enc .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.enc .chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: 999px; font-size: 12px; border: 1px solid var(--border); background: var(--hover); color: var(--text); white-space: nowrap; }
+.enc .chip.critical { background: var(--red-light); border-color: rgba(214, 74, 65, 0.45); color: var(--red-text); }
+.enc .chip.warning { background: var(--amber-light); border-color: var(--amber-border); color: var(--amber-text); }
+.enc .chip.unknown { background: var(--info-light); border-color: var(--info-border); }
+.enc .chip.on { background: var(--green-light); border-color: color-mix(in srgb, var(--green) 45%, transparent); color: var(--green-dark); }
+.enc .chip.off { color: var(--text-muted); background: transparent; }
+.enc table th { color: var(--text-muted); }
+.enc button:disabled, .enc input:disabled, .enc select:disabled { opacity: 0.55; cursor: not-allowed; }
+.enc tr.selected, .enc tr:hover > td { background: var(--hover); }

@@ -147,7 +147,9 @@ def zone_status(session, zone: Zone) -> dict:
                   "gateway_message": gw.get("message") if gw else None,
                   "tls_listeners": bool((s.agent_state or {}).get("tls_listeners")),
                   "doh_backend": bool((s.agent_state or {}).get("doh_backend")),
-                  "ipv4": bool(ag and ag.address), "ipv6": bool(backend_address6(s, ag, zone))})
+                  "ipv4": bool(ag and ag.address), "ipv6": bool(backend_address6(s, ag, zone)),
+                  "ipv4_address": ag.address if ag and ag.address else None,
+                  "ipv6_address": backend_address6(s, ag, zone) or None})
         backends.append(v)
     return {
         "zone": {"id": zone.id, "name": zone.name, "vip": zone.vip, "vip6": zone.vip6,

@@ -84,7 +84,8 @@ async function openAs(tok, url = '/encrypted-dns', opts = {}) {
   await page.goto(`${BASE}${url}`)
   return { ctx, page, hits }
 }
-const openPage = async () => { const o = await openAs(token); await o.page.getByTestId(`row-${zone.id}-doh`).waitFor(); return o }
+// R6.2.4: a zone with nothing needing attention starts folded, so the test opens it by its link, as an operator would.
+const openPage = async () => { const o = await openAs(token, `/encrypted-dns?zone=${zone.id}`); await o.page.getByTestId(`row-${zone.id}-doh`).waitFor(); return o }
 const detail = (page) => page.getByTestId(`detail-${zone.id}-doh`)
 async function expand(page) {
   const toggle = page.getByTestId(`detail-toggle-${zone.id}-doh`)
@@ -368,6 +369,8 @@ test('R6.2.3: the DoH gateway reads Off when DoH is disabled, not a red Not read
   assert.equal((await api('PUT', `/encrypted-dns/zones/${zone.id}/doh`, { enabled: false, service_hostname: HOST, port: 443, environment: 'test' })).status, 200)
   const { ctx, page } = await openPage()
   try {
+    // R6.2.4: backends are on their own tab now, so open it before reading the row.
+    await page.getByTestId(`tab-${zone.id}-backends`).click()
     const cell = page.locator('tr', { hasText: 'TEST-DNS' }).first()
     await cell.waitFor()
     assert.match(await cell.innerText(), /Off/)
