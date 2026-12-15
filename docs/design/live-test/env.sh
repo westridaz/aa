@@ -10,21 +10,23 @@ export VIP4=10.0.1.165
 export VIP6=2a02:a469:614a:1001::165
 export TLS_NAME=dns-test.fournine.cloud
 export NPM=10.0.10.115
-# Pinned R6.1 release candidate. Code commit 17a91195f949be2dd99aeba249ac27aef50ad49f (CI 49493266747, image
+# Pinned R6.1 release candidate. Code commit 6aff908f64c15d678a12672dd9d4ff98fa892514 (CI 49493266747, image
 # run 49493266725, release-security run 49493266712). Encrypted protocols stay OFF until an administrator
 # authorizes each one in the manager (scope test) AND the zone is marked as a test zone. Never use a moving tag.
 # The acceptance script refuses to record a PASS unless AA_IMAGE is an immutable digest, and every result is
 # stored with the fingerprints of these candidate values and of the topology below: change either and the
 # old results are stale.
-# R6.1.1 corrected manager image (frontend fix, commit 2cfda87cdb68224510ade7a80ac8324664417f14). The agent
-# binaries inside are byte-identical to the R6.1 candidate (same sha256 below), so the agents need no change.
-# The R6.1 image 177330493c25... is superseded for the manager only.
-export AA_IMAGE=ghcr.io/westridaz/aa@sha256:5e01a5ac36ef8a262b9ac880346c7b9f76e9a1a86a5c0a8b9703069190707bf0
-export AA_AGENT_VERSION=0.6.0-rc1-dev.05519fd7bc17
-export AA_COMMIT=17a91195f949be2dd99aeba249ac27aef50ad49f
-export AA_AGENT_SHA256_AMD64=599524808e12386a47e15553f5537e033640ac5d9473fd6216de82eb05c5f14f
-export AA_AGENT_SHA256_ARM64=df854811b39cea47a8f796498d7991a64783ba51ce35b464b680a2936c29fb11
-export AA_AGENT_SHA256_ARM=d92339e93c8a3fffb852e2263cd87383f19a2f33ea7b5a0e55c5c7b6a8f44667
+# R6.2 release candidate (implementation commit af85c8410c531e9478618de894bacc3ba80426e8, agent source commit
+# 6aff908f64c15d678a12672dd9d4ff98fa892514). Unlike R6.1.1 this is a NEW AGENT artifact: the agents must be
+# updated, and every acceptance result recorded against the R6.1 / R6.1.1 candidates (agent 0.6.0-rc1-dev.05519fd7bc17,
+# build commit 17a91195..., image 5e01a5ac...) is stale and carries no PASS over. Superseded: R6.1 image
+# 177330493c25..., R6.1.1 image 5e01a5ac36ef....
+export AA_IMAGE=ghcr.io/westridaz/aa@sha256:f1d93dfcf187f5e3fa63bd49fbde593e5b0fe58e89f514a14e5744298799076d
+export AA_AGENT_VERSION=0.6.0-rc1-dev.158811f14eb5
+export AA_COMMIT=6aff908f64c15d678a12672dd9d4ff98fa892514
+export AA_AGENT_SHA256_AMD64=392b2873ee794ad4f99e5b160f07ae98dceb85785edeb92c33b2ba7c3bf49c1b
+export AA_AGENT_SHA256_ARM64=6b31df70b8c55643431090c6702d751ad4bf0b9c12992bf117c216161a844a69
+export AA_AGENT_SHA256_ARM=d3b9ff2a817b6b8ec80667b8b34d54b414ba7b7fd109a7dd90673e6976a19f02
 
 # The tested topology: fill these for the test environment before running the acceptance script. A run with a
 # variable unset makes the checks that need it UNVERIFIED. The values are part of the topology fingerprint.

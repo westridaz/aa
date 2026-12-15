@@ -21,6 +21,40 @@ UNVERIFIED. Re-running `run group <n>` repeats only what is not PASS for the cur
    and mark the **test zone** as `environment: test`. A TEST authorization cannot activate a zone
    that is not marked test. Do not do this on a production zone.
 
+### 0a. One-time prerequisites on a legacy AdGuard Home backend (R6.2)
+
+A backend that was installed before the DoH gateway existed is refused, on purpose, until the operator
+changes two things the agent will never change by itself. Both refusals appear in the Encrypted DNS page
+(backend listeners step) with the steps below; they are protections, not faults, and nothing weakens them.
+
+1. **Admin interface on a client-facing address** (`the admin interface listens on "0.0.0.0:80"`).
+   With the DoH gateway the interface must listen on loopback, or a client-facing address could reach it.
+   Turn off **Expose web UI** for the server in the manager (or set `http.address` to `127.0.0.1:<port>`).
+2. **AdGuard has its own HTTPS listener** (`tls.port_https is set`). The agent does not change an existing
+   listener. Back up `AdGuardHome.yaml`, stop AdGuard Home, set `tls.port_https` to `0`, start it again,
+   then refresh the page.
+
+The agent does not override an exposed admin interface or an existing HTTPS listener, and neither does the
+manager. Do these on the TEST backend only, and record that you did.
+
+### 0b. Taking an encrypted protocol out of service, and getting plain DNS back
+
+* **Disabling the desired setting** (uncheck *Enabled*, Save) and **revoking the authorization** (the
+  *Revoke* button, administrators only) are different acts. Disabling withdraws the service but leaves the
+  authorization active; revoking ends the authorization (and withdraws the service). The page shows
+  *Authorized*, *Revoked* or *Expired* separately from the desired setting.
+* Withdrawal starts at the directors; the backends keep their listeners and certificates until every
+  director that served the protocol has confirmed the removal. A director that cannot be reached cannot
+  confirm: the page shows **Withdrawal blocked** and names it. It is never reported complete early.
+* **Plain DNS recovery needs no manual step**, even with the director in FAULT: uncheck *Enabled* and Save.
+  The manager then sends a plain-only service list, the director applies it, `chk_services` passes (the new
+  configuration needs no encrypted capability) and the VIPs return. Never edit `keepalived.conf`, flush IPVS
+  or restart the agent to recover; if you had to, record it as a failure of this procedure.
+* The Encrypted DNS page now separates *kernel services programmed*, *standalone eligibility*, *VRRP state*
+  (derived, not read from keepalived), *IPv4 and IPv6 VIP ownership* and zone reachability. **Verified
+  appears only when a fresh, eligible MASTER holds every required VIP.** No end-to-end client query is run by
+  the manager: confirm with `dig`/`kdig` from a client, as in the acceptance script, and record it.
+
 ## 1. Four groups
 
 | Group | Checks | What you do |
