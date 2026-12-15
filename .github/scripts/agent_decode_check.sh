@@ -9,4 +9,5 @@ trap 'rm -f "$root/agent/internal/roles/keepalived/zz_manager_spec_decode_test.g
 (cd "$root/backend" && MANAGER_SPEC_EXPORT="$out" python -m pytest -q -p no:warnings tests/test_r623_manager_validation.py)
 cp "$root/backend/tests/agent_decode/manager_spec_decode_test.go.src" "$root/agent/internal/roles/keepalived/zz_manager_spec_decode_test.go"
 (cd "$root/agent" && MANAGER_SPEC_EXPORT="$out" go test -count=1 -v -run TestManagerGeneratedSpecsAreAcceptedByTheAgent ./internal/roles/keepalived/)
-test -z "$(git -C "$root" status --porcelain -- agent)" || { echo "agent/ was modified"; exit 1; }
+rm -f "$root/agent/internal/roles/keepalived/zz_manager_spec_decode_test.go"
+test -z "$(git -C "$root" status --porcelain -- agent)" || { git -C "$root" status --porcelain -- agent; echo "agent/ was modified"; exit 1; }
