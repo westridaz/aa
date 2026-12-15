@@ -127,6 +127,17 @@ jobs:
           print([p for p in sys.path])
           "
           c=$(docker create "${{ steps.ref.outputs.image }}"); docker export "$c" | tar -t 2>/dev/null | grep -i 'setuptools' | head -20; docker rm "$c" >/dev/null
+      - name: what pip vendors, and whether the vulnerable setuptools module is present (informational)
+        run: |
+          docker run --rm --entrypoint python "${{ steps.ref.outputs.image }}" -c "
+          import os, pip, pip._vendor as v
+          d = os.path.dirname(v.__file__)
+          print('pip', pip.__version__, 'vendor dir', d)
+          print(sorted(os.listdir(d)))
+          print(open(os.path.join(d, 'vendor.txt')).read())
+          import glob
+          print('package_index.py files:', glob.glob('/usr/local/lib/python3.14/**/package_index.py', recursive=True) + glob.glob('/opt/pydeps/**/package_index.py', recursive=True))
+          "
       - name: Trivy, gate (any fixable HIGH or CRITICAL fails; nothing is ignored)
         run: |
           docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v /tmp/trivy-cache:/root/.cache aquasec/trivy:0.58.1 \
