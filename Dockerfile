@@ -124,6 +124,8 @@ left = []
 for root in ("/usr", "/opt", "/etc", "/var", "/root", "/home"):
     for dp, dn, fn in os.walk(root):
         for n in dn + fn:
+            if n == "WHEEL" and dp.endswith(".dist-info"):
+                continue    # wheel-format metadata of an installed distribution, not the wheel package
             low = n.lower()
             if low in ("pip", "pkg_resources", "setuptools", "wheel", "ensurepip") or low.startswith(("pip-", "setuptools-", "wheel-")) or low.endswith(".whl"):
                 left.append(os.path.join(dp, n))

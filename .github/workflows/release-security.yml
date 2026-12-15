@@ -167,6 +167,8 @@ jobs:
           hits = []
           for line in sys.stdin:
               p = line.strip().rstrip('/')
+              if p.endswith('.dist-info/WHEEL'):
+                  continue   # the wheel-format metadata file every installed distribution carries, not the wheel package
               base = p.rsplit('/', 1)[-1].lower()
               if base in ('pip', 'pkg_resources', 'setuptools', 'wheel', 'ensurepip') or re.match(r'(pip|setuptools|wheel)-\d', base) or base.endswith('.whl') or re.match(r'pip\d', base):
                   hits.append(p)
