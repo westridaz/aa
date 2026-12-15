@@ -1,9 +1,11 @@
 # Encrypted DNS — R6.2.4: page redesign and AdGuard Home LAN administration
 
-**Status: release-candidate checkpoint on `testing/encrypted-dns`, nothing merged, deployed or activated.**
-CI and the image build pass. **Release-security is RED** on one unreviewed base-image finding (section 9); it is not
-related to this change and is left for an operator decision. No live qualification is claimed for anything new in
-this document. Every release blocker stays open (section 11).
+**Status: TEST release-candidate checkpoint on `testing/encrypted-dns`; nothing merged, deployed or activated.**
+CI, the image build and the release-security assessment all pass on the final corrected checkpoint (section 14).
+One base-image finding, CVE-2026-91094 (dpkg), is accepted **conditionally for isolated TEST qualification only**
+after the verification in section 9.1; it is **not approved for production**. No live qualification is claimed for
+anything new in this document. The ten formal production release blockers stay open (section 11), and there is an
+additional outstanding production requirement for management transport (section 10).
 
 Evidence is kept in three separate classes throughout: **LIVE** (an operator on the real TEST systems),
 **CI / unit / integration** (automated, including the real AdGuard Home binaries), and **SYNTHETIC browser**
@@ -142,15 +144,19 @@ the endpoint is reported listening. Per-backend links are in the backend invento
 | `0d5026f` | agent: per-request trusted-network enforcement (found by CI, section 9.2) |
 | `01ee294` | `AGENT_COMMIT` → `0d5026f` |
 | `47c46a0` | CI fixes: admin export directory, scroll-anchoring tolerance |
+| `16119de` | documentation checkpoint (CI and image build pass; release-security not triggered by docs) |
+| `8a22d02` | release-security evidence step for the dpkg applicability (workflow only; pushed `[skip ci]`) |
+| `2641a4e` | register entry for CVE-2026-91094 (TEST only, expires 2027-01-15), optional expiry in the register check, 3 tests |
 
-Tested head: `47c46a0d696412dae09e90096aa5ebb1ada83299`.
+Tested implementation commit: `47c46a0d696412dae09e90096aa5ebb1ada83299` (unchanged agent and manager code since).
+**Qualified checkpoint: `2641a4e6a72f9d7289976201d3205b6a4d0f331e`** (section 14).
 
 ## 5. Regression accounting
 
 | Suite | Baseline | Now | Added |
 |---|---|---|---|
-| Backend pytest | 1,065 | **1,109** | +44 (43 management, 1 old-schema upgrade) |
-| Go `--- PASS` (CI, `go test -race -v ./...`) | 650 | **673** | +23 (`adminaccess` 16 incl. IPv6 and the revocation test, `roles/adminaccess` 7) |
+| Backend pytest | 1,065 | **1,112** | +47 (43 management, 1 old-schema upgrade, 3 register tests added with the security decision) |
+| Go `--- PASS` (CI, `go test -race -v ./...`) | 650 | **673** (combined with backend: 1,785) | +23 (`adminaccess` 16 incl. IPv6 and the revocation test, `roles/adminaccess` 7) |
 | Frontend unit | 39 | **54** | +15 |
 | Browser e2e | 28 | **40** | +12 (`scale.e2e.mjs`) |
 | Acceptance self-test | 31 | 31 | 0 |
@@ -186,13 +192,19 @@ backend, director and certificate inventories) were delivered with the checkpoin
 
 ## 7. CI and artifacts (`westridaz/aa`)
 
-- CI `49654909580`: success, attempt 1 (8 jobs).
-- Build and publish image `49654909672`: success. **Manager image
-  `ghcr.io/westridaz/aa@sha256:d3e802c104b98c5cbe5ff2c955ebcbd9ff91c0c53f946389aee7930c1ed010b1`.**
-- Release security `49654909535`: **failure** (section 9.1). Jobs: python dependencies, frontend dependencies and
-  agent modules pass; container image fails.
-- Earlier attempt on `464b924` (CI `49651885771`, image `49651885783`, release-security `49651885802`) failed in
-  three places, all fixed (section 9.2); it is kept in the history.
+Sequence on `testing/encrypted-dns` (every attempt is kept in the history):
+
+| Head | CI | Image | Release security | Result |
+|---|---|---|---|---|
+| `464b924` | `49651885771` fail | `49651885783` ok | `49651885802` fail | three defects, fixed (9.2); plus the dpkg finding |
+| `47c46a0` | `49654909580` ok | `49654909672` ok (`sha256:d3e802c1...`) | `49654909535` fail | only the unreviewed dpkg finding |
+| `16119de` (docs) | `49657108955` ok | `49657108678` ok | not triggered | documentation |
+| `8a22d02` | skipped | skipped | dispatch `49659498507` (image `d3e802c1...`) | evidence run: step output in 9.1 |
+| **`2641a4e`** | **`49660612185` ok** (8 jobs) | **`49660612196` ok** | **`49660612360` ok** (4 jobs) | **qualified** |
+
+- **Manager image of the qualified checkpoint (immutable digest):
+  `ghcr.io/westridaz/aa@sha256:4181ae6ccf5cf2c9de1239c7e0c2034bf73491b0f65ca32301e7de696aac3348`.**
+  (It differs from the `47c46a0` image only because the build carries the new commit; the agent artifacts are identical.)
 - `aa/main` unchanged at `7f965a56673b7b967e66d7383a2ede9c54f8d722`.
 
 ### New agent identity (verified against the release manifest in the release-security run)
@@ -205,7 +217,8 @@ backend, director and certificate inventories) were delivered with the checkpoin
 - Integrity is the manifest hash and size check (OK for all three). The image build attaches BuildKit provenance and
   SBOM attestations (visible in the build log). I found no separate cryptographic signing step in the logs, and none
   is claimed.
-- The previous agent (`0.6.0-rc1-dev.b9cbb8f9252d`, commit `069cdb5`) is superseded.
+- The previous agent (`0.6.0-rc1-dev.b9cbb8f9252d`, commit `069cdb5`) is superseded. No agent source changed after `0d5026f`: the
+  agent tree, version and all three checksums are identical in the `47c46a0` and `2641a4e` runs.
 
 ## 8. Not verified here
 
@@ -215,22 +228,36 @@ backend, director and certificate inventories) were delivered with the checkpoin
 
 ## 9. Findings during this checkpoint
 
-### 9.1 Release-security: one unreviewed finding (open, operator decision)
-`CVE-2026-91094`, HIGH, `dpkg 1.22.22` in the pinned `python:3.14-slim` base: "arbitrary file modification or deletion
-via symlink traversal in quilt packages", status affected, **no fix available**. The finding register
-(`docs/release/finding-register.json`) requires a reviewed entry per unfixed HIGH, and its 47 existing entries each
-record an operator conditional acceptance for TEST qualification only. Result: 0 fixable, 0 release blockers,
-47 accepted, **1 unreviewed**, so the check fails. Nothing in R6.2.4 changed the image's packages; this is a newly
-published base-image CVE.
+### 9.1 CVE-2026-91094 (dpkg 1.22.22): verified, then accepted for isolated TEST qualification only
+Trivy reports it HIGH (NVD scores it 5.5, medium). It was the only reason release-security failed on the first
+checkpoint, and nothing in R6.2.4 changed the image's packages: it is a base-image finding published on 13 Nov 2026.
+Each condition set for the acceptance was verified; the register entry was added only after all of them held.
 
-The register was deliberately **not** edited: an entry would assert an operator acceptance that has not been given.
-Engineering assessment for the operator to confirm or reject (not verified inside the image): the application never
-runs `dpkg` at runtime; the flaw needs `dpkg` to unpack an attacker-supplied quilt-format source package, there is no
-network path to it, and every set-id bit is stripped from the image (the same evidence the register uses for the
-other OS-package entries). Proposed entry fields: id `CVE-2026-91094`, package `dpkg`, installed `1.22.22`,
-fix_status "affected, no Debian fix at scan time", applicability `limited`, reviewed "operator conditional acceptance
-for TEST qualification only". Until it is added by the operator (or the base image moves to a fixed `dpkg`), the
-release-security workflow stays red.
+| Condition | Evidence |
+|---|---|
+| Official tracker and affected version | Debian security tracker: "directory traversal when unpacking 3.0 (quilt) source packages ... the packaging tarball could contain the quilt database directory (.pc) with attacker controlled symlinks". Source package `dpkg`: bookworm 1.21.23 vulnerable, **trixie 1.22.22 vulnerable**, forky/sid 1.23.12 fixed. The image has `dpkg 1.22.22`. |
+| A fixed package for the supported base | **None.** The fix exists only in forky/sid (1.23.12). Moving the pinned Debian 13 base to a testing release is not appropriate. The check fails by itself the day a fixed trixie package is published (a finding with a fix can never be registered). |
+| The published image | Release-security dispatch run `49659498507` on `ghcr.io/westridaz/aa@sha256:d3e802c1...` (the tested `47c46a0` image), exported filesystem and `docker run`: installed dpkg-family packages are **`dpkg 1.22.22` and `apt 3.0.4` only**. `dpkg-dev`, `libdpkg-perl`, `quilt` and `patch` are absent, and there is **no `dpkg-source` and no `Dpkg::Source` module**. The vulnerable unpacking code is not in the image. |
+| The application does not run dpkg or dpkg-source | The same run scanned the 78 shipped Python files and the entrypoint: **no reference to dpkg or apt-get and no process-execution call**. Source review agrees: `backend/app` has no `subprocess`, `os.system`, `os.popen` or `shutil.which`; the entrypoint only `exec`s the container's fixed command (`python -m uvicorn ...`). The agent's `apt-get install` runs on managed hosts and uses those hosts' own dpkg, not this image. |
+| No path processes attacker-supplied Debian source packages | The one upload endpoint is the admin-only backup restore (gzip/SQLite data). The proxy streams request bodies to AdGuard Home without interpreting them. Nothing accepts, stores or unpacks a Debian package. |
+| Privilege reduction and hardening | 0 set-id files in the image (verified); the container starts as root only so the entrypoint can repair the data volume, then drops to uid 10001 and refuses to run as root if that fails; compose sets `no-new-privileges`, `cap_drop: ALL` and adds back only CHOWN, FOWNER, DAC_OVERRIDE, SETUID and SETGID for that one-time drop. |
+
+**Remaining uncertainty.** The exact vulnerable files were taken from the CVE description ("unpacking 3.0 (quilt)
+source packages") and the absence of the whole source-unpacking toolchain, not by reading the upstream patch. Someone
+with a shell in the container, or a later code change that executes programs, could change the picture; the evidence
+step now fails the release-security run if `dpkg-source`, `quilt` or `Dpkg::Source` appear in the image, or if the
+application starts to reference dpkg/apt or to execute a program. A different, unrelated vulnerability in `dpkg`'s
+binary-package handling is outside this entry (it matches this one CVE and this package only).
+
+**Recorded decision.** `docs/release/finding-register.json` gained **exactly one** entry for
+(`CVE-2026-91094`, `dpkg`): applicability `limited`; reviewed "R6.2.4 engineering review 2026-12-15; operator
+conditional acceptance for ISOLATED TEST qualification only, given 2026-12-15 on the stated verification; NOT approved
+for production"; **expires 2027-01-15**; reassessment triggers: a fixed dpkg for Debian 13 is published, the base image
+digest changes, dpkg-dev / libdpkg-perl / quilt appear in the image, the application starts to execute programs or
+accept package files, or the expiry date passes. The 47 existing entries are byte-identical.
+The register check now also honours an optional `expires` date: after it, the finding counts as unreviewed and the run
+fails. This only strengthens the policy (no entry from R6.1 has an expiry, and they behave as before); it adds no
+waiver. Trivy is not configured to ignore anything, and the full report still lists the finding.
 
 ### 9.2 Defects fixed after the first push (attempt on `464b924`)
 1. **Per-request trust enforcement (security).** The trusted-network check ran only when a connection was accepted,
@@ -243,15 +270,22 @@ release-security workflow stays red.
    tried to decode the new admin specs as keepalived specs. Admin specs are now exported to an `admin/` subdirectory.
 3. **Scroll assertion** in an R6.2.3 e2e test (disclosed in section 5).
 
-## 10. Limitations
-VIP listeners are HTTP only; sessions do not move between backends; changes through the VIP hit the target backend
-only; the view state is not kept across a full reload; the director→backend hop is HTTP; failover of the target is
-opt-in and by id order.
+## 10. Limitations and the outstanding management-transport requirement
+- **VIP administration and the director-to-backend management hop use plain HTTP today.** Keep both restricted to
+  isolated TEST management networks with explicit trusted networks. Direct per-backend listeners can use the managed
+  certificate, but an IP-literal URL will not validate a name-based certificate (the check is never disabled).
+- **Outstanding production requirement (not implemented in this checkpoint, and separate from the ten formal release
+  blockers):** certificate-validated HTTPS for VIP administration, and a protected (authenticated and encrypted)
+  director-to-backend management transport. The current implementation is preserved unchanged for controlled TEST
+  acceptance.
+- Sessions do not move between backends; changes through the VIP apply to the target backend only; the view state is not
+  kept across a full reload; failover of the target is opt-in and by id order.
 
 ## 11. Remaining release blockers (all still open)
 B2 rollback and reboot; B5 fresh port-3000 provisioning; B8 DEV isolation; dual-stack encrypted interoperability;
 DoH external admin exposure; client identity; certificate renewal and generation race; multi-director and
-multi-backend HA; DoQ/QUIC limits; production security assessment. Plus: the release-security finding in 9.1.
+multi-backend HA; DoQ/QUIC limits; production security assessment. The CVE-2026-91094 acceptance and the 47 earlier
+register acceptances are for TEST qualification only and must be reassessed before any production use.
 
 ## 12. Live retest (not run; no destructive or outage-producing step without explicit operator approval)
 1. Update the DEV manager to the tested image digest above.
@@ -283,5 +317,21 @@ multi-backend HA; DoQ/QUIC limits; production security assessment. Plus: the rel
   the listeners are gone, then roll back the manager image and, if wanted, the agent. The added columns are ignored by
   the previous manager. Do not roll back an agent while it still holds a management spec.
 
-`docs/design/live-test/env.sh` candidate pins and the roadmap are **not** updated: that happens only after successful
-qualification, and release-security is red.
+## 14. Final qualification record (TEST release candidate)
+
+Qualified checkpoint `2641a4e6a72f9d7289976201d3205b6a4d0f331e` (CI `49660612185`, image `49660612196`, release-security
+`49660612360`, all attempt 1):
+
+- CI: 8 of 8 jobs pass (backend tests, agent tests with `-race`, browser e2e, frontend build, real AdGuard Home
+  integration for v1.0.2 and v0.107.73, and the three agent cross-builds).
+- Release security: 4 of 4 jobs pass. Register check: **0 fixable, 0 unreviewed, 0 release blockers, 48 accepted for TEST
+  only** (the 47 existing entries plus CVE-2026-91094). Trivy suppresses nothing and still lists the finding.
+- Counts: backend **1,112** (1,109 + 3 register tests), Go `--- PASS` **673**, combined **1,785**, frontend unit **54**,
+  browser e2e **40**, acceptance self-test **31**.
+- Agent: `0.6.0-rc1-dev.e1d66fefe51d`, commit `0d5026f74188d7b28c8cac417ebec1b0f9e5353e`, checksums as in section 7 (unchanged).
+- Manager image: `ghcr.io/westridaz/aa@sha256:4181ae6ccf5cf2c9de1239c7e0c2034bf73491b0f65ca32301e7de696aac3348`.
+
+`docs/design/live-test/env.sh` candidate pins and the roadmap were updated after this qualification, in a documentation-only
+commit on top of `2641a4e` (the final head; it changes nothing under `agent/`, `backend/`, `frontend/` or the image inputs).
+Earlier acceptance results are stale against these pins. This is a TEST release-candidate checkpoint: it is not merged,
+not deployed, not activated, and not a production qualification.

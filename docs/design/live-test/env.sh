@@ -16,17 +16,22 @@ export NPM=10.0.10.115
 # The acceptance script refuses to record a PASS unless AA_IMAGE is an immutable digest, and every result is
 # stored with the fingerprints of these candidate values and of the topology below: change either and the
 # old results are stale.
-# R6.2.3 release candidate (tested head 0806956a5b6c5d4385750bd118b36bbbf3fe9163; MANAGER-ONLY: the agent is the R6.2.2 agent,
-# source commit 069cdb5d55c075ac093770e08bbaeba610f42db1, version and binary checksums unchanged). It supersedes the R6.2.2 manager
-# image fe769ea1..., whose manager rejected every DoH/DoQ tls_name and so never sent the DoH service to the directors. Every acceptance
-# result recorded against an earlier candidate (R6.1 / R6.1.1 / R6.2 / R6.2.1 / R6.2.2) is stale and carries no PASS over.
-# Superseded images: R6.1 177330493c25..., R6.1.1 5e01a5ac36ef..., R6.2 f1d93dfcf187..., R6.2.1 1b7e453f30d2..., R6.2.2 fe769ea1e002....
-export AA_IMAGE=ghcr.io/westridaz/aa@sha256:f8ed1d7d8eaec14b4f1e7f4537d34123bfa608b81c36f5a3264c670870986d1c
-export AA_AGENT_VERSION=0.6.0-rc1-dev.b9cbb8f9252d
-export AA_COMMIT=069cdb5d55c075ac093770e08bbaeba610f42db1
-export AA_AGENT_SHA256_AMD64=531f7e44739b8e93c540b4333b55cabff5c771fc63d1baa7489bed48bf1337ab
-export AA_AGENT_SHA256_ARM64=f6b9c613b3f9b1a22dbbe365750ba90d2f70976b797aa7f92008ced655d50ba2
-export AA_AGENT_SHA256_ARM=90fe53b0373161ad8d914274af8ee075c98d64aa85d1d24daa69aeffb3577541
+# R6.2.4 TEST release candidate (tested head 2641a4e6a72f9d7289976201d3205b6a4d0f331e; CI 49660612185, image run 49660612196,
+# release-security run 49660612360). New AGENT: the admin_access forwarder (AdGuard Home LAN/VIP administration) with per-request
+# trusted-network enforcement; source commit 0d5026f74188d7b28c8cac417ebec1b0f9e5353e, agent tree e1d66fefe51d4484345911c16a58b0d49f1f2a12,
+# built with go1.26.12. It supersedes the R6.2.3 manager image f8ed1d7d... and the R6.2.2/R6.2.3 agent 0.6.0-rc1-dev.b9cbb8f9252d.
+# Every acceptance result recorded against an earlier candidate is stale and carries no PASS over. Management access is NOT live
+# verified. VIP administration and the director-to-backend management hop use plain HTTP: use them only on isolated TEST management
+# networks. TEST QUALIFICATION ONLY: one base-image finding (CVE-2026-91094, dpkg) is accepted conditionally for isolated TEST
+# qualification, expiring 2027-01-15, and is NOT approved for production (docs/release/finding-register.json).
+# Superseded images: R6.1 177330493c25..., R6.1.1 5e01a5ac36ef..., R6.2 f1d93dfcf187..., R6.2.1 1b7e453f30d2..., R6.2.2 fe769ea1e002...,
+# R6.2.3 f8ed1d7d8eaec14b4f1e7f4537d34123bfa608b81c36f5a3264c670870986d1c.
+export AA_IMAGE=ghcr.io/westridaz/aa@sha256:4181ae6ccf5cf2c9de1239c7e0c2034bf73491b0f65ca32301e7de696aac3348
+export AA_AGENT_VERSION=0.6.0-rc1-dev.e1d66fefe51d
+export AA_COMMIT=0d5026f74188d7b28c8cac417ebec1b0f9e5353e
+export AA_AGENT_SHA256_AMD64=b7b1f8cf9630368476cf0f26f06e183fed2b67b246a8d4eabf8147a538ddf96a
+export AA_AGENT_SHA256_ARM64=529bea76612227de014009bbb2e6a29f60b7a5241708ead9cda5ce16cad047ae
+export AA_AGENT_SHA256_ARM=f97344865d22e05d03603a0c3c30261ba9446ef90f9b0092936382d40996026e
 
 # The tested topology: fill these for the test environment before running the acceptance script. A run with a
 # variable unset makes the checks that need it UNVERIFIED. The values are part of the topology fingerprint.
