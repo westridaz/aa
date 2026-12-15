@@ -62,6 +62,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /v1/adguard", s.putRole("adguard"))
 	mux.HandleFunc("GET /v1/adguard", s.getRole("adguard"))
 	mux.HandleFunc("POST /v1/adguard/update", s.adguardUpdate)
+	mux.HandleFunc("POST /v1/adguard/retry", s.retryRole("adguard"))
+	mux.HandleFunc("POST /v1/doh-gateway/retry", s.retryRole("doh_gateway"))
 	mux.HandleFunc("POST /v1/adguard/reset", s.adguardReset)
 	mux.HandleFunc("POST /v1/self-update", s.selfUpdate)
 	mux.HandleFunc("POST /v1/self-update/confirm", s.selfUpdateConfirm)
@@ -207,6 +209,19 @@ func (s *Server) putRole(name string) http.HandlerFunc {
 			return
 		}
 		writeJSON(w, 202, map[string]any{"accepted": true, "hash": hash})
+	}
+}
+
+// retryRole asks a role to make one attempt now, ending a held deterministic failure for that
+// attempt only (R6.2.2). The attempt runs in the role's converge loop, not in the request.
+func (s *Server) retryRole(name string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		held := s.Manager.Held(name)
+		if !s.Manager.Retry(name) {
+			writeErr(w, 404, fmt.Errorf("unknown role %q", name))
+			return
+		}
+		writeJSON(w, 202, map[string]any{"accepted": true, "role": name, "was_held": held != nil})
 	}
 }
 

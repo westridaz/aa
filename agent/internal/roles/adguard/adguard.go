@@ -302,6 +302,9 @@ func (r *Role) Status(ctx context.Context, spec any, c roles.Common) (any, error
 		"state": c.State, "desired_hash": c.DesiredHash, "applied_hash": c.AppliedHash,
 		"version": c.Version, "message": c.Message, "last_change": c.LastChange,
 	}
+	if c.Retry != nil {
+		out["retry"] = c.Retry
+	}
 	if s, ok := spec.(*Spec); ok && s != nil {
 		out["web_url_local"] = s.LocalBase()
 		out["install_method"] = s.InstallMethod

@@ -1,0 +1,8 @@
+# Real AdGuard Home releases the integration tests run (R6.2.2). One line per release:
+#   <env var> <tag> <sha256 of AdGuardHome_linux_amd64.tar.gz>
+# The SHA-256 values are the ones in each release's upstream checksums.txt
+# (https://github.com/AdguardTeam/AdGuardHome/releases/download/<tag>/checksums.txt). The CI step
+# downloads the tarball over HTTPS and refuses it unless the digest matches; nothing here is a
+# moving "latest". A new pin is a reviewed change to this file.
+AGH_BIN_CURRENT v1.0.2 65272303eebdbf85f12a752e3c6e779c2761aa77f98ee03f9ff20134314fec2c
+AGH_BIN_LEGACY v0.107.73 bf61a592ce8edeb38b3aff19033a90e704f733cb08114fa52730584a52727ee4

@@ -38,6 +38,8 @@ type Common struct {
 	Version     string `json:"version"`
 	Message     string `json:"message"`
 	LastChange  string `json:"last_change"`
+	// Retry is set only while a deterministic failure is being held (R6.2.2).
+	Retry *RetryInfo `json:"retry,omitempty"`
 }
 
 // Role is one managed service.
@@ -59,6 +61,9 @@ type entry struct {
 	desiredHash string
 	spec        any
 	common      Common
+	block       *RetryInfo // a held deterministic failure
+	forceRetry  bool       // the operator asked for one attempt now
+	prereq      Prereq
 }
 
 // Manager owns every role's desired state and status.
@@ -67,11 +72,12 @@ type Manager struct {
 	mu      sync.Mutex
 	entries map[string]*entry
 	logger  *log.Logger
+	now     func() time.Time
 }
 
 // NewManager registers roles.
 func NewManager(dirs config.Dirs, logger *log.Logger, rs ...Role) *Manager {
-	m := &Manager{dirs: dirs, entries: map[string]*entry{}, logger: logger}
+	m := &Manager{dirs: dirs, entries: map[string]*entry{}, logger: logger, now: time.Now}
 	for _, r := range rs {
 		m.entries[r.Name()] = &entry{role: r, wake: make(chan struct{}, 1), common: Common{State: "absent"}}
 	}
@@ -119,6 +125,14 @@ func (m *Manager) Load() error {
 				e.common.AppliedHash = c.AppliedHash
 				e.common.Version = c.Version
 				e.common.LastChange = c.LastChange
+				// A held failure survives an agent restart, so restarting the agent cannot start a
+				// restart loop of the service it manages.
+				if c.Retry != nil && c.Retry.Blocked && c.Retry.WaitingFor == "" && c.Retry.DesiredHash == e.desiredHash && e.desiredHash != "" {
+					r := *c.Retry
+					e.block = &r
+					e.common.Retry = &r
+					e.common.State, e.common.Message = "error", c.Message
+				}
 			}
 		}
 	}
@@ -145,6 +159,15 @@ func (m *Manager) Put(name string, raw []byte) (string, error) {
 	m.mu.Lock()
 	e.desiredRaw, e.desiredHash, e.spec = raw, hash, spec
 	e.common.DesiredHash = hash
+	if e.block != nil && e.block.DesiredHash == hash {
+		// The same desired state again (the control plane re-sends it): the held failure stays visible
+		// and nothing is woken.
+		m.mu.Unlock()
+		return hash, nil
+	}
+	if e.block != nil {
+		e.common.Retry, e.block = nil, nil // a different desired state ends the hold
+	}
 	if e.common.AppliedHash != hash {
 		e.common.State = "installing"
 		e.common.Message = ""
@@ -227,6 +250,7 @@ func (m *Manager) ResetApplied(name string) {
 	m.mu.Lock()
 	e.common.AppliedHash, e.common.Version, e.common.Message = "", "", ""
 	e.common.State = "installing"
+	e.common.Retry, e.block = nil, nil
 	c := e.common
 	m.mu.Unlock()
 	if raw, err := json.Marshal(c); err == nil {
@@ -279,9 +303,42 @@ func (m *Manager) converge(ctx context.Context, name string, e *entry) {
 
 	m.mu.Lock()
 	spec, hash := e.spec, e.desiredHash
+	blk, forced, prereq := e.block, e.forceRetry, e.prereq
+	e.forceRetry = false
 	m.mu.Unlock()
 	if spec == nil {
 		return
+	}
+	// A role behind a failed prerequisite does nothing at all: no restart, no gateway recreated.
+	if prereq != nil {
+		if waiting, perr := prereq(spec); perr != nil {
+			m.hold(name, e, hash, &RetryInfo{Blocked: true, Class: string(ClassPrerequisite), Reason: perr.Error(), WaitingFor: waiting}, perr, false)
+			return
+		}
+		m.mu.Lock()
+		if e.common.Retry != nil && e.common.Retry.WaitingFor != "" {
+			e.common.Retry = nil // the prerequisite cleared: converge normally below
+		}
+		m.mu.Unlock()
+	}
+	// The fingerprint is only read while a failure is held, or just after one: it is the role's own
+	// cheap look at the inputs, never part of a normal healthy tick.
+	fingerprint := func() string {
+		if f, ok := e.role.(Fingerprinter); ok {
+			return f.Fingerprint(ctx, spec)
+		}
+		return ""
+	}
+	var fp string
+	if blk != nil && !forced {
+		fp = fingerprint()
+		due := blk.NextAutoRetry != "" && !m.now().Before(parseTime(blk.NextAutoRetry))
+		if blk.DesiredHash == hash && blk.Fingerprint == fp && !due {
+			return // still the same failure on the same input: do not touch the service again
+		}
+		if blk.DesiredHash == hash && blk.Fingerprint != fp {
+			m.logger.Printf("%s: the inputs of a held failure changed; trying again", name)
+		}
 	}
 	report := func(state, message string) {
 		m.mu.Lock()
@@ -289,6 +346,9 @@ func (m *Manager) converge(ctx context.Context, name string, e *entry) {
 		m.mu.Unlock()
 	}
 	out, err := e.role.Converge(ctx, spec, hash, report)
+	if _, det := AsDeterministic(err); det {
+		fp = fingerprint() // what the role saw when it failed, after its own restore
+	}
 	m.mu.Lock()
 	// A newer spec may have been stored while this one was converging. The result
 	// below is about the spec that was snapshotted, so it is recorded as exactly
@@ -314,9 +374,27 @@ func (m *Manager) converge(ctx context.Context, name string, e *entry) {
 		return
 	}
 	if err != nil {
+		if d, ok := AsDeterministic(err); ok {
+			now := m.now()
+			info := &RetryInfo{Blocked: true, Class: string(d.Class), Scope: d.Scope, Reason: err.Error(),
+				Since: now.UTC().Format(time.RFC3339), LastAttempt: now.UTC().Format(time.RFC3339), Attempts: 1,
+				NextAutoRetry: now.Add(BlockedRecheck).UTC().Format(time.RFC3339), Fingerprint: fp, DesiredHash: hash}
+			if blk != nil && blk.DesiredHash == hash {
+				info.Since, info.Attempts, info.ManualRetries = blk.Since, blk.Attempts+1, blk.ManualRetries
+				if forced {
+					info.ManualRetries++
+				}
+			} else if forced {
+				info.ManualRetries = 1
+			}
+			e.block, e.common.Retry = info, info
+			m.logger.Printf("%s: converge failed (%s, held): %v; it will not run again until the desired state, the software or schema it reads, or the certificate changes, an explicit retry, or %s", name, d.Class, err, info.NextAutoRetry)
+		} else {
+			e.block, e.common.Retry = nil, nil
+			m.logger.Printf("%s: converge failed: %v", name, err)
+		}
 		e.common.State = "error"
 		e.common.Message = err.Error()
-		m.logger.Printf("%s: converge failed: %v", name, err)
 	} else {
 		if e.common.AppliedHash != hash {
 			e.common.LastChange = time.Now().UTC().Format(time.RFC3339)
@@ -324,6 +402,7 @@ func (m *Manager) converge(ctx context.Context, name string, e *entry) {
 		e.common.AppliedHash = hash
 		e.common.Version = out.Version
 		e.common.Message = ""
+		e.block, e.common.Retry = nil, nil
 		if out.Enabled {
 			e.common.State = "ready"
 		} else {
@@ -334,5 +413,69 @@ func (m *Manager) converge(ctx context.Context, name string, e *entry) {
 	m.mu.Unlock()
 	if raw, err := json.Marshal(c); err == nil {
 		_ = config.WriteFileAtomic(filepath.Join(m.dirs.Status(), name+".json"), raw, 0o600)
+	}
+}
+
+// hold records that a role is not converging because of something outside it.
+func (m *Manager) hold(name string, e *entry, hash string, info *RetryInfo, cause error, _ bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if cur := e.common.Retry; cur == nil || cur.Reason != info.Reason || cur.WaitingFor != info.WaitingFor {
+		info.Since = m.now().UTC().Format(time.RFC3339)
+		m.logger.Printf("%s: waiting, not converging: %v", name, cause)
+	} else {
+		info.Since = cur.Since
+	}
+	info.DesiredHash = hash
+	e.common.Retry = info
+	e.common.State, e.common.Message = "error", cause.Error()
+}
+
+func parseTime(s string) time.Time {
+	t, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		return time.Time{}
+	}
+	return t
+}
+
+// Retry asks a role to run one attempt now, whatever it is holding. It returns false for an
+// unknown role.
+func (m *Manager) Retry(name string) bool {
+	e, ok := m.entries[name]
+	if !ok {
+		return false
+	}
+	m.mu.Lock()
+	e.forceRetry = true
+	m.mu.Unlock()
+	select {
+	case e.wake <- struct{}{}:
+	default:
+	}
+	return true
+}
+
+// Held returns a copy of the failure a role is holding, or nil.
+func (m *Manager) Held(name string) *RetryInfo {
+	e, ok := m.entries[name]
+	if !ok {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if e.common.Retry == nil {
+		return nil
+	}
+	r := *e.common.Retry
+	return &r
+}
+
+// SetPrereq makes a role wait while f reports an error. f must be cheap and side-effect free.
+func (m *Manager) SetPrereq(name string, f Prereq) {
+	if e, ok := m.entries[name]; ok {
+		m.mu.Lock()
+		e.prereq = f
+		m.mu.Unlock()
 	}
 }

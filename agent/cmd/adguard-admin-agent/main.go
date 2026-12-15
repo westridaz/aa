@@ -210,6 +210,21 @@ func serve(d config.Dirs, logger *log.Logger) error {
 		certs,
 		activ,
 	)
+	// The DoH gateway does not attempt activation while AdGuard Home's DoH policy is known to have
+	// failed: it could only fail too, and recreating it every 30 seconds helps nobody. It resumes by
+	// itself when that failure clears.
+	mgr.SetPrereq("doh_gateway", func(spec any) (string, error) {
+		if gs, ok := spec.(*dohgateway.Spec); ok && gs.Enabled {
+			if h := mgr.Held("adguard"); h != nil && h.WaitingFor == "" && h.Scope == adguard.ScopeDoHPolicy {
+				return "adguard", fmt.Errorf("AdGuard Home is not prepared for the DoH gateway (%s): %s", h.Class, h.Reason)
+			}
+		}
+		return "", nil
+	})
+	dohGW.Inputs = func() string {
+		c := mgr.Common("adguard")
+		return fmt.Sprintf("adguard:%s/%s/%v", c.AppliedHash, c.State, c.Retry != nil)
+	}
 	if err := mgr.Load(); err != nil {
 		return err
 	}

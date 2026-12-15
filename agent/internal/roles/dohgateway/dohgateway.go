@@ -85,6 +85,9 @@ type Role struct {
 	Now        func() time.Time
 	Sleep      func(time.Duration)
 	StoreDir   string // the certificate store whose live generation the unit loads; default DefaultStoreDir
+	// Inputs adds what lies outside this role to its failure fingerprint (the state of AdGuard Home's
+	// DoH policy, wired by the agent), so a held failure is tried again when that changes.
+	Inputs func() string
 }
 
 func (r *Role) store() string {
@@ -258,7 +261,7 @@ func (r *Role) Converge(ctx context.Context, spec any, _ string, report roles.Re
 		return roles.Outcome{Enabled: false}, r.remove(ctx)
 	}
 	if err := r.plan(s).Err(); err != nil {
-		return roles.Outcome{}, err
+		return roles.Outcome{}, roles.Deterministic(roles.ClassPolicy, ScopeGateway, err)
 	}
 	conf, err := r.config(s)
 	if err != nil {
@@ -283,7 +286,11 @@ func (r *Role) Converge(ctx context.Context, spec any, _ string, report roles.Re
 	defer os.Remove(cand)
 	report("configuring", "checking the DoH gateway configuration and certificate")
 	if _, errOut, err := r.Host.R.Run(ctx, Binary, "doh-gateway", "check", "--config", cand); err != nil {
-		return roles.Outcome{}, fmt.Errorf("the candidate gateway configuration was refused (nothing changed): %s", firstLine(err, errOut))
+		class := roles.ClassPolicy
+		if strings.Contains(strings.ToLower(firstLine(err, errOut)), "certificate") {
+			class = roles.ClassCertificate
+		}
+		return roles.Outcome{}, roles.Deterministic(class, ScopeGateway, fmt.Errorf("the candidate gateway configuration was refused (nothing changed): %s", firstLine(err, errOut)))
 	}
 	// 3. keep the last known good, then replace.
 	hadGood := len(oldConf) > 0 && len(oldUnit) > 0
@@ -380,7 +387,7 @@ func (r *Role) rollback(ctx context.Context, hadGood bool, oldConf, oldUnit []by
 		if err := r.remove(ctx); err != nil {
 			return fmt.Errorf("%w (and removing the failed gateway: %v)", cause, err)
 		}
-		return fmt.Errorf("%w; the failed gateway was removed", cause)
+		return roles.Deterministic(roles.ClassRejected, ScopeGateway, fmt.Errorf("%w; the failed gateway was removed; it will not be created again until the desired state, AdGuard Home's DoH policy or the certificate changes, or you retry", cause))
 	}
 	if err := config.WriteFileAtomic(r.confPath(), oldConf, 0o644); err != nil {
 		return fmt.Errorf("%w (and restoring the configuration: %v)", cause, err)
@@ -394,7 +401,7 @@ func (r *Role) rollback(ctx context.Context, hadGood bool, oldConf, oldUnit []by
 	if err := r.waitReady(ctx); err != nil {
 		return fmt.Errorf("%w (the last known good did not become ready either: %v)", cause, err)
 	}
-	return fmt.Errorf("%w; the last known good configuration was restored", cause)
+	return roles.Deterministic(roles.ClassRejected, ScopeGateway, fmt.Errorf("%w; the last known good configuration was restored; the new one will not be tried again until the desired state, AdGuard Home's DoH policy or the certificate changes, or you retry", cause))
 }
 
 func (r *Role) remove(ctx context.Context) error {
@@ -433,11 +440,40 @@ type statusBody struct {
 	Reasons   []string `json:"reasons,omitempty"`
 	Listening []string `json:"listening,omitempty"`
 	CertState string   `json:"certificate,omitempty"`
+	// Message is the last converge's error, Retry the held failure (R6.2.2).
+	Message string           `json:"message,omitempty"`
+	Retry   *roles.RetryInfo `json:"retry,omitempty"`
+}
+
+// ScopeGateway marks a held failure of the gateway itself.
+const ScopeGateway = "doh_gateway"
+
+// Fingerprint is what a held failure of this role depends on (roles.Fingerprinter).
+func (r *Role) Fingerprint(ctx context.Context, spec any) string {
+	s, _ := spec.(*Spec)
+	if s == nil {
+		return ""
+	}
+	h := sha256.New()
+	if conf, err := r.config(s); err == nil {
+		h.Write(conf)
+	}
+	h.Write([]byte(Unit(s)))
+	if fi, err := os.Stat(r.liveCert()); err == nil {
+		fmt.Fprintf(h, "cert=%d/%d", fi.Size(), fi.ModTime().UnixNano())
+	}
+	if r.Inputs != nil {
+		h.Write([]byte(r.Inputs()))
+	}
+	return hex.EncodeToString(h.Sum(nil))[:16]
 }
 
 // Status renders the role's status body.
-func (r *Role) Status(ctx context.Context, _ any, _ roles.Common) (any, error) {
-	b := statusBody{Available: Available, Unit: UnitName, Active: r.active(ctx)}
+func (r *Role) Status(ctx context.Context, _ any, c roles.Common) (any, error) {
+	b := statusBody{Available: Available, Unit: UnitName, Active: r.active(ctx), Retry: c.Retry}
+	if c.State == "error" {
+		b.Message = c.Message
+	}
 	if st, err := r.readStatus(time.Time{}); err == nil {
 		b.State, b.Reasons, b.Listening, b.Ready = st.State, st.Reasons, st.Listening, st.State == "ready" && b.Active
 	}

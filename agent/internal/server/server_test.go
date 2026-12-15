@@ -644,3 +644,42 @@ func sha256Hex(b []byte) string {
 	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:])
 }
+
+// R6.2.2: the retry endpoint is mTLS-protected like every other, accepts one attempt for a known role
+// and does not run anything in the request.
+func TestRetryEndpointIsAuthenticatedAndOnlyWakesTheRole(t *testing.T) {
+	f := newFixture(t, func(string, []string) execx.Result { return execx.Result{} })
+	// The fixture registers no DoH gateway role: an unknown role is a 404, not a panic.
+	if resp, err := f.good(t).Post(f.srv.URL+"/v1/doh-gateway/retry", "application/json", nil); err != nil || resp.StatusCode != 404 {
+		t.Fatalf("unregistered role: %v %v", err, resp)
+	}
+	for _, path := range []string{"/v1/adguard/retry"} {
+		resp, err := f.good(t).Post(f.srv.URL+path, "application/json", nil)
+		if err != nil || resp.StatusCode != 202 {
+			t.Fatalf("%s: %v %v", path, err, resp)
+		}
+		var body struct {
+			Accepted bool `json:"accepted"`
+			WasHeld  bool `json:"was_held"`
+		}
+		_ = json.NewDecoder(resp.Body).Decode(&body)
+		resp.Body.Close()
+		if !body.Accepted || body.WasHeld {
+			t.Fatalf("%s: %+v", path, body)
+		}
+	}
+	pool := x509.NewCertPool()
+	pool.AppendCertsFromPEM(f.ca.PEM)
+	anon := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS13}}}
+	if resp, err := anon.Post(f.srv.URL+"/v1/adguard/retry", "application/json", nil); err == nil {
+		resp.Body.Close()
+		t.Fatal("an unauthenticated client reached the retry endpoint")
+	}
+	resp, err := f.good(t).Get(f.srv.URL + "/v1/adguard/retry")
+	if err == nil {
+		resp.Body.Close()
+		if resp.StatusCode != 405 {
+			t.Fatalf("GET on a POST-only route: %d", resp.StatusCode)
+		}
+	}
+}
