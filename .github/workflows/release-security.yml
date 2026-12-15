@@ -104,11 +104,14 @@ jobs:
       - name: where every Python package finding lives in the image (informational)
         run: |
           docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v /tmp/trivy-cache:/root/.cache aquasec/trivy:0.58.1 \
-            image --scanners vuln --pkg-types library --format json --quiet "${{ steps.ref.outputs.image }}" > /tmp/trivy.json
+            image --scanners vuln --pkg-types library --list-all-pkgs --format json --quiet "${{ steps.ref.outputs.image }}" > /tmp/trivy.json
           python3 - <<'PY'
           import json
           d = json.load(open("/tmp/trivy.json"))
           for r in d.get("Results", []):
+              for pk in r.get("Packages") or []:
+                  if pk.get("Name") in ("setuptools", "pip", "wheel", "pkg_resources"):
+                      print("PACKAGE", r.get("Target"), pk.get("Name"), pk.get("Version"), "file", pk.get("FilePath"), "layer", (pk.get("Layer") or {}).get("DiffID"))
               for v in r.get("Vulnerabilities") or []:
                   print(r.get("Target"), v["PkgName"], v["InstalledVersion"], v["VulnerabilityID"], v["Severity"], v.get("Status"), "fixed in", v.get("FixedVersion"), "path", v.get("PkgPath"))
           PY
