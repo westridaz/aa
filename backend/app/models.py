@@ -173,6 +173,14 @@ class Zone(SQLModel, table=True):
     vrrp_auth_enc: Optional[str] = None
     created_at: datetime = Field(default_factory=utcnow)
 
+    # --- AdGuard Home administration through the VIP (R6.2.4). Off by default; see app.management ---
+    mgmt_vip_enabled: bool = False
+    mgmt_vip_port: Optional[int] = None            # the port the VIPs answer on (explicitly chosen)
+    mgmt_hop_port: Optional[int] = None            # the selected backend's internal listener, director -> backend only
+    mgmt_vip_server_id: Optional[int] = None       # the backend the VIP management targets (explicit)
+    mgmt_vip_failover: bool = False                # controlled failover to the next enabled backend
+    mgmt_vip_trusted: Optional[list] = Field(default=None, sa_type=JSON)
+
     servers: list["Server"] = Relationship(back_populates="zone")
 
 
@@ -226,6 +234,12 @@ class Server(SQLModel, table=True):
     # Publish AdGuard's own web UI on the host's LAN address (0.0.0.0) instead of
     # keeping it on loopback behind the agent. Off by default.
     expose_web_ui: bool = False
+    # --- Managed LAN administration (R6.2.4): the agent's access-controlled forwarder on this backend's
+    # LAN addresses. Independent of `expose_web_ui` (which is kept as it was) and off by default.
+    mgmt_lan_enabled: bool = False
+    mgmt_lan_port: Optional[int] = None
+    mgmt_lan_scheme: str = "http"
+    mgmt_lan_trusted: Optional[list] = Field(default=None, sa_type=JSON)
     # Port AdGuard's web UI listens on (on the host's loopback, or its LAN
     # address when exposed). 3000 is AdGuard's default.
     web_port: int = 3000
@@ -504,6 +518,8 @@ class Agent(SQLModel, table=True):
     # Observed status of the encrypted-DNS roles on this host (certificates, DoH gateway),
     # recorded by the reconcile pass. Status only: never key material.
     encrypted_state: Optional[dict] = Field(default=None, sa_type=JSON)
+    # Observed status of the admin_access role (R6.2.4), with the time the manager collected it.
+    admin_state: Optional[dict] = Field(default=None, sa_type=JSON)
 
 
 # --------------------------------------------------------------------------- #

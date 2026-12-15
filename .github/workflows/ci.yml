@@ -110,12 +110,12 @@ jobs:
       - name: fetch and verify the pinned AdGuard Home releases
         working-directory: .
         run: bash .github/scripts/fetch_adguardhome.sh
-      - run: go vet -tags realadguard ./internal/aghreal/ ./internal/roles/adguard/ ./internal/dohgw/
+      - run: go vet -tags realadguard ./internal/aghreal/ ./internal/roles/adguard/ ./internal/dohgw/ ./internal/adminaccess/
       - name: integration tests
         shell: bash
         env:
           GOFLAGS: -buildvcs=false
-        run: go test -tags realadguard -race -count=1 -v -timeout 20m ./internal/roles/adguard/ ./internal/dohgw/ -run 'TestReal' 2>&1 | tee ../real-adguard-test.log; exit "${PIPESTATUS[0]}"
+        run: go test -tags realadguard -race -count=1 -v -timeout 20m ./internal/roles/adguard/ ./internal/dohgw/ ./internal/adminaccess/ -run 'TestReal' 2>&1 | tee ../real-adguard-test.log; exit "${PIPESTATUS[0]}"
       - if: always()
         uses: actions/upload-artifact@v4
         with:

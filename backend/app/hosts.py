@@ -482,6 +482,8 @@ class AgentPlan:
     peer_directors: list[tuple[str, bool, str | None]] = field(default_factory=list)
     activation: dict | None = None
     encrypted_roles: dict[str, dict] = field(default_factory=dict)
+    # R6.2.4: the managed administration listeners of this host (None = none wanted).
+    admin_access: dict | None = None
 
 
 @dataclass
@@ -502,6 +504,8 @@ class AgentOutcome:
     # Set when a self-update was requested this pass (success or refusal).
     update_requested: bool = False
     update_error: str | None = None
+    # R6.2.4: what the admin_access role reported (None: nothing was asked and nothing is held).
+    admin_status: dict | None = None
 
 
 def _agent_plan(session: Session, agent_id: int) -> AgentPlan | None:
@@ -550,6 +554,8 @@ def _agent_plan(session: Session, agent_id: int) -> AgentPlan | None:
     holds = bool((agent.info or {}).get("activation"))
     if grants["grants"] or holds:
         plan.activation = grants
+    from . import management  # late: management imports this module
+    plan.admin_access = management.agent_spec(session, agent)
     return plan
 
 
@@ -763,6 +769,32 @@ async def _renew_if_due(client: AgentClient, plan: AgentPlan, outcome: AgentOutc
     logger.info("renewed the certificate of agent %s", plan.name)
 
 
+async def _provision_admin_access(client: AgentClient, plan: AgentPlan, outcome: AgentOutcome, desired: dict) -> None:
+    """Send the managed administration listeners (R6.2.4). Independent of everything else in the pass.
+
+    It runs after the DNS, certificate and gateway roles and can fail without affecting them: an error here is
+    recorded as the management status and never marks the host or its servers failed. An agent that does not list
+    the capability is left alone (the page says it must be updated). A spec the agent refuses (422) is recorded
+    with the agent's own reason; the agent keeps what it was running.
+    """
+    info = outcome.info or {}
+    if "admin-access.v1" not in (info.get("capabilities") or []) or "admin_access" not in set(info.get("desired_hashes") or {}):
+        return
+    from . import management
+    spec = plan.admin_access
+    held = bool(desired.get("admin_access"))
+    if spec is None and not held:
+        return
+    if spec is None:
+        spec = management.DISABLED
+    try:
+        if desired.get("admin_access") != spec_hash(spec):
+            await client.put_role("admin-access", spec)
+        outcome.admin_status = await client.get_role("admin-access")
+    except AgentError as exc:
+        outcome.admin_status = {"state": "error", "message": str(exc), "listeners": []}
+
+
 async def _run_agent_plan(plan: AgentPlan) -> AgentOutcome:
     outcome = AgentOutcome(agent_id=plan.agent_id, name=plan.name, status=SyncStatus.unknown)
     try:
@@ -808,6 +840,7 @@ async def _run_agent_plan(plan: AgentPlan) -> AgentOutcome:
         elif desired.get("ipvs_backend"):
             await client.put_role("ipvs-backend", DISABLED_IPVS_BACKEND)
         await _provision_encrypted(client, plan, outcome, desired)
+        await _provision_admin_access(client, plan, outcome, desired)
         try:
             await _renew_if_due(client, plan, outcome)
         except AgentError as exc:
@@ -843,6 +876,8 @@ def _record_agent(outcome: AgentOutcome) -> None:
             agent.health = outcome.health
         if outcome.encrypted_status or agent.encrypted_state:
             agent.encrypted_state = outcome.encrypted_status or None
+        if outcome.admin_status is not None:
+            agent.admin_state = {"status": outcome.admin_status, "collected_at": _now().isoformat()}
         if outcome.status == SyncStatus.online:
             agent.last_seen = _now()
         if outcome.renewed_cert:

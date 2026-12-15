@@ -13,7 +13,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlmodel import select
 
-from .. import audit, encrypted, operations
+from .. import audit, encrypted, management, operations
 from ..capabilities import KIND_CAPABILITY, agent_capabilities
 from ..deps import CurrentUser, RequireAdmin, SessionDep, cap_dep
 from ..hosts import backend_address6
@@ -149,7 +149,8 @@ def zone_status(session, zone: Zone) -> dict:
                   "doh_backend": bool((s.agent_state or {}).get("doh_backend")),
                   "ipv4": bool(ag and ag.address), "ipv6": bool(backend_address6(s, ag, zone)),
                   "ipv4_address": ag.address if ag and ag.address else None,
-                  "ipv6_address": backend_address6(s, ag, zone) or None})
+                  "ipv6_address": backend_address6(s, ag, zone) or None,
+                  "management": management.server_view(session, s)})
         backends.append(v)
     return {
         "zone": {"id": zone.id, "name": zone.name, "vip": zone.vip, "vip6": zone.vip6,
@@ -162,6 +163,8 @@ def zone_status(session, zone: Zone) -> dict:
         # the agent says it observed its own runtime (observed_at), and this server's time. The page adds
         # its own refresh time. None of them is ever presented as another.
         "observation": {"hosts": operations.host_observations(session, zone), "server_time": operations._iso(encrypted._now())},
+        # R6.2.4: administration access (direct per backend, and through the VIP), as the agents report it.
+        "management": management.zone_view(session, zone),
     }
 
 

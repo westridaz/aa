@@ -8,7 +8,13 @@ import { t } from '../i18n'
 import { createPoller } from '../utils/poll'
 import { opState, TYPE_LABEL, STAGE_LABEL, progressText, ageSeconds, ageText } from '../utils/operations'
 import { PROTOCOL_LABEL } from '../utils/encrypted'
+import { useAuth } from '../stores/auth'
 
+const auth = useAuth()
+const canRetry = computed(() => auth.can('load_balancers'))
+const retrying = ref('')
+const retryMsg = ref('')
+const retryErr = ref('')
 const data = ref(null)
 const stale = ref(false)       // the last poll failed: what is shown is the last answer, and says so
 const nowMs = ref(Date.now())
@@ -24,6 +30,20 @@ const poller = createPoller({
 onMounted(() => { poller.start(); tick = setInterval(() => { nowMs.value = Date.now() }, 1000) })
 onBeforeUnmount(() => { poller.stop(); if (tick) clearInterval(tick) })
 
+// One manual attempt on the servers that hold a failure. It changes no setting; the manager forwards it to the agent
+// through the same endpoint as the Encrypted DNS page, and the result arrives through the normal refresh.
+async function retryOp(o) {
+  const key = `${o.zone_id}-${o.protocol}`
+  retrying.value = key; retryMsg.value = ''; retryErr.value = ''
+  try {
+    const r = (await api.post(`/encrypted-dns/zones/${o.zone_id}/${o.protocol}/retry`)).data
+    retryMsg.value = t('Retry requested on {servers}. The agent makes one attempt now; the result appears here.', { servers: r.requested.map((x) => x.server).join(', ') })
+    await poller.refresh()
+  } catch (err) {
+    const d = err.response?.data?.detail
+    retryErr.value = (typeof d === 'string' ? d : '') || t('Retry failed')
+  } finally { retrying.value = '' }
+}
 const age = (iso) => { const a = ageText(ageSeconds(iso, nowMs.value)); return a ? t(a.key, { n: a.n }) : null }
 const proto = (p) => PROTOCOL_LABEL[p] || p
 const retryText = (r) => {
@@ -43,6 +63,8 @@ const retryText = (r) => {
         <template v-else>{{ ops.length }}</template>
       </span>
     </div>
+    <div v-if="retryMsg" class="alert alert-success" role="status" style="margin:8px 16px" data-testid="op-retry-msg">{{ retryMsg }}</div>
+    <div v-if="retryErr" class="alert alert-error" role="alert" style="margin:8px 16px" data-testid="op-retry-error">{{ retryErr }}</div>
     <ul class="ops-list">
       <li v-for="o in ops" :key="`${o.type}-${o.zone_id}-${o.protocol}-${o.agent || ''}`" class="op" :data-testid="`op-${o.type}-${o.protocol || o.agent}`">
         <div class="op-head">
@@ -67,7 +89,11 @@ const retryText = (r) => {
           <template v-else-if="o.last_observation?.collected_at">{{ t('Last collected by the manager') }}: {{ age(o.last_observation.collected_at) }} · {{ t('no runtime observation reported') }}</template>
           <template v-else>{{ t('No observation yet') }}</template>
         </div>
+        <div v-if="o.withdrawal && o.withdrawal.state" class="muted" data-testid="op-withdrawal">{{ t('Withdrawal') }}: {{ o.withdrawal.state === 'in_progress' ? t('in progress') : o.withdrawal.state === 'blocked' ? t('blocked') : o.withdrawal.state }}</div>
+        <div class="op-actions">
+          <button v-if="o.retry?.held && o.zone_id && canRetry" class="btn btn-sm btn-primary" :disabled="!!retrying" :data-testid="`op-retry-${o.protocol}`" @click="retryOp(o)">{{ t('Retry now') }}</button>
         <router-link class="btn btn-sm" :to="o.link" :data-testid="`op-link-${o.protocol || o.agent}`">{{ t('Details') }}</router-link>
+        </div>
       </li>
     </ul>
   </section>
@@ -81,5 +107,7 @@ const retryText = (r) => {
 .bar { height: 8px; border-radius: 4px; background: var(--border); overflow: hidden; }
 .bar > span { display: block; height: 100%; background: var(--green); }
 .op-reason { color: var(--text); overflow-wrap: anywhere; }
-.op .btn { align-self: flex-start; margin-top: 4px; }
+.op-reason strong { color: var(--red-text); }
+.op-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+.op .btn { align-self: auto; margin-top: 0; }
 </style>

@@ -87,6 +87,10 @@ _ADDED_COLUMNS = {
         "address6": "TEXT",
         "expose_web_ui": "BOOLEAN DEFAULT 0",
         "web_port": "INTEGER DEFAULT 3000",
+        "mgmt_lan_enabled": "BOOLEAN DEFAULT 0",
+        "mgmt_lan_port": "INTEGER",
+        "mgmt_lan_scheme": "TEXT DEFAULT 'http'",
+        "mgmt_lan_trusted": "JSON",
         "agent_state": "JSON",
         "password_hash": "TEXT",
         "password_next_enc": "TEXT",
@@ -110,6 +114,14 @@ _ADDED_COLUMNS = {
         "vip6": "TEXT",
         "vrrp_router_id": "INTEGER",
         "vrrp_auth_enc": "TEXT",
+        # R6.2.4: management access. Every new column defaults to OFF/empty, so an upgrade never changes what an
+        # existing server or zone exposes.
+        "mgmt_vip_enabled": "BOOLEAN DEFAULT 0",
+        "mgmt_vip_port": "INTEGER",
+        "mgmt_hop_port": "INTEGER",
+        "mgmt_vip_server_id": "INTEGER",
+        "mgmt_vip_failover": "BOOLEAN DEFAULT 0",
+        "mgmt_vip_trusted": "JSON",
     },
     "dnsrecord": {"zone_ids": "TEXT DEFAULT '[]'", "managed": "BOOLEAN DEFAULT 0"},
     "upstream": {"zone_ids": "TEXT DEFAULT '[]'", "kind": "TEXT DEFAULT 'upstream'"},
@@ -134,6 +146,7 @@ _ADDED_COLUMNS = {
         "update_attempted_at": "TIMESTAMP",
         "update_error": "TEXT",
         "encrypted_state": "JSON",
+        "admin_state": "JSON",
     },
 }
 
