@@ -166,6 +166,25 @@ def revoke(session: Session, protocol: str) -> None:
         session.commit()
 
 
+ENVIRONMENTS = ("production", "test")
+
+
+def grant_refusal(config: EncryptedZoneConfig, grants: dict[str, EncryptedActivation]) -> str | None:
+    """Why the live authorizations do not cover this zone's protocol, or None when they do.
+
+    A TEST-scope authorization covers only a zone the operator marked ``test``; a production
+    zone needs a release-scope one. This is checked wherever a grant is used, so a change of
+    the zone's environment withdraws a service that no longer has a covering authorization.
+    """
+    g = grants.get(config.protocol)
+    if g is None:
+        return f"{config.protocol} is not authorized by the operator (or the authorization expired)"
+    if g.scope == "test" and (config.environment or "production") != "test":
+        return (f"{config.protocol} has only a TEST-scope authorization, which cannot activate a "
+                f"production zone (mark the zone as a test zone, or give a release-scope authorization)")
+    return None
+
+
 def agent_grants(session: Session, now: datetime | None = None) -> list[dict]:
     """The ``activation`` role spec's grants: exactly what the operator authorized, nothing more."""
     out = []
@@ -233,9 +252,10 @@ def evaluate(config: EncryptedZoneConfig, grants: dict[str, EncryptedActivation]
 
     # 1 activation
     st = stages["activation"]
-    if proto not in grants:
+    refusal = grant_refusal(config, grants)
+    if refusal:
         st.state = "blocked"
-        st.detail.append(f"{proto} is not authorized by the operator (or the authorization expired)")
+        st.detail.append(refusal)
     else:
         missing = [h["name"] for h in obs.directors + obs.backends if not _granted(h.get("info"), proto)]
         if missing:
@@ -390,6 +410,29 @@ def service_id(proto: str) -> str:
     return proto
 
 
+def holds_service(config: EncryptedZoneConfig, grants: dict[str, EncryptedActivation], obs: Observed, result: dict) -> bool:
+    """Whether an already-applied service stays in the director spec although a prerequisite regressed.
+
+    A service the directors already serve is withdrawn only by an explicit act: the operator
+    disabling it, revoking or letting the authorization expire, a scope that no longer covers
+    the zone, or a director that is reachable and no longer offers the capability (the agent
+    could not serve it, and withdrawing it keeps plain DNS). A backend that is unreachable, a
+    status request that failed, a certificate warning or a readiness regression is a temporary
+    condition: the zone is reported ``degraded`` and the spec is left alone, so one failed
+    status poll cannot silently remove a working service. A service that was never applied is
+    not "held": it still has to pass the full gate first.
+    """
+    if not config.enabled or grant_refusal(config, grants) is not None:
+        return False
+    return bool(result.get("directors_serving")) and not lost_capability(config, obs)
+
+
+def lost_capability(config: EncryptedZoneConfig, obs: Observed) -> list[str]:
+    """Reachable directors that no longer offer the capability this protocol needs."""
+    cap = KIND_CAPABILITY[config.protocol]
+    return [d["name"] for d in obs.directors if d.get("online") and cap not in agent_capabilities(d.get("info"))]
+
+
 def director_services(session: Session, zone: Zone) -> list[dict] | None:
     """The explicit service list for the zone's directors, or None for the legacy plain-DNS spec.
 
@@ -406,7 +449,10 @@ def director_services(session: Session, zone: Zone) -> list[dict] | None:
     for c in configs:
         if not c.enabled:
             continue
-        if not directors_may_serve(evaluate(c, grants, obs)):
+        res = evaluate(c, grants, obs)
+        if res["directors_serving"] and lost_capability(c, obs):
+            continue    # applied, but a reachable director cannot serve it any more: withdraw, keeping plain DNS
+        if not directors_may_serve(res) and not holds_service(c, grants, obs, res):
             continue
         port = c.port or DEFAULT_PORT[c.protocol]
         svc = {"id": service_id(c.protocol), "kind": c.protocol, "proto": "udp" if c.protocol == "doq" else "tcp",
@@ -438,9 +484,10 @@ def backend_roles(session: Session, zone: Zone, server: Server) -> dict[str, dic
         res = evaluate(c, grants, obs)
         st = {s["name"]: s["state"] for s in res["stages"]}
         keep = bool(res["directors_serving"])
-        if not (c.enabled and proto in grants) and not keep:
+        covered = grant_refusal(c, grants) is None
+        if not (c.enabled and covered) and not keep:
             continue
-        if c.enabled and proto in grants and st["activation"] == "done" or keep:
+        if c.enabled and covered and st["activation"] == "done" or keep:
             roles["certificates"] = {"enabled": True, "tls_name": c.service_hostname,
                                      "warn_days": c.cert_warn_days, "critical_days": c.cert_critical_days}
         if (c.enabled and st["certificates"] == "done") or keep:

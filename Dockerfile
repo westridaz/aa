@@ -25,11 +25,19 @@ ARG NPM_CONFIG_REGISTRY=https://registry.npmjs.org/
 #
 # The two must come from the same family: packages built against glibc in a
 # slim builder will not load on a musl (Alpine) runtime, and vice versa.
-ARG PYTHON_BUILDER_IMAGE=python:3.14-slim
-ARG PYTHON_RUNTIME_IMAGE=python:3.14-slim
+#
+# The defaults are pinned by digest (R6 release candidate), resolved by .github/workflows/bases.yml:
+# python 3.14.11 on Debian 13.8, Go 1.26.12, Node 22.24.0. Bumping one is a deliberate change: update
+# the digest here, agent/GO_VERSION for Go, and re-run the release-security workflow.
+ARG PYTHON_BUILDER_IMAGE=python:3.14-slim@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e
+ARG PYTHON_RUNTIME_IMAGE=python:3.14-slim@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e
+# The runtime stage ships pip-free: "runtime-prepared" removes pip and the components it vendors
+# from the Debian runtime. A shell-less hardened runtime (which has no pip) cannot run that step and
+# is selected with --build-arg RUNTIME_BASE=runtime-raw.
+ARG RUNTIME_BASE=runtime-prepared
 
 # ---- Stage 1: build the Vue frontend ----
-FROM node:22-alpine AS frontend
+FROM node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498 AS frontend
 ARG NPM_CONFIG_REGISTRY
 WORKDIR /frontend
 COPY frontend/package.json frontend/package-lock.json* ./
@@ -45,7 +53,7 @@ RUN npm run build
 # one-liner together with a checksum manifest (/api/agents/download/...).
 # The stdlib is linked into each binary, so the Go here decides which Go CVEs
 # the agents carry. Keep it on a supported release, in step with GO_IMAGE in CI.
-FROM golang:1.26-alpine AS agent
+FROM golang:1.26-alpine@sha256:d8fb4fff81351d1107e8cf6e1e542e556dcb78bb55e70631c65813e4a4e685dd AS agent
 # AGENT_VERSION is the explicit release version (agent/RELEASE, plus a source-tree
 # suffix on development builds); AGENT_COMMIT and AGENT_TREE identify the build input.
 ARG AGENT_VERSION=dev
@@ -69,20 +77,71 @@ RUN set -eux; mkdir -p /out; \
 FROM ${PYTHON_BUILDER_IMAGE} AS python-deps
 ARG PIP_INDEX_URL
 ENV PIP_NO_CACHE_DIR=1 PIP_ROOT_USER_ACTION=ignore
-COPY backend/requirements.txt /tmp/requirements.txt
 # --target rather than --prefix or a venv: a plain directory on PYTHONPATH
 # does not depend on where the interpreter lives, which differs between the
 # slim image (/usr/local) and the hardened one (/usr). The resolver is upgraded
 # first so the version doing the resolving is a patched one (CVE-2026-8643).
+# The exact audited set is installed: requirements.lock pins every package, direct and transitive, with
+# hashes, and --require-hashes --no-deps stops pip resolving anything itself. Regenerate it with
+#   uv pip compile requirements.txt --generate-hashes --universal --python 3.14 -o requirements.lock
+COPY backend/requirements.lock /tmp/requirements.lock
 RUN pip install --upgrade "pip>=26.2" \
- && pip install --target=/opt/pydeps -r /tmp/requirements.txt \
+ && pip install --require-hashes --no-deps --target=/opt/pydeps -r /tmp/requirements.lock \
  && mkdir -p /skel/data
 
-# ---- Stage 4: backend runtime, serving API + built SPA + agent binaries ----
+# ---- Stage 4a: the runtime base, and the same base without pip ----
+FROM ${PYTHON_RUNTIME_IMAGE} AS runtime-raw
+
+# The application never runs pip, and pip vendors its own copy of setuptools' pkg_resources, which
+# scanners report (CVE-2025-47273 and others in setuptools 70.3.0). Neither is needed at runtime, so
+# they are removed from the filesystem rather than hidden from the scanner: pip, setuptools,
+# pkg_resources, wheel, the ensurepip bundle and their launchers. The step fails the build if anything
+# of them is left, and if the interpreter can still import them.
+FROM runtime-raw AS runtime-prepared
+RUN python - <<'PY'
+import glob, importlib.util, os, shutil, sys, sysconfig
+paths = sysconfig.get_paths()
+roots = {paths["purelib"], paths["platlib"]}
+names = ("pip", "setuptools", "pkg_resources", "wheel", "_distutils_hack", "distutils-precedence")
+gone = []
+def rm(p):
+    if os.path.isdir(p) and not os.path.islink(p):
+        shutil.rmtree(p)
+    elif os.path.lexists(p):
+        os.remove(p)
+    else:
+        return
+    gone.append(p)
+for root in roots:
+    for n in names:
+        for p in glob.glob(os.path.join(root, n)) + glob.glob(os.path.join(root, n + "-*")) + glob.glob(os.path.join(root, n + ".*")):
+            rm(p)
+rm(os.path.join(paths["stdlib"], "ensurepip"))
+for pat in ("pip", "pip3", "pip3.*", "easy_install*", "wheel", "wheel3*"):
+    for p in glob.glob(os.path.join(paths["scripts"], pat)):
+        rm(p)
+left = []
+for root in ("/usr", "/opt", "/etc", "/var", "/root", "/home"):
+    for dp, dn, fn in os.walk(root):
+        for n in dn + fn:
+            low = n.lower()
+            if low in ("pip", "pkg_resources", "setuptools", "wheel", "ensurepip") or low.startswith(("pip-", "setuptools-", "wheel-")) or low.endswith(".whl"):
+                left.append(os.path.join(dp, n))
+for n in ("pip", "setuptools", "pkg_resources", "wheel", "ensurepip"):
+    if importlib.util.find_spec(n) is not None:
+        left.append("importable: " + n)
+print("removed:", *sorted(gone), sep="\n  ")
+if left:
+    print("STILL PRESENT:", *left, sep="\n  ")
+    sys.exit(1)
+PY
+
+# ---- Stage 4b: backend runtime, serving API + built SPA + agent binaries ----
 #
 # No RUN steps in this stage. The hardened runtime has no shell, so everything
 # here is a COPY or metadata, and the stage builds the same way on either base.
-FROM ${PYTHON_RUNTIME_IMAGE}
+# (The pip removal is in the stage above, which is the base of this one.)
+FROM ${RUNTIME_BASE}
 WORKDIR /app
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \

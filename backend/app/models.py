@@ -571,6 +571,9 @@ class EncryptedZoneConfig(SQLModel, table=True):
     port: int = 0                                 # 0 = the protocol's default
     cert_warn_days: int = 14
     cert_critical_days: int = 5
+    # "production" unless the operator marks the zone a test zone. A TEST-scope authorization
+    # activates only a "test" zone, so a qualification grant can never reach a production one.
+    environment: str = "production"
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
 

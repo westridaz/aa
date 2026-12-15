@@ -216,3 +216,49 @@ def test_a_director_upgrade_waits_for_the_other_directors(monkeypatch):
         assert "upgrade waits" in out.update_error
     plan.peer_directors = [("d2", True, "confirmed"), ("d3", True, None)]
     assert hosts.upgrade_peer_blockers(plan) == []
+
+
+def test_the_same_version_with_a_different_artifact_is_not_identical(monkeypatch):
+    """A documentation-only commit keeps the version string and changes every binary (the commit is
+    linked in). The version alone must not make the updater treat two different binaries as one."""
+    monkeypatch.setattr(hosts.agent_bin, "shipped_version", lambda: "0.6.0-rc1-dev.aaaaaaaaaaaa")
+    monkeypatch.setattr(hosts.agent_bin, "release_commit", lambda: "b" * 40)
+    v = "0.6.0-rc1-dev.aaaaaaaaaaaa"
+    assert hosts.update_due(v, v, None, reported_commit="a" * 40) is True   # same version, older build commit
+    assert hosts.update_due(v, v, None, reported_commit="b" * 40) is False  # same version, same artifact
+    assert hosts.update_due(v, v, None, reported_commit="") is True         # identity unproven is not identical
+    # the retry window still applies, and a forced update is still allowed
+    from datetime import datetime, timezone
+    now = datetime.now(timezone.utc)
+    assert hosts.update_due(v, v, now, reported_commit="a" * 40, now=now) is False
+
+
+def test_without_a_release_manifest_the_plain_version_rule_stays(monkeypatch):
+    monkeypatch.setattr(hosts.agent_bin, "shipped_version", lambda: "0.5.0")
+    monkeypatch.setattr(hosts.agent_bin, "release_commit", lambda: None)
+    assert hosts.update_due("0.5.0", "0.5.0", None, reported_commit="") is False
+    assert hosts.update_due("0.4.0", "0.4.0", None, reported_commit="") is True
+
+
+def test_an_upgrade_is_not_confirmed_for_the_wrong_artifact(monkeypatch):
+    import asyncio
+    monkeypatch.setattr(hosts.agent_bin, "shipped_version", lambda: "0.6.0")
+    monkeypatch.setattr(hosts.agent_bin, "release_commit", lambda: "b" * 40)
+    calls = []
+
+    class C:
+        async def get_role(self, r): return {"state": "ready"}
+        async def confirm_upgrade(self): calls.append(1)
+
+    def run(commit):
+        calls.clear()
+        plan = hosts.AgentPlan(agent_id=1, name="d1", url="u", cert_pem="x", cert_not_after=None, version="0.6.0")
+        out = hosts.AgentOutcome(agent_id=1, name="d1", status=hosts.SyncStatus.online)
+        out.health = True
+        out.info = {"agent_version": "0.6.0", "upgrade": {"phase": "installed", "to": "0.6.0"}, "roles": ["adguard"],
+                    "build": {"commit": commit}}
+        asyncio.run(hosts._confirm_upgrade_if_verified(C(), plan, out))
+        return len(calls)
+
+    assert run("a" * 40) == 0
+    assert run("b" * 40) == 1

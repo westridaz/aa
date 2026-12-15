@@ -34,14 +34,28 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.14" }
-      - name: resolve the requirements as the image does, then audit what was installed
+      - name: install the lock exactly as the image does, then audit what was installed
         run: |
           set -euxo pipefail
-          python -m venv /tmp/v && /tmp/v/bin/pip install -q -r backend/requirements.txt
-          /tmp/v/bin/pip freeze > /tmp/resolved.txt
-          wc -l /tmp/resolved.txt
-          pip install -q pip-audit pip-licenses
-          pip-audit -r /tmp/resolved.txt --no-deps --disable-pip --progress-spinner off
+          python -m venv /tmp/v
+          /tmp/v/bin/pip install -q --require-hashes --no-deps -r backend/requirements.lock
+          /tmp/v/bin/pip check
+          /tmp/v/bin/pip freeze | tee /tmp/installed.txt
+          pip install -q pip-audit
+          # Audit the lock itself (every pin, every hash) and the installed set.
+          pip-audit -r backend/requirements.lock --no-deps --disable-pip --require-hashes --progress-spinner off
+          pip-audit -r /tmp/installed.txt --no-deps --disable-pip --progress-spinner off
+      - name: the lock covers every requirement and carries hashes
+        run: |
+          python - <<'PY'
+          import re, sys
+          lock = open("backend/requirements.lock").read()
+          pins = re.findall(r"^([A-Za-z0-9_.\-]+)==", lock, re.M)
+          hashes = len(re.findall(r"--hash=sha256:[0-9a-f]{64}", lock))
+          print(len(pins), "pins,", hashes, "hashes")
+          if not pins or hashes < len(pins):
+              sys.exit("a pin without a hash")
+          PY
       - name: licence inventory
         run: |
           /tmp/v/bin/pip install -q pip-licenses
@@ -66,8 +80,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - id: gov
+        run: echo "v=$(tr -d ' \n' < agent/GO_VERSION)" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-go@v5
-        with: { go-version: "1.26", check-latest: true, cache: false }
+        with: { go-version: "${{ steps.gov.outputs.v }}", check-latest: false, cache: false }
+      - run: go version | grep -qx "go version go${{ steps.gov.outputs.v }} .*"
       - name: toolchain and modules
         working-directory: agent
         run: |
@@ -138,33 +155,119 @@ jobs:
           import glob
           print('package_index.py files:', glob.glob('/usr/local/lib/python3.14/**/package_index.py', recursive=True) + glob.glob('/opt/pydeps/**/package_index.py', recursive=True))
           "
-      - name: verify the shipped agent artifacts against the release manifest
+      - name: verify the shipped agent artifacts against the release manifest and the build inputs
         run: |
           set -euo pipefail
           c=$(docker create "${{ steps.ref.outputs.image }}")
           docker cp "$c:/app/agent-bin" /tmp/agent-bin; docker rm "$c" >/dev/null
           cd /tmp/agent-bin; ls -l
-          python3 - <<'PY'
-          import hashlib, json, sys
+          rev=$(docker image inspect "${{ steps.ref.outputs.image }}" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')
+          GOV="go$(tr -d ' \n' < "$GITHUB_WORKSPACE/agent/GO_VERSION")" REV="$rev" python3 - <<'PY'
+          import hashlib, json, os, sys
           m = json.load(open("manifest.json"))
           assert m["schema"] == 1 and m["version"] and m["commit"] and m["go_version"] and m["modules"], "manifest incomplete"
           assert open("VERSION").read().strip() == m["version"], "VERSION disagrees with the manifest"
+          assert m["go_version"] == os.environ["GOV"], f"toolchain {m['go_version']} is not the pinned {os.environ['GOV']}"
+          assert m["commit"] == os.environ["REV"], f"manifest commit {m['commit']} is not the image revision {os.environ['REV']}"
           bad = 0
           for key, f in sorted(m["files"].items()):
               data = open(f"adguard-admin-agent-linux-{f['goarch']}", "rb").read()
               ok = hashlib.sha256(data).hexdigest() == f["sha256"] and len(data) == f["size"]
               print(("OK  " if ok else "BAD ") + key, f["sha256"]); bad += (not ok)
           print("version", m["version"], "commit", m["commit"], "toolchain", m["go_version"], "modules", len(m["modules"]))
+          for mod in m["modules"]: print("MODULE", mod["path"], mod["version"])
           sys.exit(1 if bad else 0)
           PY
-      - name: the image carries no private keys or credentials files
+      - name: the runtime has no pip, setuptools, pkg_resources, wheel or ensurepip (real filesystem)
         run: |
           set -euo pipefail
           c=$(docker create "${{ steps.ref.outputs.image }}"); docker export "$c" > /tmp/fs.tar; docker rm "$c" >/dev/null
+          # Names of files and directories in the exported filesystem. cffi ships setuptools_ext.py,
+          # which is not setuptools; nothing else may match.
+          tar -tf /tmp/fs.tar | python3 -c "
+          import re, sys
+          hits = []
+          for line in sys.stdin:
+              p = line.strip().rstrip('/')
+              base = p.rsplit('/', 1)[-1].lower()
+              if base in ('pip', 'pkg_resources', 'setuptools', 'wheel', 'ensurepip') or re.match(r'(pip|setuptools|wheel)-\d', base) or base.endswith('.whl') or re.match(r'pip\d', base):
+                  hits.append(p)
+          print('pip-like entries:', len(hits)); [print('  ' + h) for h in hits]
+          sys.exit(1 if hits else 0)"
+          echo "no pip, setuptools, pkg_resources, wheel or ensurepip anywhere in the filesystem"
+          if docker run --rm --entrypoint python "${{ steps.ref.outputs.image }}" -m pip --version 2>/tmp/pipout; then echo "pip runs"; exit 1; else cat /tmp/pipout; fi
+          docker run --rm --entrypoint python "${{ steps.ref.outputs.image }}" -c "
+          import importlib.util
+          for n in ('pip', 'setuptools', 'pkg_resources', 'wheel', 'ensurepip'):
+              assert importlib.util.find_spec(n) is None, n
+          print('none of pip, setuptools, pkg_resources, wheel, ensurepip is importable')"
+      - name: installed dependency inventory equals the lock, and every dependency imports without pip
+        run: |
+          set -euo pipefail
+          docker run --rm --entrypoint python "${{ steps.ref.outputs.image }}" -c "
+          import importlib.metadata as md, sys
+          for d in sorted(md.distributions(), key=lambda d: d.metadata['Name'].lower()):
+              print('DIST', d.metadata['Name'].lower().replace('_', '-'), d.version)
+          " | tee /tmp/image-dists.txt
+          python3 - <<'PY'
+          import re, sys
+          lock = {}
+          for m in re.finditer(r"^([A-Za-z0-9_.\-]+)==([^ \\;]+)(?: ; ([^\\\n]+))?", open("backend/requirements.lock").read(), re.M):
+              lock[m.group(1).lower().replace("_", "-")] = (m.group(2), m.group(3))
+          img = {}
+          for line in open("/tmp/image-dists.txt"):
+              if line.startswith("DIST "):
+                  _, n, v = line.split(); img[n] = v
+          problems = []
+          for n, v in img.items():
+              if n not in lock: problems.append(f"in the image but not in the lock: {n} {v}")
+              elif lock[n][0] != v: problems.append(f"{n}: image {v}, lock {lock[n][0]}")
+          for n, (v, marker) in lock.items():
+              if n not in img and not (marker and "sys_platform" in marker and "win32" in marker):
+                  problems.append(f"in the lock but not in the image: {n} {v} (marker {marker})")
+          print(len(img), "distributions in the image;", len(lock), "in the lock")
+          print(*problems, sep="\n")
+          sys.exit(1 if problems else 0)
+          PY
+          docker run --rm --entrypoint python "${{ steps.ref.outputs.image }}" -c "
+          import importlib, importlib.metadata as md
+          bad = []
+          for d in md.distributions():
+              tops = (d.read_text('top_level.txt') or '').split()
+              if not tops:
+                  tops = sorted({f.parts[0] for f in (d.files or []) if f.suffix == '.py' and len(f.parts) > 1 and not f.parts[0].endswith(('.dist-info', '.data'))})
+              for t in tops[:3]:
+                  if t.startswith('_') or t in ('tests', 'test', 'docs', 'bin'):
+                      continue
+                  try: importlib.import_module(t)
+                  except Exception as e: bad.append((d.metadata['Name'], t, repr(e)[:120]))
+          print('import failures:', bad); raise SystemExit(1 if bad else 0)"
+      - name: the application starts and answers without pip
+        run: |
+          set -euo pipefail
+          docker run -d --name app -e DATABASE_URL=sqlite:////tmp/t.db -p 18000:8000 --user 0:0 "${{ steps.ref.outputs.image }}" >/dev/null
+          for i in $(seq 1 40); do code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18000/api/health || true); [ "$code" = 200 ] && break; sleep 2; done
+          docker logs app 2>&1 | tail -15
+          [ "$code" = 200 ] && echo "health 200 without pip" || { echo "health $code"; exit 1; }
+          curl -fsS http://127.0.0.1:18000/api/agents/download/manifest | head -c 400 || true; echo
+          docker exec app python -c "
+          import urllib.request, json
+          m = json.load(urllib.request.urlopen('http://127.0.0.1:8000/api/agents/download/manifest', timeout=5))
+          print('manifest served, version', m.get('version'), 'rejected', m.get('rejected'))
+          assert m.get('files') and not m.get('rejected')"
+      - name: the image carries no private keys or credentials files
+        run: |
+          set -euo pipefail
           if tar -tf /tmp/fs.tar | grep -E '(^|/)(privkey|private)[^/]*\.pem$|(^|/)id_(rsa|ed25519|ecdsa)$|\.key$|(^|/)\.env$' | grep -v -E '^usr/(share|lib)/'; then
-            echo "::error::key material or credentials in the image"; exit 1
+            echo "::error::key material or credential files in the image"; exit 1
           fi
           echo "no key material or credential files outside system packages"
+      - name: Trivy, every finding (JSON), then the register check
+        run: |
+          set -euo pipefail
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v /tmp/trivy-cache:/root/.cache aquasec/trivy:0.58.1 \
+            image --scanners vuln --vuln-type os,library --format json --quiet "${{ steps.ref.outputs.image }}" > /tmp/trivy-all.json
+          python3 .github/scripts/trivy_register.py /tmp/trivy-all.json docs/release/finding-register.json
       # Last on purpose: every other check still runs and reports when the gate is red.
       - name: Trivy, gate (any fixable HIGH or CRITICAL fails; nothing is ignored)
         run: |

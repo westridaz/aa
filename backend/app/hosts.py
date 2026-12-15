@@ -605,9 +605,27 @@ def is_downgrade(reported: str | None, shipped: str | None) -> bool:
     return b[:3] < a[:3]
 
 
+def artifact_differs(reported: str | None, reported_commit: str | None, shipped: str, shipped_commit: str | None) -> bool:
+    """Whether an agent running the shipped VERSION is nevertheless running a different artifact.
+
+    The version is derived from the source tree of ``agent/`` (R6.4), but the build commit is
+    linked into the binary, so a documentation-only commit leaves the version unchanged and
+    changes every binary hash. Two different binaries can therefore share one version string,
+    and the version alone cannot say they are identical. The build commit the agent reports is
+    compared with the one the release manifest names. An agent that reports no commit at all
+    cannot prove it runs the shipped artifact, so it is treated as different (an unverified
+    identity is not an identical one); the update that follows is itself verified end to end.
+    A control plane without a release manifest has no shipped commit to compare and keeps
+    the plain version rule.
+    """
+    if (reported or "").strip() != shipped or not shipped_commit:
+        return False
+    return (reported_commit or "").strip() != shipped_commit
+
+
 def update_due(plan_version: str | None, reported: str | None, attempted_at: datetime | None,
-               *, force: bool = False, now: datetime | None = None) -> bool:
-    """Whether to push the shipped build to an agent reporting `reported`."""
+               *, force: bool = False, now: datetime | None = None, reported_commit: str | None = None) -> bool:
+    """Whether to push the shipped build to an agent reporting `reported` (and `reported_commit`)."""
     shipped = agent_bin.shipped_version()
     if shipped is None:
         return False
@@ -623,7 +641,9 @@ def update_due(plan_version: str | None, reported: str | None, attempted_at: dat
         # Never an automatic downgrade: an operator forces it, and the agent still refuses
         # one that would lose a capability its configuration needs.
         return False
-    return (reported or "").strip() != shipped
+    if (reported or "").strip() != shipped:
+        return True
+    return artifact_differs(reported, reported_commit, shipped, agent_bin.release_commit())
 
 
 def upgrade_peer_blockers(plan: AgentPlan) -> list[str]:
@@ -633,12 +653,13 @@ def upgrade_peer_blockers(plan: AgentPlan) -> list[str]:
 
 async def _self_update_if_due(client: AgentClient, plan: AgentPlan, outcome: AgentOutcome, *, force: bool = False) -> bool:
     reported = str((outcome.info or {}).get("agent_version") or plan.version or "")
+    rcommit = str(((outcome.info or {}).get("build") or {}).get("commit") or "")
     if not force and plan.peer_directors and upgrade_peer_blockers(plan):
-        if update_due(plan.version, reported, plan.update_attempted_at):
+        if update_due(plan.version, reported, plan.update_attempted_at, reported_commit=rcommit):
             outcome.update_error = "upgrade waits: " + "; ".join(upgrade_peer_blockers(plan))
         return False
     arch = str((outcome.info or {}).get("arch") or plan.arch or "")
-    if not update_due(plan.version, reported, plan.update_attempted_at, force=force):
+    if not update_due(plan.version, reported, plan.update_attempted_at, force=force, reported_commit=rcommit):
         return False
     target = agent_bin.update_for(arch)
     if target is None:
@@ -707,6 +728,8 @@ async def _confirm_upgrade_if_verified(client: AgentClient, plan: AgentPlan, out
     shipped = agent_bin.shipped_version()
     if not shipped or str(info.get("agent_version") or "") != shipped or upgrade.get("to") != shipped:
         return
+    if artifact_differs(shipped, str((info.get("build") or {}).get("commit") or ""), shipped, agent_bin.release_commit()):
+        return  # the right version, but not the shipped artifact: never confirmed as if it were
     if not outcome.health:
         return
     for role in info.get("roles") or []:

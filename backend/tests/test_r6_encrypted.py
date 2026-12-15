@@ -26,7 +26,7 @@ def grant(proto, days=7):
 
 
 def cfg(proto="dot", **kw):
-    base = dict(zone_id=1, protocol=proto, enabled=True, service_hostname=HOST, port=0, cert_warn_days=14, cert_critical_days=5)
+    base = dict(zone_id=1, protocol=proto, enabled=True, service_hostname=HOST, port=0, cert_warn_days=14, cert_critical_days=5, environment="test")
     base.update(kw)
     return EncryptedZoneConfig(**base)
 
@@ -232,7 +232,7 @@ def prepared_zone(session, zone, *, proto="dot", backend_ready=True, authorize_p
     srv.agent_state = {"state": "ready", "tls_listeners": True, "doh_backend": True}
     session.add(srv)
     session.add(EncryptedZoneConfig(zone_id=zone.id, protocol=proto, enabled=True, service_hostname=HOST,
-                                    cert_warn_days=14, cert_critical_days=5))
+                                    cert_warn_days=14, cert_critical_days=5, environment="test"))
     if authorize_proto:
         enc.authorize(session, proto, scope="test", days=7, by="op")
     session.commit()

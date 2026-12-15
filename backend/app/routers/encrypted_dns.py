@@ -43,6 +43,9 @@ class ConfigIn(BaseModel):
     port: int = Field(default=0, ge=0, le=65535)
     cert_warn_days: int = encrypted.DEFAULT_WARN_DAYS
     cert_critical_days: int = encrypted.DEFAULT_CRITICAL_DAYS
+    # "test" lets a TEST-scope authorization cover this zone; omitted keeps what the zone has
+    # (a new one is "production").
+    environment: str | None = None
 
 
 class AuthorizeIn(BaseModel):
@@ -70,10 +73,11 @@ def _config_read(c: EncryptedZoneConfig | None, proto: str) -> dict:
     if c is None:
         return {"protocol": proto, "enabled": False, "service_hostname": "", "port": encrypted.DEFAULT_PORT[proto],
                 "cert_warn_days": encrypted.DEFAULT_WARN_DAYS, "cert_critical_days": encrypted.DEFAULT_CRITICAL_DAYS,
-                "configured": False}
+                "configured": False, "environment": "production"}
     return {"protocol": proto, "enabled": c.enabled, "service_hostname": c.service_hostname,
             "port": c.port or encrypted.DEFAULT_PORT[proto], "cert_warn_days": c.cert_warn_days,
-            "cert_critical_days": c.cert_critical_days, "configured": True}
+            "cert_critical_days": c.cert_critical_days, "configured": True,
+            "environment": c.environment or "production"}
 
 
 def _agent_view(ag: Agent | None) -> dict:
@@ -178,7 +182,11 @@ def put_config(zone_id: int, protocol: str, payload: ConfigIn, request: Request,
         raise HTTPException(422, str(exc)) from None
     row = session.exec(select(EncryptedZoneConfig).where(
         EncryptedZoneConfig.zone_id == zone.id, EncryptedZoneConfig.protocol == protocol)).first() or EncryptedZoneConfig(zone_id=zone.id, protocol=protocol)
+    if payload.environment is not None and payload.environment not in encrypted.ENVIRONMENTS:
+        raise HTTPException(422, "the environment must be production or test")
     row.enabled = payload.enabled
+    if payload.environment is not None:
+        row.environment = payload.environment
     for k, v in vals.items():
         setattr(row, k, v)
     row.updated_at = datetime.utcnow()
@@ -188,7 +196,7 @@ def put_config(zone_id: int, protocol: str, payload: ConfigIn, request: Request,
         raise HTTPException(422, "; ".join(clash))
     session.add(row)
     session.commit()
-    audit.record(user.username, "encrypted.config", f"{zone.name}/{protocol}", f"enabled={row.enabled} host={row.service_hostname}", request)
+    audit.record(user.username, "encrypted.config", f"{zone.name}/{protocol}", f"enabled={row.enabled} host={row.service_hostname} environment={row.environment}", request)
     return _config_read(row, protocol)
 
 
