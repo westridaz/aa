@@ -345,18 +345,25 @@ Superseded assertions and setups, disclosed:
 
 ## 13. Immutable artifacts
 
-Evidence for commit `2db60ed` (the last commit with a release-security run that completed all steps):
+Final code commit of the checkpoint: `832c2cad2a9faf19927cb0027b077261958fb4ef` (CI 49428690830: all six jobs passed;
+Go 610 `--- PASS`, 0 `--- FAIL`; backend 929 passed; node 9/9; acceptance self-test 15/15; govulncheck clean). The
+release-security run 49429218289 on that image (dispatched by hand): python, frontend and agent jobs passed; the image job
+is red only on the Trivy gate (F-1), after the artifact and key checks passed.
 
 | Artifact | Identifier |
 |---|---|
-| Image | `ghcr.io/westridaz/aa@sha256:2227a03372d03522bb32ebc81eb0b0fa935f34db6d1fbb80a7986b2c177b4bcb` (image run 49428009357) |
+| Image | `ghcr.io/westridaz/aa@sha256:bbc6f55d187712fb26a8ff82fb4c93157ff6bc84c673e790cca262ef0bfbe352` (image run 49428690848) |
 | Agent version | `0.6.0-rc1-dev.9cc85882cbd5` (RELEASE `0.6.0-rc1`, agent tree `9cc85882cbd5…`) |
-| `adguard-admin-agent-linux-amd64` | sha256 `8c5cf37370d75029e35b2b7eb2a17d01c2da16b5aa07d0b7e7c0b52bd1aaf258` |
-| `adguard-admin-agent-linux-arm64` | sha256 `15cc70dc8d7434ad237686c0a3f3f21f6609aeeb569d0e28556fe49c8b5f349b` |
-| `adguard-admin-agent-linux-arm` | sha256 `9b0b00cd31d401942cfd3b670941a382ff73b0bf00231535c66012e57cb4ba22` |
+| Build commit | `832c2cad2a9faf19927cb0027b077261958fb4ef` |
+| `adguard-admin-agent-linux-amd64` | sha256 `a589050973a49adc3d45f5db20e4be5f74218688ace5d28286018d09c0039405` |
+| `adguard-admin-agent-linux-arm64` | sha256 `e0a6c00d4221cdd8d2db518196d9610d96d2a52ce13503d7d5b05d90c2f0f7fd` |
+| `adguard-admin-agent-linux-arm` | sha256 `3f79422d73b43e19faeca7bba03bdb1d69bb73a62d1a78cadefae70436dd8c81` |
 | Toolchain, modules | go1.26.12, 5 modules (`agent/go.sum`) |
 
-The binary hashes change with every commit, because the build commit is linked in: the checkpoint report names the
-artifacts of the **final** commit, which is the one to qualify. Nothing here is a production release: it is a
+All three binaries were verified against the manifest inside the pulled image (`OK` for each).
+
+The binary hashes change with every commit, because the build commit is linked in, while the version does not change for a
+commit that leaves `agent/` alone (this document's own commit will build a different image with the same version). The pinned
+artifact above, built from `832c2ca`, is the one to qualify; `env.sh` pins it. Nothing here is a production release: it is a
 release candidate (`0.6.0-rc1`) for operator-controlled TEST qualification, with the open items of section 12 and
 the unresolved findings F-1 and F-2 above.

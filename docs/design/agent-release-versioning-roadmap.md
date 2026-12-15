@@ -1,7 +1,9 @@
 # Roadmap item: artifact- or release-based agent versioning
 
-Status: recorded, not scheduled. Nothing here is implemented, and the self-update mechanism is
-unchanged.
+Status: **implemented in R6** (`docs/design/encrypted-dns-r6.md`, sections 7 and 8): an explicit release
+version (`agent/RELEASE`), a build manifest with checksums, toolchain and modules, a verified upgrade with a
+preserved previous binary, confirmation after fresh verification, crash-loop rollback and no automatic
+downgrade. The text below is the original finding and is kept for the record.
 
 ## Finding
 

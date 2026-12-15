@@ -10,6 +10,7 @@ export VIP4=10.0.1.165
 export VIP6=2a02:a469:614a:1001::165
 export TLS_NAME=dns-test.fournine.cloud
 export NPM=10.0.10.115
-# Pinned image (R4 code commit 75afe80e, image run 49415634213; encrypted services stay locked, so this is for regression runs only). Never use the moving tag for this test.
-export AA_IMAGE=ghcr.io/westridaz/aa@sha256:46ab59bf4f05612ee4d4b83702fdb26c6af2adcc8686b60188ae9cc31acc944f
-export AA_AGENT_VERSION=75afe80ee67622bc1145441a16df097392b25683
+# Pinned R6 release candidate (code commit 832c2cad2a9faf19927cb0027b077261958fb4ef, image run 49428690848). Encrypted protocols stay OFF
+# until an administrator authorizes each one in the manager (scope test). Never use the moving tag for this test.
+export AA_IMAGE=ghcr.io/westridaz/aa@sha256:bbc6f55d187712fb26a8ff82fb4c93157ff6bc84c673e790cca262ef0bfbe352
+export AA_AGENT_VERSION=0.6.0-rc1-dev.9cc85882cbd5

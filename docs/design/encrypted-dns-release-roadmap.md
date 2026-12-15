@@ -105,3 +105,7 @@ Hardest because QUIC connections are bound to 4-tuples and clients may migrate.
 2. DoH: **no director-side TLS termination.** Gateway on each backend, agent-managed, IPVS-load-balanced TCP/443 (R3 above).
 3. DoQ: connection resets on client address migration accepted for the first release and documented; affinity, failover, strict QUIC probes and security limits implemented.
 4. Order: R0, R1, R2, R3, R5, R4, R6. R3 activation stays gated until the R5 certificate requirements are satisfied.
+
+## R6 — Release engineering, manager integration and release-candidate preparation
+
+**Status: implemented at the R6 checkpoint (`encrypted-dns-r6.md`): release candidate `0.6.0-rc1` for operator-controlled TEST qualification. Nothing is deployed, activated or merged. All 18 consolidated live checks (`docs/design/live-test/r6-acceptance.sh`) are UNVERIFIED; two image findings (F-1 setuptools vendored by pip, F-2 unfixed Debian base packages) and the AdGuard QUIC amplification verification are open.**
