@@ -513,3 +513,38 @@ def test_changes_are_audited(client, session, zone, admin_headers):
     client.put(f"{BASE}/servers/{s.id}", json={"enabled": True, "port": 8088, "scheme": "http", "trusted": ["192.0.2.0/24"]}, headers=admin_headers)
     with Session(engine) as fresh:
         assert any(e.action == "management.server" and "port=8088" in e.detail for e in fresh.exec(select(AuditEntry)).all())
+
+
+# ---- upgrade from a database that predates R6.2.4 --------------------------------------------------------------
+
+def test_upgrade_from_an_old_schema_adds_the_columns_off_and_keeps_existing_exposure(tmp_path, monkeypatch):
+    """A real old-shaped SQLite database (no management columns) is opened by the new code: the columns appear, the
+    existing rows and their legacy web-UI exposure are untouched, and nothing new is switched on."""
+    import sqlalchemy as sa
+    from app import database
+
+    eng = sa.create_engine(f"sqlite:///{tmp_path}/old.db")
+    with eng.begin() as c:
+        c.execute(sa.text('CREATE TABLE "zone" (id INTEGER PRIMARY KEY, name TEXT, slug TEXT)'))
+        c.execute(sa.text('CREATE TABLE "server" (id INTEGER PRIMARY KEY, name TEXT, expose_web_ui BOOLEAN, web_port INTEGER)'))
+        c.execute(sa.text('CREATE TABLE "agent" (id INTEGER PRIMARY KEY, name TEXT)'))
+        c.execute(sa.text("INSERT INTO zone (id, name, slug) VALUES (1, 'old', 'old')"))
+        c.execute(sa.text("INSERT INTO server (id, name, expose_web_ui, web_port) VALUES (1, 'old-dns', 1, 8080)"))
+        c.execute(sa.text("INSERT INTO agent (id, name) VALUES (1, 'old-host')"))
+    monkeypatch.setattr(database, "engine", eng)
+
+    database._ensure_columns()
+    database._ensure_columns()          # a second start is a no-op, never an error
+
+    insp = sa.inspect(eng)
+    assert {"mgmt_lan_enabled", "mgmt_lan_port", "mgmt_lan_scheme", "mgmt_lan_trusted"} <= {c["name"] for c in insp.get_columns("server")}
+    assert {"mgmt_vip_enabled", "mgmt_vip_port", "mgmt_hop_port", "mgmt_vip_server_id", "mgmt_vip_failover", "mgmt_vip_trusted"} <= {c["name"] for c in insp.get_columns("zone")}
+    assert "admin_state" in {c["name"] for c in insp.get_columns("agent")}
+    with eng.connect() as c:
+        s = c.execute(sa.text("SELECT name, expose_web_ui, web_port, mgmt_lan_enabled, mgmt_lan_port, mgmt_lan_scheme, mgmt_lan_trusted FROM server")).one()
+        z = c.execute(sa.text("SELECT name, mgmt_vip_enabled, mgmt_vip_port, mgmt_vip_failover FROM zone")).one()
+        a = c.execute(sa.text("SELECT name, admin_state FROM agent")).one()
+    assert (s[0], s[1], s[2]) == ("old-dns", 1, 8080), "the existing web-UI publication is preserved exactly"
+    assert not s[3] and s[4] is None and s[5] == "http" and s[6] is None, "new direct management is off"
+    assert z[0] == "old" and not z[1] and z[2] is None and not z[3], "new VIP management is off"
+    assert a[0] == "old-host" and a[1] is None
