@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { zoneAttention, zoneHealth, protocolChip, pageSummary, defaultOpen, groupCertificates, filterRows } from './zoneview.js'
+import { zoneAttention, zoneHealth, protocolChip, pageSummary, defaultOpen, groupCertificates, effectiveCertClass, filterRows } from './zoneview.js'
 
 const proto = (protocol, over = {}, status = {}) => ({ protocol, enabled: true, status: { state: 'verified', verified: true, desired: true, stages: [], failures: [], certificates: [], ...status }, ...over })
 const zone = (over = {}) => ({
@@ -91,4 +91,49 @@ test('search and filter over inventories', () => {
   assert.equal(filterRows(rows, { filter: 'offline' }).length, 1)
   assert.equal(filterRows(rows, { filter: 'attention' })[0].name, 'LAB-DNS-2')
   assert.equal(filterRows(rows, {}).length, 2)
+})
+
+test('management that is on but failing surfaces in the collapsed zone header as a warning, never as a DNS outage', () => {
+  const z = zone({ management: { enabled: true, state: 'failed', reason: 'cannot listen on 10.0.1.175:8080' }, backends: [{ name: 'B1', management: { enabled: true, state: 'blocked', reason: 'update the agent' } }] })
+  const items = zoneAttention(z)
+  assert.ok(items.some((x) => x.key === 'mgmt:vip' && x.level === 'warning' && /cannot listen/.test(x.raw)))
+  assert.ok(items.some((x) => x.key === 'mgmt:B1' && /update the agent/.test(x.raw)))
+  assert.ok(items.every((x) => x.level !== 'critical'))
+})
+
+test('management switched off, or on but unreported, never reads as a problem or as healthy by itself', () => {
+  assert.deepEqual(zoneAttention(zone({ management: { enabled: false, state: 'off' } })), [])
+  const u = zoneAttention(zone({ management: { enabled: true, state: 'unknown' } }))
+  assert.equal(u[0].level, 'unknown')
+  assert.equal(zoneAttention(zone({ management: { enabled: true, state: 'ready' } })).length, 0)
+})
+
+test('a certificate that does not cover the hostname is never reported as plain valid in a grouped row', () => {
+  const ok = { backend: 'B1', fingerprint: 'aa', class: 'ok', not_after: '2099-01-01T00:00:00Z', problems: [] }
+  const z = { protocols: [
+    { protocol: 'dot', status: { certificates: [ok] } },
+    { protocol: 'doh', status: { certificates: [{ ...ok, problems: ['the certificate does not cover doh.example.net'] }] } },
+    { protocol: 'doq', status: { certificates: [ok] } },
+  ] }
+  const [g] = groupCertificates(z)
+  assert.equal(g.protocols.length, 3, 'one shared certificate is still one row')
+  assert.equal(g.worst, 'critical')
+  assert.equal(g.mixed, true, 'the row says the protocols differ')
+  assert.equal(g.protocols.find((x) => x.protocol === 'dot').class, 'ok', 'a healthy protocol keeps its own result')
+  assert.equal(g.protocols.find((x) => x.protocol === 'doh').problems.length, 1, 'the exact problem is kept')
+})
+
+test('a failed renewal is at least a warning, and never hides a worse expiry class', () => {
+  assert.equal(effectiveCertClass({ class: 'ok', renewal_failure: { reason: 'x' } }), 'warning')
+  assert.equal(effectiveCertClass({ class: 'critical', renewal_failure: { reason: 'x' } }), 'critical')
+  assert.equal(effectiveCertClass({ class: 'expired', problems: ['p'] }), 'expired')
+  assert.equal(effectiveCertClass({ class: 'ok' }), 'ok')
+  assert.equal(effectiveCertClass({}), 'unknown')
+})
+
+test('a zone folded in the overview still warns about a certificate that has a problem but a good expiry', () => {
+  const z = { protocols: [{ protocol: 'doh', enabled: true, status: { enabled: true, state: 'applied', certificates: [{ backend: 'B1', class: 'ok', problems: ['the certificate does not cover x'] }] } }], directors: [], backends: [] }
+  const a = zoneAttention(z).find((x) => x.key === 'cert:doh')
+  assert.ok(a, 'the folded zone shows a certificate warning')
+  assert.equal(a.level, 'critical')
 })

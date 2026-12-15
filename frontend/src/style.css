@@ -245,7 +245,7 @@ button, input, select, textarea { font-family: inherit; }
 .tabs { display: flex; gap: 6px; padding: 14px 28px 0; overflow-x: auto; overflow-y: hidden; border-bottom: 1px solid var(--border); margin: 0 28px; padding-left: 0; padding-right: 0; }
 .tab {
   padding: 10px 16px 12px; border: 1px solid transparent; border-bottom: 0; border-radius: 12px 12px 0 0;
-  color: var(--text-muted); font-weight: 500; white-space: nowrap; position: relative; top: 1px;
+  color: var(--text-muted); font-weight: 500; white-space: nowrap; position: relative; top: 1px; background: transparent; /* a <button> tab must not inherit the browser's light button fill in dark mode */
 }
 .tab:hover { color: var(--text); background: var(--hover); }
 .tab.active { color: var(--green-dark); font-weight: 700; background: var(--green-light); border-color: color-mix(in srgb, var(--green) 45%, transparent); }
@@ -327,11 +327,11 @@ tbody tr:hover { background: var(--hover); }
 .badge.global { background: #e8f0fb; color: var(--blue); }
 .badge.zone { background: var(--green-light); color: var(--green-dark); }
 .badge.synced { background: var(--green-light); color: var(--green-dark); }
-.badge.drift { background: #fdf4e3; color: var(--amber); }
+.badge.drift { background: #fdf4e3; color: var(--amber-text, #7a4f00); }
 .badge.role-admin { background: #f3e8fb; color: #8e44ad; }
 .badge.role-editor { background: #e8f0fb; color: var(--blue); }
 .badge.role-viewer { background: #f0f2f4; color: var(--text-muted); }
-.badge.provisioning { background: #fdf4e3; color: var(--amber); }
+.badge.provisioning { background: #fdf4e3; color: var(--amber-text, #7a4f00); }
 .badge.stopped { background: #f0f2f4; color: var(--text-muted); }
 /* Host roles (agent-managed services) */
 .badge.role-adguard { background: var(--green-light); color: var(--green-dark); }
@@ -342,7 +342,7 @@ tbody tr:hover { background: var(--hover); }
 .badge.role-keepalived { background: #f3e8fb; color: #8e44ad; }
 .badge.up { background: var(--green-light); color: var(--green-dark); }
 .badge.down { background: var(--red-light); color: var(--red); }
-.badge.drained { background: #fdf4e3; color: var(--amber); }
+.badge.drained { background: #fdf4e3; color: var(--amber-text, #7a4f00); }
 .badge.nodata { background: #f0f2f4; color: var(--text-muted); }
 
 /* ---------------- Forms ---------------- */
@@ -1206,3 +1206,7 @@ span.state-pill { cursor: default; }
 .enc table th { color: var(--text-muted); }
 .enc button:disabled, .enc input:disabled, .enc select:disabled { opacity: 0.55; cursor: not-allowed; }
 .enc tr.selected, .enc tr:hover > td { background: var(--hover); }
+
+/* R6.2.4: wide tables scroll inside their card, never the page (shared by the Encrypted DNS page and its zone cards) */
+.table-wrap { overflow-x: auto; max-width: 100%; position: relative; } /* position: the visually hidden labels inside must not escape the scroller and widen the page */
+.enc .zone, .enc .card { position: relative; }

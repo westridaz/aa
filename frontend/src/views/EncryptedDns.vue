@@ -66,6 +66,39 @@ const poller = createPoller({
 // What the operator chose per zone survives every refresh: open/closed, tab, search, filter and which details are
 // open live here, never in the data a refresh replaces. A zone's first-seen default opens it when it needs
 // attention (or it is the only zone) and is fixed from then on, so nothing moves by itself.
+
+// ---- R6.2.4: management access dialogs. The server validates everything; the dialog only collects and shows its reason.
+const mgmt = ref(null)
+const csv = (a) => (a || []).join('\n')
+const nets = (text) => String(text || '').split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean)
+function openMgmtServer(b) {
+  const m = b.management || {}
+  mgmt.value = { kind: 'server', id: b.server_id ?? m.server_id, name: b.name, error: '', legacy: !!m.legacy_web_ui_published,
+    form: { enabled: !!m.enabled, port: m.port || null, scheme: m.scheme || 'http', trusted: csv(m.trusted) } }
+}
+function openMgmtZone(z) {
+  const m = z.management || {}
+  mgmt.value = { kind: 'zone', id: z.zone.id, name: z.zone.name, error: '', backends: z.backends.map((x) => ({ id: x.management?.server_id, name: x.name })),
+    form: { enabled: !!m.enabled, port: m.port || null, hop_port: m.hop_port || null, server_id: m.selected_server_id || (z.backends[0]?.management?.server_id ?? null), failover: !!m.failover, trusted: csv(m.trusted) } }
+}
+async function saveMgmt() {
+  const d = mgmt.value
+  if (!d) return
+  busy.value = 'mgmt'
+  d.error = ''
+  try {
+    const f = d.form
+    if (d.kind === 'server') await api.put(`/management/servers/${d.id}`, { enabled: f.enabled, port: f.port || null, scheme: f.scheme, trusted: nets(f.trusted) })
+    else await api.put(`/management/zones/${d.id}`, { enabled: f.enabled, port: f.port || null, hop_port: f.hop_port || null, server_id: f.server_id, failover: f.failover, trusted: nets(f.trusted) })
+    msg.value = t('Saved. This is the desired setting only: the page shows Ready when the agents report the listeners running.')
+    mgmt.value = null
+    await load()
+  } catch (err) {
+    const dd = err.response?.data?.detail
+    d.error = (typeof dd === 'string' ? dd : '') || t('Save failed')
+  } finally { busy.value = '' }
+}
+
 const uiState = reactive({})
 function ensureUi(d) {
   const zs = d?.zones || []
@@ -207,7 +240,7 @@ onBeforeUnmount(() => { poller.stop(); if (clockTimer) clearInterval(clockTimer)
       <div class="card-header"><button class="zone-toggle" :aria-expanded="authOpen" data-testid="auth-toggle" @click="authOpen = !authOpen"><span aria-hidden="true">{{ authOpen ? '▾' : '▸' }}</span><h2>{{ t('Operator authorization') }}</h2></button><span class="muted">{{ authSummary }}</span></div>
       <div v-if="authOpen" class="card-body">
         <p class="hint">{{ t('Each protocol is off until an administrator authorizes it, separately, for a limited time. A build that contains a protocol does not turn it on.') }}</p>
-        <table>
+        <div class="table-wrap"><table>
           <thead><tr><th>{{ t('Protocol') }}</th><th>{{ t('Status') }}</th><th>{{ t('Scope') }}</th><th>{{ t('Expires') }}</th><th>{{ t('By') }}</th><th></th></tr></thead>
           <tbody>
             <tr v-for="a in authorization" :key="a.protocol" :data-testid="`auth-${a.protocol}`">
@@ -223,7 +256,7 @@ onBeforeUnmount(() => { poller.stop(); if (clockTimer) clearInterval(clockTimer)
               <td class="row-actions"><button v-if="auth.isAdmin && a.authorized" class="btn btn-sm btn-danger" :disabled="!!busy" :data-testid="`revoke-${a.protocol}`" @click="revoke(a.protocol)">{{ t('Revoke') }}</button></td>
             </tr>
           </tbody>
-        </table>
+        </table></div>
         <div v-if="auth.isAdmin" style="display:flex;gap:8px;align-items:center;margin-top:12px;flex-wrap:wrap">
           <select v-model="authForm.protocol" data-testid="auth-protocol"><option v-for="p in PROTOCOLS" :key="p" :value="p">{{ PROTOCOL_LABEL[p] }}</option></select>
           <select v-model="authForm.scope" data-testid="auth-scope"><option value="test">{{ t('test') }}</option><option value="release">{{ t('release') }}</option></select>
@@ -237,7 +270,7 @@ onBeforeUnmount(() => { poller.stop(); if (clockTimer) clearInterval(clockTimer)
 
     <div v-if="data && !zones.length" class="card"><div class="card-body muted">{{ t('No zones yet.') }}</div></div>
 
-    <EncZone v-for="z in zones" :key="z.zone.id" :z="z" :ui="uiFor(z)" :ctx="ctx" @edit="edit" @retry="retry" @revoke="revoke" />
+    <EncZone v-for="z in zones" :key="z.zone.id" :z="z" :ui="uiFor(z)" :ctx="ctx" @edit="edit" @retry="retry" @revoke="revoke" @edit-mgmt-server="openMgmtServer" @edit-mgmt-zone="openMgmtZone" />
 
     <div v-if="editing" class="modal-overlay" data-testid="settings-dialog" @click.self="editing = null">
       <div class="modal" role="dialog" aria-modal="true" :aria-label="PROTOCOL_LABEL[editing.protocol]" style="max-width:560px;width:calc(100% - 24px)"><div class="modal-body" style="max-height:85vh;overflow:auto">
@@ -261,6 +294,32 @@ onBeforeUnmount(() => { poller.stop(); if (clockTimer) clearInterval(clockTimer)
           <li v-for="m in formErrors" :key="m">{{ t(m) }}</li>
         </ul>
         <div v-if="editing.error" class="alert alert-error" data-testid="dialog-error" style="margin-top:8px">{{ editing.error }}</div>
+      </div></div>
+    </div>
+
+    <div v-if="mgmt" class="modal-overlay" data-testid="mgmt-dialog" @click.self="mgmt = null">
+      <div class="modal" role="dialog" aria-modal="true" :aria-label="t('Management access')" style="max-width:560px;width:calc(100% - 24px)"><div class="modal-body" style="max-height:85vh;overflow:auto">
+        <h3>{{ mgmt.kind === 'server' ? t('LAN management: {name}', { name: mgmt.name }) : t('VIP management: {name}', { name: mgmt.name }) }}</h3>
+        <label class="check"><input v-model="mgmt.form.enabled" type="checkbox" data-testid="mgmt-enabled" /> {{ mgmt.kind === 'server' ? t('Expose AdGuard Home on LAN') : t('Expose AdGuard Home through VIP') }}</label>
+        <div v-if="mgmt.legacy" class="hint">{{ t('The existing “publish the web UI” setting is on and stays as it is. This is a separate, access-controlled listener.') }}</div>
+        <div class="form-row"><label>{{ mgmt.kind === 'server' ? t('Port on the backend\'s LAN addresses') : t('Port on the VIP addresses') }}</label><input v-model.number="mgmt.form.port" type="number" data-testid="mgmt-port" /></div>
+        <template v-if="mgmt.kind === 'zone'">
+          <div class="form-row"><label>{{ t('Internal backend port (director to backend only)') }}</label><input v-model.number="mgmt.form.hop_port" type="number" data-testid="mgmt-hop-port" /></div>
+          <div class="form-row"><label>{{ t('Backend that VIP management targets') }}</label>
+            <select v-model="mgmt.form.server_id" data-testid="mgmt-backend"><option v-for="b in mgmt.backends" :key="b.id" :value="b.id">{{ b.name }}</option></select></div>
+          <label class="check"><input v-model="mgmt.form.failover" type="checkbox" data-testid="mgmt-failover" /> {{ t('Move to the next available backend if the target is down (you sign in again after a move)') }}</label>
+        </template>
+        <div v-else class="form-row"><label>{{ t('Scheme') }}</label>
+          <select v-model="mgmt.form.scheme" data-testid="mgmt-scheme"><option value="http">HTTP</option><option value="https">HTTPS</option></select></div>
+        <div v-if="mgmt.kind === 'server' && mgmt.form.scheme === 'https'" class="hint">{{ t('HTTPS uses the zone\'s managed certificate, which names a host, not an IP address. Open the page by that host name; a browser will refuse a certificate that does not match the address you typed, and the check is never turned off.') }}</div>
+        <div v-else-if="mgmt.kind === 'server'" class="hint">{{ t('HTTP is not encrypted: use it only on a trusted management network.') }}</div>
+        <div class="form-row"><label>{{ t('Trusted networks (one per line, IPv4 or IPv6 CIDR)') }}</label><textarea v-model="mgmt.form.trusted" rows="3" data-testid="mgmt-trusted" placeholder="10.0.1.0/24&#10;2a02:a469:614a:1001::/64"></textarea></div>
+        <div class="hint">{{ t('Nothing outside these networks gets an answer. “Everyone” (0.0.0.0/0 or ::/0) is refused.') }}</div>
+        <div style="display:flex;gap:8px;margin-top:12px">
+          <button class="btn btn-primary" data-testid="mgmt-save" :disabled="!!busy" @click="saveMgmt">{{ t('Save') }}</button>
+          <button class="btn" data-testid="mgmt-cancel" @click="mgmt = null">{{ t('Cancel') }}</button>
+        </div>
+        <div v-if="mgmt.error" class="alert alert-error" data-testid="mgmt-error" style="margin-top:8px">{{ mgmt.error }}</div>
       </div></div>
     </div>
 

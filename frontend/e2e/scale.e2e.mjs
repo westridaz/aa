@@ -1,0 +1,363 @@
+// R6.2.4 frontend scalability acceptance. SYNTHETIC fixtures (e2e/scale-fixtures.mjs + seed_scale.py): four zones of
+// very different size, written as what fake agents reported. A real Chrome drives the built SPA against the real
+// backend. This proves how the page behaves with many hosts; it is not live evidence.
+import test, { before, after } from 'node:test'
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+import path from 'node:path'
+import fs from 'node:fs'
+import { chromium } from 'playwright-core'
+import { fixtures, HOST, HOST_OTHER } from './scale-fixtures.mjs'
+
+const BASE = process.env.E2E_URL || 'http://127.0.0.1:8000'
+const PASSWORD = process.env.E2E_PASSWORD
+const CHROME = process.env.E2E_CHROME || '/usr/bin/google-chrome'
+const HERE = path.dirname(fileURLToPath(import.meta.url))
+const BACKEND = path.resolve(HERE, '../../backend')
+const PY = process.env.E2E_PYTHON || 'python3'
+const SHOTS = process.env.E2E_SHOTS
+let browser, token
+const Z = {}
+
+async function api(method, p, body) {
+  const r = await fetch(`${BASE}/api${p}`, { method, headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })
+  const t = await r.text()
+  return { status: r.status, json: t ? JSON.parse(t) : null }
+}
+function seedZone(name, extra = {}) {
+  const spec = { ...fixtures()[name], host: HOST, ...extra }
+  execFileSync(PY, [path.join(HERE, 'seed_scale.py'), String(Z[name]), JSON.stringify(spec)], { cwd: BACKEND, env: { ...process.env, PYTHONPATH: BACKEND, PYTHONWARNINGS: 'ignore' }, stdio: 'pipe' })
+}
+const seedAll = () => { for (const n of Object.keys(Z)) seedZone(n) }   // the manager's own probe marks fake agents offline: state what they report, again
+function seedMgmt(zone, mgmt) {
+  execFileSync(PY, [path.join(HERE, 'seed_scale.py'), String(Z[zone]), JSON.stringify({ mgmt_only: true, mgmt })], { cwd: BACKEND, env: { ...process.env, PYTHONPATH: BACKEND, PYTHONWARNINGS: 'ignore' }, stdio: 'pipe' })
+}
+async function saveDialog(page) {
+  await page.getByTestId('mgmt-save').click()
+  await page.getByTestId('mgmt-dialog').waitFor({ state: 'detached' })   // closed only after the API accepted it
+  await page.waitForLoadState('networkidle')
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+async function until(fn, ms = 12000, what = 'condition') {
+  const end = Date.now() + ms
+  for (;;) { const v = await fn(); if (v) return v; if (Date.now() > end) throw new Error(`timed out waiting for ${what}`); await sleep(150) }
+}
+async function open(opts = {}, url = '/encrypted-dns') {
+  const onPage = url.startsWith('/encrypted-dns')
+  const { theme = 'light', ...rest } = opts
+  const ctx = await browser.newContext({ colorScheme: theme, viewport: { width: 1360, height: 900 }, ...rest })
+  await ctx.addInitScript(([t, th]) => { localStorage.setItem('token', t); localStorage.setItem('theme', th); sessionStorage.clear() }, [token, theme])
+  const page = await ctx.newPage()
+  page.on('dialog', (d) => d.accept())
+  await page.goto(`${BASE}${url}`)
+  if (onPage) await page.getByTestId(`zone-${Z.TEST}`).waitFor()
+  return { ctx, page }
+}
+const open_ = async (page, zone) => { const t = page.getByTestId(`zone-toggle-${Z[zone]}`); if ((await t.getAttribute('aria-expanded')) !== 'true') await t.click() }
+const tab = async (page, zone, k) => { await open_(page, zone); await page.getByTestId(`tab-${Z[zone]}-${k}`).click() }
+const shot = async (page, name) => { if (SHOTS) { fs.mkdirSync(SHOTS, { recursive: true }); await page.waitForTimeout(400); await page.screenshot({ path: path.join(SHOTS, `${name}.png`), fullPage: true }) } }
+
+before(async () => {
+  assert.ok(PASSWORD, 'E2E_PASSWORD is required')
+  const r = await fetch(`${BASE}/api/auth/token`, { method: 'POST', body: new URLSearchParams({ username: 'admin', password: PASSWORD }) })
+  token = (await r.json()).access_token
+  const sfx = Date.now().toString(36)
+  for (const n of Object.keys(fixtures())) {
+    const z = await api('POST', '/zones', { name: `${n} ${sfx}`, slug: `${n.toLowerCase()}-s-${sfx}` })
+    assert.equal(z.status, 201); Z[n] = z.json.id
+  }
+  seedAll()
+  for (const p of ['dot', 'doh', 'doq']) await api('POST', `/encrypted-dns/authorization/${p}`, { scope: 'test', days: 3 })
+  for (const n of ['TEST', 'LAB', 'LAN']) for (const p of ['dot', 'doh', 'doq']) {
+    const host = n === 'LAN' && p === 'doh' ? HOST_OTHER : HOST
+    assert.equal((await api('PUT', `/encrypted-dns/zones/${Z[n]}/${p}`, { enabled: true, service_hostname: host, port: 0, environment: 'test' })).status, 200)
+  }
+  browser = await chromium.launch({ executablePath: CHROME, args: ['--no-sandbox'] })
+})
+after(async () => { await browser?.close() })
+
+test('compact start: healthy zones are folded, zones that need attention are open, and the page is short', async () => {
+  seedAll()
+  const { ctx, page } = await open()
+  try {
+    const ex = (n) => page.getByTestId(`zone-toggle-${Z[n]}`).getAttribute('aria-expanded')
+    assert.equal(await ex('TEST'), 'false', 'a healthy zone starts folded')
+    for (const n of ['CLEAN', 'LAB', 'LAN']) assert.equal(await ex(n), 'true', `${n} needs attention`)
+    const total = Number((await page.getByTestId('page-summary').innerText()).match(/(\d+)\s+zones?/)[1])
+    assert.ok(total >= 4, `the summary counts every zone, at least ours: ${total}`)
+    await page.getByTestId('collapse-all').click()
+    let sum = 0
+    for (const n of Object.keys(Z)) { const b = await page.getByTestId(`zone-${Z[n]}`).boundingBox(); assert.ok(b.height < 190, `${n} header is compact (${b.height}px)`); sum += b.height }
+    assert.ok(sum < 4 * 190, `four folded zones take ${sum}px together`)
+    await shot(page, 'multi-zone-collapsed-desktop-light')
+  } finally { await ctx.close() }
+})
+
+test('folding a zone never hides what is wrong with it', async () => {
+  seedAll()
+  const { ctx, page } = await open()
+  try {
+    await page.getByTestId('collapse-all').click()
+    const attn = (n) => page.getByTestId(`attn-${Z[n]}`)
+    assert.match(await attn('CLEAN').innerText(), /VIP owner unconfirmed/)
+    assert.match(await attn('LAB').innerText(), /Stale evidence/)
+    const lan = await attn('LAN').innerText()
+    assert.match(lan, /AdGuard Home rewrote|Provisioning failure|DNS over HTTPS/)
+    assert.match(lan, /Certificate attention/)
+    assert.equal(await attn('TEST').count(), 0, 'a healthy zone shows no warning chips')
+    assert.match(await page.getByTestId(`health-${Z.TEST}`).innerText(), /Healthy/)
+    assert.doesNotMatch(await page.getByTestId(`health-${Z.CLEAN}`).innerText(), /Healthy/, 'unknown evidence is never healthy')
+    // expand one zone: the others stay folded
+    await page.getByTestId(`zone-toggle-${Z.LAB}`).click()
+    assert.equal(await page.getByTestId(`zone-toggle-${Z.LAN}`).getAttribute('aria-expanded'), 'false')
+    await page.getByTestId('expand-all').click()
+    assert.equal(await page.getByTestId(`zone-toggle-${Z.TEST}`).getAttribute('aria-expanded'), 'true')
+  } finally { await ctx.close() }
+})
+
+test('inventories scale: tabs, search, filters, stale and unknown evidence', async () => {
+  seedAll()
+  const { ctx, page } = await open()
+  try {
+    await tab(page, 'LAB', 'backends')
+    assert.equal(await page.getByTestId(`zone-${Z.LAB}`).locator('tbody tr[data-testid^="backend-"]').count(), 4)
+    await page.getByTestId(`bsearch-${Z.LAB}`).fill('LAB-DNS-2')
+    assert.match(await page.getByTestId(`bcount-${Z.LAB}`).innerText(), /1 of 4/)
+    await page.getByTestId(`bsearch-${Z.LAB}`).fill('10.0.2.12')
+    assert.match(await page.getByTestId(`bcount-${Z.LAB}`).innerText(), /1 of 4/, 'search matches addresses')
+    await page.getByTestId(`bsearch-${Z.LAB}`).fill('')
+    await page.getByTestId(`bfilter-${Z.LAB}`).selectOption('offline')
+    assert.equal(await page.getByTestId('backend-LAB-DNS-3').count(), 1)
+    assert.equal(await page.getByTestId('backend-LAB-DNS-1').count(), 0)
+    await page.getByTestId(`bfilter-${Z.LAB}`).selectOption('attention')
+    assert.ok((await page.getByTestId(`bcount-${Z.LAB}`).innerText()).match(/(\d) of 4/)[1] >= 2)
+    await tab(page, 'LAB', 'directors')
+    assert.equal(await page.getByTestId(`zone-${Z.LAB}`).locator('tbody tr[data-testid^="director-"]').count(), 3)
+    assert.match(await page.getByTestId('fresh-LAB-LB-3').innerText(), /stale/i, 'old evidence is labelled stale')
+    assert.match(await page.getByTestId('fresh-LAB-LB-1').innerText(), /ago/)
+    assert.match(await page.getByTestId('director-LAB-LB-1').innerText(), /derived, not read from keepalived/)
+    await page.getByTestId(`dsearch-${Z.LAB}`).fill('LB-2')
+    assert.match(await page.getByTestId(`dcount-${Z.LAB}`).innerText(), /1 of 3/)
+    await tab(page, 'LAN', 'backends')
+    assert.equal(await page.getByTestId(`zone-${Z.LAN}`).locator('tbody tr[data-testid^="backend-"]').count(), 6)
+    await shot(page, 'backends-inventory-lan-desktop-light')
+    await tab(page, 'LAN', 'directors')
+    await shot(page, 'directors-inventory-lan-desktop-light')
+  } finally { await ctx.close() }
+})
+
+test('certificates are grouped by backend without hiding a failing protocol', async () => {
+  seedAll()
+  const { ctx, page } = await open()
+  try {
+    await tab(page, 'TEST', 'certificates')
+    const row = page.getByTestId(`cert-${Z.TEST}-TEST-DNS-1`)
+    assert.match(await row.innerText(), /DNS over TLS, DNS over HTTPS, DNS over QUIC/)
+    assert.equal(await page.getByTestId(`zone-${Z.TEST}`).locator('tbody tr[data-testid^="cert-"][data-testid$="TEST-DNS-1"]').count(), 1, 'one row for the shared certificate')
+    await tab(page, 'LAN', 'certificates')
+    await page.getByTestId(`cdiag-${Z.LAN}-LAN-DNS-1`).click()
+    const doh = page.getByTestId(`cert-${Z.LAN}-LAN-DNS-1-doh`)
+    await doh.waitFor()
+    assert.match(await doh.innerText(), /does not cover/, 'the DoH name problem is shown on its own protocol')
+    assert.doesNotMatch(await page.getByTestId(`cert-${Z.LAN}-LAN-DNS-1-dot`).innerText(), /does not cover/)
+    assert.match(await page.getByTestId(`cert-${Z.LAN}-LAN-DNS-1`).innerText(), /protocols differ/, 'the grouped row says the protocols differ, and the details were open without a click')
+    assert.match(await page.getByTestId(`cert-${Z.LAN}-LAN-DNS-2`).innerText(), /4 ?days|\b4\b/, 'a near-expiry certificate is shown')
+    await shot(page, 'certificates-lan-desktop-light')
+  } finally { await ctx.close() }
+})
+
+test('a refresh keeps tabs, search, filters, open diagnostics and scroll; nothing is rebuilt', async () => {
+  seedAll()
+  const { ctx, page } = await open()
+  try {
+    await tab(page, 'LAB', 'backends')
+    await page.getByTestId(`bsearch-${Z.LAB}`).fill('LAB-DNS')
+    await page.getByTestId(`bfilter-${Z.LAB}`).selectOption('all')
+    await page.getByTestId('bdiag-LAB-DNS-2').click()
+    await page.getByTestId('bdiag-body-LAB-DNS-2').waitFor()
+    await page.getByTestId(`zone-toggle-${Z.LAN}`).click()          // an explicit operator choice: LAN folded
+    await page.evaluate(() => window.scrollTo(0, 330))
+    await page.getByTestId('backend-LAB-DNS-2').evaluate((n) => n.setAttribute('data-keep', '1'))
+    const y0 = await page.evaluate(() => window.scrollY)
+    const before = await page.getByTestId('last-updated').innerText()
+    seedZone('LAB', { backends: fixtures().LAB.backends.map((b) => ({ ...b, online: true, state: 'ready' })) })   // something really changed
+    await page.getByTestId('refresh').evaluate((b) => b.click())   // a real click would first scroll the button into view: that would be the test moving the page
+    await until(async () => (await page.getByTestId('last-updated').innerText()) !== before, 8000, 'a refresh')
+    await sleep(800)
+    assert.equal(await page.getByTestId(`tab-${Z.LAB}-backends`).getAttribute('aria-selected'), 'true')
+    assert.equal(await page.getByTestId(`bsearch-${Z.LAB}`).inputValue(), 'LAB-DNS')
+    assert.equal(await page.getByTestId('bdiag-body-LAB-DNS-2').count(), 1, 'open diagnostics stay open')
+    assert.equal(await page.getByTestId(`zone-toggle-${Z.LAN}`).getAttribute('aria-expanded'), 'false', 'a folded zone stays folded')
+    assert.equal(await page.getByTestId('backend-LAB-DNS-2').getAttribute('data-keep'), '1', 'the row was updated in place, not rebuilt')
+    const y1 = await page.evaluate(() => window.scrollY)
+    assert.ok(Math.abs(y1 - y0) < 40, `scroll position kept (was ${y0}, now ${y1}, page ${await page.evaluate(() => document.documentElement.scrollHeight)}px)`)
+    assert.equal(await page.getByTestId('load-error').count(), 0)
+    assert.equal(await page.locator('text=/^Loading/').count(), 0, 'no loading placeholder came back')
+    // the data really changed underneath: LAB-DNS-3 is online now
+    assert.match(await page.getByTestId('backend-LAB-DNS-3').innerText(), /online|ready/i)
+    // Documented limitation: the view state lives in memory. A full browser reload starts from the defaults again
+    // (only the ?zone=&protocol= link is honoured). The automatic refresh above is what keeps the operator's place.
+    await page.reload()
+    await page.getByTestId(`zone-${Z.TEST}`).waitFor()
+    assert.equal(await page.getByTestId(`tab-${Z.LAB}-overview`).getAttribute('aria-selected'), 'true', 'a reload starts from the default tab')
+    assert.equal(await page.getByTestId(`bsearch-${Z.LAB}`).count(), 0)
+  } finally { await ctx.close() }
+})
+
+test('active operations are visible without opening anything, and a held failure can be retried from the Overview', async () => {
+  seedAll()
+  const { ctx, page } = await open()
+  try {
+    const now = page.getByTestId(`now-${Z.LAB}-doh`)
+    await now.waitFor()
+    assert.match(await now.innerText(), /Now: /, 'the current stage is on screen without a click')
+    assert.match(await page.getByTestId(`zone-${Z.LAB}`).innerText(), /stages complete|\d of 5/)
+    await ctx.close()
+  } catch (e) { await ctx.close(); throw e }
+  const o = await open({}, '/')
+  try {
+    const card = o.page.getByTestId('active-operations')
+    await card.waitFor()
+    const text = await card.innerText()
+    assert.match(text, /LAN/)
+    assert.match(text, /Why it is blocked/)
+    assert.equal(await o.page.getByTestId('op-retry-doh').count() >= 1, true, 'Retry is offered on a held failure')
+    await shot(o.page, 'active-operations-overview-desktop-light')
+  } finally { await o.ctx.close() }
+})
+
+// ---- contrast: WCAG ratio of the real rendered colours, in both themes -------------------------------------------
+async function contrast(page, selector) {
+  return page.evaluate((sel) => {
+    const parse = (c) => { const m = c.match(/rgba?\(([^)]+)\)/); if (!m) return null; const p = m[1].split(/[ ,/]+/).filter(Boolean).map(Number); return { r: p[0], g: p[1], b: p[2], a: p[3] ?? 1 } }
+    const over = (top, bot) => ({ r: top.r * top.a + bot.r * (1 - top.a), g: top.g * top.a + bot.g * (1 - top.a), b: top.b * top.a + bot.b * (1 - top.a), a: 1 })
+    const lum = ({ r, g, b }) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4 }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b) }
+    const out = []
+    for (const el of document.querySelectorAll(sel)) {
+      if (!el.offsetParent || !el.textContent.trim()) continue
+      let bg = { r: 255, g: 255, b: 255, a: 1 }, chain = []
+      for (let n = el; n; n = n.parentElement) chain.push(parse(getComputedStyle(n).backgroundColor))
+      for (const c of chain.reverse()) if (c && c.a > 0) bg = over(c, bg)
+      const fg = over(parse(getComputedStyle(el).color), bg)
+      const [l1, l2] = [lum(fg), lum(bg)].sort((a, b) => b - a)
+      out.push({ text: el.textContent.trim().slice(0, 40), ratio: (l1 + 0.05) / (l2 + 0.05) })
+    }
+    return out
+  }, selector)
+}
+
+for (const theme of ['light', 'dark']) {
+  test(`${theme} mode: warnings, errors, chips, headers and diagnostics are readable`, async () => {
+    seedAll()
+    const { ctx, page } = await open({ theme })
+    try {
+      await tab(page, 'LAN', 'overview')
+      await page.getByTestId(`detail-toggle-${Z.LAN}-doh`).click()
+      await page.getByTestId(`plain-dns-unknown`).first().waitFor()
+      const sels = ['[data-testid="plain-dns-unknown"]', '.alert-error', '.failure .reason', '.attn .chip', '.chip', 'th', '.badge', '.hint', '.muted', '.tab', `[data-testid="health-${Z.CLEAN}"]`]
+      const bad = []
+      for (const s of sels) for (const r of await contrast(page, s)) if (r.ratio < 4.5) bad.push(`${s} "${r.text}" ${r.ratio.toFixed(2)}`)
+      assert.deepEqual(bad.slice(0, 12), [], `${theme}: low contrast`)
+      await shot(page, `multi-zone-expanded-desktop-${theme}`)
+    } finally { await ctx.close() }
+  })
+}
+
+for (const theme of ['light', 'dark']) {
+  test(`mobile ${theme}: no sideways page scroll, controls reachable`, async () => {
+    seedAll()
+    const { ctx, page } = await open({ theme, viewport: { width: 390, height: 844 } })
+    try {
+      const w = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth])
+      assert.ok(w[0] <= w[1] + 1, `the page scrolls sideways: ${w}`)
+      await page.getByTestId(`zone-toggle-${Z.TEST}`).click()
+      await tab(page, 'TEST', 'backends')
+      await page.getByTestId('backend-TEST-DNS-1').waitFor()
+      const w2 = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth])
+      assert.ok(w2[0] <= w2[1] + 1, `the inventory forces a sideways page scroll: ${w2}`)
+      await shot(page, `backends-mobile-${theme}`)
+      await page.getByTestId('collapse-all').click()
+      await shot(page, `multi-zone-overview-mobile-${theme}`)
+    } finally { await ctx.close() }
+  })
+}
+
+test('management access: settings are validated, endpoints are the real addresses, Open appears only when ready, each switch is independent', async () => {
+  seedAll()
+  const { ctx, page } = await open()
+  try {
+    await tab(page, 'TEST', 'management')
+    assert.match(await page.getByTestId(`mgmt-vip-${Z.TEST}`).innerText(), /Not exposed through the VIP/, 'off by default')
+    await page.getByTestId(`mgmt-edit-vip-${Z.TEST}`).click()
+    await page.getByTestId('mgmt-enabled').check()
+    await page.getByTestId('mgmt-port').fill('53')
+    await page.getByTestId('mgmt-hop-port').fill('8098')
+    await page.getByTestId('mgmt-trusted').fill('10.0.1.0/24\n2001:db8:1::/64')
+    await page.getByTestId('mgmt-save').click()
+    assert.match(await page.getByTestId('mgmt-error').innerText(), /reserved for DNS/, 'a reserved port is refused with the reason')
+    await page.getByTestId('mgmt-port').fill('8099')
+    await page.getByTestId('mgmt-trusted').fill('0.0.0.0/0')
+    await page.getByTestId('mgmt-save').click()
+    assert.match(await page.getByTestId('mgmt-error').innerText(), /every address/)
+    await page.getByTestId('mgmt-trusted').fill('10.0.1.0/24\n2001:db8:1::/64')
+    await saveDialog(page)
+    assert.match(await page.getByTestId('msg').innerText(), /desired setting only/)
+    // saved, but no agent has confirmed it: not Ready, and no Open link
+    await until(async () => /Not confirmed|Waiting/.test(await page.getByTestId(`mgmt-vip-state-${Z.TEST}`).innerText()), 9000, 'the saved setting to show as not yet confirmed')
+    assert.equal(await page.getByTestId(`mgmt-open-${Z.TEST}-4`).count(), 0, 'no Open link before the agents report it')
+    assert.equal(await page.getByTestId(`mgmt-vip-url-${Z.TEST}-4`).innerText(), 'http://10.0.1.165:8099')
+    assert.equal(await page.getByTestId(`mgmt-vip-url-${Z.TEST}-6`).innerText(), 'http://[2001:db8:1::165]:8099')
+    assert.match(await page.getByTestId(`mgmt-vip-target-${Z.TEST}`).innerText(), /TEST-DNS-1/)
+    // the agents report it running
+    const L = (n) => ({ name: n, state: 'listening', upstream_reachable: true })
+    seedMgmt('TEST', { 'TEST-LB': { listeners: [L('vip-v4'), L('vip-v6')] }, 'TEST-DNS-1': { listeners: [L('hop-v4')] } })
+    await page.getByTestId('refresh').click()
+    await until(async () => /Ready/.test(await page.getByTestId(`mgmt-vip-state-${Z.TEST}`).innerText()), 9000, 'Ready')
+    assert.equal(await page.getByTestId(`mgmt-open-${Z.TEST}-4`).getAttribute('href'), 'http://10.0.1.165:8099')
+    await shot(page, 'management-settings-desktop-light')
+    // direct, on its own
+    await page.getByTestId('mgmt-edit-server-TEST-DNS-1').click()
+    await page.getByTestId('mgmt-enabled').check()
+    await page.getByTestId('mgmt-port').fill('8088')
+    await page.getByTestId('mgmt-trusted').fill('10.0.1.0/24')
+    await saveDialog(page)
+    await until(async () => (await page.getByTestId('mgmt-url-TEST-DNS-1-4').count()) === 1, 9000, 'the direct endpoint')
+    assert.equal(await page.getByTestId('mgmt-url-TEST-DNS-1-4').innerText(), 'http://10.0.1.175:8088')
+    assert.equal(await page.getByTestId('mgmt-url-TEST-DNS-1-6').count(), 0, 'no IPv6 network trusted: no IPv6 endpoint is offered')
+    // turn the VIP off: direct stays configured
+    await page.getByTestId(`mgmt-edit-vip-${Z.TEST}`).click()
+    await page.getByTestId('mgmt-enabled').uncheck()
+    await saveDialog(page)
+    await until(async () => /Not exposed through the VIP/.test(await page.getByTestId(`mgmt-vip-${Z.TEST}`).innerText()), 9000, 'the VIP to read off')
+    assert.equal(await page.getByTestId('mgmt-url-TEST-DNS-1-4').innerText(), 'http://10.0.1.175:8088')
+    const st = (await api('GET', `/management/zones/${Z.TEST}`)).json
+    assert.equal(st.vip.enabled, false); assert.equal(st.servers[0].enabled, true)
+    // the backend inventory links to it
+    await page.getByTestId(`tab-${Z.TEST}-backends`).click()
+    assert.match(await page.getByTestId('bmgmt-TEST-DNS-1').innerText(), /http:\/\/10\.0\.1\.175:8088/)
+    // and now off as well
+    await page.getByTestId(`tab-${Z.TEST}-management`).click()
+    await page.getByTestId('mgmt-edit-server-TEST-DNS-1').click()
+    await page.getByTestId('mgmt-enabled').uncheck()
+    await saveDialog(page)
+    await until(async () => /Not exposed/.test(await page.getByTestId('mgmt-backend-TEST-DNS-1').innerText()), 9000, 'the backend to read off')
+  } finally { await ctx.close() }
+})
+
+test('SYNTHETIC screenshots: authorized/active/blocked provisioning and the dark overview', async () => {
+  if (!SHOTS) return
+  seedAll()
+  const { ctx, page } = await open({ theme: 'dark' })
+  try {
+    await open_(page, 'LAB')
+    await page.getByTestId(`detail-toggle-${Z.LAB}-doh`).click()
+    await shot(page, 'active-provisioning-desktop-dark')
+    await page.getByTestId(`zone-toggle-${Z.LAB}`).click()
+    await open_(page, 'LAN')
+    await page.getByTestId(`detail-toggle-${Z.LAN}-doh`).click()
+    await shot(page, 'blocked-provisioning-desktop-dark')
+  } finally { await ctx.close() }
+  const l = await open({ theme: 'light' })
+  try { await shot(l.page, 'multi-zone-desktop-light') } finally { await l.ctx.close() }
+})

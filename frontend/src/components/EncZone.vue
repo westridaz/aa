@@ -13,7 +13,7 @@ import {
 import { zoneAttention, zoneHealth, zoneActivity, protocolChip, groupCertificates, filterRows } from '../utils/zoneview'
 
 const props = defineProps({ z: { type: Object, required: true }, ui: { type: Object, required: true }, ctx: { type: Object, required: true } })
-const emit = defineEmits(['edit', 'retry', 'revoke'])
+const emit = defineEmits(['edit', 'retry', 'revoke', 'edit-mgmt-server', 'edit-mgmt-zone'])
 
 const id = computed(() => props.z.zone.id)
 const attention = computed(() => zoneAttention(props.z))
@@ -21,7 +21,7 @@ const health = computed(() => zoneHealth(props.z))
 const activity = computed(() => zoneActivity(props.z))
 const chips = computed(() => (props.z.protocols || []).map(protocolChip))
 const certGroups = computed(() => groupCertificates(props.z))
-const TABS = [['overview', 'Overview'], ['backends', 'DNS backends'], ['directors', 'Directors'], ['certificates', 'Certificates'], ['operations', 'Provisioning']]
+const TABS = [['overview', 'Overview'], ['backends', 'DNS backends'], ['directors', 'Directors'], ['certificates', 'Certificates'], ['operations', 'Provisioning'], ['management', 'Management']]
 const GLYPH = { critical: '■', warning: '▲', unknown: '?', info: 'i', ok: '✓' }
 const chipText = (c) => ({ off: 'off', verified: 'verified', outage: 'no VIP owner', degraded: 'degraded', provisioning: 'provisioning', configuring: 'provisioning', pending: 'waiting', blocked: 'blocked', failed: 'failed', error: 'failed' }[c.state] || c.state)
 const attnText = (a) => (a.raw ? a.raw : a.failure ? `${PROTOCOL_LABEL[a.protocol]}: ${t(a.failure.title)}` : a.protocol ? `${PROTOCOL_LABEL[a.protocol]}: ${t(a.short)}` : t(a.short))
@@ -51,6 +51,9 @@ const attnOf = (row, kind) => {
 const backendRows = computed(() => filterRows(props.z.backends.map((b) => ({ ...b, _attention: attnOf(b, 'backend'), addresses: [b.ipv4_address, b.ipv6_address] })), { query: props.ui.bq, filter: props.ui.bf }))
 const directorRows = computed(() => filterRows(props.z.directors.map((d) => ({ ...d, _attention: attnOf(d, 'director') })), { query: props.ui.dq, filter: props.ui.df }))
 const toggleKey = (obj, k) => { obj[k] = !obj[k] }
+const mgmtBadge = (st) => ({ ready: 'synced', failed: 'error', blocked: 'offline', pending: 'provisioning', unknown: 'unknown', off: 'unknown' }[st] || 'unknown')
+const mgmtLabel = (st) => ({ ready: 'Ready', failed: 'Failed', blocked: 'Blocked', pending: 'Waiting for the agent', unknown: 'Not confirmed', off: 'Off' }[st] || st)
+const mg = computed(() => props.z.management || { enabled: false, state: 'off', endpoints: [], directors: [], trusted: [], notes: [] })
 </script>
 
 <template>
@@ -117,10 +120,11 @@ const toggleKey = (obj, k) => { obj[k] = !obj[k] }
             <tbody>
               <tr v-for="p in z.protocols" :key="p.protocol" :data-testid="`row-${id}-${p.protocol}`">
                 <td><strong>{{ PROTOCOL_LABEL[p.protocol] }}</strong></td>
-                <td>
+                <td class="statecell">
                   <span class="badge" :class="stateBadge(effectiveState(p.status)).cls" :data-testid="`state-${id}-${p.protocol}`"><span class="dot"></span>{{ t(stateBadge(effectiveState(p.status)).label) }}</span>
                   <div v-if="p.enabled && !p.status.verified" class="hint">{{ t(convergence(p.status)) }}</div>
-                  <div v-for="b in (p.status.blockers || []).slice(0, 4)" :key="b" class="hint bad">{{ b }}</div>
+                  <div v-for="b in (p.status.blockers || []).slice(0, 1)" :key="b" class="hint bad clamp" :title="b">{{ b }}</div>
+                  <div v-if="(p.status.blockers || []).length > 1" class="hint">{{ t('+{n} more in the provisioning detail', { n: p.status.blockers.length - 1 }) }}</div>
                 </td>
                 <td>{{ t(p.environment || 'production') }}</td>
                 <td class="mono">{{ p.service_hostname || '—' }}</td>
@@ -221,7 +225,18 @@ const toggleKey = (obj, k) => { obj[k] = !obj[k] }
                     <div class="muted mono">{{ b.version || '—' }}</div>
                     <div v-if="upgradeText(b.upgrade)" class="hint">{{ t(upgradeText(b.upgrade)) }}</div>
                   </td>
-                  <td><slot name="management" :backend="b" :zone="z"><span class="muted">—</span></slot></td>
+                  <td :data-testid="`bmgmt-${b.name}`">
+                    <template v-if="b.management && b.management.enabled">
+                      <span class="badge" :class="mgmtBadge(b.management.state)">{{ t(mgmtLabel(b.management.state)) }}</span>
+                      <div v-for="e in b.management.endpoints" :key="e.url" class="hint mono">
+                        <a v-if="e.listening" :href="e.url" target="_blank" rel="noopener noreferrer" :data-testid="`open-${b.name}-${e.family}`">{{ t('Open AdGuard Home') }}</a>
+                        <span v-else class="muted" :title="b.management.reason || ''">{{ t('Open AdGuard Home') }}</span>
+                        · IPv{{ e.family }} <span>{{ e.url }}</span>
+                      </div>
+                      <div v-if="b.management.reason" class="hint bad">{{ b.management.reason }}</div>
+                    </template>
+                    <span v-else class="muted">{{ t('Not exposed') }}</span>
+                  </td>
                   <td class="row-actions"><button class="btn btn-sm" :aria-expanded="!!ui.diag['b:' + b.name]" :data-testid="`bdiag-${b.name}`" @click="toggleKey(ui.diag, 'b:' + b.name)">{{ t('Diagnostics') }}</button></td>
                 </tr>
                 <tr v-if="ui.diag['b:' + b.name]" class="diag" :data-testid="`bdiag-body-${b.name}`">
@@ -313,8 +328,58 @@ const toggleKey = (obj, k) => { obj[k] = !obj[k] }
         </div>
       </div>
 
+
+      <!-- Management access -->
+      <div v-else-if="ui.tab === 'management'" :id="`panel-${id}-management`" role="tabpanel" :aria-labelledby="`tab-${id}-management`" class="panel" :data-testid="`mgmt-${id}`">
+        <p class="hint">{{ t('AdGuard Home stays on the backend\'s loopback address. These settings add an access-controlled forwarder: it only answers the trusted networks you list, never uses a DNS port or the DoH listener, and is off until you turn it on.') }}</p>
+        <h3 class="mh">{{ t('Through the VIP') }}</h3>
+        <div class="mbox" :data-testid="`mgmt-vip-${id}`">
+          <div class="mrow">
+            <span class="badge" :class="mgmtBadge(mg.state)" :data-testid="`mgmt-vip-state-${id}`">{{ t(mgmtLabel(mg.state)) }}</span>
+            <span v-if="mg.enabled && mg.target" :data-testid="`mgmt-vip-target-${id}`">{{ t('Targets backend') }} <strong>{{ mg.target.name }}</strong> <span class="muted">({{ mg.target.why }})</span></span>
+            <span v-else-if="!mg.enabled" class="muted">{{ t('Not exposed through the VIP') }}</span>
+            <span class="spacer"></span>
+            <button v-if="ctx.canConfigure" class="btn btn-sm" :data-testid="`mgmt-edit-vip-${id}`" @click="emit('edit-mgmt-zone', z)">{{ t('Settings') }}</button>
+          </div>
+          <div v-if="mg.reason" class="hint bad" :data-testid="`mgmt-vip-reason-${id}`">{{ mg.reason }}</div>
+          <div v-if="mg.enabled">
+            <div v-for="e in mg.endpoints" :key="e.url" class="mrow">
+              <span class="mono" :data-testid="`mgmt-vip-url-${id}-${e.family}`">{{ e.url }}</span><span class="muted">IPv{{ e.family }} · HTTP</span>
+              <a v-if="mg.state === 'ready'" class="btn btn-sm" :href="e.url" target="_blank" rel="noopener noreferrer" :data-testid="`mgmt-open-${id}-${e.family}`">{{ t('Open AdGuard Home') }}</a>
+              <span v-else class="muted" :title="mg.reason || ''">{{ t('Open AdGuard Home') }} — {{ t('available once ready') }}</span>
+            </div>
+            <div class="hint">{{ t('Trusted networks') }}: <span class="mono">{{ mg.trusted.join(', ') || '—' }}</span> · {{ t('Port') }} {{ mg.port }} · {{ t('internal backend port') }} {{ mg.hop_port }}</div>
+            <div v-for="d in mg.directors" :key="d.name" class="hint">{{ d.name }}: <span class="badge" :class="mgmtBadge(d.state)">{{ t(mgmtLabel(d.state)) }}</span> <span v-if="d.reason" class="bad">{{ d.reason }}</span></div>
+            <ul class="hint notes"><li v-for="n in mg.notes" :key="n">{{ t(n) }}</li></ul>
+            <div class="hint">{{ t('The VIP serves plain HTTP: it is for trusted management networks only. Use the backend\'s own address with HTTPS where you need encryption.') }}</div>
+          </div>
+        </div>
+        <h3 class="mh">{{ t('Directly on each backend') }}</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>{{ t('Backend') }}</th><th>{{ t('State') }}</th><th>{{ t('Endpoints') }}</th><th>{{ t('Trusted networks') }}</th><th></th></tr></thead>
+            <tbody>
+              <tr v-for="b in z.backends" :key="b.name" :data-testid="`mgmt-backend-${b.name}`">
+                <td><strong>{{ b.name }}</strong><div v-if="b.management && b.management.legacy_web_ui_published" class="hint">{{ t('The existing “publish the web UI” setting is also on and unchanged.') }}</div></td>
+                <td><span class="badge" :class="mgmtBadge(b.management && b.management.state)" :data-testid="`mgmt-state-${b.name}`">{{ t(mgmtLabel(b.management ? b.management.state : 'off')) }}</span><div v-if="b.management && b.management.reason" class="hint bad">{{ b.management.reason }}</div></td>
+                <td>
+                  <div v-for="e in (b.management && b.management.endpoints) || []" :key="e.url" class="mrow">
+                    <span class="mono" :data-testid="`mgmt-url-${b.name}-${e.family}`">{{ e.url }}</span><span class="muted">IPv{{ e.family }} · {{ e.url.startsWith('https') ? 'HTTPS' : 'HTTP' }}</span>
+                    <a v-if="e.listening" class="btn btn-sm" :href="e.url" target="_blank" rel="noopener noreferrer" :data-testid="`mgmt-open-${b.name}-${e.family}`">{{ t('Open AdGuard Home') }}</a>
+                  </div>
+                  <span v-if="!b.management || !b.management.enabled" class="muted">{{ t('Not exposed') }}</span>
+                </td>
+                <td class="mono">{{ (b.management && b.management.trusted || []).join(', ') || '—' }}</td>
+                <td class="row-actions"><button v-if="ctx.canConfigure" class="btn btn-sm" :data-testid="`mgmt-edit-server-${b.name}`" @click="emit('edit-mgmt-server', b)">{{ t('Settings') }}</button></td>
+              </tr>
+              <tr v-if="!z.backends.length"><td colspan="5" class="muted">{{ t('No backends in this zone.') }}</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
       <!-- Provisioning / operations -->
-      <div v-else :id="`panel-${id}-operations`" role="tabpanel" :aria-labelledby="`tab-${id}-operations`" class="panel">
+      <div v-else-if="ui.tab === 'operations'" :id="`panel-${id}-operations`" role="tabpanel" :aria-labelledby="`tab-${id}-operations`" class="panel">
         <div class="table-wrap">
           <table :data-testid="`matrix-${id}`">
             <caption class="sr-only">{{ t('Provisioning stages by protocol') }}</caption>
@@ -352,7 +417,6 @@ const toggleKey = (obj, k) => { obj[k] = !obj[k] }
 .zone-body .tabs { margin: 0; padding: 8px 14px 0; }
 .tab-n { margin-left: 6px; font-size: 11px; color: var(--text-muted); }
 .panel { padding: 12px 14px 14px; }
-.table-wrap { overflow-x: auto; }
 .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
 .search { min-width: 200px; flex: 1 1 200px; max-width: 320px; }
 .avail .badge { margin-left: 6px; }
@@ -371,6 +435,15 @@ const toggleKey = (obj, k) => { obj[k] = !obj[k] }
 .pip.offline { background: var(--amber-light); color: var(--amber-text); }
 .addr div { white-space: nowrap; }
 .diag td { background: var(--hover); }
+.statecell { min-width: 190px; max-width: 280px; }
+.clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.attn .chip { white-space: normal; text-align: left; max-width: 100%; }
+.row-actions { white-space: nowrap; }
+.mh { margin: 14px 0 6px; font-size: 14px; }
+.mbox { border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px; }
+.mrow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 3px 0; }
+.mrow .spacer { flex: 1 1 auto; }
+.notes { margin: 6px 0 6px 18px; padding: 0; }
 .cert-proto { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: baseline; padding: 3px 0; }
 @media (max-width: 720px) { .zone-head { padding: 8px 10px; } .panel { padding: 10px; } }
 </style>

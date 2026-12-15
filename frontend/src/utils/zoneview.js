@@ -29,13 +29,22 @@ export function zoneAttention(z) {
       out.push({ level: f.held ? 'critical' : 'warning', key: `fail:${p.protocol}:${f.server}:${f.component}`, protocol: p.protocol, short: 'Provisioning failure', failure: f })
     }
     if (st.state === 'outage') out.push({ level: 'critical', key: `outage:${p.protocol}`, protocol: p.protocol, short: 'No VIP owner', text: 'configured, but no director owns the VIPs' })
-    const bad = (st.certificates || []).filter((r) => r.class && r.class !== 'ok')
+    const bad = (st.certificates || []).map((r) => ({ ...r, class: effectiveCertClass(r) })).filter((r) => r.class !== 'ok')
     if (bad.length) {
       const worst = bad.some((r) => r.class === 'critical' || r.class === 'expired') ? 'critical' : bad.every((r) => r.class === 'unknown') ? 'unknown' : 'warning'
       out.push({ level: worst, key: `cert:${p.protocol}`, protocol: p.protocol, short: 'Certificate attention', text: 'Certificate attention: {n} backend(s)', vars: { n: new Set(bad.map((r) => r.backend)).size } })
     }
     const w = st.withdrawal
     if (w && w.state === 'blocked') out.push({ level: 'critical', key: `withdraw:${p.protocol}`, protocol: p.protocol, short: 'Withdrawal blocked', text: 'Withdrawal is blocked: a director that served this protocol cannot be reached.' })
+  }
+  // R6.2.4: management access that is switched on but not working. This is never a DNS outage, so it is a warning
+  // (or unknown while the agent has not reported), and it is listed here so a folded zone still shows it.
+  const m = z.management
+  if (m && m.enabled && ['failed', 'blocked'].includes(m.state)) out.push({ level: 'warning', key: 'mgmt:vip', short: 'VIP management not working', raw: m.reason || undefined, text: m.reason ? undefined : 'VIP management is not working' })
+  else if (m && m.enabled && m.state === 'unknown') out.push({ level: 'unknown', key: 'mgmt:vip', short: 'VIP management unconfirmed', text: 'VIP management is switched on but the agents have not confirmed it' })
+  for (const b of z.backends || []) {
+    const bm = b.management
+    if (bm && bm.enabled && ['failed', 'blocked'].includes(bm.state)) out.push({ level: 'warning', key: `mgmt:${b.name}`, short: 'LAN management not working', raw: `${b.name}: ${bm.reason || 'LAN management is not working'}` })
   }
   return out.sort((a, b) => RANK[b.level] - RANK[a.level])
 }
@@ -90,13 +99,23 @@ export function defaultOpen(z, zoneCount) {
 // Certificates grouped by backend and fingerprint: one row where DoT, DoH and DoQ share a certificate. Every
 // protocol keeps its own class and problems inside the row; the row's status is the WORST of them, so a failed
 // protocol validation is never hidden because another protocol shares the certificate.
+// The expiry class alone would call a certificate that does not cover the protocol's hostname "Valid". Whatever is
+// wrong with it counts: a problem on the certificate is critical (clients will refuse it), a failed renewal is at
+// least a warning, and never better than what the expiry says.
+const CERT_ORDER = { ok: 0, unknown: 1, warning: 2, critical: 3, expired: 4 }
+export function effectiveCertClass(r) {
+  const base = r.class || 'unknown'
+  const floor = (r.problems || []).length ? 'critical' : r.renewal_failure ? 'warning' : 'ok'
+  return (CERT_ORDER[floor] ?? 0) > (CERT_ORDER[base] ?? 1) ? floor : base
+}
+
 export function groupCertificates(z) {
   const groups = new Map()
   for (const p of z.protocols || []) {
     for (const r of p.status?.certificates || []) {
       const key = `${r.backend}|${r.fingerprint || ''}`
       if (!groups.has(key)) groups.set(key, { key, backend: r.backend, fingerprint: r.fingerprint || null, protocols: [] })
-      groups.get(key).protocols.push({ protocol: p.protocol, class: r.class || 'unknown', days: daysLeft(r), not_after: r.not_after || null, lkg_retained: !!r.lkg_retained, renewal_failure: r.renewal_failure || null, problems: r.problems || [] })
+      groups.get(key).protocols.push({ protocol: p.protocol, class: effectiveCertClass(r), days: daysLeft(r), not_after: r.not_after || null, lkg_retained: !!r.lkg_retained, renewal_failure: r.renewal_failure || null, problems: r.problems || [] })
     }
   }
   const order = { ok: 0, unknown: 1, warning: 2, critical: 3, expired: 4 }
