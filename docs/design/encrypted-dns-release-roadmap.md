@@ -112,3 +112,5 @@ Hardest because QUIC connections are bound to 4-tuples and clients may migrate.
 
 
 **R6.2 (live corrections): the standalone VRRP gate now loads the persisted authorization, the manager reports Verified only from fresh runtime evidence of a confirmed VIP owner, and revocation works from the page (`encrypted-dns-r62.md`). New agent artifact `0.6.0-rc1-dev.158811f14eb5`; earlier acceptance evidence is stale; all release blockers stay open; nothing deployed or merged.**
+
+**R6.2.1: legacy plain-DNS directors now report runtime evidence (`encrypted-dns-r621.md`); candidate agent `0.6.0-rc1-dev.aa5258d86fd1`; blockers open; nothing deployed or merged.**
