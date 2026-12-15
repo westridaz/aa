@@ -37,7 +37,10 @@ R6 history (all on `aa/testing/encrypted-dns`, newest last):
 | `87b4d6d` | R6.1/R6.2/R6.3 manager | 49421633658 success | 49421633623 success |
 | `6402992` | R6.2 frontend, Dutch strings, node tests | 49422357868 success (Go 610, backend 929) | 49422357724 success |
 | `a5b527c` | R6.6/R6.7 security workflow, inventories, acceptance script | 49422928998 success | 49422929007 success; the release-security run 49422929266 **failed in its image job** (the Trivy action tag did not resolve), the other three jobs passed |
-| `d4ac2de` | Trivy from a pinned container image | see section 13 | |
+| `d4ac2de` | Trivy from a pinned container image | 49423495887 success | 49423495871 success |
+| `23c887f`, `f7acfb1`, `cd7e2ef`, `a5ee4ed`, `9bbe79d` | release-security diagnostics only (workflow file); no code change | success each (CI/image) | success each |
+| `2db60ed` | Trivy gate moved last | 49428009250 **failed**: `tests/test_lists.py::test_insights_summarise_history_and_source_health` (see below); 928 passed, 1 failed; Go 610 PASS, node 9/9, govulncheck clean | 49428009357 success, digest `sha256:2227a03372d03522bb32ebc81eb0b0fa935f34db6d1fbb80a7986b2c177b4bcb` |
+| next | determinism fix of that test + this document | see the checkpoint report | |
 
 Disclosures about this history:
 
@@ -54,7 +57,14 @@ Disclosures about this history:
   The history was not rewritten; the message is simply wrong.
 * **`ci.sh` selected the wrong run id** for `a5b527c` (it printed the release-security run as the image
   run). The image run is 49422929007; the table above has the right ids.
-* No CI run was rerun to obtain a pass in R6. No test was skipped, deleted or weakened.
+* **A time-of-day flake in an existing test, found by the run of `2db60ed`.** `test_insights_summarise_history_and_source_health`
+  (not touched by R6) creates an event "one hour ago" and expects it in today's bucket. Between 00:00 and 01:00 UTC
+  that event belongs to yesterday, and the CI run of `2db60ed` happened at about 00:2x UTC, so the test failed
+  (`daily[-1]["added"]` was 0, not 30). Earlier runs had passed only because they ran before midnight UTC. R6 did
+  not cause it. The test now creates the event at `now`; every assertion is unchanged. The failed run is kept in
+  the table above and was not rerun.
+* No CI run was rerun to obtain a pass in R6. No test was skipped or deleted; the one existing test changed is the
+  one above, plus the stubs listed in section 11.
 
 ## 2. Operator decision on DoQ affinity (approved)
 
@@ -214,8 +224,30 @@ run red). Results of the runs so far (job logs, not artifacts):
 | Go modules and standard library | `govulncheck ./...` on Go 1.26.12 | **No vulnerabilities found** (CI `agent tests` on 1.26.11 also clean) |
 | Python (56 resolved packages from `requirements.txt`) | `pip-audit` | **No known vulnerabilities found** (also run locally on the same resolved set) |
 | Frontend (npm, production and development) | `npm audit` | **found 0 vulnerabilities** |
-| Container image | Trivy 0.58.1 (`HIGH,CRITICAL`, fixable) and manifest verification | see section 13: the first attempt failed to start (action tag), rerun with a pinned container |
+| Container image, artifacts | manifest verification of the shipped binaries (run 49428009327) | **OK** for `linux/amd64`, `linux/arm`, `linux/arm64` against `manifest.json`; version `0.6.0-rc1-dev.9cc85882cbd5`, commit `2db60ed…`, toolchain **go1.26.12**, 5 modules |
+| Container image, key material | file scan of the image (same run) | no key material or credential files outside system packages |
+| Container image, vulnerabilities | Trivy 0.58.1 | **UNRESOLVED FINDINGS, see below**: the gate is red |
 | Licences | `docs/release/python-licences.md`, `frontend-licences.txt`, Go module list in `deps.yml` | recorded; no unknown licence among the production dependencies; one MPL-2.0 Python package (`certifi`) and the SIL OFL / UFL font packages are notable, all permit this use |
+
+**Unresolved image findings (not waived, no ignore file; the gate stays red).**
+
+* **F-1: `setuptools 70.3.0`, CVE-2025-47273 (HIGH, fixed in 78.1.1), CVE-2026-59890 (MEDIUM), GHSA-xmj3-9gf7-h52w (LOW).**
+  The only fixable HIGH, and the reason the gate fails. Evidence from the run's diagnostics: it is **not an installed
+  package**. It is listed in `pip 26.3`'s own `_vendor/vendor.txt` (`setuptools==70.3.0`, vendored as `pip/_vendor/pkg_resources`)
+  in the `python:3.14-slim` base layer, and Trivy reports it from that file (no file path). The affected code of
+  CVE-2025-47273 is `setuptools.package_index`; **no `package_index.py` exists anywhere in the image**, and the other
+  two advisories concern building source distributions and Windows paths. This analysis says the vulnerable code is not
+  present; it does not make the finding disappear. **Decision for the operator:** accept it as not reachable (then add
+  a documented, dated entry reviewed by the operator, which this workflow does not contain), or build on the hardened
+  runtime base the Dockerfile already documents (`dhi.io/python:3.14-alpine`, no pip), or add a build step that removes
+  pip from the default runtime image (the runtime stage has no `RUN` by design, so that needs a separate stage).
+* **F-2: 47 HIGH findings in Debian 13.8 base packages, none fixed by the distribution at scan time** (the gate, which
+  ignores unfixed issues, reports 0 for the OS layer; the full report lists all 192 findings: 0 critical, 47 high,
+  61 medium, 70 low, 14 unknown): util-linux family CVE-2026-76642 (`bsdutils`, `libblkid1`, `liblastlog2-2`, `libmount1`,
+  `libsmartcols1`, `libuuid1`, `login`, `mount`, `util-linux`), ncurses CVE-2025-69720 (`libncursesw6`, `libtinfo6`,
+  `ncurses-base`, `ncurses-bin`), `libacl1` CVE-2026-54369, `libsqlite3-0` CVE-2026-119373, `libsystemd0` and `libudev1`
+  CVE-2026-16742, `perl-base` CVE-2026-9538 (fix deferred). They come with the base image and are fixed by a rebuild
+  once Debian ships fixes; nothing in this release works around them. Re-run the workflow on the final image.
 
 Python requirements are bounded rather than fully pinned (`starlette>=…`, `anyio>=…`, `boto3>=1.35,<2`), so
 the image can resolve newer releases than the ones audited here; the audited set is recorded in
@@ -311,7 +343,20 @@ Superseded assertions and setups, disclosed:
 | DoQ interop, affinity, timeout, drain, failure | **UNVERIFIED** | `doq-interop` |
 | Multi-director failover, incompatible standby, multi-backend | **UNVERIFIED** | `failover`, `multi-backend` |
 
-## 13. Immutable artifacts and final results
+## 13. Immutable artifacts
 
-Filled in from the CI logs after the last push; see the checkpoint report. Until a result is written here it
-is not claimed.
+Evidence for commit `2db60ed` (the last commit with a release-security run that completed all steps):
+
+| Artifact | Identifier |
+|---|---|
+| Image | `ghcr.io/westridaz/aa@sha256:2227a03372d03522bb32ebc81eb0b0fa935f34db6d1fbb80a7986b2c177b4bcb` (image run 49428009357) |
+| Agent version | `0.6.0-rc1-dev.9cc85882cbd5` (RELEASE `0.6.0-rc1`, agent tree `9cc85882cbd5…`) |
+| `adguard-admin-agent-linux-amd64` | sha256 `8c5cf37370d75029e35b2b7eb2a17d01c2da16b5aa07d0b7e7c0b52bd1aaf258` |
+| `adguard-admin-agent-linux-arm64` | sha256 `15cc70dc8d7434ad237686c0a3f3f21f6609aeeb569d0e28556fe49c8b5f349b` |
+| `adguard-admin-agent-linux-arm` | sha256 `9b0b00cd31d401942cfd3b670941a382ff73b0bf00231535c66012e57cb4ba22` |
+| Toolchain, modules | go1.26.12, 5 modules (`agent/go.sum`) |
+
+The binary hashes change with every commit, because the build commit is linked in: the checkpoint report names the
+artifacts of the **final** commit, which is the one to qualify. Nothing here is a production release: it is a
+release candidate (`0.6.0-rc1`) for operator-controlled TEST qualification, with the open items of section 12 and
+the unresolved findings F-1 and F-2 above.

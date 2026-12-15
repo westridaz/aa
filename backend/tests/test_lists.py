@@ -476,7 +476,9 @@ def test_insights_summarise_history_and_source_health(client, seeded, session, e
     b.domain_count = 50
     session.add(a)
     session.add(b)
-    session.add(ListEvent(source_id=a.id, at=now - timedelta(hours=1), ok=True, added=30, removed=5, total=100))
+    # `now`, not an hour ago: between 00:00 and 01:00 UTC an event from an hour ago belongs to
+    # yesterday's bucket and `daily[-1]` (today) would be empty. The assertion is unchanged.
+    session.add(ListEvent(source_id=a.id, at=now, ok=True, added=30, removed=5, total=100))
     session.add(ListEvent(source_id=b.id, at=now - timedelta(hours=2), ok=False, message="boom"))
     session.commit()
     r = client.get("/api/lists/insights?days=7", headers=editor_headers)
