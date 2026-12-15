@@ -5,6 +5,10 @@ set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 export AA_R6_NOENV=1 AA_R6_DIR=$T/state
+# a bound candidate: an immutable image digest, version, build commit
+export AA_IMAGE=ghcr.io/example/aa@sha256:0000000000000000000000000000000000000000000000000000000000000001
+export AA_AGENT_VERSION=0.0.0-selftest AA_COMMIT=1111111111111111111111111111111111111111
+export AA_AGENT_SHA256_AMD64=$(printf a | sha256sum | cut -d' ' -f1)
 S=$T/shims; mkdir -p "$S"
 for c in dig kdig curl ssh; do printf '#!/bin/sh\nexit ${SHIM_EXIT:-0}\n' > "$S/$c"; chmod +x "$S/$c"; done
 export PATH="$S:$PATH"
@@ -54,4 +58,55 @@ R report >"$T/r2" 2>&1; rc=$?
 expect "mixed results are not accepted" "$rc" 1
 grep -q "NOT ACCEPTED" "$T/r2" && echo "ok   report says not accepted" || { echo "FAIL missing NOT ACCEPTED"; f=1; }
 R reset quic-limits; expect "reset forgets a result" "$(st quic-limits)" ""
+
+# ---- R6.1: binding, staleness, evidence ----------------------------------------------------
+# 8. without an immutable image digest nothing can be PASS
+SAVED=$AA_IMAGE
+export AA_IMAGE=ghcr.io/example/aa:latest
+R run dns-e2e >/dev/null 2>&1
+expect "a moving tag cannot be bound: no PASS" "$(st dns-e2e)" UNVERIFIED
+export AA_IMAGE=$SAVED
+R reset dns-e2e; R run dns-e2e >/dev/null 2>&1
+expect "bound again -> PASS" "$(st dns-e2e)" PASS
+
+# 9. a PASS for another candidate or another topology is stale and counts as UNVERIFIED
+export TLS_NAME=other.example.net
+expect "a changed topology invalidates a PASS" "$(R list | awk '$1=="dns-e2e"{print $5}')" UNVERIFIED
+R report >"$T/r3" 2>&1; grep -q "stale" "$T/r3" && echo "ok   the report says the result is stale" || { echo "FAIL stale not reported"; f=1; }
+export TLS_NAME=dns.example.net
+expect "the original topology restores it" "$(R list | awk '$1=="dns-e2e"{print $5}')" PASS
+export AA_COMMIT=2222222222222222222222222222222222222222
+expect "a changed candidate invalidates a PASS" "$(R list | awk '$1=="dns-e2e"{print $5}')" UNVERIFIED
+export AA_COMMIT=1111111111111111111111111111111111111111
+
+# 10. captured evidence: missing -> UNVERIFIED, valid -> PASS, altered -> FAIL, other candidate -> FAIL, unchanged -> FAIL
+export NPM=n
+FP1='sha256 Fingerprint='$(printf 'AA:%.0s' $(seq 1 31))AA; FP2='sha256 Fingerprint='$(printf 'BB:%.0s' $(seq 1 31))BB
+R run npm-delivery >/dev/null 2>&1
+expect "evidence not captured yet -> UNVERIFIED, not FAIL" "$(st npm-delivery)" UNVERIFIED
+R capture npm-delivery npm-before -- echo "$FP1" >/dev/null; sleep 1; R capture npm-delivery npm-after -- echo "$FP2" >/dev/null
+R run npm-delivery >/dev/null 2>&1
+expect "validated evidence -> PASS" "$(st npm-delivery)" PASS
+E=$AA_R6_DIR/evidence/npm-delivery/operator
+echo "tampered" >> "$E/npm-after.txt"
+R run npm-delivery >/dev/null 2>&1
+expect "evidence changed after capture -> FAIL" "$(st npm-delivery)" FAIL
+R capture npm-delivery npm-after -- echo "$FP1" >/dev/null
+R run npm-delivery >/dev/null 2>&1
+expect "an unchanged value is not a renewal -> FAIL" "$(st npm-delivery)" FAIL
+R capture npm-delivery npm-after -- echo "$FP2" >/dev/null
+R run npm-delivery >/dev/null 2>&1
+expect "evidence valid again -> PASS" "$(st npm-delivery)" PASS
+export AA_COMMIT=3333333333333333333333333333333333333333
+R run npm-delivery >/dev/null 2>&1
+expect "evidence from another candidate -> FAIL" "$(st npm-delivery)" FAIL
+export AA_COMMIT=1111111111111111111111111111111111111111
+SAVED=$AA_IMAGE; export AA_IMAGE=ghcr.io/example/aa:latest
+expect "capture is refused for an unbound candidate" "$(R capture npm-delivery x -- echo hi >/dev/null 2>&1; echo $?)" 1
+export AA_IMAGE=$SAVED
+
+# 11. an unqualified (U) check never reaches PASS, and does not gate TEST qualification
+expect "kind U is unqualified" "$(R list | awk '$1=="quic-limits"{print $3}')" U
+R report release >/dev/null 2>&1; expect "release is never accepted while a U check exists" "$?" 1
+expect "the four execution groups exist" "$(R groups | grep -c '^group ')" 4
 exit $f

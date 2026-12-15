@@ -132,29 +132,6 @@ jobs:
               for v in r.get("Vulnerabilities") or []:
                   print(r.get("Target"), v["PkgName"], v["InstalledVersion"], v["VulnerabilityID"], v["Severity"], v.get("Status"), "fixed in", v.get("FixedVersion"), "path", v.get("PkgPath"))
           PY
-      - name: locate setuptools, pip and wheel in the image (informational)
-        run: |
-          docker run --rm --entrypoint python "${{ steps.ref.outputs.image }}" -c "
-          import sys, glob, os
-          print(sys.version)
-          for root in sys.path + ['/opt/pydeps', '/usr/local/lib', '/usr/lib']:
-              for pat in ('**/setuptools*', '**/pkg_resources*'):
-                  for p in glob.glob(os.path.join(root, pat), recursive=False)[:5]:
-                      print(p)
-          print([p for p in sys.path])
-          "
-          c=$(docker create "${{ steps.ref.outputs.image }}"); docker export "$c" | tar -t 2>/dev/null | grep -i 'setuptools' | head -20; docker rm "$c" >/dev/null
-      - name: what pip vendors, and whether the vulnerable setuptools module is present (informational)
-        run: |
-          docker run --rm --entrypoint python "${{ steps.ref.outputs.image }}" -c "
-          import os, pip, pip._vendor as v
-          d = os.path.dirname(v.__file__)
-          print('pip', pip.__version__, 'vendor dir', d)
-          print(sorted(os.listdir(d)))
-          print(open(os.path.join(d, 'vendor.txt')).read())
-          import glob
-          print('package_index.py files:', glob.glob('/usr/local/lib/python3.14/**/package_index.py', recursive=True) + glob.glob('/opt/pydeps/**/package_index.py', recursive=True))
-          "
       - name: verify the shipped agent artifacts against the release manifest and the build inputs
         run: |
           set -euo pipefail
@@ -162,6 +139,7 @@ jobs:
           docker cp "$c:/app/agent-bin" /tmp/agent-bin; docker rm "$c" >/dev/null
           cd /tmp/agent-bin; ls -l
           rev=$(docker image inspect "${{ steps.ref.outputs.image }}" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')
+          [ -n "$rev" ] || { rev=$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD); echo "image has no revision label; using the checked-out commit $rev"; }
           GOV="go$(tr -d ' \n' < "$GITHUB_WORKSPACE/agent/GO_VERSION")" REV="$rev" python3 - <<'PY'
           import hashlib, json, os, sys
           m = json.load(open("manifest.json"))

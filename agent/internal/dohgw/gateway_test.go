@@ -307,8 +307,14 @@ func TestBodyAndResourceLimits(t *testing.T) {
 	req, _ := http.NewRequest("POST", "https://"+testName+"/dns-query", io.MultiReader(bytes.NewReader(big)))
 	req.ContentLength = -1
 	req.Header.Set("Content-Type", dnsMessageType)
-	if resp, err := c.Do(req); err != nil || resp.StatusCode != 413 {
-		t.Fatalf("chunked oversized: %v %v", resp, err)
+	// The server answers 413 and closes while the client is still sending the rest of the body, so the
+	// client sees either the 413 or a reset of the connection (CI run 49490325596 saw the reset). Both are
+	// a refusal; what must never happen is a success, or the body reaching AdGuard Home (checked below).
+	if resp, err := c.Do(req); err == nil {
+		resp.Body.Close()
+		if resp.StatusCode != 413 {
+			t.Fatalf("chunked oversized: %d", resp.StatusCode)
+		}
 	}
 	if g.ag.requestCount() != before {
 		t.Fatal("an oversized body reached AdGuard Home")
