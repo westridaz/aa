@@ -217,6 +217,36 @@ jobs:
           echo "Archive::Tar is not in the image"
           # 4. the container's default user and entrypoint: root only for the volume repair, then uid 10001
           docker image inspect "${{ steps.ref.outputs.image }}" --format 'entrypoint={{json .Config.Entrypoint}} cmd={{json .Config.Cmd}} user={{json .Config.User}}'
+          # 5. R6.2.4, CVE-2026-91094 (dpkg: directory traversal when unpacking 3.0 (quilt) SOURCE packages). The flaw is
+          # in the source-package unpacking code (dpkg-source and the Dpkg::Source perl modules, which ship in
+          # dpkg-dev / libdpkg-perl). The register entry holds only while that code and quilt are absent.
+          tar -xOf /tmp/fs.tar var/lib/dpkg/status > /tmp/dpkg-status 2>/dev/null || tar -xOf /tmp/fs.tar ./var/lib/dpkg/status > /tmp/dpkg-status
+          echo "dpkg-family packages installed:"
+          awk '/^Package: /{p=$2} /^$/{p=""} /^Version: /{ if (p ~ /^(dpkg|dpkg-dev|libdpkg-perl|quilt|patch|devscripts|build-essential|apt)$/) print "  " p " " $2 }' /tmp/dpkg-status
+          echo "dpkg executables present (informational):"
+          tar -tf /tmp/fs.tar | grep -E '(^|\./)usr/(s?bin)/dpkg[^/]*$' | sort || true
+          if tar -tf /tmp/fs.tar | grep -E '(^|/)(dpkg-source|dpkg-buildpackage|quilt)$|Dpkg/Source/'; then echo "the source-package unpacking code or quilt is present"; exit 1; fi
+          echo "no dpkg-source, quilt or Dpkg::Source modules in the image"
+          # 6. nothing the application ships runs a program: no dpkg or apt reference and no process execution in /app
+          # or the entrypoint (the static SPA and the agent binaries it serves as downloads are not executed here)
+          docker run --rm --entrypoint python "${{ steps.ref.outputs.image }}" -c "
+          import os, re, sys
+          pat_pkg = re.compile(r'dpkg|apt-get|dpkg-source')
+          pat_exec = re.compile(r'\b(subprocess|os\.system|os\.popen|create_subprocess)')
+          pkg, ex = [], []
+          files = ['/usr/local/bin/docker-entrypoint.py']
+          for root, dirs, fs in os.walk('/app'):
+              dirs[:] = [d for d in dirs if d not in ('static', 'agent-bin')]
+              files += [os.path.join(root, f) for f in fs if f.endswith('.py')]
+          for p in files:
+              s = open(p, errors='replace').read()
+              if pat_pkg.search(s): pkg.append(p)
+              if pat_exec.search(s): ex.append(p)
+          print('python files scanned:', len(files))
+          print('references to dpkg or apt-get:', pkg)
+          print('process-execution calls:', ex)
+          sys.exit(1 if (pkg or ex) else 0)"
+          echo "the application ships no dpkg or apt reference and executes no program"
       - name: installed dependency inventory equals the lock, and every dependency imports without pip
         run: |
           set -euo pipefail
