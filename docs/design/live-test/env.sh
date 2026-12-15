@@ -16,6 +16,9 @@ export NPM=10.0.10.115
 # The acceptance script refuses to record a PASS unless AA_IMAGE is an immutable digest, and every result is
 # stored with the fingerprints of these candidate values and of the topology below: change either and the
 # old results are stale.
+# R6.2.5 TEST release candidate (PARTIAL: stuck-upgrade fix, Details navigation, light theme, query-log health-check filter; the secure
+# management transport is NOT implemented). Tested head d76c40ed0d3eb32da3a74abde1bd42eb52d0a8d4; CI 49674729277, image run 49674729255,
+# release-security run 49674729221. The AGENT is UNCHANGED from R6.2.4 (0.6.0-rc1-dev.e1d66fefe51d): update the manager only.
 # R6.2.4 TEST release candidate (tested head 2641a4e6a72f9d7289976201d3205b6a4d0f331e; CI 49660612185, image run 49660612196,
 # release-security run 49660612360). New AGENT: the admin_access forwarder (AdGuard Home LAN/VIP administration) with per-request
 # trusted-network enforcement; source commit 0d5026f74188d7b28c8cac417ebec1b0f9e5353e, agent tree e1d66fefe51d4484345911c16a58b0d49f1f2a12,
@@ -25,8 +28,8 @@ export NPM=10.0.10.115
 # networks. TEST QUALIFICATION ONLY: one base-image finding (CVE-2026-91094, dpkg) is accepted conditionally for isolated TEST
 # qualification, expiring 2027-01-15, and is NOT approved for production (docs/release/finding-register.json).
 # Superseded images: R6.1 177330493c25..., R6.1.1 5e01a5ac36ef..., R6.2 f1d93dfcf187..., R6.2.1 1b7e453f30d2..., R6.2.2 fe769ea1e002...,
-# R6.2.3 f8ed1d7d8eaec14b4f1e7f4537d34123bfa608b81c36f5a3264c670870986d1c.
-export AA_IMAGE=ghcr.io/westridaz/aa@sha256:4181ae6ccf5cf2c9de1239c7e0c2034bf73491b0f65ca32301e7de696aac3348
+# R6.2.4 4181ae6ccf5c... R6.2.3 f8ed1d7d8eaec14b4f1e7f4537d34123bfa608b81c36f5a3264c670870986d1c.
+export AA_IMAGE=ghcr.io/westridaz/aa@sha256:3a0b6dc63730e12ff920f7b92548f6b9fc11681eafebbbfc706b6c7db805c631
 export AA_AGENT_VERSION=0.6.0-rc1-dev.e1d66fefe51d
 export AA_COMMIT=0d5026f74188d7b28c8cac417ebec1b0f9e5353e
 export AA_AGENT_SHA256_AMD64=b7b1f8cf9630368476cf0f26f06e183fed2b67b246a8d4eabf8147a538ddf96a

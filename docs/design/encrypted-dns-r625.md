@@ -143,4 +143,12 @@ the manager with management enabled, multi-director/multi-backend failover.
 
 ## 9. Qualification evidence
 
-(filled in after the CI run; see the final report)
+Tested head `d76c40ed0d3eb32da3a74abde1bd42eb52d0a8d4` on `aa/testing/encrypted-dns` (`aa/main` unchanged at `7f965a56`).
+- CI run `49674729277`: 8/8 jobs success (agent tests, browser e2e, backend tests, three agent builds, frontend build, real AdGuard Home integration).
+- Image build `49674729255` success. Release-security `49674729221` success (4/4 jobs): 0 fixable, 0 unreviewed, 0 blockers, 48 accepted for TEST only
+  (not production approval). CVE-2026-91094 stays TEST-only, expiry 2027-01-15, not extended.
+- Manager image `ghcr.io/westridaz/aa@sha256:3a0b6dc63730e12ff920f7b92548f6b9fc11681eafebbbfc706b6c7db805c631`.
+- Agent unchanged: `0.6.0-rc1-dev.e1d66fefe51d` (commit `0d5026f7`, tree `e1d66fefe51d`, go1.26.12); SHA-256 amd64 `b7b1f8cf...ddf96a`, arm64 `529bea76...cad047ae`,
+  arm `f9734486...0996026e` as recorded in R6.2.4. No separate signing step exists: BuildKit provenance/SBOM attestations only.
+- Counts: backend 1,149 (was 1,112); frontend unit 55 (was 54); browser e2e 56 (was 40); acceptance self-test 31. Go not re-counted locally (agent unchanged; CI agent tests pass).
+- The doc/roadmap/pin commit was pushed `[skip ci]`.
