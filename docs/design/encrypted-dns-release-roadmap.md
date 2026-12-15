@@ -109,3 +109,6 @@ Hardest because QUIC connections are bound to 4-tuples and clients may migrate.
 ## R6 — Release engineering, manager integration and release-candidate preparation
 
 **Status: R6.1 release candidate prepared (`encrypted-dns-r61.md`), after the R6 checkpoint (`encrypted-dns-r6.md`): release candidate `0.6.0-rc1` for operator-controlled TEST qualification. Nothing is deployed, activated or merged. F-1 (pip and its vendored setuptools) is closed; F-2 (unfixed Debian base packages) is recorded finding by finding and accepted for TEST only; all 20 live acceptance checks (`docs/design/live-test/r6-acceptance.sh`, runbook `r6-runbook.md`) are UNVERIFIED; two checks (DoQ behaviour, AdGuard QUIC amplification) are unqualified and keep their release blockers open.**
+
+
+**R6.2 (live corrections): the standalone VRRP gate now loads the persisted authorization, the manager reports Verified only from fresh runtime evidence of a confirmed VIP owner, and revocation works from the page (`encrypted-dns-r62.md`). New agent artifact `0.6.0-rc1-dev.158811f14eb5`; earlier acceptance evidence is stale; all release blockers stay open; nothing deployed or merged.**
