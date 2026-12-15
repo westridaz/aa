@@ -13,7 +13,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlmodel import select
 
-from .. import audit, encrypted
+from .. import audit, encrypted, operations
 from ..capabilities import KIND_CAPABILITY, agent_capabilities
 from ..deps import CurrentUser, RequireAdmin, SessionDep, cap_dep
 from ..hosts import backend_address6
@@ -141,6 +141,10 @@ def zone_status(session, zone: Zone) -> dict:
                   "status": s.status.value if s.status else None,
                   "gateway": scrub({"ready": gw.get("ready"), "state": gw.get("state"), "reasons": gw.get("reasons"),
                                     "listening": gw.get("listening"), "certificate": gw.get("certificate")}) if gw else None,
+                  "adguard_message": (s.agent_state or {}).get("message") if (s.agent_state or {}).get("state") == "error" else None,
+                  "adguard_retry": scrub((s.agent_state or {}).get("retry")),
+                  "gateway_retry": scrub(gw.get("retry")) if gw else None,
+                  "gateway_message": gw.get("message") if gw else None,
                   "tls_listeners": bool((s.agent_state or {}).get("tls_listeners")),
                   "doh_backend": bool((s.agent_state or {}).get("doh_backend")),
                   "ipv4": bool(ag and ag.address), "ipv6": bool(backend_address6(s, ag, zone))})
@@ -152,6 +156,10 @@ def zone_status(session, zone: Zone) -> dict:
         "plain_dns": encrypted.plain_dns_risk(dirs, availability),
         "availability": scrub(availability),
         "conflicts": encrypted.check_conflicts(list(configs.values())),
+        # Three different clocks (R6.2.2): when the manager last heard from each agent (collected_at), when
+        # the agent says it observed its own runtime (observed_at), and this server's time. The page adds
+        # its own refresh time. None of them is ever presented as another.
+        "observation": {"hosts": operations.host_observations(session, zone), "server_time": operations._iso(encrypted._now())},
     }
 
 
@@ -170,6 +178,12 @@ def overview(_: CurrentUser, session: SessionDep):
     zones = session.exec(select(Zone).order_by(Zone.name)).all()
     return {"authorization": authz, "zones": [zone_status(session, z) for z in zones],
             "limits": {"test_days": encrypted.MAX_DAYS["test"], "release_days": encrypted.MAX_DAYS["release"]}}
+
+
+@router.get("/operations")
+def active_operations(_: CurrentUser, session: SessionDep):
+    """The Overview's Active operations card. Read-only: it never reconciles, restarts or contacts an agent."""
+    return operations.active_operations(session)
 
 
 @router.get("/zones/{zone_id}")
@@ -235,3 +249,41 @@ def revoke(protocol: str, request: Request, admin: RequireAdmin, session: Sessio
         for c in session.exec(select(EncryptedZoneConfig).where(EncryptedZoneConfig.zone_id == z.id, EncryptedZoneConfig.protocol == protocol)).all():
             teardown.append({"zone": z.name, **encrypted.teardown_status(c, grants, obs)})
     return {"protocol": protocol, "authorized": False, "state": "revoked", "was": was, "teardown": teardown}
+
+
+@router.post("/zones/{zone_id}/{protocol}/retry")
+async def retry_failed(zone_id: int, protocol: str, request: Request, user: RequireCap, session: SessionDep):
+    """Ask the backends of a zone that hold a failure for this protocol to make one attempt now.
+
+    The agent holds a deterministic failure instead of retrying it every 30 seconds; this is the
+    operator's way to end the hold for exactly one attempt. It changes no desired state.
+    """
+    from ..agent_client import AgentClient, AgentError
+    zone = _zone(session, zone_id)
+    if protocol not in encrypted.PROTOCOLS:
+        raise HTTPException(404, "Unknown protocol")
+    obs = encrypted.observe(session, zone)
+    targets = []
+    for f in encrypted.backend_failures(obs, protocol):
+        if not f["held"]:
+            continue
+        server = session.exec(select(Server).where(Server.zone_id == zone.id, Server.name == f["server"])).first()
+        ag = session.get(Agent, server.agent_id) if server and server.agent_id else None
+        if ag is not None and (ag.url, f["component"]) not in [(t[0], t[1]) for t in targets]:
+            targets.append((ag.url, f["component"], f["server"], ag.id))
+    if not targets:
+        raise HTTPException(409, "Nothing is being held for this protocol, so there is nothing to retry.")
+    session.commit()
+    requested, errors = [], []
+    for url, component, server_name, _agent_id in targets:
+        try:
+            async with AgentClient(url) as client:
+                await client.retry("adguard" if component == "adguard" else "doh-gateway")
+            requested.append({"server": server_name, "component": component})
+        except AgentError as exc:
+            errors.append({"server": server_name, "component": component, "error": str(exc)})
+    audit.record(user.username, "encrypted.retry", f"{zone.name}/{protocol}",
+                 "requested: " + ", ".join(f"{r['server']}/{r['component']}" for r in requested) + (f"; failed: {len(errors)}" if errors else ""), request)
+    if not requested:
+        raise HTTPException(502, "; ".join(e["error"] for e in errors))
+    return {"requested": requested, "errors": errors}

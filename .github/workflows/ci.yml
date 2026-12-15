@@ -86,6 +86,42 @@ jobs:
           GOARM: "7"
           GOFLAGS: -buildvcs=false
 
+  real-adguard:
+    # R6.2.2: the agent's policy code, the restricted DoH gateway and the retry protection against REAL
+    # upstream AdGuard Home releases (pinned and checksum-verified in agent/testdata/adguardhome-pins.txt).
+    # Mocks cannot catch an upstream schema migration; this job exists because one did.
+    name: real AdGuard Home integration
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: agent
+    steps:
+      - uses: actions/checkout@v4
+      - id: gov
+        working-directory: .
+        shell: bash
+        run: echo "v=$(tr -d ' \n' < agent/GO_VERSION)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ steps.gov.outputs.v }}
+          check-latest: false
+          cache-dependency-path: agent/go.sum
+      - run: go mod download
+      - name: fetch and verify the pinned AdGuard Home releases
+        working-directory: .
+        run: bash .github/scripts/fetch_adguardhome.sh
+      - run: go vet -tags realadguard ./internal/aghreal/ ./internal/roles/adguard/ ./internal/dohgw/
+      - name: integration tests
+        shell: bash
+        env:
+          GOFLAGS: -buildvcs=false
+        run: go test -tags realadguard -race -count=1 -v -timeout 20m ./internal/roles/adguard/ ./internal/dohgw/ -run 'TestReal' 2>&1 | tee ../real-adguard-test.log; exit "${PIPESTATUS[0]}"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: real-adguard-test-log
+          path: real-adguard-test.log
+
   backend:
     name: backend tests
     runs-on: ubuntu-latest
@@ -159,6 +195,10 @@ jobs:
           export SECRET_KEY=$(python -c 'import secrets; print(secrets.token_urlsafe(48))')
           export FERNET_KEY=$(python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())')
           export ADMIN_PASSWORD=uitest-Passw0rd-123 DATABASE_URL=sqlite:////tmp/e2e.db
+          # the background sync must not overwrite the agent-reported state the R6.2.2 tests seed, and the
+          # seeding helper (frontend/e2e/seed.py) needs the same throwaway keys and database
+          export SYNC_INTERVAL_SECONDS=86400
+          { echo "SECRET_KEY=$SECRET_KEY"; echo "FERNET_KEY=$FERNET_KEY"; echo "DATABASE_URL=$DATABASE_URL"; } >> "$GITHUB_ENV"
           cd backend && nohup python -m uvicorn app.main:app --port 8000 > /tmp/uvicorn.log 2>&1 &
           for i in $(seq 1 40); do curl -fsS http://127.0.0.1:8000/api/health >/dev/null 2>&1 && break; sleep 1; done
           curl -fsS http://127.0.0.1:8000/api/health

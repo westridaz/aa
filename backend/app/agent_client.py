@@ -85,6 +85,10 @@ class AgentClient:
     async def get_role(self, role: str) -> dict:
         return await self._request("GET", f"/v1/{role}")
 
+    async def retry(self, role: str) -> dict:
+        """End a held deterministic failure of one role for one attempt (R6.2.2)."""
+        return await self._request("POST", f"/v1/{role}/retry")
+
     async def adguard_update(self) -> dict:
         return await self._request("POST", "/v1/adguard/update")
 

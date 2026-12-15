@@ -346,6 +346,96 @@ def migration_hint(message: str | None) -> str | None:
     return None
 
 
+# ------------------------------------------------------------------ failures and progress (R6.2.2)
+# The agent holds a deterministic failure instead of retrying it every 30 seconds (it says so in its
+# status: ``retry``). This turns what the agents report into what an operator needs: which server, which
+# component, why, whether the previous configuration was restored, and what to do. The words come from
+# here and from the agent's own message; the interface only translates the ``code``.
+FAILURE_TITLES = {
+    "schema_unsupported": "AdGuard Home configuration schema rejected",
+    "policy_violation": "AdGuard Home configuration violates a protected policy",
+    "config_rewritten": "AdGuard Home rewrote its configuration without the DoH policy",
+    "persistent_rejection": "AdGuard Home rejected the configuration",
+    "certificate": "The certificate cannot be used",
+    "prerequisite_blocked": "Waiting for AdGuard Home's DoH policy",
+    "transient": "The agent could not apply the configuration yet",
+}
+GATEWAY_TITLES = {
+    "persistent_rejection": "The DoH gateway did not become ready",
+    "policy_violation": "The DoH gateway configuration was refused",
+    "certificate": "The DoH gateway certificate was refused",
+    "prerequisite_blocked": "The DoH gateway is waiting for AdGuard Home's DoH policy",
+    "transient": "The DoH gateway could not be applied yet",
+}
+FAILURE_INSTRUCTIONS = {
+    "schema_unsupported": "This agent edits AdGuardHome.yaml at schema_version 23 to 35 (checked against AdGuard Home v0.107.73 and v1.0.2). "
+                          "Correct the file or upgrade the agent, then press Retry. The agent keeps AdGuard Home running unchanged.",
+    "policy_violation": "Fix what the message names; the agent will not weaken this protection. It tries again by itself when the configuration "
+                        "changes, or press Retry.",
+    "config_rewritten": "AdGuard Home accepted the edit and then rewrote AdGuardHome.yaml without it, so the previous configuration was restored "
+                        "and AdGuard Home keeps serving. Check the AdGuard Home version and its schema_version. The agent tries again by itself "
+                        "when the AdGuard Home build, the schema or the certificate changes, or press Retry.",
+    "persistent_rejection": "AdGuard Home would not run with the edited configuration, so the previous one was restored. Read the AdGuard Home log "
+                            "on this server, correct the cause, then press Retry.",
+    "certificate": "Install or renew a certificate that covers the service hostname, then press Retry.",
+    "prerequisite_blocked": "Resolve the AdGuard Home failure on this server first; the gateway continues by itself afterwards.",
+    "transient": "The agent retries every 30 seconds; nothing is held.",
+}
+
+
+def _failure(server: str, component: str, role: dict, titles: dict) -> dict | None:
+    state = role.get("state")
+    retry = role.get("retry") if isinstance(role.get("retry"), dict) else None
+    message = role.get("message") or (retry or {}).get("reason") or ""
+    if not retry and state != "error":
+        return None
+    klass = (retry or {}).get("class") or "transient"
+    code = klass if klass in titles else "transient"
+    hint = migration_hint(message) if code == "policy_violation" and component == "adguard" else None
+    return {
+        "server": server, "component": component, "class": klass, "code": code,
+        "title": titles.get(code) or FAILURE_TITLES["transient"],
+        "reason": message,
+        "restored": "was restored" in message or "last known good configuration was restored" in message,
+        "held": bool(retry and retry.get("blocked")),
+        "waiting_for": (retry or {}).get("waiting_for"),
+        "scope": (retry or {}).get("scope"),
+        "attempts": (retry or {}).get("attempts", 0),
+        "manual_retries": (retry or {}).get("manual_retries", 0),
+        "since": (retry or {}).get("since"),
+        "last_attempt": (retry or {}).get("last_attempt"),
+        "next_auto_retry": (retry or {}).get("next_auto_retry"),
+        "instructions": hint or FAILURE_INSTRUCTIONS.get(code, ""),
+    }
+
+
+def backend_failures(obs: "Observed", proto: str) -> list[dict]:
+    """What is failing on the backends, relevant to this protocol, with the server named."""
+    out = []
+    for b in obs.backends:
+        ag = b.get("adguard") or {}
+        f = _failure(b["name"], "adguard", ag, FAILURE_TITLES)
+        if f:
+            out.append(f)
+        if proto == "doh":
+            gw = (b.get("encrypted") or {}).get("dohgateway") or {}
+            f = _failure(b["name"], "doh_gateway", gw, GATEWAY_TITLES)
+            if f:
+                out.append(f)
+    return out
+
+
+def progress(stage_list: list[Stage]) -> dict:
+    """Stage completion, nothing more: no estimate of time, no smoothing."""
+    names = [s.name for s in stage_list]
+    done = [s.name for s in stage_list if s.state == "done"]
+    current = next((s for s in stage_list if s.state != "done"), None)
+    total = len(stage_list)
+    return {"done": len(done), "total": total, "percent": round(100 * len(done) / total) if total else 0,
+            "completed": done, "current": current.name if current else None,
+            "current_state": current.state if current else "done", "stages": names}
+
+
 def teardown_status(config: EncryptedZoneConfig, grants: dict[str, EncryptedActivation], obs: Observed) -> dict:
     """Where the withdrawal of an encrypted service stands (R6.2).
 
@@ -408,7 +498,8 @@ def evaluate(config: EncryptedZoneConfig, grants: dict[str, EncryptedActivation]
                 "applied": bool(serving), "verified": False, "stages": [vars(s) for s in stages.values()],
                 "blockers": [], "certificates": [], "directors_serving": serving,
                 "teardown": "directors first" if serving else None,
-                "withdrawal": teardown_status(config, grants, obs)}
+                "withdrawal": teardown_status(config, grants, obs),
+                "failures": [], "progress": progress([stages[n] for n in STAGES])}
 
     # 1 activation
     st = stages["activation"]
@@ -446,6 +537,7 @@ def evaluate(config: EncryptedZoneConfig, grants: dict[str, EncryptedActivation]
             bad.append("the zone has no enabled backend")
         st.state, st.detail = ("pending", bad) if bad else ("done", [])
 
+    failures = backend_failures(obs, proto)
     # 3 backends applied, 4 readiness
     for name in ("backends", "readiness"):
         st = stages[name]
@@ -467,6 +559,11 @@ def evaluate(config: EncryptedZoneConfig, grants: dict[str, EncryptedActivation]
                     bad.append(f"{b['name']}: the encrypted listeners are not applied")
                 elif proto == "doh" and not ag.get("doh_backend"):
                     bad.append(f"{b['name']}: AdGuard is not prepared for the DoH gateway")
+                for f in failures:
+                    if f["server"] == b["name"] and f["component"] == "adguard" and f["held"]:
+                        bad.append(f"{b['name']}: {f['title']}" + ("; the previous configuration was restored" if f["restored"] else ""))
+                        if f["instructions"] and not migration_hint(f["reason"]):
+                            bad.append(f"{b['name']}: what to do: {f['instructions']}")
             else:
                 if not b.get("online"):
                     bad.append(f"{b['name']}: not reachable")
@@ -476,6 +573,9 @@ def evaluate(config: EncryptedZoneConfig, grants: dict[str, EncryptedActivation]
                         bad.append(f"{b['name']}: the DoH gateway is not ready ({gw.get('state') or 'no status'})")
                     elif gw.get("reasons"):
                         bad.append(f"{b['name']}: " + "; ".join(gw["reasons"]))
+                    for f in failures:
+                        if f["server"] == b["name"] and f["component"] == "doh_gateway":
+                            bad.append(f"{b['name']}: {f['title']}" + ("; the last known good configuration was restored" if f["restored"] else ""))
         st.state, st.detail = ("pending", bad) if bad else ("done", [])
 
     # 5 directors: fresh capabilities everywhere, listener conflicts, VRRP gate
@@ -535,6 +635,7 @@ def evaluate(config: EncryptedZoneConfig, grants: dict[str, EncryptedActivation]
         "stages": [vars(s) for s in stage_list], "blockers": blockers, "certificates": certs,
         "directors_serving": serving, "availability": avail,
         "withdrawal": teardown_status(config, grants, obs),
+        "failures": failures, "progress": progress(stage_list),
     }
 
 

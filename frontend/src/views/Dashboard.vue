@@ -12,6 +12,7 @@ import { syncActivity, onSyncSettled } from '../syncActivity'
 import Icon from '../components/Icon.vue'
 import ZoneBadge from '../components/ZoneBadge.vue'
 import SeriesChart from '../components/SeriesChart.vue'
+import ActiveOperations from '../components/ActiveOperations.vue'
 import { t, tn, localeTag } from '../i18n'
 
 const auth = useAuth()
@@ -186,6 +187,9 @@ const updatedAt = computed(() => (stats.value ? fmtDateTime(new Date(), { second
         <span class="stat-value" :class="tileTone(t)">{{ t.value }}<span v-if="t.of != null" class="of">&nbsp;/&nbsp;{{ t.of }}</span></span>
       </component>
     </section>
+
+    <!-- Encrypted DNS provisioning and withdrawal, and agent upgrades in flight; hidden when idle -->
+    <ActiveOperations />
 
     <!-- Needs attention: only when there is something to act on -->
     <section v-if="attention.length" class="card attention" :class="critical ? 'has-critical' : 'has-warning'" :aria-label="t('Needs attention')">

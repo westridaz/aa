@@ -2,8 +2,9 @@ name: Release security assessment
 
 # R6.6. One run assesses a release candidate end to end and fails on any finding. There is no
 # ignore file, no allow-list and no severity waiver in this workflow: a finding either does not
-# exist or the run is red, and the log says which. Dispatch it by hand, or push a change to this
-# file on a testing branch (it then waits for the image built from the same commit).
+# exist or the run is red, and the log says which. Dispatch it by hand, or push a change to agent,
+# backend, frontend, dependency, Dockerfile, build, release or workflow files on a testing branch (it then
+# waits for the image built from the same commit). Docs-only pushes do not trigger it.
 #
 #   python   pip-audit on the resolved, pinned set (docs/release/python-resolved-requirements.txt)
 #   frontend npm audit (all severities, dev dependencies included)
@@ -20,7 +21,19 @@ on:
         default: ""
   push:
     branches: ["testing/**"]
-    paths: [".github/workflows/release-security.yml"]
+    # R6.2.2: any change that can alter what ships triggers the assessment by itself. Documentation-only
+    # pushes (docs/**, *.md) are the only exclusion. Manual dispatch above is unchanged.
+    paths:
+      - "agent/**"
+      - "backend/**"
+      - "frontend/**"
+      - "Dockerfile"
+      - "backend/Dockerfile*"
+      - "docker-compose*.yml"
+      - "release/**"
+      - "docs/release/**"
+      - ".github/workflows/release-security.yml"
+      - ".github/scripts/**"
 
 permissions:
   contents: read

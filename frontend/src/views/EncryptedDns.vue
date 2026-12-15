@@ -1,9 +1,12 @@
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
+import { useRoute } from 'vue-router'
 import api from '../api'
 import { useAuth } from '../stores/auth'
 import { fmtDateTime } from '../format'
 import { t } from '../i18n'
+import { createPoller } from '../utils/poll'
+import { STAGE_LABEL, opState, progressText, stageView, ageSeconds, ageText, clocks, anythingInProgress, failureHeading } from '../utils/operations'
 import {
   PROTOCOLS, PROTOCOL_LABEL, STAGES, stateBadge, effectiveState, roleBadge, vipText, availabilityBadge, familyBadge, certBadge, daysLeft, convergence,
   validateForm, coverageNote, authBadge, withdrawalText, worstWithdrawal, ENVIRONMENTS, planeRisk, compatibility, upgradeText,
@@ -31,12 +34,55 @@ const withdrawals = computed(() => {
 })
 const canConfigure = computed(() => auth.can('load_balancers'))
 
-async function load() {
+// Live status (R6.2.2). The page reads the manager's stored view every ~5 s while anything is in progress and
+// every 30 s otherwise; it pauses while the tab is hidden and stops when you leave. Reading never reconciles,
+// restarts or contacts an agent. Edits in the dialog and the open details are separate state: a refresh
+// replaces `data` only.
+const route = useRoute()
+const loadError = ref('')
+const refreshedAt = ref(null)      // when THIS PAGE last applied an answer (not when an agent was last heard)
+const nowMs = ref(Date.now())
+const pollNote = ref('')
+let clockTimer = null
+const poller = createPoller({
+  makeState: reactive,
+  read: async () => (await api.get('/encrypted-dns')).data,
+  isActive: () => anythingInProgress(zones.value, null),
+  onData: (d) => { data.value = d; refreshedAt.value = Date.now(); loadError.value = ''; pollNote.value = '' },
+  onError: (e, info) => {
+    if (info.kind === 'auth') {
+      loadError.value = t('Your session has expired or you no longer have access. Sign in again to resume live updates.')
+      pollNote.value = t('Live updates stopped')
+    } else {
+      loadError.value = e.response?.data?.detail || t('Could not load the encrypted DNS status')
+      pollNote.value = t('Retrying in {n} s', { n: Math.round(info.retryInMs / 1000) })
+    }
+  },
+})
+const load = () => poller.refresh()
+const paused = computed(() => poller.state.paused)
+const pollMode = computed(() => (anythingInProgress(zones.value, null) ? t('every 5 s while something is in progress') : t('every 30 s when idle')))
+const lastUpdated = computed(() => (refreshedAt.value ? new Date(refreshedAt.value).toLocaleTimeString() : null))
+const ageOf = (sec) => { const a = ageText(sec); return a ? t(a.key, { n: a.n }) : null }
+const zoneClocks = (z) => clocks(z.observation, refreshedAt.value, nowMs.value)
+
+const open = reactive({})           // which provisioning details are expanded, by `${zone}-${protocol}`
+const keyOf = (z, p) => `${z.zone.id}-${p.protocol}`
+const toggle = (z, p) => { open[keyOf(z, p)] = !open[keyOf(z, p)] }
+const detailActive = (p) => !!(p.status?.desired || (p.status?.failures || []).length)
+const heldFailures = (p) => (p.status?.failures || []).filter((f) => f.held)
+
+async function retry(z, p) {
+  busy.value = 'retry'
+  error.value = ''
   try {
-    data.value = (await api.get('/encrypted-dns')).data
-  } catch (e) {
-    error.value = e.response?.data?.detail || t('Could not load the encrypted DNS status')
-  }
+    const r = (await api.post(`/encrypted-dns/zones/${z.zone.id}/${p.protocol}/retry`)).data
+    msg.value = t('Retry requested on {servers}. The agent makes one attempt now; the result appears here.', { servers: r.requested.map((x) => x.server).join(', ') })
+    await load()
+  } catch (err) {
+    const d = err.response?.data?.detail
+    error.value = (typeof d === 'string' ? d : '') || t('Retry failed')
+  } finally { busy.value = '' }
 }
 
 function edit(zone, p) {
@@ -108,17 +154,30 @@ const stageLabel = (s) => ({
 const stageState = (status, name) => status.stages.find((s) => s.name === name)?.state || 'pending'
 const stageClass = (s) => ({ done: 'synced', pending: 'provisioning', blocked: 'offline', failed: 'error' }[s] || 'unknown')
 
-onMounted(load)
+onMounted(() => {
+  // A link from the Overview (?zone=&protocol=) opens that provisioning detail.
+  const zq = Number(route.query.zone)
+  const pq = String(route.query.protocol || '')
+  if (zq && PROTOCOLS.includes(pq)) open[`${zq}-${pq}`] = true
+  poller.start()
+  clockTimer = setInterval(() => { nowMs.value = Date.now() }, 1000)
+})
+onBeforeUnmount(() => { poller.stop(); if (clockTimer) clearInterval(clockTimer) })
 </script>
 
 <template>
   <div class="topbar">
     <h1>{{ t('Encrypted DNS') }}</h1>
-    <button class="btn" :disabled="!!busy" data-testid="refresh" @click="load">{{ t('Refresh') }}</button>
+    <div class="live" role="status" data-testid="live-status">
+      <span v-if="lastUpdated" data-testid="last-updated">{{ t('Last updated {time}', { time: lastUpdated }) }}</span>
+      <span class="muted">{{ paused ? t('Paused while this tab is hidden') : pollNote || pollMode }}</span>
+      <button class="btn" :disabled="!!busy" data-testid="refresh" @click="load">{{ t('Refresh') }}</button>
+    </div>
   </div>
   <div class="content">
     <div v-if="msg" class="alert alert-success" data-testid="msg" @click="msg = ''">{{ msg }}</div>
     <div v-if="error" class="alert alert-error" data-testid="error" @click="error = ''">{{ error }}</div>
+    <div v-if="loadError" class="alert alert-error" data-testid="load-error">{{ loadError }}<span v-if="data"> {{ t('Showing the last answer received.') }}</span></div>
 
     <div class="card" style="margin-bottom:16px">
       <div class="card-header"><h2>{{ t('Operator authorization') }}</h2></div>
@@ -183,6 +242,13 @@ onMounted(load)
           <div class="muted">{{ t('No end-to-end client query has been performed. This is what the directors report: eligibility from a separate verification process, VRRP state and VIP ownership.') }}</div>
         </div>
 
+        <div class="hint clocks" :data-testid="`clocks-${z.zone.id}`">
+          <span>{{ t('Page refreshed') }}: <strong>{{ ageOf(zoneClocks(z).page) ?? '—' }}</strong></span>
+          <span>{{ t('Manager collected from the agents') }}: <strong>{{ ageOf(zoneClocks(z).collected) ?? '—' }}</strong></span>
+          <span>{{ t('Agent runtime observed (oldest director)') }}: <strong :class="zoneClocks(z).observed == null || zoneClocks(z).staleHosts.length ? 'tone-amber' : ''">{{ ageOf(zoneClocks(z).observed) ?? t('not reported') }}</strong></span>
+          <span v-if="zoneClocks(z).staleHosts.length" class="tone-amber">{{ t('Stale, treated as unknown: {names}', { names: zoneClocks(z).staleHosts.join(', ') }) }}</span>
+        </div>
+
         <table>
           <thead><tr><th>{{ t('Protocol') }}</th><th>{{ t('State') }}</th><th>{{ t('Environment') }}</th><th>{{ t('Hostname') }}</th><th>{{ t('Port') }}</th><th>{{ t('Certificate alerts') }}</th><th>{{ t('Progress') }}</th><th></th></tr></thead>
           <tbody>
@@ -204,6 +270,52 @@ onMounted(load)
             </tr>
           </tbody>
         </table>
+
+        <div v-for="p in z.protocols.filter(detailActive)" :key="'d' + p.protocol" class="op-detail" :data-testid="`detail-${z.zone.id}-${p.protocol}`">
+          <button class="btn btn-sm" :aria-expanded="!!open[keyOf(z, p)]" :data-testid="`detail-toggle-${z.zone.id}-${p.protocol}`" @click="toggle(z, p)">
+            {{ open[keyOf(z, p)] ? '▾' : '▸' }} {{ t('Provisioning detail') }}: {{ PROTOCOL_LABEL[p.protocol] }}
+          </button>
+          <span class="muted" style="margin-left:8px" :data-testid="`progress-${z.zone.id}-${p.protocol}`">{{ t('{done} of {total} stages complete — {percent}%', progressText(p.status.progress)) }}</span>
+          <div v-if="open[keyOf(z, p)]" class="detail-body">
+            <ol class="stages">
+              <li v-for="s in stageView(p.status.stages, p.status.progress)" :key="s.name" :class="s.role" :data-testid="`stage-${z.zone.id}-${p.protocol}-${s.name}`">
+                <span class="badge" :class="{ completed: 'synced', current: 'provisioning', blocked: 'offline', waiting: 'unknown' }[s.role]">{{ t({ completed: 'Completed', current: 'In progress', blocked: 'Blocked', waiting: 'Waiting' }[s.role]) }}</span>
+                <strong>{{ t(STAGE_LABEL[s.name]) }}</strong>
+                <div v-for="d in s.detail" :key="d" class="hint">{{ d }}</div>
+              </li>
+            </ol>
+            <div v-for="f in p.status.failures || []" :key="f.server + f.component" class="failure" :data-testid="`failure-${f.server}-${f.component}`">
+              <strong>{{ failureHeading({ server: f.server, title: t(f.title) }) }}</strong>
+              <span v-if="f.restored" class="badge synced" style="margin-left:8px">{{ t('Previous configuration restored') }}</span>
+              <div class="reason">{{ f.reason }}</div>
+              <div v-if="f.waiting_for" class="hint">{{ t('Waiting for {what} on this server.', { what: f.waiting_for }) }}</div>
+              <div v-if="f.held" class="hint">{{ f.attempts === 1 ? t('Held after 1 attempt: the agent does not retry an unchanged failure.') : t('Held after {n} attempts: the agent does not retry an unchanged failure.', { n: f.attempts }) }}
+                <template v-if="f.manual_retries"> {{ t('{n} manual retry', { n: f.manual_retries }) }}.</template>
+                <template v-if="f.next_auto_retry"> {{ t('Next automatic attempt: {time}', { time: fmtDateTime(f.next_auto_retry) }) }}.</template>
+              </div>
+              <div v-else class="hint">{{ t('Not held: the agent tries again every 30 seconds.') }}</div>
+              <div v-if="f.instructions" class="hint"><strong>{{ t('What to do') }}:</strong> {{ t(f.instructions) }}</div>
+            </div>
+            <div v-if="heldFailures(p).length && canConfigure" style="margin:8px 0">
+              <button class="btn btn-sm btn-primary" :disabled="!!busy" :data-testid="`retry-${z.zone.id}-${p.protocol}`" @click="retry(z, p)">{{ t('Retry now') }}</button>
+              <span class="hint" style="margin-left:8px">{{ t('Makes one attempt on the servers that hold a failure. It changes no setting.') }}</span>
+            </div>
+            <div class="hint">
+              {{ t('Desired') }}: <strong>{{ p.status.desired ? t('on') : t('off') }}</strong> ·
+              {{ t('Authorization') }}: <strong>{{ t((authorization.find((a) => a.protocol === p.protocol) || {}).state === 'active' ? 'active' : 'not active') }}</strong> ·
+              {{ t('Deployed on directors') }}: <strong>{{ (p.status.directors_serving || []).length ? p.status.directors_serving.join(', ') : t('none') }}</strong> ·
+              {{ t('End-to-end availability') }}: <strong>{{ p.status.verified ? t('verified by the evidence above') : t('not verified') }}</strong>
+            </div>
+            <div class="hint" v-for="d in z.directors" :key="'dd' + d.name">
+              {{ d.name }}: {{ d.eligible === true ? t('eligible') : d.eligible === false ? t('not eligible') : t('unknown') }} ·
+              {{ t('VRRP state') }} {{ roleBadge(d.runtime).label }} · IPv4 {{ t(vipText(d.runtime, 'ipv4').label) }} · IPv6 {{ t(vipText(d.runtime, 'ipv6').label) }} ·
+              {{ t('Kernel services') }} {{ d.kernel_services_verified == null ? '—' : d.kernel_services_verified ? t('programmed') : t('not programmed') }}
+            </div>
+            <div class="hint" v-for="b in z.backends" :key="'bb' + b.name">
+              {{ b.name }}: {{ b.online ? t('online') : t('offline') }} · {{ t('Listeners') }} {{ b.tls_listeners ? t('applied') : t('not applied') }}<template v-if="p.protocol === 'doh'"> · {{ t('DoH gateway') }} {{ b.gateway ? (b.gateway.ready ? t('ready') : (b.gateway.state || t('not ready'))) : '—' }}</template>
+            </div>
+          </div>
+        </div>
 
         <div v-if="editing && editing.zoneId === z.zone.id" class="card" style="margin-top:12px">
           <div class="card-body">
@@ -304,3 +416,15 @@ onMounted(load)
     </div>
   </div>
 </template>
+
+<style scoped>
+.live { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: flex-end; }
+.clocks { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 4px 0 12px; }
+.op-detail { margin-top: 10px; }
+.detail-body { margin-top: 8px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius); }
+.stages { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 8px; }
+.stages li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.stages li .hint { flex-basis: 100%; margin-left: 4px; overflow-wrap: anywhere; }
+.failure { border-left: 3px solid var(--red); padding: 6px 10px; margin: 8px 0; }
+.failure .reason { overflow-wrap: anywhere; }
+</style>
