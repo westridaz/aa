@@ -175,7 +175,16 @@ func (s *Server) open(sp *Spec, l Listener) (*running, error) {
 	r.conf.Store(rc)
 	r.srv = &http.Server{
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			r.conf.Load().proxy.ServeHTTP(w, req)
+			// The accept-time check alone would leave a client that connected while its network was trusted
+			// served on its keep-alive connection after the operator withdrew that network. The current policy
+			// is therefore checked on every request, and a client that no longer qualifies gets no response.
+			rc := r.conf.Load()
+			ap, perr := netip.ParseAddrPort(req.RemoteAddr)
+			if perr != nil || !rc.allows(ap.Addr()) {
+				r.denied.Add(1)
+				panic(http.ErrAbortHandler) // closes the connection without writing anything, and is not logged
+			}
+			rc.proxy.ServeHTTP(w, req)
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
@@ -187,8 +196,9 @@ func (s *Server) open(sp *Spec, l Listener) (*running, error) {
 
 // Apply makes the listener set equal the spec, transactionally: every listener that needs a new socket is
 // opened first, and if any cannot be, the new sockets are closed and the running set is left exactly as it
-// was. A listener that keeps its address and port only has its policy swapped, so changing the trusted
-// networks never interrupts a session.
+// was. A listener that keeps its address and port only has its policy swapped: the port is never rebound, a
+// widened policy takes effect at once, and a narrowed one cuts off clients that no longer qualify on their next
+// request (including on connections they had already opened).
 func (s *Server) Apply(sp *Spec) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

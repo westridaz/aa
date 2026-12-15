@@ -367,3 +367,39 @@ func TestUpstreamSourceValidation(t *testing.T) {
 		}
 	}
 }
+
+// Withdrawing a trusted network must cut off a client that is already connected: the policy is checked per
+// request, not only when the connection is accepted. The client below keeps its connection alive on purpose.
+func TestNarrowingTheTrustedNetworksCutsOffAnEstablishedConnection(t *testing.T) {
+	up, hits := fakeAdGuard(t)
+	p := freePort(t, "tcp4", "127.0.0.1")
+	s := testServer()
+	defer s.Close()
+	if err := s.Apply(&Spec{Enabled: true, Listeners: []Listener{direct("lan", "127.0.0.1", p, up, "127.0.0.0/8")}}); err != nil {
+		t.Fatal(err)
+	}
+	tr := &http.Transport{DisableKeepAlives: false}
+	defer tr.CloseIdleConnections()
+	c := &http.Client{Timeout: 3 * time.Second, Transport: tr}
+	url := fmt.Sprintf("http://127.0.0.1:%d/login.html", p)
+	if code, _, err := get(t, url, c); err != nil || code != 200 {
+		t.Fatalf("trusted client refused: %d %v", code, err)
+	}
+	before := *hits
+	if err := s.Apply(&Spec{Enabled: true, Listeners: []Listener{direct("lan", "127.0.0.1", p, up, "10.0.0.0/8")}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := get(t, url, c); err == nil {
+		t.Fatal("a client whose network was withdrawn was still answered on its open connection")
+	}
+	if *hits != before {
+		t.Fatalf("the upstream saw %d request(s) after the network was withdrawn", *hits-before)
+	}
+	// the port was not rebound and widening the policy again works at once
+	if err := s.Apply(&Spec{Enabled: true, Listeners: []Listener{direct("lan", "127.0.0.1", p, up, "127.0.0.0/8")}}); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, err := get(t, url, &http.Client{Timeout: 3 * time.Second}); err != nil || code != 200 {
+		t.Fatalf("restored policy not honoured: %d %v", code, err)
+	}
+}
