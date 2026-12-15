@@ -31,7 +31,13 @@ const (
 	// supports either yet, so no agent lists them and a spec needing one is never sent.
 	IPVSDoHV1 = "ipvs.doh.v1"
 	IPVSDoQV1 = "ipvs.doq.v1"
+
+	// AdminAccessV1 is the managed AdGuard Home administration forwarder (R6.2.4). It is off until a specification
+	// enables it, so it is listed as effective (like the activation-gated kinds) rather than in `supported`.
+	AdminAccessV1 = "admin-access.v1"
 )
+
+func init() { RegisterDynamic(func() []string { return []string{AdminAccessV1} }) }
 
 // supported is what this build can apply. A capability is added here in the
 // same change that implements it, never earlier.
@@ -57,7 +63,7 @@ func Has(name string) bool { return supported[name] }
 // whether an upgrade is needed; it is NOT what makes a spec acceptable (that is
 // Effective) and it never activates anything (R6.3).
 func Artifact() []string {
-	out := []string{IPVSServicesV1, IPVSDoTProbeV1, IPVSDoHV1, IPVSDoQV1}
+	out := []string{IPVSServicesV1, IPVSDoTProbeV1, IPVSDoHV1, IPVSDoQV1, AdminAccessV1}
 	sort.Strings(out)
 	return out
 }

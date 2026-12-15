@@ -11,10 +11,12 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
+	"adguard-admin/agent/internal/adminaccess"
 	"adguard-admin/agent/internal/config"
 	"adguard-admin/agent/internal/dnsprobe"
 	"adguard-admin/agent/internal/dohgw"
@@ -23,6 +25,7 @@ import (
 	"adguard-admin/agent/internal/pki"
 	"adguard-admin/agent/internal/roles"
 	"adguard-admin/agent/internal/roles/adguard"
+	aaccess "adguard-admin/agent/internal/roles/adminaccess"
 	"adguard-admin/agent/internal/roles/certificates"
 	"adguard-admin/agent/internal/roles/dnsdist"
 	"adguard-admin/agent/internal/roles/dohgateway"
@@ -209,6 +212,7 @@ func serve(d config.Dirs, logger *log.Logger) error {
 		dohGW, // locked: refuses an enabled spec until its activation is approved
 		certs,
 		activ,
+		aaccess.New(adminaccess.New(logger), d.Certs(), agentPort(cfg.Listen)),
 	)
 	// The DoH gateway does not attempt activation while AdGuard Home's DoH policy is known to have
 	// failed: it could only fail too, and recreating it every 30 seconds helps nobody. It resumes by
@@ -235,4 +239,14 @@ func serve(d config.Dirs, logger *log.Logger) error {
 			Required: func() []string { return keepalived.ActiveRequires(keepalived.ConfPath) }},
 	}
 	return srv.ListenAndServe(ctx)
+}
+
+// agentPort is the port of the agent's own API; administration listeners may never use it.
+func agentPort(listen string) int {
+	_, p, err := net.SplitHostPort(listen)
+	if err != nil {
+		return 0
+	}
+	n, _ := strconv.Atoi(p)
+	return n
 }

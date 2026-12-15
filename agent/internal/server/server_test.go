@@ -164,8 +164,10 @@ func TestMTLSPolicy(t *testing.T) {
 	// The capability list is what the control plane negotiates on. Encrypted DNS
 	// services are not listed: this build cannot apply them.
 	caps, _ := info["capabilities"].([]any)
-	if len(caps) != 1 || caps[0] != "ipvs.services.v1" {
-		t.Fatalf("capabilities = %v, want [ipvs.services.v1]", info["capabilities"])
+	// R6.2.4: the management forwarder (admin-access.v1) is effective in every build, but disabled until a spec
+	// enables it; the encrypted kinds are still not listed. (Modified historical assertion.)
+	if len(caps) != 2 || caps[0] != "admin-access.v1" || caps[1] != "ipvs.services.v1" {
+		t.Fatalf("capabilities = %v, want [admin-access.v1 ipvs.services.v1]", info["capabilities"])
 	}
 }
 
