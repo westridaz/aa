@@ -181,13 +181,16 @@ func TestResendingTheSameDesiredStateDoesNotEndTheHold(t *testing.T) {
 func TestAHeldFailureSurvivesAnAgentRestart(t *testing.T) {
 	ctx := context.Background()
 	o := &opRole{name: "a", err: errRewritten, fp: "x"}
-	m, dirs, _ := heldMgr(t, o)
+	m, dirs, now := heldMgr(t, o)
 	m.ConvergeNow(ctx, "a")
 	if raw, _ := os.ReadFile(filepath.Join(dirs.Status(), "a.json")); len(raw) == 0 {
 		t.Fatal("status not persisted")
 	}
 	o2 := &opRole{name: "a", err: errRewritten, fp: "x"}
 	m2 := NewManager(dirs, log.New(io.Discard, "", 0), o2)
+	// Same (fixed) clock as the first manager: the hold's 15-minute re-probe is measured against it, so a
+	// real clock here would make this test pass or fail depending on the day it runs.
+	m2.now = func() time.Time { return *now }
 	if err := m2.Load(); err != nil {
 		t.Fatal(err)
 	}
