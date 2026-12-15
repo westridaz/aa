@@ -1877,4 +1877,22 @@ export default {
   'verified': 'geverifieerd',
   'yes': 'ja',
   '{w} / {c} days': '{w} / {c} dagen',
+
+  // R6.1 settings dialog
+  'Saved. This is the desired setting only: nothing is sent to the directors until the protocol is authorized and every earlier step is verified.': 'Opgeslagen. Dit is alleen de gewenste instelling: er gaat niets naar de directors totdat het protocol is geautoriseerd en elke eerdere stap is geverifieerd.',
+  'Enabled (desired setting)': 'Ingeschakeld (gewenste instelling)',
+  'Saving records what you want. It never activates the protocol: that needs an administrator\'s authorization, a scope that covers the environment below, and every earlier step verified.': 'Opslaan legt vast wat je wilt. Het activeert het protocol nooit: daarvoor zijn de autorisatie van een beheerder, een scope die de omgeving hieronder dekt en alle eerdere geverifieerde stappen nodig.',
+  'Environment': 'Omgeving',
+  'production': 'productie',
+  'A TEST authorization only covers a zone marked test. A production zone needs a release authorization.': 'Een TEST-autorisatie dekt alleen een zone die als test is gemarkeerd. Een productiezone heeft een release-autorisatie nodig.',
+  'Not authorized yet. The setting is saved as desired; nothing is provisioned until an administrator authorizes it.': 'Nog niet geautoriseerd. De instelling wordt als gewenst opgeslagen; er wordt niets ingericht totdat een beheerder het autoriseert.',
+  'Only a TEST authorization exists, and it does not cover a production zone. Mark the zone as test, or authorize with release scope.': 'Er bestaat alleen een TEST-autorisatie en die dekt geen productiezone. Markeer de zone als test of autoriseer met release-scope.',
+  'The service hostname is required.': 'De servicehostnaam is verplicht.',
+  'The service hostname cannot be a wildcard.': 'De servicehostnaam mag geen wildcard zijn.',
+  'The service hostname must not end with a dot.': 'De servicehostnaam mag niet op een punt eindigen.',
+  'The service hostname must be a DNS name, not an IP address.': 'De servicehostnaam moet een DNS-naam zijn, geen IP-adres.',
+  'The port must be between 1 and 65535.': 'De poort moet tussen 1 en 65535 liggen.',
+  'The certificate thresholds must be between 1 and 365 days.': 'De certificaatdrempels moeten tussen 1 en 365 dagen liggen.',
+  'The critical threshold must be lower than the warning threshold.': 'De kritieke drempel moet lager zijn dan de waarschuwingsdrempel.',
+  'Choose the environment: test or production.': 'Kies de omgeving: test of productie.',
 }

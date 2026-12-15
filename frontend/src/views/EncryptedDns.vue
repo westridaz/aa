@@ -6,7 +6,7 @@ import { fmtDateTime } from '../format'
 import { t } from '../i18n'
 import {
   PROTOCOLS, PROTOCOL_LABEL, STAGES, stateBadge, certBadge, daysLeft, convergence, firstBlocker,
-  canEnable, planeRisk, compatibility, upgradeText,
+  validateForm, coverageNote, ENVIRONMENTS, planeRisk, compatibility, upgradeText,
 } from '../utils/encrypted'
 
 const auth = useAuth()
@@ -33,22 +33,28 @@ async function load() {
 function edit(zone, p) {
   editing.value = {
     zoneId: zone.zone.id, protocol: p.protocol,
-    form: { enabled: p.enabled, service_hostname: p.service_hostname, port: p.port, cert_warn_days: p.cert_warn_days, cert_critical_days: p.cert_critical_days },
+    form: { enabled: p.enabled, environment: p.environment || 'production', service_hostname: p.service_hostname, port: p.port, cert_warn_days: p.cert_warn_days, cert_critical_days: p.cert_critical_days },
   }
   error.value = ''
 }
 
+const formErrors = computed(() => (editing.value ? validateForm(editing.value.protocol, editing.value.form) : []))
+
 async function save() {
   const e = editing.value
+  if (formErrors.value.length) return
   busy.value = 'save'
   error.value = ''
+  e.error = ''
   try {
     await api.put(`/encrypted-dns/zones/${e.zoneId}/${e.protocol}`, e.form)
-    msg.value = t('Saved. Nothing is sent to the directors until every earlier step is verified.')
+    msg.value = t('Saved. This is the desired setting only: nothing is sent to the directors until the protocol is authorized and every earlier step is verified.')
     editing.value = null
     await load()
   } catch (err) {
-    error.value = err.response?.data?.detail || t('Save failed')
+    // shown inside the dialog, next to the Save button, where the operator is looking
+    const d = err.response?.data?.detail
+    e.error = typeof d === 'string' ? d : t('Save failed')
   } finally { busy.value = '' }
 }
 
@@ -94,8 +100,8 @@ onMounted(load)
     <button class="btn" :disabled="busy" @click="load">{{ t('Refresh') }}</button>
   </div>
   <div class="content">
-    <div v-if="msg" class="alert alert-success" @click="msg = ''">{{ msg }}</div>
-    <div v-if="error" class="alert alert-error" @click="error = ''">{{ error }}</div>
+    <div v-if="msg" class="alert alert-success" data-testid="msg" @click="msg = ''">{{ msg }}</div>
+    <div v-if="error" class="alert alert-error" data-testid="error" @click="error = ''">{{ error }}</div>
 
     <div class="card" style="margin-bottom:16px">
       <div class="card-header"><h2>{{ t('Operator authorization') }}</h2></div>
@@ -104,7 +110,7 @@ onMounted(load)
         <table>
           <thead><tr><th>{{ t('Protocol') }}</th><th>{{ t('Status') }}</th><th>{{ t('Scope') }}</th><th>{{ t('Expires') }}</th><th>{{ t('By') }}</th><th></th></tr></thead>
           <tbody>
-            <tr v-for="a in authorization" :key="a.protocol">
+            <tr v-for="a in authorization" :key="a.protocol" :data-testid="`auth-${a.protocol}`">
               <td><strong>{{ PROTOCOL_LABEL[a.protocol] }}</strong> <span class="muted mono">{{ a.capability }}</span></td>
               <td><span class="badge" :class="a.authorized ? 'synced' : 'offline'">{{ a.authorized ? t('Authorized') : t('Off') }}</span></td>
               <td>{{ a.scope || '—' }}</td>
@@ -115,11 +121,11 @@ onMounted(load)
           </tbody>
         </table>
         <div v-if="auth.isAdmin" style="display:flex;gap:8px;align-items:center;margin-top:12px;flex-wrap:wrap">
-          <select v-model="authForm.protocol"><option v-for="p in PROTOCOLS" :key="p" :value="p">{{ PROTOCOL_LABEL[p] }}</option></select>
-          <select v-model="authForm.scope"><option value="test">{{ t('test') }}</option><option value="release">{{ t('release') }}</option></select>
+          <select v-model="authForm.protocol" data-testid="auth-protocol"><option v-for="p in PROTOCOLS" :key="p" :value="p">{{ PROTOCOL_LABEL[p] }}</option></select>
+          <select v-model="authForm.scope" data-testid="auth-scope"><option value="test">{{ t('test') }}</option><option value="release">{{ t('release') }}</option></select>
           <input v-model.number="authForm.days" type="number" min="1" :max="authForm.scope === 'test' ? limits.test_days : limits.release_days" style="width:80px" />
           <span class="muted">{{ t('days') }}</span>
-          <button class="btn btn-primary" :disabled="busy" @click="authorize">{{ t('Authorize') }}</button>
+          <button class="btn btn-primary" data-testid="authorize" :disabled="!!busy" @click="authorize">{{ t('Authorize') }}</button>
         </div>
       </div>
     </div>
@@ -144,22 +150,23 @@ onMounted(load)
         <div v-for="c in z.conflicts" :key="c" class="alert alert-error">{{ c }}</div>
 
         <table>
-          <thead><tr><th>{{ t('Protocol') }}</th><th>{{ t('State') }}</th><th>{{ t('Hostname') }}</th><th>{{ t('Port') }}</th><th>{{ t('Certificate alerts') }}</th><th>{{ t('Progress') }}</th><th></th></tr></thead>
+          <thead><tr><th>{{ t('Protocol') }}</th><th>{{ t('State') }}</th><th>{{ t('Environment') }}</th><th>{{ t('Hostname') }}</th><th>{{ t('Port') }}</th><th>{{ t('Certificate alerts') }}</th><th>{{ t('Progress') }}</th><th></th></tr></thead>
           <tbody>
-            <tr v-for="p in z.protocols" :key="p.protocol">
+            <tr v-for="p in z.protocols" :key="p.protocol" :data-testid="`row-${z.zone.id}-${p.protocol}`">
               <td><strong>{{ PROTOCOL_LABEL[p.protocol] }}</strong></td>
               <td>
                 <span class="badge" :class="stateBadge(p.status.state).cls"><span class="dot"></span>{{ t(stateBadge(p.status.state).label) }}</span>
                 <div class="hint">{{ t(convergence(p.status)) }}</div>
                 <div v-if="firstBlocker(p.status)" class="hint" style="color:var(--red)">{{ firstBlocker(p.status) }}</div>
               </td>
+              <td>{{ t(p.environment || 'production') }}</td>
               <td class="mono">{{ p.service_hostname || '—' }}</td>
               <td class="mono">{{ p.port }}</td>
               <td>{{ t('{w} / {c} days', { w: p.cert_warn_days, c: p.cert_critical_days }) }}</td>
               <td>
                 <span v-for="s in STAGES" :key="s" class="badge" :class="stageClass(stageState(p.status, s))" style="margin:0 4px 4px 0" :title="stageState(p.status, s)">{{ stageLabel(s) }}</span>
               </td>
-              <td class="row-actions"><button v-if="canConfigure" class="btn btn-sm" @click="edit(z, p)">{{ t('Settings') }}</button></td>
+              <td class="row-actions"><button v-if="canConfigure" class="btn btn-sm" data-testid="settings" @click="edit(z, p)">{{ t('Settings') }}</button></td>
             </tr>
           </tbody>
         </table>
@@ -167,16 +174,25 @@ onMounted(load)
         <div v-if="editing && editing.zoneId === z.zone.id" class="card" style="margin-top:12px">
           <div class="card-body">
             <h3>{{ PROTOCOL_LABEL[editing.protocol] }}</h3>
-            <label class="check"><input type="checkbox" v-model="editing.form.enabled" :disabled="!canEnable(authorization, editing.protocol) && !editing.form.enabled" /> {{ t('Enabled') }}</label>
-            <div v-if="!canEnable(authorization, editing.protocol)" class="hint">{{ t('Not authorized yet: the setting is saved but nothing is provisioned.') }}</div>
-            <div class="form-row"><label>{{ t('Service hostname') }}</label><input v-model="editing.form.service_hostname" placeholder="dns.example.net" /></div>
-            <div class="form-row"><label>{{ t('Port') }}</label><input v-model.number="editing.form.port" type="number" :disabled="editing.protocol === 'doq'" /></div>
+            <label class="check"><input type="checkbox" data-testid="enabled" v-model="editing.form.enabled" /> {{ t('Enabled (desired setting)') }}</label>
+            <div class="hint">{{ t('Saving records what you want. It never activates the protocol: that needs an administrator\'s authorization, a scope that covers the environment below, and every earlier step verified.') }}</div>
+            <div v-if="coverageNote(authorization, editing.protocol, editing.form.environment)" class="hint" data-testid="coverage" style="color:var(--amber)">{{ t(coverageNote(authorization, editing.protocol, editing.form.environment)) }}</div>
+            <div class="form-row"><label>{{ t('Environment') }}</label>
+              <select v-model="editing.form.environment" data-testid="environment"><option v-for="e in ENVIRONMENTS" :key="e" :value="e">{{ t(e) }}</option></select>
+            </div>
+            <div class="hint">{{ t('A TEST authorization only covers a zone marked test. A production zone needs a release authorization.') }}</div>
+            <div class="form-row"><label>{{ t('Service hostname') }}</label><input v-model="editing.form.service_hostname" data-testid="hostname" placeholder="dns.example.net" /></div>
+            <div class="form-row"><label>{{ t('Port') }}</label><input v-model.number="editing.form.port" data-testid="port" type="number" :disabled="editing.protocol === 'doq'" /></div>
             <div class="form-row"><label>{{ t('Warn when a certificate has this many days left') }}</label><input v-model.number="editing.form.cert_warn_days" type="number" min="1" max="365" /></div>
             <div class="form-row"><label>{{ t('Critical at this many days') }}</label><input v-model.number="editing.form.cert_critical_days" type="number" min="1" max="365" /></div>
             <div style="display:flex;gap:8px;margin-top:12px">
-              <button class="btn btn-primary" :disabled="busy" @click="save">{{ t('Save') }}</button>
-              <button class="btn" @click="editing = null">{{ t('Cancel') }}</button>
+              <button class="btn btn-primary" data-testid="save" :disabled="!!busy || formErrors.length > 0" @click="save">{{ t('Save') }}</button>
+              <button class="btn" data-testid="cancel" @click="editing = null">{{ t('Cancel') }}</button>
             </div>
+            <ul v-if="formErrors.length" data-testid="form-errors" class="hint" style="color:var(--red);margin:8px 0 0 16px">
+              <li v-for="m in formErrors" :key="m">{{ t(m) }}</li>
+            </ul>
+            <div v-if="editing.error" class="alert alert-error" data-testid="dialog-error" style="margin-top:8px">{{ editing.error }}</div>
           </div>
         </div>
 

@@ -131,3 +131,44 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm test
+
+  # R6.1: a real Chrome drives the built SPA served by the real backend (nothing mocked) through the
+  # complete Encrypted DNS workflow: configure before authorization, save without activating, choose the
+  # environment, authorize with TEST scope, and confirm the backend gates still hold.
+  browser:
+    name: browser e2e
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: pip install --require-hashes --no-deps -r backend/requirements.lock
+      - run: npm ci && npm run build
+        working-directory: frontend
+      - name: serve the built interface from the backend (throwaway keys, throwaway database)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp -r frontend/dist backend/static
+          export SECRET_KEY=$(python -c 'import secrets; print(secrets.token_urlsafe(48))')
+          export FERNET_KEY=$(python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())')
+          export ADMIN_PASSWORD=uitest-Passw0rd-123 DATABASE_URL=sqlite:////tmp/e2e.db
+          cd backend && nohup python -m uvicorn app.main:app --port 8000 > /tmp/uvicorn.log 2>&1 &
+          for i in $(seq 1 40); do curl -fsS http://127.0.0.1:8000/api/health >/dev/null 2>&1 && break; sleep 1; done
+          curl -fsS http://127.0.0.1:8000/api/health
+      - name: browser tests
+        working-directory: frontend
+        env:
+          E2E_PASSWORD: uitest-Passw0rd-123
+          E2E_CHROME: /usr/bin/google-chrome
+        run: |
+          google-chrome --version
+          npm run test:e2e
+      - if: failure()
+        run: tail -50 /tmp/uvicorn.log

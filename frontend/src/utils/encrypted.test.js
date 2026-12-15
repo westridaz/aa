@@ -78,3 +78,33 @@ test('the view never binds key material or credential fields', () => {
   }
   assert.ok(!src.includes('begin private key'))
 })
+
+// ---- R6.1: the settings form (desired setting) is never blocked by the missing authorization ----
+import { validateForm, coverageNote, ENVIRONMENTS } from './encrypted.js'
+
+const good = { enabled: true, environment: 'test', service_hostname: 'dns.example.net', port: 853, cert_warn_days: 14, cert_critical_days: 5 }
+
+test('a valid form has no errors for any protocol, enabled or not, authorized or not', () => {
+  for (const p of PROTOCOLS) {
+    assert.deepEqual(validateForm(p, good), [])
+    assert.deepEqual(validateForm(p, { ...good, enabled: false }), [])
+  }
+})
+
+test('the form explains what blocks Save', () => {
+  assert.match(validateForm('dot', { ...good, service_hostname: '' })[0], /required/)
+  assert.match(validateForm('dot', { ...good, service_hostname: '192.0.2.1' })[0], /not an IP/)
+  assert.match(validateForm('dot', { ...good, service_hostname: '*.example.net' })[0], /wildcard/)
+  assert.match(validateForm('dot', { ...good, cert_critical_days: 14 })[0], /lower than/)
+  assert.match(validateForm('dot', { ...good, environment: '' })[0], /environment/)
+  assert.deepEqual(ENVIRONMENTS, ['production', 'test'])
+})
+
+test('coverage notes never turn into permission: they only explain', () => {
+  const none = [{ protocol: 'dot', authorized: false }]
+  assert.match(coverageNote(none, 'dot', 'test'), /Not authorized yet/)
+  const testScope = [{ protocol: 'dot', authorized: true, scope: 'test' }]
+  assert.match(coverageNote(testScope, 'dot', 'production'), /does not cover a production zone/)
+  assert.equal(coverageNote(testScope, 'dot', 'test'), null)
+  assert.equal(coverageNote([{ protocol: 'dot', authorized: true, scope: 'release' }], 'dot', 'production'), null)
+})

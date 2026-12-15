@@ -47,8 +47,13 @@ export function firstBlocker(status) {
   return status.blockers[0]
 }
 
-// A protocol can be switched on only when the operator has authorized it; the server enforces the
-// same rule, this just avoids offering a button that cannot work.
+export const ENVIRONMENTS = ['production', 'test']
+
+// Enabling a protocol is only the DESIRED setting. It is always allowed to be saved (an administrator
+// configures first and authorizes afterwards); the server keeps every activation gate, so nothing is
+// provisioned until the operator authorizes the protocol, its scope covers the zone's environment and
+// every earlier step is verified. R6.1 fix: the form used to refuse "Enabled" before authorization.
+// isAuthorized only describes the current authorization; it must never disable the form.
 export function canEnable(authorization, protocol) {
   const a = (authorization || []).find((x) => x.protocol === protocol)
   return !!(a && a.authorized)
@@ -85,3 +90,29 @@ export function upgradeText(up) {
 // Fields that must never be rendered. The view filters nothing itself (the API already scrubs), but
 // this list backs the test that fails if the view ever binds one of them.
 export const FORBIDDEN_FIELDS = ['private_key', 'privkey', 'password', 'secret', 'token', 'pem']
+
+// Client-side check of the settings form, mirroring the server's rules so the operator sees the reason
+// next to the Save button. The server still validates everything; this returns [] when the form is saveable.
+export function validateForm(protocol, f) {
+  const out = []
+  const host = String(f.service_hostname || '').trim()
+  if (!host) out.push('The service hostname is required.')
+  else if (host.includes('*')) out.push('The service hostname cannot be a wildcard.')
+  else if (host.endsWith('.')) out.push('The service hostname must not end with a dot.')
+  else if (/^[0-9.]+$/.test(host) || host.includes(':')) out.push('The service hostname must be a DNS name, not an IP address.')
+  const port = Number(f.port)
+  if (f.port !== '' && f.port != null && (!Number.isInteger(port) || port < 1 || port > 65535)) out.push('The port must be between 1 and 65535.')
+  const warn = Number(f.cert_warn_days), crit = Number(f.cert_critical_days)
+  if (!Number.isInteger(warn) || warn < 1 || warn > 365 || !Number.isInteger(crit) || crit < 1 || crit > 365) out.push('The certificate thresholds must be between 1 and 365 days.')
+  else if (crit >= warn) out.push('The critical threshold must be lower than the warning threshold.')
+  if (!ENVIRONMENTS.includes(f.environment)) out.push('Choose the environment: test or production.')
+  return out
+}
+
+// What the operator needs to know about the authorization covering this zone's protocol, or null when it covers it.
+export function coverageNote(authorization, protocol, environment) {
+  const a = (authorization || []).find((x) => x.protocol === protocol)
+  if (!a || !a.authorized) return 'Not authorized yet. The setting is saved as desired; nothing is provisioned until an administrator authorizes it.'
+  if (a.scope === 'test' && environment !== 'test') return 'Only a TEST authorization exists, and it does not cover a production zone. Mark the zone as test, or authorize with release scope.'
+  return null
+}
