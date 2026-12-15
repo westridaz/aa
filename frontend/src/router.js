@@ -32,6 +32,7 @@ import Backup from './views/Backup.vue'
 import Audit from './views/Audit.vue'
 import Profile from './views/Profile.vue'
 import General from './views/General.vue'
+import NotFound from './views/NotFound.vue'
 
 const routes = [
   { path: '/login', name: 'login', component: Login, meta: { public: true } },
@@ -67,6 +68,8 @@ const routes = [
   { path: '/provision', name: 'provision', component: Provision, meta: { cap: 'provision' } },
   { path: '/profile', name: 'profile', component: Profile },
   { path: '/users', name: 'users', component: Users, meta: { admin: true } },
+  // Anything else is an unknown address: say so, instead of an empty layout. Authentication still applies (the guard below).
+  { path: '/:pathMatch(.*)*', name: 'not-found', component: NotFound },
 ]
 
 const router = createRouter({ history: createWebHistory(), routes })

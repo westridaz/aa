@@ -2,7 +2,7 @@
 the controlled retry and the guarantee that reading all of it changes nothing."""
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 from sqlmodel import select
 
@@ -163,7 +163,10 @@ def test_a_verified_zone_is_not_an_active_operation(client, session, zone, admin
 def test_an_agent_upgrade_in_flight_is_an_operation_with_its_own_three_stages(client, session, zone, admin_headers):
     prepared_zone(session, zone, proto="dot")
     ag = session.exec(select(Agent)).first()
-    ag.info = {**(ag.info or {}), "upgrade": {"from": "0.6.0-rc1-dev.a", "to": "0.6.0-rc1-dev.b", "phase": "installed", "at": "2026-12-15T12:00:00Z"}}
+    ag.info = {**(ag.info or {}), "upgrade": {"from": "0.6.0-rc1-dev.a", "to": "0.6.0-rc1-dev.b", "phase": "installed", "at": (datetime.now(timezone.utc) - timedelta(minutes=2)).isoformat()}}
+    # R6.2.5 (modified historical test): an upgrade is only "verifying" while the manager has a fresh observation of the
+    # agent; without one it is "unknown". The fixture now says the agent was just seen and the install was minutes ago (an install older than 30 minutes without confirmation is 'blocked').
+    ag.last_seen = datetime.now(timezone.utc)
     session.add(ag)
     session.commit()
     ops = [o for o in client.get(f"{BASE}/operations", headers=admin_headers).json()["operations"] if o["type"] == "agent_upgrade"]

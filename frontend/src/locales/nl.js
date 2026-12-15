@@ -2102,4 +2102,17 @@ export default {
   '{d} director(s) · {b} backend(s)': '{d} director(s) · {b} backend(s)',
   '{n} days left': 'nog {n} dagen',
   '{n} of {m}': '{n} van {m}',
+
+  // R6.2.5
+  'Go to the overview': 'Ga naar het overzicht',
+  'Hide internal health checks': 'Interne gezondheidscontroles verbergen',
+  'Last verified by the manager': 'Laatst gecontroleerd door de manager',
+  'No details page for this operation': 'Geen detailpagina voor deze bewerking',
+  'No host named "{name}" is known here. It may have been removed.': 'Er is hier geen host met de naam "{name}" bekend. Mogelijk is deze verwijderd.',
+  'Not verified by the manager yet': 'Nog niet gecontroleerd door de manager',
+  'Page not found': 'Pagina niet gevonden',
+  'The agent asks its own AdGuard Home for the root NS record every few seconds to prove DNS works. Only that exact query (loopback client, root name, type NS) is hidden.': 'De agent vraagt elke paar seconden aan zijn eigen AdGuard Home om het root-NS-record, om te bewijzen dat DNS werkt. Alleen exact die query (loopback-client, rootnaam, type NS) wordt verborgen.',
+  'The link may be out of date, or the page was moved.': 'De link is mogelijk verouderd of de pagina is verplaatst.',
+  'There is no page at this address:': 'Er is geen pagina op dit adres:',
+  'Upgrade recorded by the agent': 'Upgrade geregistreerd door de agent',
 }

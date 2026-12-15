@@ -8,5 +8,5 @@ defineProps({
 </script>
 
 <template>
-  <span class="badge" :class="{ offline: id == null }" :style="id != null ? zoneStyle(id) : null">{{ label }}</span>
+  <span class="badge" :class="id == null ? 'offline' : 'zone'" :style="id != null ? zoneStyle(id) : null">{{ label }}</span>
 </template>

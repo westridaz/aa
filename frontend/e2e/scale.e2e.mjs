@@ -361,3 +361,86 @@ test('SYNTHETIC screenshots: authorized/active/blocked provisioning and the dark
   const l = await open({ theme: 'light' })
   try { await shot(l.page, 'multi-zone-desktop-light') } finally { await l.ctx.close() }
 })
+
+// ---- R6.2.5 light theme -------------------------------------------------------------------------------------------
+// Real rendered colours, both themes, desktop and mobile, on the pages an operator uses. The data is the synthetic
+// multi-zone fixture above (written by seed_scale.py), so the screenshots made here are labelled synthetic.
+const PAGES = [['overview', '/'], ['hosts', '/hosts'], ['encrypted-dns', '/encrypted-dns']]
+const THEME_SELS = ['h1', '.nav-item', 'th', 'td', '.badge', '.btn:not(:disabled)', '.muted', '.hint', '.card-header h2', '.tab', '.chip', '.alert-error', 'a.btn']
+
+async function surfaces(page) {
+  return page.evaluate(() => {
+    const bg = (sel) => { const e = document.querySelector(sel); return e ? getComputedStyle(e).backgroundColor : null }
+    return { page: getComputedStyle(document.body).backgroundColor, sidebar: bg('.sidebar'), card: bg('.card'), head: bg('th') }
+  })
+}
+
+test('light theme: page, sidebar and cards are three different tones and none is pure white; dark is unchanged', async () => {
+  seedAll()
+  const l = await open({ theme: 'light' }, '/hosts')
+  try {
+    await l.page.locator('.card').first().waitFor()
+    const s = await surfaces(l.page)
+    assert.equal(new Set([s.page, s.sidebar, s.card]).size, 3, `layers are distinct: ${JSON.stringify(s)}`)
+    for (const [k, v] of Object.entries({ page: s.page, sidebar: s.sidebar, card: s.card })) assert.notEqual(v, 'rgb(255, 255, 255)', `${k} is not pure white`)
+    assert.equal(s.page, 'rgb(241, 244, 247)')
+    assert.equal(s.sidebar, 'rgb(232, 237, 242)')
+    assert.equal(s.card, 'rgb(250, 251, 252)')
+    assert.equal(s.head, 'rgb(233, 238, 244)', 'table headers are a band')
+    assert.equal(await l.page.evaluate(() => document.documentElement.getAttribute('data-theme')), 'light')
+  } finally { await l.ctx.close() }
+  const d = await open({ theme: 'dark' }, '/hosts')
+  try {
+    await d.page.locator('.card').first().waitFor()
+    const s = await surfaces(d.page)
+    assert.deepEqual([s.page, s.sidebar, s.card], ['rgb(10, 15, 24)', 'rgb(13, 20, 32)', 'rgb(17, 26, 39)'], 'the dark palette is unchanged')
+  } finally { await d.ctx.close() }
+})
+
+for (const theme of ['light', 'dark']) {
+  for (const [name, url] of PAGES) {
+    test(`${theme}: text is readable on ${name} (>= 4.5:1 on the real rendered colours)`, async () => {
+      seedAll()
+      const { ctx, page } = await open({ theme }, url)
+      try {
+        await page.locator('.card, .stat').first().waitFor()
+        await page.waitForTimeout(600)
+        const bad = []
+        for (const s of THEME_SELS) for (const r of await contrast(page, s)) if (r.ratio < 4.5) bad.push(`${s} "${r.text}" ${r.ratio.toFixed(2)}`)
+        assert.deepEqual(bad.slice(0, 12), [], `${theme} ${name}: low contrast`)
+        await shot(page, `theme-${name}-desktop-${theme}`)
+      } finally { await ctx.close() }
+    })
+  }
+}
+
+for (const theme of ['light', 'dark']) {
+  test(`${theme}: settings dialog, inputs and disabled controls are legible; mobile pages do not scroll sideways`, async () => {
+    seedAll()
+    const { ctx, page } = await open({ theme })
+    try {
+      await tab(page, 'TEST', 'management')
+      await page.getByTestId(`mgmt-edit-vip-${Z.TEST}`).click()
+      await page.getByTestId('mgmt-dialog').waitFor()
+      const bad = []
+      for (const s of ['.modal-header', '.modal label', '.modal .hint', '.modal .btn', '.modal input', '.modal textarea']) {
+        for (const r of await contrast(page, s)) if (r.ratio < 4.5) bad.push(`${s} "${r.text}" ${r.ratio.toFixed(2)}`)
+      }
+      assert.deepEqual(bad.slice(0, 8), [], `${theme} dialog`)
+      const input = await page.evaluate(() => { const e = document.querySelector('.modal input'); const s = getComputedStyle(e); return { bg: s.backgroundColor, border: s.borderColor } })
+      assert.notEqual(input.bg, input.border)
+      await shot(page, `theme-settings-dialog-desktop-${theme}`)
+      await page.keyboard.press('Escape')
+    } finally { await ctx.close() }
+    for (const [name, url] of PAGES) {
+      const m = await open({ theme, viewport: { width: 390, height: 844 } }, url)
+      try {
+        await m.page.locator('.card, .stat').first().waitFor()
+        await m.page.waitForTimeout(400)
+        const w = await m.page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth])
+        assert.ok(w[0] <= w[1] + 1, `${name} mobile ${theme} scrolls sideways: ${w}`)
+        await shot(m.page, `theme-${name}-mobile-${theme}`)
+      } finally { await m.ctx.close() }
+    }
+  })
+}

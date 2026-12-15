@@ -1,5 +1,6 @@
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, nextTick } from 'vue'
+import { useRoute } from 'vue-router'
 import { fmtDateTime } from '../format'
 import api from '../api'
 import { useAuth } from '../stores/auth'
@@ -9,6 +10,11 @@ import ZoneBadge from '../components/ZoneBadge.vue'
 import { t } from '../i18n'
 
 const auth = useAuth()
+const route = useRoute()
+// A link from the Active operations card names the host it is about (?host=<name>): it is marked and scrolled into view.
+const focusHost = computed(() => (typeof route.query.host === 'string' ? route.query.host : ''))
+const focusKnown = computed(() => !focusHost.value || agents.value.some((a) => a.name === focusHost.value))
+const loaded = ref(false)
 const agents = ref([])
 const zones = ref([])
 const msg = ref('')
@@ -198,7 +204,12 @@ async function remove(a) {
   }
 }
 
-onMounted(() => { load(); loadManifest() })
+onMounted(async () => {
+  await Promise.all([load(), loadManifest()])
+  loaded.value = true
+  await nextTick()
+  if (focusHost.value) document.querySelector('[data-focus="true"]')?.scrollIntoView({ block: 'center' })
+})
 </script>
 
 <template>
@@ -217,6 +228,7 @@ onMounted(() => { load(); loadManifest() })
   <div class="content">
     <div v-if="msg" class="alert alert-success" @click="msg = ''">{{ msg }}</div>
     <div v-if="error" class="alert alert-error" @click="error = ''">{{ error }}</div>
+    <div v-if="loaded && !focusKnown" class="alert alert-error" role="alert" data-testid="host-focus-missing">{{ t('No host named "{name}" is known here. It may have been removed.', { name: focusHost }) }}</div>
     <div class="card">
       <table class="stack">
         <thead><tr>
@@ -224,7 +236,7 @@ onMounted(() => { load(); loadManifest() })
           <th>{{ t('Load') }}</th><th>{{ t('Memory') }}</th><th>{{ t('Disk') }}</th><th>{{ t('Certificate') }}</th><th>{{ t('Last seen') }}</th><th></th>
         </tr></thead>
         <tbody>
-          <tr v-for="a in sorted" :key="a.id">
+          <tr v-for="a in sorted" :key="a.id" :class="{ focused: focusHost === a.name }" :data-focus="focusHost === a.name ? 'true' : null" :data-testid="`host-row-${a.name}`">
             <td class="c-status" :data-label="t('Status')"><span class="badge" :class="a.status"><span class="dot"></span>{{ t(a.status) }}</span></td>
             <td class="c-host" :data-label="t('Host')">
               <strong>{{ a.name }}</strong>
@@ -347,3 +359,8 @@ onMounted(() => { load(); loadManifest() })
     </template>
   </Modal>
 </template>
+
+<style scoped>
+/* The host a link from Active operations points at: a visible marker that does not rely on colour alone. */
+tr.focused { background: var(--green-light); box-shadow: inset 4px 0 0 var(--green); }
+</style>

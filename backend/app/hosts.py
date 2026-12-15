@@ -29,7 +29,7 @@ from datetime import datetime, timedelta, timezone
 
 from sqlmodel import Session, select
 
-from . import agent_bin, encrypted
+from . import agent_bin, encrypted, upgrade_check
 from .agent_client import AgentClient, AgentError
 from .capabilities import (
     CAP_IPVS_SERVICES, PeerAgent, capability_loss, missing_capabilities,
@@ -723,32 +723,48 @@ async def _confirm_upgrade_if_verified(client: AgentClient, plan: AgentPlan, out
     """Release the preserved previous binary only after a fresh runtime verification (R6.5).
 
     "Fresh" means this pass: the agent reports the shipped version as running, its
-    health answered, and every role it runs reports ``ready`` right now. Anything
-    else leaves the upgrade unconfirmed, so a crash-looping or degraded new binary
+    health answered, and every role it runs is working right now. Anything else
+    leaves the upgrade unconfirmed, so a crash-looping or degraded new binary
     is rolled back by the agent itself instead of being declared a success.
+
+    What "working" means is decided per role (``upgrade_check.role_ready``): a DNS backend is judged by its own
+    roles and never by director evidence, a director still needs keepalived and dnsdist to report ready. The result of
+    each pass is recorded in ``info["upgrade_check"]`` with the exact reason when it did not pass, so the dashboard
+    can say what an unconfirmed upgrade is waiting for instead of showing "verifying" for ever (R6.2.5).
     """
     info = outcome.info or {}
     upgrade = info.get("upgrade")
     if not isinstance(upgrade, dict) or upgrade.get("phase") != "installed":
         return
+
+    def record(ok: bool, reason: str | None) -> None:
+        if outcome.info is not None:
+            outcome.info["upgrade_check"] = {"ok": ok, "reason": reason, "checked_at": _now().isoformat(), "to": upgrade.get("to")}
+
     shipped = agent_bin.shipped_version()
-    if not shipped or str(info.get("agent_version") or "") != shipped or upgrade.get("to") != shipped:
-        return
+    if not shipped:
+        return record(False, "this manager ships no agent release to verify against")
+    running = str(info.get("agent_version") or "")
+    if running != shipped or upgrade.get("to") != shipped:
+        return record(False, f"the agent runs {running or 'an unknown version'}, the upgrade record targets {upgrade.get('to')}, this manager ships {shipped}")
     if artifact_differs(shipped, str((info.get("build") or {}).get("commit") or ""), shipped, agent_bin.release_commit()):
-        return  # the right version, but not the shipped artifact: never confirmed as if it were
+        return record(False, "the running build is not the shipped artifact")  # the right version, but never confirmed as if it were
     if not outcome.health:
-        return
+        return record(False, "the agent's health check did not answer")
     for role in info.get("roles") or []:
         try:
             status = await client.get_role(str(role))
-        except AgentError:
-            return
-        if (status or {}).get("state") != "ready":
-            return
+        except AgentError as exc:
+            return record(False, f"role {role} could not be read: {exc}")
+        ok, why = upgrade_check.role_ready(str(role), status)
+        if not ok:
+            return record(False, why)
     try:
         await client.confirm_upgrade()
     except AgentError as exc:
         logger.warning("could not confirm the upgrade of agent %s: %s", plan.name, exc)
+        return record(False, f"verified, but the confirmation could not be delivered: {exc}")
+    record(True, None)
 
 
 async def _renew_if_due(client: AgentClient, plan: AgentPlan, outcome: AgentOutcome) -> None:

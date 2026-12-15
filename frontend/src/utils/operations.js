@@ -90,3 +90,14 @@ export function anythingInProgress(zones, ops) {
 export function failureHeading(f) {
   return `${f.server} — ${f.title}`
 }
+
+// Where an operation's Details link goes. The destination is resolved against the router's own table, so a link the
+// application cannot open is reported (null) instead of being rendered as a link to a blank page. `router` is
+// injected so the rule is testable without a browser.
+export function operationTarget(o, router) {
+  const link = o && typeof o.link === 'string' ? o.link : ''
+  if (!link.startsWith('/') || link.startsWith('//')) return null   // never an external or protocol-relative address
+  const resolved = router.resolve(link)
+  if (!resolved.matched.length || resolved.name === 'not-found') return null
+  return resolved
+}

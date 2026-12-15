@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { opState, OP_STATE, progressText, stageView, ageSeconds, ageText, clocks, anythingInProgress, failureHeading, STAGE_ORDER, STAGE_LABEL } from './operations.js'
+import {
+  operationTarget, opState, OP_STATE, progressText, stageView, ageSeconds, ageText, clocks, anythingInProgress, failureHeading, STAGE_ORDER, STAGE_LABEL } from './operations.js'
 
 test('every operation state the backend can report has a label, and an unknown one is never shown as healthy', () => {
   for (const s of ['waiting', 'applying', 'verifying', 'provisioning', 'blocked', 'retrying', 'degraded', 'failed', 'rolling_back', 'withdrawing', 'complete', 'unknown']) {
@@ -74,4 +75,24 @@ test('polling runs fast while anything is in progress', () => {
 
 test('a failure heading names the server and the reason', () => {
   assert.equal(failureHeading({ server: 'TEST-DNS', title: 'AdGuard Home configuration schema rejected' }), 'TEST-DNS — AdGuard Home configuration schema rejected')
+})
+
+// R6.2.5: a Details link is only offered when the application can open it.
+const fakeRouter = (known) => ({
+  resolve: (p) => {
+    const path = p.split('?')[0]
+    return known.includes(path) ? { matched: [{}], name: path.slice(1) } : { matched: [{}], name: 'not-found' }
+  },
+})
+
+test('an operation link resolves against the router table, and an unknown route is not a link', () => {
+  const router = fakeRouter(['/hosts', '/encrypted-dns'])
+  assert.ok(operationTarget({ link: '/hosts?host=test-dns' }, router))
+  assert.ok(operationTarget({ link: '/encrypted-dns?zone=1&protocol=doh' }, router))
+  assert.equal(operationTarget({ link: '/agents' }, router), null, 'the old /agents link is no destination')
+  assert.equal(operationTarget({ link: 'https://evil.example/' }, router), null)
+  assert.equal(operationTarget({ link: '//evil.example/' }, router), null)
+  assert.equal(operationTarget({ link: 'javascript:alert(1)' }, router), null)
+  assert.equal(operationTarget({}, router), null)
+  assert.equal(operationTarget(null, router), null)
 })

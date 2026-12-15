@@ -7,11 +7,12 @@ time, no smoothing, no timestamp that was not observed.
 """
 from __future__ import annotations
 
-from datetime import datetime
+import urllib.parse
+from datetime import datetime, timezone
 
 from sqlmodel import Session, select
 
-from . import encrypted
+from . import encrypted, upgrade_check
 from .models import Agent, EncryptedZoneConfig, LoadBalancer, Server, SyncStatus, Zone
 
 STATES = ("waiting", "applying", "verifying", "provisioning", "blocked", "retrying", "degraded", "failed",
@@ -148,24 +149,60 @@ def _retry_summary(failures: list[dict]) -> dict:
             "next_auto_retry": min((f["next_auto_retry"] for f in held if f["next_auto_retry"]), default=None)}
 
 
-def upgrade_operations(session: Session) -> list[dict]:
+def _upgrade_view(ag: Agent, up: dict, now: datetime) -> dict | None:
+    """One agent upgrade in flight, or None when the record shows nothing in flight.
+
+    Only what was observed is shown: the upgrade record the agent reported, the manager's own last verification of the
+    runtime (``info["upgrade_check"]``, written by the reconcile pass) and the time the manager last heard from the
+    agent. A record is never completed here: it leaves the list only when the agent itself reports ``confirmed`` or
+    ``rolled_back`` (or a newer record replaces it), so the dashboard cannot invent success.
+    """
+    phase = up.get("phase")
+    if phase == "rolled_back":
+        # The agent itself restored the previous binary: a failed upgrade, shown with the agent's own reason until a
+        # newer upgrade record replaces it. Nothing here retries or reinstalls.
+        return {"type": "agent_upgrade", "zone": None, "zone_id": None, "protocol": None, "hostname": None, "port": None,
+                "agent": ag.name, "agent_id": ag.id, "state": "failed",
+                "reason": f"The agent rolled back to {up.get('from') or 'the previous version'}: {up.get('reason') or 'no reason was recorded'}",
+                "active": True, "last_observation": {"collected_at": _iso(ag.last_seen), "observed_at": up.get("at"), "verified_at": None},
+                "from_version": up.get("from"), "to_version": up.get("to"), "observed_at": up.get("at"),
+                "progress": {"done": 2, "total": 3, "percent": 67, "completed": ["prepared", "installed"], "current": "confirmed",
+                             "stages": ["prepared", "installed", "confirmed"]},
+                "failures": [], "affected": [ag.name], "retry": _retry_summary([]),
+                "link": "/hosts?host=" + urllib.parse.quote(ag.name, safe="")}
+    if phase not in ("prepared", "installed"):
+        return None
+    info = ag.info if isinstance(ag.info, dict) else {}
+    check = info.get("upgrade_check") if isinstance(info.get("upgrade_check"), dict) else None
+    if check and check.get("to") not in (None, up.get("to")):
+        check = None  # a verification of an earlier upgrade says nothing about this one
+    last_seen = ag.last_seen if ag.last_seen is None or ag.last_seen.tzinfo else ag.last_seen.replace(tzinfo=timezone.utc)
+    state, reason = upgrade_check.upgrade_state(phase=phase, started=upgrade_check.parse_time(up.get("at")), check=check,
+                                                last_seen=last_seen, now=now)
+    done = 1 if phase == "prepared" else 2
+    return {"type": "agent_upgrade", "zone": None, "zone_id": None, "protocol": None, "hostname": None, "port": None,
+            "agent": ag.name, "agent_id": ag.id, "state": state, "reason": reason, "active": True,
+            "last_observation": {"collected_at": _iso(ag.last_seen), "observed_at": up.get("at"),
+                                 "verified_at": (check or {}).get("checked_at")},
+            "from_version": up.get("from"), "to_version": up.get("to"), "observed_at": up.get("at"),
+            "progress": {"done": done, "total": 3, "percent": round(100 * done / 3),
+                         "completed": ["prepared", "installed"][:done], "current": "installed" if done == 1 else "confirmed",
+                         "stages": ["prepared", "installed", "confirmed"]},
+            "failures": [], "affected": [ag.name], "retry": _retry_summary([]),
+            # The Hosts page, with the affected host selected. There is no /agents page.
+            "link": "/hosts?host=" + urllib.parse.quote(ag.name, safe="")}
+
+
+def upgrade_operations(session: Session, now: datetime | None = None) -> list[dict]:
     """Agent upgrades in flight, from the agent's own upgrade record: prepared and installed are not
     finished until the manager confirms the runtime (confirmed) or the agent rolled back."""
+    now = now or encrypted._now()
     ops = []
     for ag in session.exec(select(Agent)).all():
         up = (ag.info or {}).get("upgrade") if isinstance(ag.info, dict) else None
-        if not isinstance(up, dict) or up.get("phase") not in ("prepared", "installed"):
-            continue
-        done = 1 if up["phase"] == "prepared" else 2
-        ops.append({"type": "agent_upgrade", "zone": None, "zone_id": None, "protocol": None, "hostname": None, "port": None,
-                    "agent": ag.name, "state": "applying" if up["phase"] == "prepared" else "verifying",
-                    "reason": None, "active": True,
-                    "last_observation": {"collected_at": _iso(ag.last_seen), "observed_at": up.get("at")},
-                    "from_version": up.get("from"), "to_version": up.get("to"), "observed_at": up.get("at"),
-                    "progress": {"done": done, "total": 3, "percent": round(100 * done / 3),
-                                 "completed": ["prepared", "installed"][:done], "current": "installed" if done == 1 else "confirmed",
-                                 "stages": ["prepared", "installed", "confirmed"]},
-                    "failures": [], "affected": [ag.name], "retry": _retry_summary([]), "link": "/agents"})
+        view = _upgrade_view(ag, up, now) if isinstance(up, dict) else None
+        if view:
+            ops.append(view)
     return ops
 
 
@@ -175,5 +212,5 @@ def active_operations(session: Session, now: datetime | None = None) -> dict:
     ops = []
     for z in session.exec(select(Zone).order_by(Zone.name)).all():
         ops.extend(o for o in zone_operations(session, z, now, grants) if o["active"])
-    ops.extend(upgrade_operations(session))
+    ops.extend(upgrade_operations(session, now))
     return {"operations": ops, "idle": not ops, "server_time": _iso(now)}

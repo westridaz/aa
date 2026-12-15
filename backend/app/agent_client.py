@@ -79,15 +79,17 @@ class AgentClient:
         return await self._request("GET", "/v1/health")
 
     # ---- roles ----------------------------------------------------------- #
+    # The agent routes roles with hyphens (/v1/ipvs-backend) while its role names use underscores (ipvs_backend, which is
+    # what /v1/info lists). Both spellings are accepted here, so a role name taken from /v1/info can be used as it is.
     async def put_role(self, role: str, spec: dict) -> dict:
-        return await self._request("PUT", f"/v1/{role}", json=spec)
+        return await self._request("PUT", f"/v1/{role.replace('_', '-')}", json=spec)
 
     async def get_role(self, role: str) -> dict:
-        return await self._request("GET", f"/v1/{role}")
+        return await self._request("GET", f"/v1/{role.replace('_', '-')}")
 
     async def retry(self, role: str) -> dict:
         """End a held deterministic failure of one role for one attempt (R6.2.2)."""
-        return await self._request("POST", f"/v1/{role}/retry")
+        return await self._request("POST", f"/v1/{role.replace('_', '-')}/retry")
 
     async def adguard_update(self) -> dict:
         return await self._request("POST", "/v1/adguard/update")

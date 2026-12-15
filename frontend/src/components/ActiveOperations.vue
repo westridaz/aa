@@ -5,12 +5,15 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import api from '../api'
 import { t } from '../i18n'
+import { useRouter } from 'vue-router'
 import { createPoller } from '../utils/poll'
-import { opState, TYPE_LABEL, STAGE_LABEL, progressText, ageSeconds, ageText } from '../utils/operations'
+import { opState, TYPE_LABEL, STAGE_LABEL, progressText, ageSeconds, ageText, operationTarget } from '../utils/operations'
 import { PROTOCOL_LABEL } from '../utils/encrypted'
 import { useAuth } from '../stores/auth'
 
 const auth = useAuth()
+const router = useRouter()
+const target = (o) => operationTarget(o, router)
 const canRetry = computed(() => auth.can('load_balancers'))
 const retrying = ref('')
 const retryMsg = ref('')
@@ -84,7 +87,14 @@ const retryText = (r) => {
         <div v-if="o.reason" class="op-reason" data-testid="op-reason"><strong v-if="['blocked', 'failed'].includes(o.state)">{{ t('Why it is blocked') }}: </strong>{{ o.reason }}</div>
         <div v-if="o.affected?.length" class="muted">{{ t('Affected') }}: {{ o.affected.join(', ') }}</div>
         <div v-if="retryText(o.retry)" class="muted" data-testid="op-retry">{{ retryText(o.retry) }}</div>
-        <div class="muted op-obs">
+        <div v-if="o.type === 'agent_upgrade'" class="muted op-obs" data-testid="op-upgrade-evidence">
+          <div>{{ t('Version') }}: <span class="mono">{{ o.from_version || '?' }}</span> → <span class="mono">{{ o.to_version || '?' }}</span></div>
+          <div v-if="o.observed_at">{{ t('Upgrade recorded by the agent') }}: {{ age(o.observed_at) }}</div>
+          <div v-if="o.last_observation?.verified_at">{{ t('Last verified by the manager') }}: {{ age(o.last_observation.verified_at) }}</div>
+          <div v-else>{{ t('Not verified by the manager yet') }}</div>
+          <div v-if="o.last_observation?.collected_at">{{ t('Last collected by the manager') }}: {{ age(o.last_observation.collected_at) }}</div>
+        </div>
+        <div v-else class="muted op-obs">
           <template v-if="o.last_observation?.observed_at">{{ t('Last runtime observation') }}: {{ age(o.last_observation.observed_at) }}</template>
           <template v-else-if="o.last_observation?.collected_at">{{ t('Last collected by the manager') }}: {{ age(o.last_observation.collected_at) }} · {{ t('no runtime observation reported') }}</template>
           <template v-else>{{ t('No observation yet') }}</template>
@@ -92,7 +102,8 @@ const retryText = (r) => {
         <div v-if="o.withdrawal && o.withdrawal.state" class="muted" data-testid="op-withdrawal">{{ t('Withdrawal') }}: {{ o.withdrawal.state === 'in_progress' ? t('in progress') : o.withdrawal.state === 'blocked' ? t('blocked') : o.withdrawal.state }}</div>
         <div class="op-actions">
           <button v-if="o.retry?.held && o.zone_id && canRetry" class="btn btn-sm btn-primary" :disabled="!!retrying" :data-testid="`op-retry-${o.protocol}`" @click="retryOp(o)">{{ t('Retry now') }}</button>
-        <router-link class="btn btn-sm" :to="o.link" :data-testid="`op-link-${o.protocol || o.agent}`">{{ t('Details') }}</router-link>
+        <router-link v-if="target(o)" class="btn btn-sm" :to="target(o)" :data-testid="`op-link-${o.protocol || o.agent}`">{{ t('Details') }}</router-link>
+        <span v-else class="muted" :data-testid="`op-nolink-${o.protocol || o.agent}`">{{ t('No details page for this operation') }}</span>
         </div>
       </li>
     </ul>

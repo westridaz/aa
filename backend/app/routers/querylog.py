@@ -55,6 +55,18 @@ def _parse_time(value) -> datetime:
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
 
 
+def is_internal_health_check(client_ip: str, name, qtype) -> bool:
+    """The DoH gateway's readiness probe (agent/internal/dohgw/server.go selfForward), and nothing else.
+
+    The agent sends a root-zone NS query ("." type NS) through its own forwarding path every five seconds, so the
+    query reaches AdGuard Home over loopback. The signature is all three together: a loopback client, the root name
+    (AdGuard reports it as "." or an empty name) and type NS. A genuine query from the host itself for any other name
+    or type, or a root NS query from any other client, is never matched.
+    """
+    return (str(client_ip or "").strip() in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+            and str(name or "").strip() in ("", ".") and str(qtype or "").upper() == "NS")
+
+
 async def _fetch(srv: dict, params: dict) -> tuple[dict, list]:
     # Client construction can raise (bad pinned cert / bad FERNET_KEY); keep it
     # inside the try so one broken server can't 500 the whole query log.
@@ -85,6 +97,7 @@ async def query_log(
     search: str | None = Query(default=None),
     response_status: str = Query(default="all"),
     limit: int = Query(default=100, ge=1, le=500),
+    hide_internal: bool = Query(default=False, description="Hide the agent's own health-check queries (loopback, root NS)."),
 ):
     with Session(engine) as session:
         stmt = select(Server).where(Server.enabled == True)  # noqa: E712
@@ -100,7 +113,8 @@ async def query_log(
             for s in session.exec(stmt).all()
         ]
 
-    params: dict = {"limit": limit}
+    # Hiding removes rows after AdGuard applied its limit, so ask for the most it allows and trim afterwards.
+    params: dict = {"limit": 500 if hide_internal else limit}
     if search:
         params["search"] = search
     if response_status and response_status != "all":
@@ -119,6 +133,7 @@ async def query_log(
             results.append(item)
 
     entries = []
+    internal_seen = 0
     for srv, data in results:
         for e in data:
             if not isinstance(e, dict):
@@ -131,7 +146,13 @@ async def query_log(
             client_ip = e.get("client") or ""
             # Prefer a friendly client name (rDNS / configured client) over the bare IP.
             client_name = (e.get("client_info") or {}).get("name") or e.get("client_id") or ""
+            internal = is_internal_health_check(client_ip, host, q.get("type"))
+            if internal:
+                internal_seen += 1
+                if hide_internal:
+                    continue
             entries.append({
+                "internal": internal,
                 "server_id": srv["id"],
                 "server": srv["name"],
                 "time": e.get("time"),
@@ -148,4 +169,5 @@ async def query_log(
             })
 
     entries.sort(key=lambda x: _parse_time(x["time"]), reverse=True)
-    return {"entries": entries[:limit], "servers_queried": len(targets), "total_fetched": len(entries)}
+    return {"entries": entries[:limit], "servers_queried": len(targets), "total_fetched": len(entries),
+            "internal_health_checks": internal_seen, "hide_internal": hide_internal}

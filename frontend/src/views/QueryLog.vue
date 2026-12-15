@@ -90,6 +90,10 @@ async function loadFilters() {
   servers.value = s.data
 }
 
+// Optional, off by default: hide the agent's own readiness probe (loopback client, root name, type NS). Anything else stays.
+const hideInternal = ref((() => { try { return localStorage.getItem('querylog-hide-internal') === '1' } catch { return false } })())
+watch(hideInternal, (v) => { try { localStorage.setItem('querylog-hide-internal', v ? '1' : '0') } catch { /* private mode */ } load() })
+
 let inFlight = false
 async function load(silent = false) {
   if (silent === true && inFlight) return
@@ -97,12 +101,13 @@ async function load(silent = false) {
   if (silent !== true) loading.value = true
   try {
     const params = { response_status: status.value, limit: limit.value }
+    if (hideInternal.value) params.hide_internal = true
     if (filterZone.value) params.zone_id = Number(filterZone.value)
     if (filterServer.value) params.server_id = Number(filterServer.value)
     if (search.value.trim()) params.search = search.value.trim()
     const { data } = await api.get('/querylog', { params })
     entries.value = data.entries
-    meta.value = { servers_queried: data.servers_queried, total_fetched: data.total_fetched }
+    meta.value = { servers_queried: data.servers_queried, total_fetched: data.total_fetched, internal: data.internal_health_checks || 0 }
   } catch (e) {
     if (silent !== true) throw e // a background refresh just tries again
   } finally {
@@ -171,6 +176,10 @@ onMounted(async () => { await loadFilters(); await load(); setLiveTimer() })
           <option :value="200">200</option><option :value="500">500</option>
         </select>
       </div>
+      <label class="muted" style="display:inline-flex;align-items:center;gap:6px" :title="t('The agent asks its own AdGuard Home for the root NS record every few seconds to prove DNS works. Only that exact query (loopback client, root name, type NS) is hidden.')">
+        <input type="checkbox" v-model="hideInternal" data-testid="hide-internal" style="width:auto" />
+        {{ t('Hide internal health checks') }}<span v-if="meta.internal" data-testid="internal-count">&nbsp;({{ meta.internal }})</span>
+      </label>
       <span class="muted">
         {{ t('{n} shown', { n: entries.length }) }} · {{ tn('{n} server', '{n} servers', meta.servers_queried) }}
         <button class="link-btn" @click="resetWidths">{{ t('reset columns') }}</button>
