@@ -222,19 +222,28 @@ jobs:
                   try: importlib.import_module(t)
                   except Exception as e: bad.append((d.metadata['Name'], t, repr(e)[:120]))
           print('import failures:', bad); raise SystemExit(1 if bad else 0)"
-      - name: the application starts and answers without pip
+      - name: the application starts and answers without pip (throwaway keys and password, throwaway database)
         run: |
           set -euo pipefail
-          docker run -d --name app -e DATABASE_URL=sqlite:////tmp/t.db -p 18000:8000 --user 0:0 "${{ steps.ref.outputs.image }}" >/dev/null
+          SK=$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')
+          FK=$(docker run --rm --entrypoint python "${{ steps.ref.outputs.image }}" -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())')
+          # The default entrypoint and command are used unchanged, so the entrypoint, uvicorn and the secure-configuration check all run.
+          docker run -d --name app -e SECRET_KEY="$SK" -e FERNET_KEY="$FK" -e ADMIN_PASSWORD="uitest-Passw0rd-123" -e DATABASE_URL=sqlite:////tmp/t.db \
+            -p 18000:8000 "${{ steps.ref.outputs.image }}" >/dev/null
+          code=000
           for i in $(seq 1 40); do code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18000/api/health || true); [ "$code" = 200 ] && break; sleep 2; done
           docker logs app 2>&1 | tail -15
           [ "$code" = 200 ] && echo "health 200 without pip" || { echo "health $code"; exit 1; }
-          curl -fsS http://127.0.0.1:18000/api/agents/download/manifest | head -c 400 || true; echo
-          docker exec app python -c "
-          import urllib.request, json
-          m = json.load(urllib.request.urlopen('http://127.0.0.1:8000/api/agents/download/manifest', timeout=5))
-          print('manifest served, version', m.get('version'), 'rejected', m.get('rejected'))
+          # The image's own HEALTHCHECK command, run inside the container.
+          docker exec app python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=4).status == 200 else 1)"
+          echo "the image HEALTHCHECK command succeeds"
+          [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18000/)" = 200 ] && echo "the web interface is served"
+          curl -fsS http://127.0.0.1:18000/api/agents/download/manifest | python3 -c "
+          import json, sys
+          m = json.load(sys.stdin)
+          print('manifest served: version', m.get('version'), 'files', sorted((m.get('files') or {}).keys()), 'rejected', m.get('rejected'))
           assert m.get('files') and not m.get('rejected')"
+          docker rm -f app >/dev/null
       - name: the image carries no private keys or credentials files
         run: |
           set -euo pipefail
@@ -248,6 +257,16 @@ jobs:
           docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v /tmp/trivy-cache:/root/.cache aquasec/trivy:0.58.1 \
             image --scanners vuln --vuln-type os,library --format json --quiet "${{ steps.ref.outputs.image }}" > /tmp/trivy-all.json
           python3 .github/scripts/trivy_register.py /tmp/trivy-all.json docs/release/finding-register.json
+      - name: keep the complete unfiltered reports with the run
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-security-reports
+          path: |
+            /tmp/trivy-all.json
+            /tmp/image-dists.txt
+            /tmp/agent-bin/manifest.json
+          if-no-files-found: warn
       # Last on purpose: every other check still runs and reports when the gate is red.
       - name: Trivy, gate (any fixable HIGH or CRITICAL fails; nothing is ignored)
         run: |
