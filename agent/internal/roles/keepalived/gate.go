@@ -36,7 +36,9 @@ import (
 	"strings"
 	"time"
 
+	"adguard-admin/agent/internal/activation"
 	"adguard-admin/agent/internal/capabilities"
+	"adguard-admin/agent/internal/config"
 )
 
 const (
@@ -172,7 +174,12 @@ func ServiceProblems(conf, listing string, supported func(string) bool) []string
 	var problems []string
 	for _, c := range requiresOf(conf) {
 		if !supported(c) {
-			problems = append(problems, "this agent build does not support the required capability "+c)
+			if inArtifact(c) {
+				// The build contains it; what is missing is a valid operator authorization right now.
+				problems = append(problems, "the required capability "+c+" is not authorized: no valid, unexpired operator authorization in the activation store")
+			} else {
+				problems = append(problems, "this agent build does not support the required capability "+c)
+			}
 		}
 	}
 	model, err := parseConf(conf)
@@ -194,10 +201,27 @@ func ServiceProblems(conf, listing string, supported func(string) bool) []string
 // VerifyServicesCLI is `adguard-admin-agent verify-services [--conf path]`, the
 // body of the chk_services script. It returns nil only when the required service
 // set is complete on this host right now.
+//
+// keepalived runs it as a separate process, so nothing the long-running agent
+// holds in memory exists here. The operator's authorization is read from the
+// persisted store (--state-dir, default the agent's state directory) before any
+// capability is evaluated; a missing, expired, revoked, malformed or untrusted
+// store authorizes nothing, so a configuration that needs an encrypted protocol
+// fails (hard FAULT) while a plain-DNS configuration is unaffected.
 func VerifyServicesCLI(args []string) error {
 	conf := ConfPath
+	state := os.Getenv("AGENT_STATE_DIR")
+	if state == "" {
+		state = config.DefaultStateDir
+	}
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
+		case "--state-dir":
+			if i+1 >= len(args) {
+				return errors.New("--state-dir needs a path")
+			}
+			state = args[i+1]
+			i++
 		case "--conf":
 			if i+1 >= len(args) {
 				return errors.New("--conf needs a path")
@@ -212,14 +236,49 @@ func VerifyServicesCLI(args []string) error {
 	if err != nil {
 		return fmt.Errorf("cannot read %s: %w", conf, err)
 	}
+	// The persisted authorization, loaded fresh in this process. A failure to load leaves the set
+	// empty (nothing authorized) and is reported only when the configuration needs an encrypted kind.
+	st := &activation.Store{Path: activation.PathIn(config.Dirs{State: state})}
+	loadErr := st.Load()
+	activation.Install(st)
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "ipvsadm", "-Ln").Output()
+	ipv := exec.CommandContext(ctx, "ipvsadm", "-Ln")
+	ipv.WaitDelay = time.Second // a hung ipvsadm (or one that leaves a child holding the pipe) cannot outlive keepalived's script timeout
+	out, err := ipv.Output()
 	if err != nil {
 		return fmt.Errorf("cannot read the IPVS table: %w", err)
 	}
-	if problems := ServiceProblems(string(raw), string(out), capabilitySupported); len(problems) > 0 {
+	problems := ServiceProblems(string(raw), string(out), capabilitySupported)
+	if loadErr != nil && needsEncrypted(string(raw)) {
+		problems = append(problems, "the operator authorization store cannot be trusted: "+loadErr.Error())
+	}
+	if len(problems) > 0 {
 		return errors.New(strings.Join(problems, "; "))
 	}
 	return nil
+}
+
+// inArtifact reports whether this binary contains the capability at all.
+func inArtifact(c string) bool {
+	for _, a := range capabilities.Artifact() {
+		if a == c {
+			return true
+		}
+	}
+	return false
+}
+
+// needsEncrypted reports whether the configuration declares an encrypted-protocol capability,
+// the only thing the operator authorization decides. A plain-DNS configuration is judged
+// without it, so a damaged store never takes plain DNS down.
+func needsEncrypted(conf string) bool {
+	for _, c := range requiresOf(conf) {
+		for _, k := range kinds {
+			if k.encrypted && k.capability == c {
+				return true
+			}
+		}
+	}
+	return false
 }

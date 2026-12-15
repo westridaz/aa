@@ -308,7 +308,19 @@ func (g *gw) h2client() *http.Client {
 // raw sends bytes over a verified TLS connection and returns the response head and body.
 func (g *gw) raw(t *testing.T, request string) string {
 	t.Helper()
-	conn, err := tls.Dial("tcp", g.addr, &tls.Config{ServerName: testName, RootCAs: g.pki.caPool, NextProtos: []string{"http/1.1"}})
+	// A previous request in the same test may still be counted against MaxConnsPerIP while the server
+	// finishes closing it, in which case this dial is refused at the handshake (EOF). That is a timing
+	// property of the test, not of the limit under test, so retry for a bounded time (2 s). The security
+	// assertions are made on the response; a connection that is never accepted still fails the test.
+	var conn *tls.Conn
+	var err error
+	for i := 0; i < 40; i++ {
+		conn, err = tls.Dial("tcp", g.addr, &tls.Config{ServerName: testName, RootCAs: g.pki.caPool, NextProtos: []string{"http/1.1"}})
+		if err == nil {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

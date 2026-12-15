@@ -26,6 +26,7 @@ import (
 	"sort"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"adguard-admin/agent/internal/config"
@@ -103,16 +104,62 @@ func (s *Store) now() time.Time {
 // Path returns the file location under the agent's state directory.
 func PathIn(d config.Dirs) string { return filepath.Join(d.State, "activation.json") }
 
-// Load reads the file. A missing file is an empty set; a corrupt one is an error
-// and leaves the set empty (fail closed).
+// validateShape checks everything about a stored grant except the clock: a known
+// protocol, a known scope, an id and an expiry. An expired grant is well-formed
+// (it is simply not in force); a malformed one means the file cannot be trusted.
+func (g Grant) validateShape() error {
+	known := false
+	for _, k := range Kinds {
+		known = known || k == g.Kind
+	}
+	switch {
+	case !known:
+		return fmt.Errorf("unknown protocol %q", g.Kind)
+	case g.Scope != ScopeTest && g.Scope != ScopeRelease:
+		return fmt.Errorf("%s: unknown scope %q", g.Kind, g.Scope)
+	case g.ID == "" || len(g.ID) > 64:
+		return fmt.Errorf("%s: missing or oversized authorization id", g.Kind)
+	case g.Expires.IsZero():
+		return fmt.Errorf("%s: no expiry", g.Kind)
+	}
+	return nil
+}
+
+// checkFile refuses a store another user could have written: it must be a regular
+// file that is not group- or world-writable and is owned by root or by the
+// current user (the standalone verifier runs as root under keepalived).
+func checkFile(path string) error {
+	fi, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !fi.Mode().IsRegular() {
+		return fmt.Errorf("activation file %s is not a regular file", path)
+	}
+	if fi.Mode().Perm()&0o022 != 0 {
+		return fmt.Errorf("activation file %s is writable by group or others (mode %o)", path, fi.Mode().Perm())
+	}
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok && st.Uid != 0 && int(st.Uid) != os.Getuid() {
+		return fmt.Errorf("activation file %s is owned by uid %d", path, st.Uid)
+	}
+	return nil
+}
+
+// Load reads the file. A missing file is an empty set; a corrupt, malformed or
+// untrusted one is an error and leaves the set empty (fail closed). Both the
+// long-running agent and the standalone verifier (a separate process started by
+// keepalived) load it this way, so they cannot disagree about what is authorized.
 func (s *Store) Load() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.grants = map[string]Grant{}
-	raw, err := os.ReadFile(s.Path)
-	if errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Lstat(s.Path); errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
+	if err := checkFile(s.Path); err != nil {
+		return err
+	}
+	raw, err := os.ReadFile(s.Path)
 	if err != nil {
 		return err
 	}
@@ -120,9 +167,14 @@ func (s *Store) Load() error {
 	if err := json.Unmarshal(raw, &list); err != nil {
 		return fmt.Errorf("activation file is corrupt: %w", err)
 	}
+	loaded := map[string]Grant{}
 	for _, g := range list {
-		s.grants[g.Kind] = g
+		if err := g.validateShape(); err != nil {
+			return fmt.Errorf("activation file is corrupt: %w", err)
+		}
+		loaded[g.Kind] = g
 	}
+	s.grants = loaded
 	return nil
 }
 

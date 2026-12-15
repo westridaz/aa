@@ -828,6 +828,8 @@ func (r *Role) Status(ctx context.Context, spec any, c roles.Common) (any, error
 			}
 			out["service_model"] = "explicit"
 			out["applied_services"] = applied
+			// R6.2: evidence gathered the way keepalived gathers it, not by this process alone.
+			out["runtime"] = r.runtimeEvidence(ctx, s)
 		}
 	}
 	if ct := r.txnStatus(); ct != nil {
