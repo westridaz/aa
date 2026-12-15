@@ -139,6 +139,8 @@ jobs:
           docker cp "$c:/app/agent-bin" /tmp/agent-bin; docker rm "$c" >/dev/null
           cd /tmp/agent-bin; ls -l
           rev=$(docker image inspect "${{ steps.ref.outputs.image }}" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')
+          # the agent build stamp: release/AGENT_COMMIT when present (see release/README.md), else the image revision
+          if [ -s "$GITHUB_WORKSPACE/release/AGENT_COMMIT" ]; then rev=$(tr -d ' \n' < "$GITHUB_WORKSPACE/release/AGENT_COMMIT"); echo "agent build stamp from release/AGENT_COMMIT: $rev"; fi
           [ -n "$rev" ] || { rev=$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD); echo "image has no revision label; using the checked-out commit $rev"; }
           GOV="go$(tr -d ' \n' < "$GITHUB_WORKSPACE/agent/GO_VERSION")" REV="$rev" python3 - <<'PY'
           import hashlib, json, os, sys
