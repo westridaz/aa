@@ -276,7 +276,11 @@ test('dialogs, unsaved edits and scroll position survive refreshes', async () =>
     assert.equal(await page.getByTestId('hostname').inputValue(), 'typed-but-not-saved.example.net', 'the unsaved edit was not overwritten')
     assert.equal(await page.getByTestId('save').isVisible(), true, 'the dialog stayed open')
     const y2 = await page.evaluate(() => document.scrollingElement.scrollTop || document.querySelector('.content')?.scrollTop || 0)
-    assert.equal(y2, y, 'the scroll position did not move')
+    // R6.2.4 (modified historical assertion): was an exact equality. When the seeded state changes, content above the
+    // viewport can change height by a fraction of a line and Chrome's scroll anchoring then shifts scrollTop by a
+    // couple of pixels so that the VISIBLE content stays where it was (seen in CI: 1934 -> 1932). The page must not
+    // jump; a few pixels of anchoring is not a jump.
+    assert.ok(Math.abs(y2 - y) <= 8, `the scroll position did not move (was ${y}, now ${y2})`)
     await page.getByTestId('cancel').click()
   } finally { await ctx.close() }
 })

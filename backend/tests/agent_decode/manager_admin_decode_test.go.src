@@ -19,7 +19,7 @@ func TestManagerGeneratedAdminSpecsAreAcceptedByTheAgent(t *testing.T) {
 	if dir == "" {
 		t.Skip("MANAGER_SPEC_EXPORT is not set")
 	}
-	files, _ := filepath.Glob(filepath.Join(dir, "admin-*.json"))
+	files, _ := filepath.Glob(filepath.Join(dir, "admin", "*.json"))
 	if len(files) < 5 {
 		t.Fatalf("expected the manager's exported admin specs, found %d in %s", len(files), dir)
 	}

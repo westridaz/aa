@@ -29,8 +29,10 @@ CAPS = ["ipvs.services.v1", "admin-access.v1"]
 def export(name, spec):
     d = os.environ.get("MANAGER_SPEC_EXPORT")
     if d and spec is not None:
+        # a subdirectory: the R6.2.3 keepalived decode test reads every *.json directly inside the export directory
+        d = os.path.join(d, "admin")
         os.makedirs(d, exist_ok=True)
-        with open(os.path.join(d, f"admin-{name}.json"), "w") as fh:
+        with open(os.path.join(d, f"{name}.json"), "w") as fh:
             json.dump(spec, fh, sort_keys=True)
 
 
