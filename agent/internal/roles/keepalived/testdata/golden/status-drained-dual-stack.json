@@ -58,6 +58,27 @@
   },
   "last_change": "2026-12-13T11:00:00Z",
   "message": "",
+  "runtime": {
+    "checked_at": "2026-12-13T12:00:00Z",
+    "eligibility": {
+      "reason": "the agent executable the track script runs was not found",
+      "source": "standalone-process",
+      "state": "unknown"
+    },
+    "keepalived_active": true,
+    "vip": {
+      "ipv4": {
+        "configured": true,
+        "owner": true
+      },
+      "ipv6": {
+        "configured": true,
+        "owner": true
+      }
+    },
+    "vrrp_state": "unknown",
+    "vrrp_state_source": "derived"
+  },
   "state": "ready",
   "version": "2.2.8",
   "vip6_owner": true,

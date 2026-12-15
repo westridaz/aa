@@ -828,9 +828,14 @@ func (r *Role) Status(ctx context.Context, spec any, c roles.Common) (any, error
 			}
 			out["service_model"] = "explicit"
 			out["applied_services"] = applied
-			// R6.2: evidence gathered the way keepalived gathers it, not by this process alone.
-			out["runtime"] = r.runtimeEvidence(ctx, s)
 		}
+	}
+	// R6.2.1: runtime evidence (standalone gate result, per-family VIP ownership, derived VRRP state) is
+	// reported for EVERY enabled director configuration, legacy plain-DNS IPVS included. It does not depend
+	// on the explicit service model or on any encrypted protocol being activated; the explicit-model
+	// verification fields above stay conditional. It is gathered fresh on each status request.
+	if s.VIP != "" || s.VIP6 != "" {
+		out["runtime"] = r.runtimeEvidence(ctx, s)
 	}
 	if ct := r.txnStatus(); ct != nil {
 		// Only present once a configuration transaction has run, so a status taken
