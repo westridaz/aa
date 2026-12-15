@@ -187,3 +187,26 @@ def test_every_backup_carries_a_sha256_and_a_changed_one_is_not_restored(session
 def test_the_status_reports_free_space(client, admin_headers):
     d = client.get("/api/backups", headers=admin_headers).json()["disk"]
     assert d["total"] > d["free"] > 0
+
+
+def test_a_file_that_declares_a_virtual_table_is_refused_before_anything_touches_it(tmp_path):
+    """The system SQLite has unfixed FTS5 and changeset flaws (R6.1 finding register): an uploaded file with a
+    virtual table is never opened beyond reading its schema, and the refusal comes before the integrity check."""
+    import sqlite3
+    p = tmp_path / "evil.db"
+    c = sqlite3.connect(p)
+    try:
+        c.execute("CREATE VIRTUAL TABLE docs USING fts5(body)")
+    except sqlite3.OperationalError:
+        c.execute("CREATE VIRTUAL TABLE docs USING fts4(body)")   # a build without FTS5
+    c.commit()
+    c.close()
+    with pytest.raises(backup.BackupError, match="virtual table"):
+        backup._check_sqlite(p)
+    plain = tmp_path / "plain.db"
+    c = sqlite3.connect(plain)
+    c.execute("create table t(a)")
+    c.commit()
+    c.close()
+    with pytest.raises(backup.BackupError, match="not a backup made by this app"):
+        backup._check_sqlite(plain)

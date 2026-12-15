@@ -181,6 +181,21 @@ jobs:
           for n in ('pip', 'setuptools', 'pkg_resources', 'wheel', 'ensurepip'):
               assert importlib.util.find_spec(n) is None, n
           print('none of pip, setuptools, pkg_resources, wheel, ensurepip is importable')"
+      - name: evidence for the applicability statements in the finding register
+        run: |
+          set -euo pipefail
+          # 1. no set-uid or set-gid file: the util-linux local-privilege findings need one as their entry point
+          tar -tvf /tmp/fs.tar | awk '$1 ~ /^-/ && $1 ~ /^-(..[sS]|.....[sS])/ {print}' > /tmp/setid.txt || true
+          echo "set-id files: $(wc -l < /tmp/setid.txt)"; cat /tmp/setid.txt
+          [ ! -s /tmp/setid.txt ]
+          # 2. systemd-homed is not shipped (libsystemd0/libudev1 are linked libraries only; no systemd runs in the container)
+          if tar -tf /tmp/fs.tar | grep -E '(^|/)(systemd-homed|homectl|homed\.conf)'; then echo "systemd-homed is present"; exit 1; fi
+          echo "systemd-homed is not in the image"
+          # 3. Archive::Tar (CVE-2026-9538) is not in perl-base
+          if tar -tf /tmp/fs.tar | grep -E 'Archive/Tar(\.pm|/)'; then echo "Archive::Tar is present"; exit 1; fi
+          echo "Archive::Tar is not in the image"
+          # 4. the container's default user and entrypoint: root only for the volume repair, then uid 10001
+          docker image inspect "${{ steps.ref.outputs.image }}" --format 'entrypoint={{json .Config.Entrypoint}} cmd={{json .Config.Cmd}} user={{json .Config.User}}'
       - name: installed dependency inventory equals the lock, and every dependency imports without pip
         run: |
           set -euo pipefail

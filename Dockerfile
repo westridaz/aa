@@ -132,6 +132,15 @@ for root in ("/usr", "/opt", "/etc", "/var", "/root", "/home"):
 for n in ("pip", "setuptools", "pkg_resources", "wheel", "ensurepip"):
     if importlib.util.find_spec(n) is not None:
         left.append("importable: " + n)
+# The service drops to uid 10001 (docker-entrypoint.py) and needs no set-uid or set-gid program. The Debian
+# util-linux findings (mount, login, nsenter) are local-privilege flaws whose entry point is such a program,
+# so every set-id bit is cleared (the packages and their findings stay visible to the scanner). Nothing
+# in the image may keep one: the build fails otherwise.
+import subprocess
+subprocess.run(["find", "/", "-xdev", "-type", "f", "(", "-perm", "-4000", "-o", "-perm", "-2000", ")", "-exec", "chmod", "a-s", "{}", "+"], check=True)
+setid = subprocess.run(["find", "/", "-xdev", "-type", "f", "(", "-perm", "-4000", "-o", "-perm", "-2000", ")"], capture_output=True, text=True, check=True).stdout.split()
+if setid:
+    left += ["set-id: " + p for p in setid]
 print("removed:", *sorted(gone), sep="\n  ")
 if left:
     print("STILL PRESENT:", *left, sep="\n  ")

@@ -222,6 +222,15 @@ def _check_sqlite(path: Path) -> sqlite3.Connection:
     conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
     try:
         try:
+            # An uploaded file is untrusted input to the system SQLite library, which has unfixed FTS5 and
+            # session-changeset flaws in Debian 13 (CVE-2026-119373/119374/119379; see
+            # docs/release/finding-register.json). Our schema has no virtual table, so a file that declares
+            # one is refused BEFORE any statement that could touch it (the integrity check does), and the
+            # schema is not trusted to run functions.
+            conn.execute("PRAGMA trusted_schema=OFF")
+            virtual = conn.execute("SELECT name FROM sqlite_master WHERE sql LIKE 'CREATE VIRTUAL TABLE%' COLLATE NOCASE LIMIT 1").fetchone()
+            if virtual is not None:
+                raise BackupError("That file is not a backup made by this app (it declares a virtual table).")
             ok = conn.execute("PRAGMA integrity_check").fetchone()[0]
             tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         except sqlite3.DatabaseError as exc:
