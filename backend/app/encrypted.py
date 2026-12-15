@@ -351,6 +351,12 @@ def migration_hint(message: str | None) -> str | None:
 # status: ``retry``). This turns what the agents report into what an operator needs: which server, which
 # component, why, whether the previous configuration was restored, and what to do. The words come from
 # here and from the agent's own message; the interface only translates the ``code``.
+# Stored in LoadBalancer.last_error when the manager could not build a valid desired director spec (R6.2.3).
+DESIRED_INVALID = "desired configuration rejected by the manager: "
+DIRECTOR_SPEC_TITLE = "The manager rejected the desired director configuration"
+DIRECTOR_SPEC_INSTRUCTIONS = ("Nothing was sent: the director keeps the configuration it already runs, and its runtime is still observed. "
+                              "Correct what the message names (for example the service hostname or port) and the manager applies it on its next pass by itself.")
+
 FAILURE_TITLES = {
     "schema_unsupported": "AdGuard Home configuration schema rejected",
     "policy_violation": "AdGuard Home configuration violates a protected policy",
@@ -407,6 +413,26 @@ def _failure(server: str, component: str, role: dict, titles: dict) -> dict | No
         "next_auto_retry": (retry or {}).get("next_auto_retry"),
         "instructions": hint or FAILURE_INSTRUCTIONS.get(code, ""),
     }
+
+
+def director_failures(obs: "Observed", proto: str) -> list[dict]:
+    """Directors whose DESIRED spec the manager refused to build, for a protocol they do not serve yet.
+
+    A protocol a director already serves is not reported as failed: its healthy deployment stays
+    distinguishable from the new operation that is blocked.
+    """
+    out = []
+    for d in obs.directors:
+        err = d.get("desired_error")
+        if not err or proto in d.get("serving", []):
+            continue
+        out.append({
+            "server": d["name"], "component": "director_spec", "class": "desired_invalid", "code": "desired_invalid",
+            "title": DIRECTOR_SPEC_TITLE, "reason": err, "restored": False, "held": True, "retryable": False,
+            "waiting_for": None, "scope": "director_spec", "attempts": 0, "manual_retries": 0, "since": None,
+            "last_attempt": None, "next_auto_retry": None, "instructions": DIRECTOR_SPEC_INSTRUCTIONS,
+        })
+    return out
 
 
 def backend_failures(obs: "Observed", proto: str) -> list[dict]:
@@ -537,7 +563,7 @@ def evaluate(config: EncryptedZoneConfig, grants: dict[str, EncryptedActivation]
             bad.append("the zone has no enabled backend")
         st.state, st.detail = ("pending", bad) if bad else ("done", [])
 
-    failures = backend_failures(obs, proto)
+    failures = backend_failures(obs, proto) + director_failures(obs, proto)
     # 3 backends applied, 4 readiness
     for name in ("backends", "readiness"):
         st = stages[name]
@@ -593,7 +619,11 @@ def evaluate(config: EncryptedZoneConfig, grants: dict[str, EncryptedActivation]
                 bad.append(f"{d['name']}: does not offer {cap}")
         if not obs.directors:
             bad.append("the zone has no enabled director")
-        if bad:
+        spec_bad = [f"{f['server']}: {DIRECTOR_SPEC_TITLE}: {f['reason']}" for f in failures if f["component"] == "director_spec"]
+        if spec_bad:
+            # The manager could not build the director spec for this service: the stage failed, with the exact reason.
+            st.state, st.detail = "failed", spec_bad + bad
+        elif bad:
             st.state, st.detail = "pending", bad
         elif len(serving) == len(obs.directors) and all(d.get("gate_ok") is True for d in obs.directors):
             # Eligible is not enough: someone must actually hold each required VIP (R6.2).
@@ -691,8 +721,10 @@ def observe(session: Session, zone: Zone) -> Observed:
         runtime = ks.get("runtime") if isinstance(ks.get("runtime"), dict) else None
         view = director_view({"name": lb.name, "online": bool(ag and ag.status == SyncStatus.online), "runtime": runtime}, _now())
         gate = {"eligible": True, "ineligible": False}.get(view["eligibility"])
+        desired_error = (lb.last_error or "")[len(DESIRED_INVALID):] if (lb.last_error or "").startswith(DESIRED_INVALID) else None
         directors.append({"name": lb.name, "online": bool(ag and ag.status == SyncStatus.online), "info": ag.info if ag else None,
-                          "serving": serving, "gate_ok": gate, "kernel_ok": kernel_ok, "runtime": runtime})
+                          "serving": serving, "gate_ok": gate, "kernel_ok": kernel_ok, "runtime": runtime,
+                          "desired_error": desired_error})
     backends = []
     for s in session.exec(select(Server).where(Server.zone_id == zone.id, Server.enabled == True)).all():  # noqa: E712
         if s.agent_id is None:

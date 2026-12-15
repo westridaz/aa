@@ -59,7 +59,7 @@ const retryText = (r) => {
           <span>{{ t('{done} of {total} stages complete — {percent}%', progressText(o.progress)) }}</span>
         </div>
         <div v-if="o.progress?.current" class="muted">{{ t('Current stage') }}: {{ t(STAGE_LABEL[o.progress.current] || o.progress.current) }}</div>
-        <div v-if="o.reason" class="op-reason">{{ o.reason }}</div>
+        <div v-if="o.reason" class="op-reason" data-testid="op-reason"><strong v-if="['blocked', 'failed'].includes(o.state)">{{ t('Why it is blocked') }}: </strong>{{ o.reason }}</div>
         <div v-if="o.affected?.length" class="muted">{{ t('Affected') }}: {{ o.affected.join(', ') }}</div>
         <div v-if="retryText(o.retry)" class="muted" data-testid="op-retry">{{ retryText(o.retry) }}</div>
         <div class="muted op-obs">
@@ -74,7 +74,7 @@ const retryText = (r) => {
 </template>
 
 <style scoped>
-.ops-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 1px; background: var(--border); }
+.ops-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 1px; background: var(--border); }
 .op { background: var(--card); padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .op-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .op-progress { display: flex; flex-direction: column; gap: 4px; }

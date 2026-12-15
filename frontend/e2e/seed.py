@@ -60,6 +60,10 @@ def main(zone_id, patch):
         lb_agent, be_agent = s.get(Agent, lb.agent_id), s.get(Agent, server.agent_id)
         if "server_state" in patch:
             server.agent_state = stamp(patch["server_state"])
+        # what the manager records when it could not build the desired director spec (null clears it)
+        if "lb_last_error" in patch:
+            lb.last_error = patch["lb_last_error"]
+            lb.in_sync = False
         if "lb_state" in patch:
             lb.keepalived_state = stamp(patch["lb_state"])
         if "agent_encrypted" in patch:

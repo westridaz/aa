@@ -82,6 +82,8 @@ def provisioning_state(config: EncryptedZoneConfig, result: dict, obs: encrypted
         return "waiting", refusal or "waiting for operator authorization"
     if held:
         f = held[0]
+        if f["component"] == "director_spec":
+            return "blocked", f"{f['server']}: {f['reason']}"
         return "blocked", f"{f['server']}: {f['title']}"
     stale = _stale_evidence(obs, now)
     if stale and result.get("directors_serving"):

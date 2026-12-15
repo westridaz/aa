@@ -2018,4 +2018,11 @@ export default {
   'Install or renew a certificate that covers the service hostname, then press Retry.': 'Installeer of vernieuw een certificaat dat de hostnaam van de dienst dekt en kies Nu opnieuw proberen.',
   'Resolve the AdGuard Home failure on this server first; the gateway continues by itself afterwards.': 'Los eerst de fout van AdGuard Home op deze server op; de gateway gaat daarna vanzelf verder.',
   'The agent retries every 30 seconds; nothing is held.': 'De agent probeert het elke 30 seconden opnieuw; er wordt niets vastgehouden.',
+
+  // R6.2.3 director validation
+  'Why it is blocked': 'Waarom het geblokkeerd is',
+  'DoH is not enabled for this zone.': 'DoH is niet ingeschakeld voor deze zone.',
+  'Nothing was sent to this director; it keeps running its current configuration and is still observed.': 'Er is niets naar deze director gestuurd; die blijft zijn huidige configuratie draaien en wordt nog steeds bewaakt.',
+  'The manager rejected the desired director configuration': 'De manager heeft de gewenste directorconfiguratie afgewezen',
+  'Nothing was sent: the director keeps the configuration it already runs, and its runtime is still observed. Correct what the message names (for example the service hostname or port) and the manager applies it on its next pass by itself.': 'Er is niets verstuurd: de director houdt de configuratie die al draait en zijn runtime wordt nog steeds bewaakt. Corrigeer wat de melding noemt (bijvoorbeeld de hostnaam of poort van de dienst); de manager past het bij de volgende ronde zelf toe.',
 }

@@ -3,7 +3,7 @@ import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute } from 'vue-router'
 import api from '../api'
 import { useAuth } from '../stores/auth'
-import { fmtDateTime } from '../format'
+import { fmtDateTime, fmtTime } from '../format'
 import { t } from '../i18n'
 import { createPoller } from '../utils/poll'
 import { STAGE_LABEL, opState, progressText, stageView, ageSeconds, ageText, clocks, anythingInProgress, failureHeading } from '../utils/operations'
@@ -62,15 +62,16 @@ const poller = createPoller({
 const load = () => poller.refresh()
 const paused = computed(() => poller.state.paused)
 const pollMode = computed(() => (anythingInProgress(zones.value, null) ? t('every 5 s while something is in progress') : t('every 30 s when idle')))
-const lastUpdated = computed(() => (refreshedAt.value ? new Date(refreshedAt.value).toLocaleTimeString() : null))
+const lastUpdated = computed(() => (refreshedAt.value ? fmtTime(refreshedAt.value) : null))
 const ageOf = (sec) => { const a = ageText(sec); return a ? t(a.key, { n: a.n }) : null }
 const zoneClocks = (z) => clocks(z.observation, refreshedAt.value, nowMs.value)
 
 const open = reactive({})           // which provisioning details are expanded, by `${zone}-${protocol}`
 const keyOf = (z, p) => `${z.zone.id}-${p.protocol}`
 const toggle = (z, p) => { open[keyOf(z, p)] = !open[keyOf(z, p)] }
+const dohOn = (z) => !!(z.protocols || []).find((p) => p.protocol === 'doh')?.enabled
 const detailActive = (p) => !!(p.status?.desired || (p.status?.failures || []).length)
-const heldFailures = (p) => (p.status?.failures || []).filter((f) => f.held)
+const heldFailures = (p) => (p.status?.failures || []).filter((f) => f.held && f.retryable !== false)
 
 async function retry(z, p) {
   busy.value = 'retry'
@@ -289,7 +290,8 @@ onBeforeUnmount(() => { poller.stop(); if (clockTimer) clearInterval(clockTimer)
               <span v-if="f.restored" class="badge synced" style="margin-left:8px">{{ t('Previous configuration restored') }}</span>
               <div class="reason">{{ f.reason }}</div>
               <div v-if="f.waiting_for" class="hint">{{ t('Waiting for {what} on this server.', { what: f.waiting_for }) }}</div>
-              <div v-if="f.held" class="hint">{{ f.attempts === 1 ? t('Held after 1 attempt: the agent does not retry an unchanged failure.') : t('Held after {n} attempts: the agent does not retry an unchanged failure.', { n: f.attempts }) }}
+              <div v-if="f.component === 'director_spec'" class="hint">{{ t('Nothing was sent to this director; it keeps running its current configuration and is still observed.') }}</div>
+              <div v-else-if="f.held" class="hint">{{ f.attempts === 1 ? t('Held after 1 attempt: the agent does not retry an unchanged failure.') : t('Held after {n} attempts: the agent does not retry an unchanged failure.', { n: f.attempts }) }}
                 <template v-if="f.manual_retries"> {{ t('{n} manual retry', { n: f.manual_retries }) }}.</template>
                 <template v-if="f.next_auto_retry"> {{ t('Next automatic attempt: {time}', { time: fmtDateTime(f.next_auto_retry) }) }}.</template>
               </div>
@@ -398,7 +400,11 @@ onBeforeUnmount(() => { poller.stop(); if (clockTimer) clearInterval(clockTimer)
               <td><span class="badge" :class="b.ipv6 ? 'synced' : 'offline'">{{ b.ipv6 ? t('yes') : t('no') }}</span></td>
               <td><span class="badge" :class="b.tls_listeners ? 'synced' : 'offline'">{{ b.tls_listeners ? t('applied') : t('not applied') }}</span></td>
               <td>
-                <template v-if="b.gateway">
+                <template v-if="!dohOn(z)">
+                  <span class="badge offline">{{ t('Off') }}</span>
+                  <div class="hint">{{ t('DoH is not enabled for this zone.') }}</div>
+                </template>
+                <template v-else-if="b.gateway">
                   <span class="badge" :class="b.gateway.ready ? 'synced' : 'error'">{{ b.gateway.ready ? t('ready') : (b.gateway.state || t('not ready')) }}</span>
                   <div v-for="r in b.gateway.reasons || []" :key="r" class="hint" style="color:var(--red)">{{ r }}</div>
                 </template>

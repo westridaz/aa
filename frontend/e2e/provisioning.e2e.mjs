@@ -321,3 +321,60 @@ test('the page and the card work in Dutch, in dark mode, on a phone-sized screen
     assert.ok(w <= 392, `no horizontal overflow on a phone (${w}px)`)
   } finally { await ctx.close() }
 })
+
+const SPEC_ERROR = 'services[3] (doh): tls_name: the TLS name has an invalid label \'bad_host!\''
+const spec = { lb_last_error: `desired configuration rejected by the manager: ${SPEC_ERROR}` }
+const dotServing = () => baseSeed({ server_state: readyServer, agent_encrypted: gwReady,
+  lb_state: { applied_services: ['dot'], service_verification: { state: 'verified' }, service_model: 'explicit', runtime: runtime() } })
+
+test('R6.2.3: a rejected desired director spec shows its exact reason, in the detail and on the Overview card, and never Verified', async () => {
+  seed({ ...dotServing(), ...spec })
+  const { ctx, page } = await openPage()
+  try {
+    await expand(page)
+    const f = page.getByTestId('failure-TEST-LB-director_spec')
+    await f.waitFor()
+    const text = await f.innerText()
+    assert.match(text, /TEST-LB — The manager rejected the desired director configuration/)
+    assert.ok(text.includes(SPEC_ERROR), 'the exact validation error is shown')
+    assert.match(text, /Nothing was sent to this director/)
+    assert.equal(await page.getByTestId(`retry-${zone.id}-doh`).count(), 0, 'nothing to retry: the operator corrects the configuration')
+    assert.doesNotMatch(await page.getByTestId(`state-${zone.id}-doh`).innerText(), /Verified/)
+    assert.match(await page.getByTestId(`progress-${zone.id}-doh`).innerText(), /4 of 5 stages complete — 80%/)
+    await page.goto(`${BASE}/`)
+    const op = page.locator('li.op', { hasText: HOST })
+    await op.waitFor()
+    const o = await op.innerText()
+    assert.match(o, /Blocked/)
+    assert.match(o, /Why it is blocked: TEST-LB: services\[3\] \(doh\): tls_name/)
+    assert.match(o, /4 of 5 stages complete — 80%/)
+  } finally { await ctx.close() }
+})
+
+test('R6.2.3: after the operator corrects it, the block clears by itself', async () => {
+  seed({ ...dotServing(), ...spec })
+  const { ctx, page } = await openPage()
+  try {
+    await expand(page)
+    await page.getByTestId('failure-TEST-LB-director_spec').waitFor()
+    seed({ ...baseSeed({ server_state: readyServer, agent_encrypted: gwReady,
+      lb_state: { applied_services: ['dot', 'doh'], service_verification: { state: 'verified' }, service_model: 'explicit', runtime: runtime() } }), lb_last_error: null })
+    await page.getByTestId('failure-TEST-LB-director_spec').waitFor({ state: 'detached', timeout: 14000 })
+  } finally { await ctx.close() }
+})
+
+test('R6.2.3: the DoH gateway reads Off when DoH is disabled, not a red Not ready', async () => {
+  seed(baseSeed({ server_state: applying, agent_encrypted: cert() }))
+  assert.equal((await api('PUT', `/encrypted-dns/zones/${zone.id}/doh`, { enabled: false, service_hostname: HOST, port: 443, environment: 'test' })).status, 200)
+  const { ctx, page } = await openPage()
+  try {
+    const cell = page.locator('tr', { hasText: 'TEST-DNS' }).first()
+    await cell.waitFor()
+    assert.match(await cell.innerText(), /Off/)
+    assert.match(await cell.innerText(), /DoH is not enabled for this zone/)
+    assert.doesNotMatch(await cell.innerText(), /not ready/i)
+  } finally {
+    await ctx.close()
+    assert.equal((await api('PUT', `/encrypted-dns/zones/${zone.id}/doh`, { enabled: true, service_hostname: HOST, port: 443, environment: 'test' })).status, 200)
+  }
+})

@@ -987,6 +987,10 @@ class LbPlan:
     backends: list[BackendTarget]
     # The other enabled directors of the zone, for the capability gate.
     peer_agents: list[PeerAgent] = field(default_factory=list)
+    # R6.2.3: set when the DESIRED director spec could not be built (a validation error). The plan then carries no
+    # spec at all: nothing is sent (the director keeps its last known good configuration) and only the director's
+    # actual state is collected, so one invalid desired service cannot blind the manager to a healthy director.
+    spec_error: str | None = None
 
 
 @dataclass
@@ -1033,9 +1037,16 @@ def _lb_plan(session: Session, lb_id: int) -> LbPlan | None:
                         url=other_agent.url))
             # Encrypted services reach a director only after the staged gate of app.encrypted
             # passed for them (None for every zone nobody configured: the legacy spec and hash).
-            services = encrypted.director_services(session, zone) if lb.mode == LbMode.ipvs else None
-            allow = frozenset(sv["kind"] for sv in services or [] if sv["kind"] != "dns")
-            ka = keepalived_spec(lb, zone, agent, peers, backends, services, allow)
+            try:
+                services = encrypted.director_services(session, zone) if lb.mode == LbMode.ipvs else None
+                allow = frozenset(sv["kind"] for sv in services or [] if sv["kind"] != "dns")
+                ka = keepalived_spec(lb, zone, agent, peers, backends, services, allow)
+            except ValueError as exc:
+                logger.error("desired director configuration of %s is invalid and was not sent: %s", lb.name, exc)
+                return LbPlan(
+                    lb_id=lb.id, name=lb.name, agent_url=agent.url, agent_name=agent.name,
+                    enabled=lb.enabled, mode=lb.mode, dnsdist=None, keepalived=None, backends=backends,
+                    peer_agents=peer_agents, spec_error=str(exc))
     ipvs = lb.mode == LbMode.ipvs
     return LbPlan(
         lb_id=lb.id, name=lb.name, agent_url=agent.url, agent_name=agent.name,
@@ -1068,7 +1079,40 @@ async def _fresh_peers(peers: list[PeerAgent]) -> list[PeerAgent]:
     return list(await asyncio.gather(*(one(p) for p in peers)))
 
 
+DESIRED_INVALID = encrypted.DESIRED_INVALID
+
+
+async def _observe_only(plan: LbPlan) -> LbOutcome:
+    """The desired spec is invalid: send nothing, collect what the director actually runs.
+
+    The director keeps its last known good configuration. Its fresh runtime evidence is stored as it
+    arrived (nothing is stamped by the manager), the desired side is recorded as failed with the exact
+    validation error, and in_sync is False because nothing valid is desired. A collection failure
+    leaves the previously stored observation untouched, so no freshness is invented.
+    """
+    outcome = LbOutcome(lb_id=plan.lb_id, name=plan.name, status=SyncStatus.error, backends=plan.backends,
+                        error=DESIRED_INVALID + (plan.spec_error or "invalid"), desired_hash=None, in_sync=False)
+    try:
+        client = AgentClient(plan.agent_url)
+    except Exception as exc:  # noqa: BLE001
+        outcome.error += f" (and the director could not be read: PKI error: {exc})"
+        return outcome
+    try:
+        try:
+            outcome.keepalived_state = await client.get_role("keepalived")
+        except AgentError as exc:
+            # not stored: a failed read must not overwrite or refresh the last observation
+            outcome.error += f" (the director's state could not be read: {exc})"
+        except Exception as exc:  # noqa: BLE001
+            outcome.error += f" (the director's state could not be read: {exc})"
+    finally:
+        await client.aclose()
+    return outcome
+
+
 async def _run_lb_plan(plan: LbPlan) -> LbOutcome:
+    if plan.spec_error is not None:
+        return await _observe_only(plan)
     outcome = LbOutcome(lb_id=plan.lb_id, name=plan.name, status=SyncStatus.unknown, backends=plan.backends)
     ipvs = plan.mode == LbMode.ipvs
     # What "in sync" is measured against: the dnsdist spec, or in ipvs mode the

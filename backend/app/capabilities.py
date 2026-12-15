@@ -233,10 +233,23 @@ def validate_services(services: list[dict], allow: frozenset[str] = frozenset())
             raise ValueError(f"{where} ({sid}): {kind} services are not available")
         item = dict(svc)
         if kind == "dot":
+            # DoT: the name is required (SNI and certificate verification of its native probe).
             try:
                 item["tls_name"] = valid_tls_name(svc.get("tls_name"))
             except ValueError as exc:
                 raise ValueError(f"{where} ({sid}): tls_name: {exc}") from None
+        elif kind in ("doh", "doq"):
+            # DoH and DoQ: optional, exactly as the agent decodes them (services.go). With a name the service
+            # gets its native probe; without one it stays unverified and fails closed on the agent. A name
+            # that is present is validated and normalised like a DoT name; it is never dropped to get past
+            # validation (R6.2.3: this branch used to reject every DoH and DoQ name).
+            if svc.get("tls_name"):
+                try:
+                    item["tls_name"] = valid_tls_name(svc.get("tls_name"))
+                except ValueError as exc:
+                    raise ValueError(f"{where} ({sid}): tls_name: {exc}") from None
+            else:
+                item.pop("tls_name", None)
         elif svc.get("tls_name"):
             raise ValueError(f"{where} ({sid}): tls_name only applies to dot, doh and doq services")
         out.append(item)
