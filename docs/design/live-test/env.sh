@@ -16,17 +16,17 @@ export NPM=10.0.10.115
 # The acceptance script refuses to record a PASS unless AA_IMAGE is an immutable digest, and every result is
 # stored with the fingerprints of these candidate values and of the topology below: change either and the
 # old results are stale.
-# R6.2.1 release candidate (implementation commit 279c435962433f5dc4d82c3d7ed3458d674eefa9, agent source commit
-# cfa62ee2398db21940b25ba61aa532fe5bec4fd9). A NEW AGENT artifact: it supersedes R6.2 (agent 0.6.0-rc1-dev.158811f14eb5,
-# image f1d93dfc...), whose legacy plain-DNS directors reported no runtime evidence. Every acceptance result recorded against
-# an earlier candidate (R6.1 / R6.1.1 / R6.2) is stale and carries no PASS over.
-# Superseded images: R6.1 177330493c25..., R6.1.1 5e01a5ac36ef..., R6.2 f1d93dfcf187....
-export AA_IMAGE=ghcr.io/westridaz/aa@sha256:1b7e453f30d28fe51bd15d6ec6337f7e66b5c997749830fab0054c3961b70b92
-export AA_AGENT_VERSION=0.6.0-rc1-dev.aa5258d86fd1
-export AA_COMMIT=cfa62ee2398db21940b25ba61aa532fe5bec4fd9
-export AA_AGENT_SHA256_AMD64=a8cb7a7e3d7b80ff390796b8cdbec2378e37f0bd16057ac1c6689db27453597b
-export AA_AGENT_SHA256_ARM64=753b3a85e3a9de6103568f0362283b8f9b157ecf2e67c480ddd505a105d1bd32
-export AA_AGENT_SHA256_ARM=c20e4ead962895f0f80c9ece602786ce9aaae0e1f75a86628ef1af7ffd8de79e
+# R6.2.2 release candidate (tested head bdab180d6477f6cc1fd2d4314b239cab90a14936, agent source commit
+# 069cdb5d55c075ac093770e08bbaeba610f42db1). A NEW AGENT artifact: it supersedes R6.2.1 (agent 0.6.0-rc1-dev.aa5258d86fd1,
+# image 1b7e453f...), which wrote the DoH policy to a key AdGuard Home v1.0.2 (schema 35) drops on restart. Every acceptance
+# result recorded against an earlier candidate (R6.1 / R6.1.1 / R6.2 / R6.2.1) is stale and carries no PASS over.
+# Superseded images: R6.1 177330493c25..., R6.1.1 5e01a5ac36ef..., R6.2 f1d93dfcf187..., R6.2.1 1b7e453f30d2....
+export AA_IMAGE=ghcr.io/westridaz/aa@sha256:fe769ea1e002fc8db706e075c3f38574a09eec782716b650f8a042c193e066a1
+export AA_AGENT_VERSION=0.6.0-rc1-dev.b9cbb8f9252d
+export AA_COMMIT=069cdb5d55c075ac093770e08bbaeba610f42db1
+export AA_AGENT_SHA256_AMD64=531f7e44739b8e93c540b4333b55cabff5c771fc63d1baa7489bed48bf1337ab
+export AA_AGENT_SHA256_ARM64=f6b9c613b3f9b1a22dbbe365750ba90d2f70976b797aa7f92008ced655d50ba2
+export AA_AGENT_SHA256_ARM=90fe53b0373161ad8d914274af8ee075c98d64aa85d1d24daa69aeffb3577541
 
 # The tested topology: fill these for the test environment before running the acceptance script. A run with a
 # variable unset makes the checks that need it UNVERIFIED. The values are part of the topology fingerprint.
