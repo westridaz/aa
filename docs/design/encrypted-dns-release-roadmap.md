@@ -116,3 +116,5 @@ Hardest because QUIC connections are bound to 4-tuples and clients may migrate.
 **R6.2.1: legacy plain-DNS directors now report runtime evidence (`encrypted-dns-r621.md`); candidate agent `0.6.0-rc1-dev.aa5258d86fd1`; blockers open; nothing deployed or merged.**
 
 **R6.2.2: DoH compatibility with AdGuard Home schema 35, bounded retry of deterministic failures, automatic status refresh, the Overview Active operations card and a detailed provisioning view (`encrypted-dns-r622.md`); the live R6.2.1 DoH failure is recorded there. Candidate agent `0.6.0-rc1-dev.b9cbb8f9252d`; live DoH unverified; blockers open; nothing deployed or merged.**
+
+**R6.2.3: manager-only correction: DoH/DoQ TLS names accepted by the manager, an invalid desired director spec no longer blinds runtime collection (exact reason shown), manager-to-agent decode check (`encrypted-dns-r623.md`). Agent `0.6.0-rc1-dev.b9cbb8f9252d` unchanged; DoH through the VIPs unverified; blockers open; nothing deployed or merged.**

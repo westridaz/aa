@@ -16,12 +16,12 @@ export NPM=10.0.10.115
 # The acceptance script refuses to record a PASS unless AA_IMAGE is an immutable digest, and every result is
 # stored with the fingerprints of these candidate values and of the topology below: change either and the
 # old results are stale.
-# R6.2.2 release candidate (tested head bdab180d6477f6cc1fd2d4314b239cab90a14936, agent source commit
-# 069cdb5d55c075ac093770e08bbaeba610f42db1). A NEW AGENT artifact: it supersedes R6.2.1 (agent 0.6.0-rc1-dev.aa5258d86fd1,
-# image 1b7e453f...), which wrote the DoH policy to a key AdGuard Home v1.0.2 (schema 35) drops on restart. Every acceptance
-# result recorded against an earlier candidate (R6.1 / R6.1.1 / R6.2 / R6.2.1) is stale and carries no PASS over.
-# Superseded images: R6.1 177330493c25..., R6.1.1 5e01a5ac36ef..., R6.2 f1d93dfcf187..., R6.2.1 1b7e453f30d2....
-export AA_IMAGE=ghcr.io/westridaz/aa@sha256:fe769ea1e002fc8db706e075c3f38574a09eec782716b650f8a042c193e066a1
+# R6.2.3 release candidate (tested head 0806956a5b6c5d4385750bd118b36bbbf3fe9163; MANAGER-ONLY: the agent is the R6.2.2 agent,
+# source commit 069cdb5d55c075ac093770e08bbaeba610f42db1, version and binary checksums unchanged). It supersedes the R6.2.2 manager
+# image fe769ea1..., whose manager rejected every DoH/DoQ tls_name and so never sent the DoH service to the directors. Every acceptance
+# result recorded against an earlier candidate (R6.1 / R6.1.1 / R6.2 / R6.2.1 / R6.2.2) is stale and carries no PASS over.
+# Superseded images: R6.1 177330493c25..., R6.1.1 5e01a5ac36ef..., R6.2 f1d93dfcf187..., R6.2.1 1b7e453f30d2..., R6.2.2 fe769ea1e002....
+export AA_IMAGE=ghcr.io/westridaz/aa@sha256:f8ed1d7d8eaec14b4f1e7f4537d34123bfa608b81c36f5a3264c670870986d1c
 export AA_AGENT_VERSION=0.6.0-rc1-dev.b9cbb8f9252d
 export AA_COMMIT=069cdb5d55c075ac093770e08bbaeba610f42db1
 export AA_AGENT_SHA256_AMD64=531f7e44739b8e93c540b4333b55cabff5c771fc63d1baa7489bed48bf1337ab
