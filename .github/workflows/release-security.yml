@@ -112,6 +112,18 @@ jobs:
               for v in r.get("Vulnerabilities") or []:
                   print(r.get("Target"), v["PkgName"], v["InstalledVersion"], v["VulnerabilityID"], v["Severity"], v.get("Status"), "fixed in", v.get("FixedVersion"))
           PY
+      - name: locate setuptools, pip and wheel in the image (informational)
+        run: |
+          docker run --rm --entrypoint python "${{ steps.ref.outputs.image }}" -c "
+          import sys, glob, os
+          print(sys.version)
+          for root in sys.path + ['/opt/pydeps', '/usr/local/lib', '/usr/lib']:
+              for pat in ('**/setuptools*', '**/pkg_resources*'):
+                  for p in glob.glob(os.path.join(root, pat), recursive=False)[:5]:
+                      print(p)
+          print([p for p in sys.path])
+          "
+          c=$(docker create "${{ steps.ref.outputs.image }}"); docker export "$c" | tar -t 2>/dev/null | grep -iE 'setuptools-[0-9].*(dist-info|egg-info)$|/setuptools/__init__.py$' | head; docker rm "$c" >/dev/null
       - name: Trivy, gate (any fixable HIGH or CRITICAL fails; nothing is ignored)
         run: |
           docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v /tmp/trivy-cache:/root/.cache aquasec/trivy:0.58.1 \
