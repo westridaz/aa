@@ -238,3 +238,48 @@ matters (the body never reaches AdGuard Home). `tests/test_r6_encrypted.py` help
 * A TEST authorization on a zone later marked `production` withdraws the service; this is intended.
 * The acceptance script was reviewed and shell-tested with shims; its commands against real hosts are untested.
 * The finding register and gate were written against Trivy 0.58.1 output; a scanner upgrade needs a re-check.
+
+## 11. R6.1.1: Encrypted DNS settings dialog (found in live TEST)
+
+**Defects, from the code.** (1) The "Enabled" checkbox was `:disabled="!canEnable(...) && !enabled"`, so before
+authorization it could not be ticked, contradicting the dialog's own text; (2) the settings form had no
+environment field although R6.1 added `environment` to the API (the backend half shipped without the UI);
+(3) Save was never disabled by a rule, but a server refusal (a hostname is required even for a disabled
+setting) was shown in the banner at the top of the page, out of sight, so Save looked dead.
+
+**Changes (frontend only).** Enabled is always selectable and labelled as the desired setting; an
+Environment selector (production or test, default production) is in every protocol's dialog; Save is
+disabled only while the form is invalid, and the reasons are listed beside it (`validateForm`, mirroring
+the server rules); a note says when no authorization, or only a TEST one against a production zone,
+covers the setting; server refusals appear inside the dialog; the table shows the environment. Saving never
+activates anything. The backend gates are untouched, and the tests prove it.
+
+**Tests.** Unit: 12 frontend tests (the 9 kept, 3 added). Browser: `frontend/e2e/encrypted-dns.e2e.mjs`, a real
+Chrome driving the built interface served by the real backend, nothing mocked (CI job `browser e2e`): for
+DoT, DoH and DoQ it configures before authorization, saves without activating (server state stays blocked,
+nothing serving), chooses `test`, authorizes with TEST scope from the page and checks the gate sees it but
+nothing verifies; a TEST grant against a zone saved as production is blocked by the backend; a server
+refusal shows in the dialog. Against the previous view the same test cannot even find the controls.
+
+**Agents unchanged.** The updater fix of section 5 would have offered the running agents a "new" artifact
+for every commit, because every commit stamped itself into the binaries. `release/AGENT_COMMIT` now names the
+commit stamped into the agent binaries, accepted only if that commit's `agent/` tree equals the tree being
+built (`release/README.md`). The corrected image's binaries are **byte-identical** to the candidate's
+(sha256 below); the agents see the same version and commit and are not touched.
+
+| | |
+|---|---|
+| Code commit | `2cfda87cdb68224510ade7a80ac8324664417f14` (first push of the frontend fix: `8f8b912`) |
+| CI | run 49501083154 attempt 2, all seven jobs success (attempt 1: `agent tests` failed, see below) |
+| Image build | 49501083260, success |
+| Release-security | 49501083029, success (47 register entries accepted for TEST, 0 fixable, pip absent, 0 set-id files, app healthy) |
+| Corrected manager image | `ghcr.io/westridaz/aa@sha256:5e01a5ac36ef8a262b9ac880346c7b9f76e9a1a86a5c0a8b9703069190707bf0` |
+| Agent binaries (unchanged) | amd64 `599524808e12…`, arm64 `df854811b39c…`, arm `d92339e93c8a…`, version `0.6.0-rc1-dev.05519fd7bc17`, commit `17a9119…` |
+
+**CI history.** Attempt 1 of run 49501083154 failed in `TestBodyAndResourceLimits` (`EOF` at the handshake of the
+next connection: the gateway's per-address limit was still counting the connection the previous step closed),
+a second timing flake in the same test, unrelated to this change; attempt 2 passed on the same commit. The test
+was **not** edited, because editing anything under `agent/` changes the agent version and would have forced an
+agent update; the flake is recorded here and should be fixed in the next agent change. Regression: Go 610,
+backend 953, frontend 12 (9+3) plus 5 browser tests, acceptance self-test 31; with the earlier 31 events the
+"1,563" baseline (953 + 610) is preserved.

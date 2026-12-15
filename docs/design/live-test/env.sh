@@ -16,7 +16,10 @@ export NPM=10.0.10.115
 # The acceptance script refuses to record a PASS unless AA_IMAGE is an immutable digest, and every result is
 # stored with the fingerprints of these candidate values and of the topology below: change either and the
 # old results are stale.
-export AA_IMAGE=ghcr.io/westridaz/aa@sha256:177330493c257d4f903e49a898effc35f8ac43c1e39e2c63600335b03a2ba2fc
+# R6.1.1 corrected manager image (frontend fix, commit 2cfda87cdb68224510ade7a80ac8324664417f14). The agent
+# binaries inside are byte-identical to the R6.1 candidate (same sha256 below), so the agents need no change.
+# The R6.1 image 177330493c25... is superseded for the manager only.
+export AA_IMAGE=ghcr.io/westridaz/aa@sha256:5e01a5ac36ef8a262b9ac880346c7b9f76e9a1a86a5c0a8b9703069190707bf0
 export AA_AGENT_VERSION=0.6.0-rc1-dev.05519fd7bc17
 export AA_COMMIT=17a91195f949be2dd99aeba249ac27aef50ad49f
 export AA_AGENT_SHA256_AMD64=599524808e12386a47e15553f5537e033640ac5d9473fd6216de82eb05c5f14f
