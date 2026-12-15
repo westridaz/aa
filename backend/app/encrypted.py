@@ -229,8 +229,167 @@ def _cert_days(state: dict | None, tls_name: str, now: datetime) -> tuple[float 
 @dataclass
 class Observed:
     """Fresh runtime status of one zone, as the reconcile pass recorded it."""
-    directors: list[dict]        # {"name","online","info","applied_services":[...], "gate_ok": bool|None}
+    directors: list[dict]        # {"name","online","info","applied_services":[...], "gate_ok": bool|None, "runtime": {...}|None}
     backends: list[dict]         # {"name","online","info","adguard":{...},"encrypted":{...}}
+    # Address families the zone must serve ("ipv4", "ipv6"). Empty: taken from what the directors report.
+    families: tuple = ()
+
+
+# ------------------------------------------------------------------ zone availability (R6.2)
+# A director's "gate_ok" is the result of the STANDALONE verification the agent runs the way keepalived
+# does (a separate process that loads the persisted authorization), not of any in-process check. VIP
+# ownership and the VRRP state come from the same fresh runtime observation. An observation older than
+# this is stale: the director's state is unknown, never assumed healthy.
+RUNTIME_STALE_SECONDS = 180
+FAMILIES = ("ipv4", "ipv6")
+
+
+def _runtime_age(runtime: dict | None, now: datetime) -> float | None:
+    at = (runtime or {}).get("checked_at")
+    if not at:
+        return None
+    try:
+        return (now - _naive(datetime.fromisoformat(str(at).replace("Z", "+00:00")))).total_seconds()
+    except ValueError:
+        return None
+
+
+def director_view(d: dict, now: datetime) -> dict:
+    """One director as the twelve distinct facts the interface needs, none inferred from another.
+
+    kernel_services_ok  the IPVS services this agent applied are in the kernel (its own process's view)
+    eligibility         the standalone gate: "eligible" / "ineligible" / "unknown"
+    vrrp_state          derived from the gate result, the unit and the VIPs ("master", "backup", "fault", ...)
+    role                that, combined with freshness: also "offline" and "stale"
+    """
+    rt = d.get("runtime") or {}
+    age = _runtime_age(rt, now)
+    fresh = bool(d.get("online")) and age is not None and 0 <= age <= RUNTIME_STALE_SECONDS if rt else False
+    elig = (rt.get("eligibility") or {}).get("state") if fresh else None
+    vip = rt.get("vip") or {}
+    role = ("offline" if not d.get("online") else "stale" if not fresh else rt.get("vrrp_state") or "unknown")
+    owns = {f: bool(fresh and (vip.get(f) or {}).get("owner")) for f in FAMILIES}
+    configured = {f: bool((vip.get(f) or {}).get("configured")) for f in FAMILIES}
+    healthy_standby = fresh and elig == "eligible" and role == "backup"
+    return {"name": d["name"], "online": bool(d.get("online")), "fresh": fresh,
+            "observed_age_seconds": None if age is None else round(age),
+            "services_applied": list(d.get("serving", [])), "kernel_services_ok": d.get("kernel_ok"),
+            "eligibility": elig or "unknown", "eligibility_reason": (rt.get("eligibility") or {}).get("reason") if fresh else None,
+            "vrrp_state": role, "vrrp_state_source": rt.get("vrrp_state_source") if fresh else None,
+            "vip_owner": owns, "vip_configured": configured, "healthy_standby": healthy_standby,
+            "owns_vips": fresh and elig == "eligible" and role == "master"}
+
+
+def zone_availability(obs: Observed, now: datetime | None = None) -> dict:
+    """Whether clients can reach the zone's VIPs right now, from per-director runtime evidence.
+
+    A confirmed owner of a family is a FRESH, ELIGIBLE director in VRRP state master that holds that
+    family's VIP. A healthy BACKUP need not hold it. Keepalived running, an IPVS table or an in-process
+    check is never evidence by itself. No end-to-end client query is performed here, so none is claimed.
+    """
+    now = now or _now()
+    views = [director_view(d, now) for d in obs.directors]
+    fams = list(obs.families) or [f for f in FAMILIES if any(v["vip_configured"][f] for v in views)] or list(FAMILIES)
+    out_f: dict[str, dict] = {}
+    for f in FAMILIES:
+        if f not in fams:
+            out_f[f] = {"required": False, "state": "not_required", "owners": []}
+            continue
+        owners = [v["name"] for v in views if v["owns_vips"] and v["vip_owner"][f]]
+        unsure = [v["name"] for v in views if v["eligibility"] == "unknown" or not v["fresh"]]
+        out_f[f] = {"required": True, "owners": owners, "uncertain": unsure,
+                    "state": "owned" if owners else ("unknown" if unsure or not views else "unowned")}
+    req = [f for f in FAMILIES if out_f[f]["required"]]
+    owned = [f for f in req if out_f[f]["state"] == "owned"]
+    unowned = [f for f in req if out_f[f]["state"] == "unowned"]
+    unknown = [f for f in req if out_f[f]["state"] == "unknown"]
+    if req and len(owned) == len(req):
+        broken = [v["name"] for v in views if not (v["owns_vips"] or v["healthy_standby"])]
+        state = "degraded" if broken else "available"
+    elif owned:
+        state = "partial"
+    elif unowned and not unknown:
+        state = "outage"
+    elif unowned or unknown:
+        state = "outage" if unowned and len(unowned) == len(req) else "unknown"
+    else:
+        state = "unknown"
+    notes = []
+    for f in unowned:
+        notes.append(f"no director is a confirmed eligible owner of the {f.replace('ipv', 'IPv')} VIP")
+    for f in unknown:
+        notes.append(f"the {f.replace('ipv', 'IPv')} VIP owner is unknown: no fresh observation of "
+                     + (", ".join(out_f[f]["uncertain"]) or "any director"))
+    return {"state": state, "families": out_f, "directors": views, "notes": notes,
+            "healthy_standby": [v["name"] for v in views if v["healthy_standby"]],
+            # Honest by construction: the manager does not run client queries.
+            "end_to_end": {"measured": False, "result": None,
+                           "note": "no end-to-end client query was performed; this is runtime evidence from the directors"}}
+
+
+# Legacy AdGuard Home installs that predate the DoH gateway are refused, on purpose, until the operator
+# changes two things the agent will never change on its own (R6.2 live finding). The refusal text comes from
+# the agent; this turns it into the steps. The protections are not relaxed: nothing here overrides them.
+MIGRATION_HINTS = (
+    ("listens on", "AdGuard's admin interface listens on a client-facing address. Turn off \"Expose web UI\" for this server "
+                   "(or move its admin address to 127.0.0.1) so only the DoH gateway can reach it; the agent will not do this for you."),
+    ("tls.port_https is set", "AdGuard has its own HTTPS listener (tls.port_https). The agent will not change an existing listener. "
+                              "Back up AdGuardHome.yaml, stop AdGuard Home, set tls.port_https to 0, start it again, then refresh this page."),
+)
+
+
+def migration_hint(message: str | None) -> str | None:
+    text = message or ""
+    for needle, hint in MIGRATION_HINTS:
+        if needle in text:
+            return hint
+    return None
+
+
+def teardown_status(config: EncryptedZoneConfig, grants: dict[str, EncryptedActivation], obs: Observed) -> dict:
+    """Where the withdrawal of an encrypted service stands (R6.2).
+
+    A service is withdrawn by an explicit act: the operator disabling the desired setting, revoking
+    the authorization, letting it expire, or a scope that no longer covers the zone. Directors come
+    first; backend listeners and certificate dependencies stay until every director that served it has
+    CONFIRMED the removal. A director that cannot be reached cannot confirm, so the teardown is
+    "blocked" on it (and the backends keep their roles), never silently "complete".
+
+    state: none (nothing to withdraw) | in_progress | blocked | complete
+    """
+    proto = config.protocol
+    why = None
+    if not config.enabled:
+        why = "the desired setting was turned off"
+    else:
+        refusal = grant_refusal(config, grants)
+        if refusal:
+            why = refusal
+    if why is None:
+        return {"state": "none", "reason": None, "waiting_on": [], "unreachable": []}
+    serving = [d for d in obs.directors if proto in d.get("serving", [])]
+    unreachable = [d["name"] for d in obs.directors if not d.get("online")]
+    waiting = [d["name"] for d in serving]
+    if serving:
+        stuck = [d["name"] for d in serving if not d.get("online")]
+        return {"state": "blocked" if stuck else "in_progress", "reason": why, "waiting_on": waiting, "unreachable": stuck,
+                "detail": ("blocked: " + ", ".join(stuck) + " cannot be reached, so it cannot confirm the removal; the backends keep their listeners until it does"
+                           if stuck else "directors are withdrawing the service first; the backends follow once every director confirms")}
+    if unreachable:
+        return {"state": "blocked", "reason": why, "waiting_on": [], "unreachable": unreachable,
+                "detail": "no reachable director serves it, but " + ", ".join(unreachable) + " cannot confirm: removal is not confirmed everywhere"}
+    return {"state": "complete", "reason": why, "waiting_on": [], "unreachable": [], "detail": "every director confirmed the service is withdrawn"}
+
+
+def authorization_state(row: EncryptedActivation | None, now: datetime | None = None) -> str:
+    """none (never authorized) | active | revoked | expired. A revoked grant stays revoked after its expiry."""
+    now = now or _now()
+    if row is None or row.expires_at is None:
+        return "none"
+    if not row.enabled:
+        return "revoked"
+    exp = _naive(row.expires_at)
+    return "active" if exp is not None and exp > now else "expired"
 
 
 def evaluate(config: EncryptedZoneConfig, grants: dict[str, EncryptedActivation], obs: Observed,
@@ -248,7 +407,8 @@ def evaluate(config: EncryptedZoneConfig, grants: dict[str, EncryptedActivation]
         return {"protocol": proto, "desired": False, "state": "off" if not serving else "draining",
                 "applied": bool(serving), "verified": False, "stages": [vars(s) for s in stages.values()],
                 "blockers": [], "certificates": [], "directors_serving": serving,
-                "teardown": "directors first" if serving else None}
+                "teardown": "directors first" if serving else None,
+                "withdrawal": teardown_status(config, grants, obs)}
 
     # 1 activation
     st = stages["activation"]
@@ -298,7 +458,11 @@ def evaluate(config: EncryptedZoneConfig, grants: dict[str, EncryptedActivation]
             ag = b.get("adguard") or {}
             if name == "backends":
                 if ag.get("state") != "ready":
-                    bad.append(f"{b['name']}: AdGuard role is {ag.get('state') or 'unknown'}")
+                    msg = ag.get("message") or ""
+                    bad.append(f"{b['name']}: AdGuard role is {ag.get('state') or 'unknown'}" + (f": {msg}" if msg else ""))
+                    hint = migration_hint(msg)
+                    if hint:
+                        bad.append(f"{b['name']}: what to do: {hint}")
                 elif proto in ("dot", "doq") and not ag.get("tls_listeners"):
                     bad.append(f"{b['name']}: the encrypted listeners are not applied")
                 elif proto == "doh" and not ag.get("doh_backend"):
@@ -315,6 +479,7 @@ def evaluate(config: EncryptedZoneConfig, grants: dict[str, EncryptedActivation]
         st.state, st.detail = ("pending", bad) if bad else ("done", [])
 
     # 5 directors: fresh capabilities everywhere, listener conflicts, VRRP gate
+    avail = zone_availability(obs, now)
     st = stages["directors"]
     serving = [d["name"] for d in obs.directors if proto in d.get("serving", [])]
     if stages["readiness"].state != "done":
@@ -331,10 +496,21 @@ def evaluate(config: EncryptedZoneConfig, grants: dict[str, EncryptedActivation]
         if bad:
             st.state, st.detail = "pending", bad
         elif len(serving) == len(obs.directors) and all(d.get("gate_ok") is True for d in obs.directors):
-            st.state = "done"
+            # Eligible is not enough: someone must actually hold each required VIP (R6.2).
+            if avail["state"] in ("available", "degraded"):
+                st.state = "done"
+            else:
+                st.state = "pending"
+                st.detail = avail["notes"] or ["no director is a confirmed eligible owner of the zone's VIPs"]
         else:
             st.state = "pending"
-            st.detail = ["waiting for every director to apply the service and pass its eligibility check"]
+            st.detail = ["waiting for every director to apply the service and pass the standalone eligibility check"]
+            for v in avail["directors"]:
+                if v["eligibility"] != "eligible":
+                    st.detail.append(f"{v['name']}: eligibility is {v['eligibility']}"
+                                     + (f" ({v['eligibility_reason']})" if v.get("eligibility_reason") else "")
+                                     + f"; VRRP state {v['vrrp_state']}")
+            st.detail += avail["notes"]
 
     stage_list = [stages[n] for n in STAGES]
     failed = [s for s in stage_list if s.state == "failed"]
@@ -346,6 +522,8 @@ def evaluate(config: EncryptedZoneConfig, grants: dict[str, EncryptedActivation]
         state = "failed"
     elif done:
         state = "verified"
+    elif serving and avail["state"] == "outage":
+        state = "outage"        # confirmed: no eligible director owns a required VIP
     elif serving and any(s.state == "pending" for s in stage_list[:4]):
         state = "degraded"      # was serving, a prerequisite regressed
     elif serving:
@@ -355,7 +533,8 @@ def evaluate(config: EncryptedZoneConfig, grants: dict[str, EncryptedActivation]
     return {
         "protocol": proto, "desired": True, "applied": bool(serving), "verified": done, "state": state,
         "stages": [vars(s) for s in stage_list], "blockers": blockers, "certificates": certs,
-        "directors_serving": serving,
+        "directors_serving": serving, "availability": avail,
+        "withdrawal": teardown_status(config, grants, obs),
     }
 
 
@@ -365,7 +544,7 @@ def directors_may_serve(result: dict) -> bool:
     return bool(result["desired"]) and all(st[n] == "done" for n in STAGES[:4])
 
 
-def plain_dns_risk(directors: list[dict]) -> dict:
+def plain_dns_risk(directors: list[dict], availability: dict | None = None) -> dict:
     """Whether a failing encrypted-service eligibility gate can cost the zone its plain DNS.
 
     The gate is fail-closed on purpose: a director that cannot serve every configured service
@@ -374,11 +553,21 @@ def plain_dns_risk(directors: list[dict]) -> dict:
     """
     eligible = [d["name"] for d in directors if d.get("online") and d.get("gate_ok") is not False]
     ineligible = [d["name"] for d in directors if d["name"] not in eligible]
+    # R6.2: with runtime evidence, a zone whose VIPs nobody owns is a plain-DNS outage whatever the
+    # gates say; the warning stays until a fresh, eligible owner is confirmed again.
+    outage = bool(availability) and availability.get("state") == "outage"
+    unknown = bool(availability) and availability.get("state") == "unknown"
+    at_risk = (bool(directors) and not eligible) or outage
+    if outage:
+        note = "no director is a confirmed eligible owner of the zone's VIPs: plain DNS is down until one is"
+    elif unknown:
+        note = "the VIP owner cannot be confirmed from fresh observations; plain DNS may be unavailable"
+    elif directors and not eligible:
+        note = "every director is ineligible: the zone's VIPs, and with them plain DNS, are down until a gate passes"
+    else:
+        note = "some directors are ineligible; plain DNS is served by the others" if ineligible else ""
     return {"directors": len(directors), "eligible": eligible, "ineligible": ineligible,
-            "plain_dns_at_risk": bool(directors) and not eligible,
-            "note": ("every director is ineligible: the zone's VIPs, and with them plain DNS, are down until a gate passes"
-                     if directors and not eligible else
-                     ("some directors are ineligible; plain DNS is served by the others" if ineligible else ""))}
+            "plain_dns_at_risk": at_risk, "plain_dns_outage": outage, "plain_dns_unknown": unknown, "note": note}
 
 
 # ------------------------------------------------------------------ observation + service list
@@ -393,9 +582,16 @@ def observe(session: Session, zone: Zone) -> Observed:
         # The agent reports services only while its runtime verification matches (R3); an
         # unverified director therefore serves nothing and is not eligible.
         verification = (ks.get("service_verification") or {}).get("state")
-        gate = (verification == "verified") if verification else None
+        kernel_ok = (verification == "verified") if verification else None
+        # R6.2: eligibility is the STANDALONE gate result the agent reports from a separate process, and it
+        # counts only while the observation is fresh. The agent's in-process verification (kernel_ok) is a
+        # different, weaker fact and no longer stands in for it: an agent that reports no runtime evidence
+        # (an older build) is unknown, not eligible.
+        runtime = ks.get("runtime") if isinstance(ks.get("runtime"), dict) else None
+        view = director_view({"name": lb.name, "online": bool(ag and ag.status == SyncStatus.online), "runtime": runtime}, _now())
+        gate = {"eligible": True, "ineligible": False}.get(view["eligibility"])
         directors.append({"name": lb.name, "online": bool(ag and ag.status == SyncStatus.online), "info": ag.info if ag else None,
-                          "serving": serving, "gate_ok": gate})
+                          "serving": serving, "gate_ok": gate, "kernel_ok": kernel_ok, "runtime": runtime})
     backends = []
     for s in session.exec(select(Server).where(Server.zone_id == zone.id, Server.enabled == True)).all():  # noqa: E712
         if s.agent_id is None:
@@ -403,7 +599,8 @@ def observe(session: Session, zone: Zone) -> Observed:
         ag = session.get(Agent, s.agent_id)
         backends.append({"name": s.name, "online": bool(ag and ag.status == SyncStatus.online), "info": ag.info if ag else None,
                          "adguard": s.agent_state or {}, "encrypted": (ag.encrypted_state if ag else None) or {}})
-    return Observed(directors=directors, backends=backends)
+    families = tuple(f for f, vip in (("ipv4", zone.vip), ("ipv6", zone.vip6)) if vip)
+    return Observed(directors=directors, backends=backends, families=families)
 
 
 def service_id(proto: str) -> str:

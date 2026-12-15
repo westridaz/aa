@@ -158,6 +158,12 @@ jobs:
           for mod in m["modules"]: print("MODULE", mod["path"], mod["version"])
           sys.exit(1 if bad else 0)
           PY
+      - name: the shipped agent binary decides the VRRP gate from the persisted authorization, in its own process (R6.2)
+        run: |
+          set -euo pipefail
+          # The executable keepalived runs as chk_services, taken from the image, run as a separate process with a
+          # fake ipvsadm. It must load the persisted authorization itself: nothing is inherited from a long-running agent.
+          bash "$GITHUB_WORKSPACE/.github/scripts/standalone_gate.sh" /tmp/agent-bin/adguard-admin-agent-linux-amd64
       - name: the runtime has no pip, setuptools, pkg_resources, wheel or ensurepip (real filesystem)
         run: |
           set -euo pipefail

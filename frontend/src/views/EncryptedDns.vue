@@ -5,8 +5,8 @@ import { useAuth } from '../stores/auth'
 import { fmtDateTime } from '../format'
 import { t } from '../i18n'
 import {
-  PROTOCOLS, PROTOCOL_LABEL, STAGES, stateBadge, certBadge, daysLeft, convergence, firstBlocker,
-  validateForm, coverageNote, ENVIRONMENTS, planeRisk, compatibility, upgradeText,
+  PROTOCOLS, PROTOCOL_LABEL, STAGES, stateBadge, effectiveState, roleBadge, vipText, availabilityBadge, familyBadge, certBadge, daysLeft, convergence,
+  validateForm, coverageNote, authBadge, withdrawalText, worstWithdrawal, ENVIRONMENTS, planeRisk, compatibility, upgradeText,
 } from '../utils/encrypted'
 
 const auth = useAuth()
@@ -20,6 +20,15 @@ const authForm = ref({ protocol: 'dot', scope: 'test', days: 7 })
 const zones = computed(() => data.value?.zones || [])
 const authorization = computed(() => data.value?.authorization || [])
 const limits = computed(() => data.value?.limits || { test_days: 30, release_days: 365 })
+// Where the withdrawal of each protocol stands across all zones (disabled, revoked, expired).
+const withdrawals = computed(() => {
+  const out = {}
+  for (const p of PROTOCOLS) {
+    const w = worstWithdrawal(zones.value.map((z) => z.protocols.find((x) => x.protocol === p)?.status?.withdrawal))
+    if (w) out[p] = w
+  }
+  return out
+})
 const canConfigure = computed(() => auth.can('load_balancers'))
 
 async function load() {
@@ -75,12 +84,20 @@ async function authorize() {
 async function revoke(p) {
   if (!confirm(t('Revoke the authorization for {p}? Its services are taken out of service, directors first.', { p: PROTOCOL_LABEL[p] }))) return
   busy.value = 'auth'
+  error.value = ''
+  msg.value = ''
   try {
-    await api.delete(`/encrypted-dns/authorization/${p}`)
-    msg.value = t('Revoked.')
+    const r = (await api.delete(`/encrypted-dns/authorization/${p}`)).data
+    // Revoking only withdraws the authorization. Whether the services are already gone is a separate
+    // fact, reported by the withdrawal status after the reload, never assumed here.
+    msg.value = t('Authorization revoked. Withdrawal of the services is tracked below; it is complete only once every director confirms it.')
     await load()
+    if (r && (r.teardown || []).some((x) => x.state === 'blocked')) error.value = t('Withdrawal is blocked: a director that served this protocol cannot be reached.')
   } catch (err) {
-    error.value = err.response?.data?.detail || t('Revoke failed')
+    // The server's reason, or what the request itself failed with, never a bare "failed".
+    const d = err.response?.data?.detail
+    const status = err.response?.status
+    error.value = (typeof d === 'string' ? d : '') || (status === 403 ? t('Only an administrator can revoke an authorization.') : status ? `${t('Revoke failed')} (HTTP ${status})` : t('Revoke failed: the server could not be reached.'))
   } finally { busy.value = '' }
 }
 
@@ -97,7 +114,7 @@ onMounted(load)
 <template>
   <div class="topbar">
     <h1>{{ t('Encrypted DNS') }}</h1>
-    <button class="btn" :disabled="busy" @click="load">{{ t('Refresh') }}</button>
+    <button class="btn" :disabled="!!busy" data-testid="refresh" @click="load">{{ t('Refresh') }}</button>
   </div>
   <div class="content">
     <div v-if="msg" class="alert alert-success" data-testid="msg" @click="msg = ''">{{ msg }}</div>
@@ -112,11 +129,15 @@ onMounted(load)
           <tbody>
             <tr v-for="a in authorization" :key="a.protocol" :data-testid="`auth-${a.protocol}`">
               <td><strong>{{ PROTOCOL_LABEL[a.protocol] }}</strong> <span class="muted mono">{{ a.capability }}</span></td>
-              <td><span class="badge" :class="a.authorized ? 'synced' : 'offline'">{{ a.authorized ? t('Authorized') : t('Off') }}</span></td>
+              <td>
+                <span class="badge" :class="authBadge(a).cls">{{ t(authBadge(a).label) }}</span>
+                <div v-if="authBadge(a).hint" class="hint">{{ t(authBadge(a).hint) }}</div>
+                <div v-if="withdrawals[a.protocol]" class="hint" :data-testid="`withdrawal-${a.protocol}`" :style="withdrawals[a.protocol].state === 'blocked' ? 'color:var(--red)' : ''">{{ t(withdrawalText(withdrawals[a.protocol]).label) }}<span v-if="withdrawals[a.protocol].detail"> — {{ withdrawals[a.protocol].detail }}</span></div>
+              </td>
               <td>{{ a.scope || '—' }}</td>
               <td>{{ a.expires_at ? fmtDateTime(a.expires_at) : '—' }}</td>
               <td>{{ a.authorized_by || '—' }}</td>
-              <td class="row-actions"><button v-if="auth.isAdmin && a.authorized" class="btn btn-sm btn-danger" :disabled="busy" @click="revoke(a.protocol)">{{ t('Revoke') }}</button></td>
+              <td class="row-actions"><button v-if="auth.isAdmin && a.authorized" class="btn btn-sm btn-danger" :disabled="!!busy" :data-testid="`revoke-${a.protocol}`" @click="revoke(a.protocol)">{{ t('Revoke') }}</button></td>
             </tr>
           </tbody>
         </table>
@@ -141,13 +162,26 @@ onMounted(load)
         </span>
       </div>
       <div class="card-body">
-        <div v-if="planeRisk(z.plain_dns) === 'critical'" class="alert alert-error">
-          {{ t('Plain DNS is down for this zone: every director is ineligible. The eligibility check is fail-closed on purpose, so it stays down until a check passes.') }}
+        <div v-if="planeRisk(z.plain_dns) === 'critical'" class="alert alert-error" data-testid="plain-dns-outage">
+          <template v-if="z.plain_dns.plain_dns_outage">{{ t('Plain DNS is down for this zone: no director is a confirmed eligible owner of the VIPs. To restore it, turn off the encrypted protocol (uncheck Enabled and save); that removes the encrypted services from the directors without any manual change.') }}</template>
+          <template v-else>{{ t('Plain DNS is down for this zone: every director is ineligible. The eligibility check is fail-closed on purpose, so it stays down until a check passes.') }}</template>
+        </div>
+        <div v-else-if="planeRisk(z.plain_dns) === 'unknown'" class="alert" style="background:#fdf4e3;color:var(--amber)" data-testid="plain-dns-unknown">
+          {{ t('The VIP owner cannot be confirmed from fresh observations, so plain DNS may be unavailable. Directors that have not reported recently are shown as unknown, never as healthy.') }}
         </div>
         <div v-else-if="planeRisk(z.plain_dns) === 'warning'" class="alert" style="background:#fdf4e3;color:var(--amber)">
           {{ t('Some directors are ineligible ({names}). Plain DNS is served by the others.', { names: z.plain_dns.ineligible.join(', ') }) }}
         </div>
         <div v-for="c in z.conflicts" :key="c" class="alert alert-error">{{ c }}</div>
+
+        <div v-if="z.availability" class="hint" style="margin-bottom:12px" :data-testid="`availability-${z.zone.id}`">
+          <strong>{{ t('Client reachability (runtime evidence)') }}</strong>:
+          <span class="badge" :class="availabilityBadge(z.availability).cls">{{ t(availabilityBadge(z.availability).label) }}</span>
+          <span class="badge" :class="familyBadge(z.availability, 'ipv4').cls" style="margin-left:6px">IPv4 {{ t(familyBadge(z.availability, 'ipv4').label) }}</span>
+          <span class="badge" :class="familyBadge(z.availability, 'ipv6').cls" style="margin-left:6px">IPv6 {{ t(familyBadge(z.availability, 'ipv6').label) }}</span>
+          <div v-for="n in z.availability.notes" :key="n" style="color:var(--red)">{{ n }}</div>
+          <div class="muted">{{ t('No end-to-end client query has been performed. This is what the directors report: eligibility from a separate verification process, VRRP state and VIP ownership.') }}</div>
+        </div>
 
         <table>
           <thead><tr><th>{{ t('Protocol') }}</th><th>{{ t('State') }}</th><th>{{ t('Environment') }}</th><th>{{ t('Hostname') }}</th><th>{{ t('Port') }}</th><th>{{ t('Certificate alerts') }}</th><th>{{ t('Progress') }}</th><th></th></tr></thead>
@@ -155,9 +189,9 @@ onMounted(load)
             <tr v-for="p in z.protocols" :key="p.protocol" :data-testid="`row-${z.zone.id}-${p.protocol}`">
               <td><strong>{{ PROTOCOL_LABEL[p.protocol] }}</strong></td>
               <td>
-                <span class="badge" :class="stateBadge(p.status.state).cls"><span class="dot"></span>{{ t(stateBadge(p.status.state).label) }}</span>
+                <span class="badge" :class="stateBadge(effectiveState(p.status)).cls" :data-testid="`state-${z.zone.id}-${p.protocol}`"><span class="dot"></span>{{ t(stateBadge(effectiveState(p.status)).label) }}</span>
                 <div class="hint">{{ t(convergence(p.status)) }}</div>
-                <div v-if="firstBlocker(p.status)" class="hint" style="color:var(--red)">{{ firstBlocker(p.status) }}</div>
+                <div v-for="b in (p.status.blockers || []).slice(0, 4)" :key="b" class="hint" style="color:var(--red)">{{ b }}</div>
               </td>
               <td>{{ t(p.environment || 'production') }}</td>
               <td class="mono">{{ p.service_hostname || '—' }}</td>
@@ -219,13 +253,19 @@ onMounted(load)
 
         <h3 style="margin-top:20px">{{ t('Directors') }}</h3>
         <table>
-          <thead><tr><th>{{ t('Director') }}</th><th>{{ t('Reachable') }}</th><th>DoT</th><th>DoH</th><th>DoQ</th><th>{{ t('Eligible') }}</th><th>{{ t('Agent') }}</th></tr></thead>
+          <thead><tr><th>{{ t('Director') }}</th><th>{{ t('Reachable') }}</th><th>DoT</th><th>DoH</th><th>DoQ</th><th>{{ t('Eligible (standalone check)') }}</th><th>{{ t('VRRP state') }}</th><th>IPv4 VIP</th><th>IPv6 VIP</th><th>{{ t('Kernel services') }}</th><th>{{ t('Agent') }}</th></tr></thead>
           <tbody>
-            <tr v-for="d in z.directors" :key="d.name">
+            <tr v-for="d in z.directors" :key="d.name" :data-testid="`director-${d.name}`">
               <td><strong>{{ d.name }}</strong><div class="muted">{{ d.agent }}</div></td>
               <td><span class="badge" :class="d.online ? 'online' : 'offline'">{{ d.online ? t('online') : t('offline') }}</span></td>
               <td v-for="p in PROTOCOLS" :key="p"><span class="badge" :class="d.supports_encrypted[p] ? 'synced' : 'offline'">{{ d.supports_encrypted[p] ? t('capable') : t('no') }}</span></td>
-              <td><span v-if="d.eligible === null" class="muted">—</span><span v-else class="badge" :class="d.eligible ? 'synced' : 'error'">{{ d.eligible ? t('eligible') : t('not eligible') }}</span></td>
+              <td><span v-if="d.eligible === null || d.eligible === undefined" class="badge unknown">{{ t('unknown') }}</span><span v-else class="badge" :class="d.eligible ? 'synced' : 'error'">{{ d.eligible ? t('eligible') : t('not eligible') }}</span>
+                <div v-if="d.runtime && d.runtime.eligibility_reason" class="hint" style="color:var(--red)">{{ d.runtime.eligibility_reason }}</div></td>
+              <td><span class="badge" :class="roleBadge(d.runtime).cls">{{ roleBadge(d.runtime).label }}</span>
+                <div v-if="d.runtime && d.runtime.vrrp_state_source" class="hint">{{ t('derived, not read from keepalived') }}</div></td>
+              <td><span class="badge" :class="vipText(d.runtime, 'ipv4').cls">{{ t(vipText(d.runtime, 'ipv4').label) }}</span></td>
+              <td><span class="badge" :class="vipText(d.runtime, 'ipv6').cls">{{ t(vipText(d.runtime, 'ipv6').label) }}</span></td>
+              <td><span v-if="d.kernel_services_verified === null || d.kernel_services_verified === undefined" class="muted">—</span><span v-else class="badge" :class="d.kernel_services_verified ? 'synced' : 'error'">{{ d.kernel_services_verified ? t('programmed') : t('not programmed') }}</span></td>
               <td>
                 <span class="badge" :class="compatibility(d).cls">{{ t(compatibility(d).label) }}</span>
                 <div class="muted mono">{{ d.version || '—' }}<span v-if="d.build_commit"> · {{ d.build_commit.slice(0, 8) }}</span></div>

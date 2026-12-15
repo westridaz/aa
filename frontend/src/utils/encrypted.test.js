@@ -108,3 +108,77 @@ test('coverage notes never turn into permission: they only explain', () => {
   assert.equal(coverageNote(testScope, 'dot', 'test'), null)
   assert.equal(coverageNote([{ protocol: 'dot', authorized: true, scope: 'release' }], 'dot', 'production'), null)
 })
+
+// ---- R6.2: no false green
+import * as enc62 from './encrypted.js'
+
+test('a verified stage list never shows Verified while no director owns the VIPs', () => {
+  const status = { desired: true, applied: true, verified: true, state: 'verified', availability: { state: 'outage' } }
+  assert.equal(enc62.effectiveState(status), 'outage')
+  assert.equal(enc62.stateBadge(enc62.effectiveState(status)).cls, 'error')
+  assert.notEqual(enc62.convergence(status), 'verified')
+})
+
+test('partial or unknown availability is degraded, not verified', () => {
+  for (const state of ['partial', 'unknown', 'degraded']) {
+    const s = { desired: true, applied: true, verified: true, state: 'verified', availability: { state } }
+    assert.equal(enc62.effectiveState(s), 'degraded')
+    assert.notEqual(enc62.convergence(s), 'verified')
+  }
+})
+
+test('verified is shown only with confirmed VIP owners', () => {
+  const s = { desired: true, applied: true, verified: true, state: 'verified', availability: { state: 'available' } }
+  assert.equal(enc62.effectiveState(s), 'verified')
+  assert.equal(enc62.convergence(s), 'verified')
+})
+
+test('only fresh MASTER and BACKUP are green', () => {
+  for (const [state, cls] of [['master', 'synced'], ['backup', 'synced'], ['fault', 'error'], ['stale', 'unknown'], ['offline', 'offline'], ['inconsistent', 'error'], ['unknown', 'unknown']]) {
+    assert.equal(enc62.roleBadge({ vrrp_state: state }).cls, cls, state)
+  }
+  assert.equal(enc62.roleBadge(null).cls, 'unknown')
+})
+
+test('VIP ownership is held, not held or unknown per family', () => {
+  const v = { fresh: true, vip_configured: { ipv4: true, ipv6: true }, vip_owner: { ipv4: true, ipv6: false } }
+  assert.equal(enc62.vipText(v, 'ipv4').label, 'holds')
+  assert.equal(enc62.vipText(v, 'ipv6').label, 'not held')
+  assert.equal(enc62.vipText({ ...v, fresh: false }, 'ipv4').label, 'unknown')
+})
+
+test('the plain DNS warning is critical for an outage and a distinct level for unknown', () => {
+  assert.equal(enc62.planeRisk({ plain_dns_at_risk: true, plain_dns_outage: true, ineligible: [] }), 'critical')
+  assert.equal(enc62.planeRisk({ plain_dns_at_risk: false, plain_dns_unknown: true, ineligible: [] }), 'unknown')
+  assert.equal(enc62.planeRisk({ plain_dns_at_risk: false, ineligible: [] }), null)
+})
+
+test('family badges separate owned, no owner, unknown and not required', () => {
+  const av = { families: { ipv4: { required: true, state: 'owned' }, ipv6: { required: true, state: 'unowned' } } }
+  assert.equal(enc62.familyBadge(av, 'ipv4').label, 'owned')
+  assert.equal(enc62.familyBadge(av, 'ipv6').label, 'no owner')
+  assert.equal(enc62.familyBadge({ families: { ipv4: { required: false } } }, 'ipv4').label, 'not required')
+})
+
+test('authorization states are distinct: none, active, revoked, expired', () => {
+  assert.equal(enc62.authBadge({ state: 'active' }).label, 'Authorized')
+  assert.equal(enc62.authBadge({ state: 'revoked' }).label, 'Revoked')
+  assert.equal(enc62.authBadge({ state: 'expired' }).label, 'Expired')
+  assert.equal(enc62.authBadge({ state: 'none', authorized: false }).label, 'Off')
+  assert.match(enc62.authBadge({ state: 'revoked' }).hint, /desired setting off does not/)
+})
+
+test('withdrawal states are worded separately and blocked is never shown as complete', () => {
+  assert.equal(enc62.withdrawalText({ state: 'in_progress' }).label, 'Withdrawal in progress: directors first')
+  assert.equal(enc62.withdrawalText({ state: 'blocked' }).cls, 'error')
+  assert.equal(enc62.withdrawalText({ state: 'none' }).label, '')
+  assert.equal(enc62.worstWithdrawal([{ state: 'complete' }, { state: 'blocked' }, { state: 'in_progress' }]).state, 'blocked')
+  assert.equal(enc62.worstWithdrawal([{ state: 'complete' }, null]).state, 'complete')
+  assert.equal(enc62.worstWithdrawal([{ state: 'none' }]), null)
+})
+
+test('the Revoke and Refresh buttons are never disabled by an empty busy string', () => {
+  // Regression for the live defect: `:disabled="busy"` with busy === '' renders a disabled attribute in Vue 3.
+  const src = readFileSync(fileURLToPath(new URL('../views/EncryptedDns.vue', import.meta.url)), 'utf8')
+  assert.equal(/:disabled="busy"/.test(src), false, 'a string-valued busy must be coerced with !!')
+})

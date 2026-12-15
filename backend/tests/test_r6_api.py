@@ -121,9 +121,22 @@ def test_status_does_not_claim_convergence_it_has_not_seen(client, session, zone
                            "service_verification": {"state": "verified"}}
     session.add(lb)
     session.commit()
+    # R6.2 (modified assertion): the agent's in-process verification alone no longer makes a zone Verified.
+    dot = next(p for p in client.get(f"{BASE}/zones/{zone.id}", headers=admin_headers).json()["protocols"] if p["protocol"] == "dot")
+    assert dot["status"]["state"] != "verified" and dot["status"]["applied"] and not dot["status"]["verified"]
+    # ... it needs fresh runtime evidence from the standalone gate, VRRP state and VIP ownership.
+    now = enc._now().isoformat() + "Z"
+    healthy = {"checked_at": now, "keepalived_active": True, "vrrp_state": "master", "vrrp_state_source": "derived",
+               "vip": {"ipv4": {"configured": True, "owner": True}, "ipv6": {"configured": True, "owner": True}},
+               "eligibility": {"state": "eligible", "reason": "", "source": "standalone-process"}}
+    lb.keepalived_state = {**lb.keepalived_state, "runtime": healthy}
+    session.add(lb)
+    session.commit()
     dot = next(p for p in client.get(f"{BASE}/zones/{zone.id}", headers=admin_headers).json()["protocols"] if p["protocol"] == "dot")
     assert dot["status"]["state"] == "verified" and dot["status"]["applied"]
-    lb.keepalived_state = {"service_model": "explicit", "applied_services": [], "service_verification": {"state": "unverified", "reason": "x"}}
+    lb.keepalived_state = {"service_model": "explicit", "applied_services": [], "service_verification": {"state": "unverified", "reason": "x"},
+                           "runtime": {**healthy, "vrrp_state": "fault", "eligibility": {"state": "ineligible", "reason": "x"},
+                                       "vip": {"ipv4": {"configured": True, "owner": False}, "ipv6": {"configured": True, "owner": False}}}}
     session.add(lb)
     session.commit()
     z = client.get(f"{BASE}/zones/{zone.id}", headers=admin_headers).json()

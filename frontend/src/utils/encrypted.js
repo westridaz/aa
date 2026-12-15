@@ -14,6 +14,7 @@ const STATE = {
   verified: ['synced', 'Verified'],
   degraded: ['drift', 'Degraded'],
   failed: ['error', 'Failed'],
+  outage: ['error', 'Outage'],
   draining: ['provisioning', 'Stopping'],
 }
 
@@ -33,12 +34,55 @@ export function daysLeft(row) {
   return Math.floor(row.days_left)
 }
 
+// The state to show. "Verified" needs the server's verified flag AND, when the server reports zone
+// availability, a confirmed owner of every required VIP: a stage list that is all green never
+// overrides evidence that no director holds the VIPs (R6.2).
+export function effectiveState(status) {
+  if (!status) return 'off'
+  const av = status.availability
+  if (status.state === 'verified' && av && av.state !== 'available') return av.state === 'outage' ? 'outage' : 'degraded'
+  return status.state
+}
+
 // "Applied" is never shown as "verified": only the server's verified flag counts.
 export function convergence(status) {
   if (!status || !status.desired) return 'off'
-  if (status.verified) return 'verified'
+  const state = effectiveState(status)
+  if (state === 'outage') return 'configured, but no director owns the VIPs'
+  if (status.verified && state !== 'degraded') return 'verified'
   if (status.applied) return 'applied, not verified'
   return 'not applied'
+}
+
+// How one director's VRRP state is worded and coloured. Only a fresh MASTER or healthy BACKUP is green.
+const ROLE = {
+  master: ['synced', 'MASTER'], backup: ['synced', 'BACKUP'], fault: ['error', 'FAULT'], stopped: ['error', 'Stopped'],
+  inconsistent: ['error', 'Split VIPs'], stale: ['unknown', 'Stale'], offline: ['offline', 'Offline'], unknown: ['unknown', 'Unknown'],
+}
+export function roleBadge(view) {
+  const [cls, label] = ROLE[(view && view.vrrp_state) || 'unknown'] || ROLE.unknown
+  return { cls, label }
+}
+
+// IPv4 / IPv6 VIP ownership of one director: held, not held, or unknown (stale or unreachable).
+export function vipText(view, family) {
+  if (!view || !view.fresh || !(view.vip_configured || {})[family]) return { cls: 'unknown', label: view && view.fresh ? 'none' : 'unknown' }
+  return (view.vip_owner || {})[family] ? { cls: 'synced', label: 'holds' } : { cls: 'offline', label: 'not held' }
+}
+
+// Zone level: what clients can reach, from runtime evidence. Never claims an end-to-end query.
+const AVAIL = {
+  available: ['synced', 'VIPs owned'], degraded: ['drift', 'VIPs owned, a director is unhealthy'], partial: ['drift', 'Only one address family is served'],
+  outage: ['error', 'No VIP owner'], unknown: ['unknown', 'VIP owner unknown'],
+}
+export function availabilityBadge(av) {
+  const [cls, label] = AVAIL[(av && av.state) || 'unknown'] || AVAIL.unknown
+  return { cls, label }
+}
+export function familyBadge(av, family) {
+  const f = av && av.families && av.families[family]
+  if (!f || !f.required) return { cls: 'offline', label: 'not required' }
+  return f.state === 'owned' ? { cls: 'synced', label: 'owned' } : f.state === 'unowned' ? { cls: 'error', label: 'no owner' } : { cls: 'unknown', label: 'unknown' }
 }
 
 // The first blocker that explains why a protocol is not serving; null when nothing blocks it.
@@ -67,6 +111,7 @@ export function authorizationText(a) {
 export function planeRisk(plainDns) {
   if (!plainDns) return null
   if (plainDns.plain_dns_at_risk) return 'critical'
+  if (plainDns.plain_dns_unknown) return 'unknown'
   if ((plainDns.ineligible || []).length) return 'warning'
   return null
 }
@@ -115,4 +160,36 @@ export function coverageNote(authorization, protocol, environment) {
   if (!a || !a.authorized) return 'Not authorized yet. The setting is saved as desired; nothing is provisioned until an administrator authorizes it.'
   if (a.scope === 'test' && environment !== 'test') return 'Only a TEST authorization exists, and it does not cover a production zone. Mark the zone as test, or authorize with release scope.'
   return null
+}
+
+// R6.2: an authorization has its own state, separate from the desired setting. Revoked, expired and
+// "never authorized" all mean off, but they are not the same thing and the operator is told which.
+export function authBadge(a) {
+  switch (a && a.state) {
+    case 'active': return { cls: 'synced', label: 'Authorized', hint: null }
+    case 'revoked': return { cls: 'offline', label: 'Revoked', hint: 'Revoked by an administrator. Turning the desired setting off does not do this.' }
+    case 'expired': return { cls: 'drift', label: 'Expired', hint: 'The authorization ran out. Authorize again to continue.' }
+    default: return a && a.authorized ? { cls: 'synced', label: 'Authorized', hint: null } : { cls: 'offline', label: 'Off', hint: null }
+  }
+}
+
+// Withdrawal of a service: nothing to withdraw, in progress, blocked on an unreachable director, or complete.
+export function withdrawalText(w) {
+  switch (w && w.state) {
+    case 'in_progress': return { cls: 'provisioning', label: 'Withdrawal in progress: directors first' }
+    case 'blocked': return { cls: 'error', label: 'Withdrawal blocked' }
+    case 'complete': return { cls: 'synced', label: 'Withdrawal complete' }
+    default: return { cls: 'unknown', label: '' }
+  }
+}
+
+// The least finished withdrawal among a list (blocked > in progress > complete); null when none applies.
+export function worstWithdrawal(list) {
+  const order = ['blocked', 'in_progress', 'complete']
+  let best = null
+  for (const w of list || []) {
+    if (!w || !order.includes(w.state)) continue
+    if (!best || order.indexOf(w.state) < order.indexOf(best.state)) best = w
+  }
+  return best
 }

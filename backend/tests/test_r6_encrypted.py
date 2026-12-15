@@ -36,10 +36,24 @@ def cert(days=60, names=(HOST,), **extra):
                                              "names": list(names), **extra}}}
 
 
-def host(name, proto="dot", *, granted=True, online=True, caps=None, serving=(), gate=True, adguard=None, encrypted=None):
+def runtime(role="master", *, gate="eligible", v4=None, v6=None, at=None, families=("ipv4", "ipv6")):
+    """A fresh agent runtime observation (R6.2). By default a healthy MASTER owning both VIPs."""
+    own = role == "master"
+    return {"checked_at": (at or NOW).isoformat(), "keepalived_active": role != "stopped",
+            "vip": {f: {"configured": f in families, "owner": (own if (v4 if f == "ipv4" else v6) is None else (v4 if f == "ipv4" else v6)) and f in families}
+                    for f in ("ipv4", "ipv6")},
+            "eligibility": {"state": gate, "reason": "" if gate == "eligible" else "the standalone gate failed", "source": "standalone-process"},
+            "vrrp_state": role, "vrrp_state_source": "derived"}
+
+
+def host(name, proto="dot", *, granted=True, online=True, caps=None, serving=(), gate=True, adguard=None, encrypted=None, rt="auto"):
+    # R6.2 (modified fixture): a director now also carries fresh runtime evidence. By default it is derived from
+    # the historical `gate` flag as a healthy MASTER (gate True) or a FAULT director with no VIPs (gate False).
+    if rt == "auto":
+        rt = runtime("master") if gate is True else runtime("fault", gate="ineligible") if gate is False else None
     info = {"capabilities": [CAP_IPVS_SERVICES, KIND_CAPABILITY[proto]] if caps is None else caps,
             "activation": [{"kind": proto}] if granted else []}
-    return {"name": name, "online": online, "info": info, "serving": list(serving), "gate_ok": gate,
+    return {"name": name, "online": online, "info": info, "serving": list(serving), "gate_ok": gate, "runtime": rt,
             "adguard": adguard if adguard is not None else {"state": "ready", "tls_listeners": True, "doh_backend": True},
             "encrypted": encrypted if encrypted is not None else cert()}
 

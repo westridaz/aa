@@ -17,7 +17,7 @@ from .. import audit, encrypted
 from ..capabilities import KIND_CAPABILITY, agent_capabilities
 from ..deps import CurrentUser, RequireAdmin, SessionDep, cap_dep
 from ..hosts import backend_address6
-from ..models import Agent, EncryptedZoneConfig, LoadBalancer, Server, Zone
+from ..models import Agent, EncryptedActivation, EncryptedZoneConfig, LoadBalancer, Server, Zone
 
 RequireCap = cap_dep("load_balancers")
 router = APIRouter(prefix="/api/encrypted-dns", tags=["encrypted-dns"])
@@ -118,12 +118,17 @@ def zone_status(session, zone: Zone) -> dict:
             item["status"] = {"protocol": p, "desired": False, "state": "off", "applied": False, "verified": False,
                               "stages": [], "blockers": [], "certificates": [], "directors_serving": []}
         protos.append(item)
+    dirs = obs.directors
+    availability = encrypted.zone_availability(obs)
+    views = {x["name"]: x for x in availability["directors"]}
     directors, backends = [], []
     for lb in session.exec(select(LoadBalancer).where(LoadBalancer.zone_id == zone.id)).all():
         v = _agent_view(session.get(Agent, lb.agent_id))
         ks = lb.keepalived_state or {}
         v.update({"name": lb.name, "enabled": lb.enabled,
-                  "eligible": (ks.get("service_verification") or {}).get("state") == "verified" if ks.get("service_model") == "explicit" else None,
+                  "eligible": next((x["gate_ok"] for x in dirs if x["name"] == lb.name), None) if ks.get("service_model") == "explicit" else None,
+                  "runtime": scrub(views.get(lb.name)),
+                  "kernel_services_verified": (ks.get("service_verification") or {}).get("state") == "verified" if ks.get("service_model") == "explicit" else None,
                   "applied_services": ks.get("applied_services") or [],
                   "service_verification": scrub(ks.get("service_verification"))})
         directors.append(v)
@@ -140,12 +145,12 @@ def zone_status(session, zone: Zone) -> dict:
                   "doh_backend": bool((s.agent_state or {}).get("doh_backend")),
                   "ipv4": bool(ag and ag.address), "ipv6": bool(backend_address6(s, ag, zone))})
         backends.append(v)
-    dirs = obs.directors
     return {
         "zone": {"id": zone.id, "name": zone.name, "vip": zone.vip, "vip6": zone.vip6,
                  "ipv4_ready": bool(zone.vip), "ipv6_ready": bool(zone.vip6)},
         "protocols": protos, "directors": directors, "backends": backends,
-        "plain_dns": encrypted.plain_dns_risk(dirs),
+        "plain_dns": encrypted.plain_dns_risk(dirs, availability),
+        "availability": scrub(availability),
         "conflicts": encrypted.check_conflicts(list(configs.values())),
     }
 
@@ -153,10 +158,13 @@ def zone_status(session, zone: Zone) -> dict:
 @router.get("")
 def overview(_: CurrentUser, session: SessionDep):
     grants = encrypted.active_grants(session)
+    rows = {r.protocol: r for r in session.exec(select(EncryptedActivation)).all()}
     authz = []
     for p in encrypted.PROTOCOLS:
         g = grants.get(p)
         authz.append({"protocol": p, "capability": KIND_CAPABILITY[p], "authorized": g is not None,
+                      # none / active / revoked / expired: a disabled desired setting is a different thing
+                      "state": encrypted.authorization_state(rows.get(p)),
                       "scope": g.scope if g else None, "expires_at": g.expires_at.isoformat() if g else None,
                       "authorized_by": g.authorized_by if g else None})
     zones = session.exec(select(Zone).order_by(Zone.name)).all()
@@ -214,6 +222,16 @@ def authorize(protocol: str, payload: AuthorizeIn, request: Request, admin: Requ
 def revoke(protocol: str, request: Request, admin: RequireAdmin, session: SessionDep):
     if protocol not in encrypted.PROTOCOLS:
         raise HTTPException(404, "Unknown protocol")
-    encrypted.revoke(session, protocol)
-    audit.record(admin.username, "encrypted.revoke", protocol, "", request)
-    return {"protocol": protocol, "authorized": False}
+    row = session.exec(select(EncryptedActivation).where(EncryptedActivation.protocol == protocol)).first()
+    was = encrypted.authorization_state(row)
+    encrypted.revoke(session, protocol)          # idempotent: revoking again changes nothing
+    audit.record(admin.username, "encrypted.revoke", protocol, f"was {was}", request)
+    # What the revocation means for each zone: withdrawal starts at the directors and finishes only once
+    # every director confirmed it. The response says where it stands, never that it is already done.
+    grants = encrypted.active_grants(session)
+    teardown = []
+    for z in session.exec(select(Zone)).all():
+        obs = encrypted.observe(session, z)
+        for c in session.exec(select(EncryptedZoneConfig).where(EncryptedZoneConfig.zone_id == z.id, EncryptedZoneConfig.protocol == protocol)).all():
+            teardown.append({"zone": z.name, **encrypted.teardown_status(c, grants, obs)})
+    return {"protocol": protocol, "authorized": False, "state": "revoked", "was": was, "teardown": teardown}
