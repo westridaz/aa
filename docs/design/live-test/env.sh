@@ -16,11 +16,11 @@ export NPM=10.0.10.115
 # The acceptance script refuses to record a PASS unless AA_IMAGE is an immutable digest, and every result is
 # stored with the fingerprints of these candidate values and of the topology below: change either and the
 # old results are stale.
-# R6.2 release candidate (implementation commit af85c8410c531e9478618de894bacc3ba80426e8, agent source commit
-# cfa62ee2398db21940b25ba61aa532fe5bec4fd9). Unlike R6.1.1 this is a NEW AGENT artifact: the agents must be
-# updated, and every acceptance result recorded against the R6.1 / R6.1.1 candidates (agent 0.6.0-rc1-dev.05519fd7bc17,
-# build commit 17a91195..., image 5e01a5ac...) is stale and carries no PASS over. Superseded: R6.1 image
-# 177330493c25..., R6.1.1 image 5e01a5ac36ef....
+# R6.2.1 release candidate (implementation commit 279c435962433f5dc4d82c3d7ed3458d674eefa9, agent source commit
+# cfa62ee2398db21940b25ba61aa532fe5bec4fd9). A NEW AGENT artifact: it supersedes R6.2 (agent 0.6.0-rc1-dev.158811f14eb5,
+# image f1d93dfc...), whose legacy plain-DNS directors reported no runtime evidence. Every acceptance result recorded against
+# an earlier candidate (R6.1 / R6.1.1 / R6.2) is stale and carries no PASS over.
+# Superseded images: R6.1 177330493c25..., R6.1.1 5e01a5ac36ef..., R6.2 f1d93dfcf187....
 export AA_IMAGE=ghcr.io/westridaz/aa@sha256:1b7e453f30d28fe51bd15d6ec6337f7e66b5c997749830fab0054c3961b70b92
 export AA_AGENT_VERSION=0.6.0-rc1-dev.aa5258d86fd1
 export AA_COMMIT=cfa62ee2398db21940b25ba61aa532fe5bec4fd9
