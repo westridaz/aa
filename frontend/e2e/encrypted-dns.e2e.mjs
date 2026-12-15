@@ -122,7 +122,12 @@ test('a TEST authorization does not cover a zone saved as production (backend ga
     await page.getByTestId('enabled').uncheck()
     await page.getByTestId('save').click()
     await page.getByTestId('msg').waitFor()
-    assert.equal((await status('dot')).status.state, 'off')
+    // The success message of the FIRST save is still on screen, so waiting for it proves nothing about this
+    // save: wait for the server to report the new state instead of reading it once (R6.2.2: this assertion
+    // was racing the second save and failed once in CI; the intent is unchanged).
+    let state
+    for (let i = 0; i < 50; i++) { state = (await status('dot')).status.state; if (state === 'off') break; await new Promise((r) => setTimeout(r, 100)) }
+    assert.equal(state, 'off')
   } finally { await ctx.close() }
 })
 
