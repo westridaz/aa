@@ -3,6 +3,7 @@ package adguard
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -43,9 +44,13 @@ func ssRole(t *testing.T, ss string, host ...string) (*Role, *execx.Fake) {
 		if name == "ss" {
 			return execx.Result{Stdout: ss}
 		}
+		if name == "systemctl" && len(args) > 0 && args[0] == "is-active" {
+			return execx.Result{Err: errors.New("inactive")} // nothing is running on the host under test
+		}
 		return execx.Result{}
 	}
 	r := quietRole(fake)
+	r.BareDir = t.TempDir()
 	r.HostAddrs = addrs(t, host...)
 	return r, fake
 }
