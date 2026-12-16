@@ -68,7 +68,7 @@ jobs:
       - name: AdGuard Home must have answered every query and never restarted
         if: always()
         run: |
-          kill -TERM "$(cat "$RUNNER_TEMP/aghc.pid")"; for i in $(seq 1 30); do [ -e "$RUNNER_TEMP/aghc.json" ] && break; sleep 1; done
+          sudo kill -TERM "$(cat "$RUNNER_TEMP/aghc/monitor.pid")"; for i in $(seq 1 30); do [ -e "$RUNNER_TEMP/aghc.json" ] && break; sleep 1; done
           cat "$RUNNER_TEMP/aghc.json"; echo
           sudo ss -H -lntup | grep -E ':53 ' | grep -v unbound || true
           systemctl is-active systemd-resolved; sha256sum -c "$RUNNER_TEMP/resolv.before"

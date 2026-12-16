@@ -9,6 +9,7 @@ import json, os, signal, socket, struct, subprocess, sys, threading, time
 
 work, result = sys.argv[1], sys.argv[2]
 os.makedirs(os.path.join(work, "work"), exist_ok=True)
+open(os.path.join(work, "monitor.pid"), "w").write(str(os.getpid()))  # the workflow signals this process directly: sudo does not always relay a signal
 BCRYPT = "$2y$05$Oc5dCf5N1w9Rk2b1pT7y6OqGZ4Y0X9mH7kq3wq1b1o1V1n7hzq8ie"
 
 
