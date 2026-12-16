@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -32,6 +33,7 @@ import (
 	"adguard-admin/agent/internal/roles/dohgateway"
 	"adguard-admin/agent/internal/roles/ipvsbackend"
 	"adguard-admin/agent/internal/roles/keepalived"
+	unboundrole "adguard-admin/agent/internal/roles/unbound"
 	"adguard-admin/agent/internal/selfupdate"
 	"adguard-admin/agent/internal/server"
 	"adguard-admin/agent/internal/services"
@@ -208,7 +210,8 @@ func serve(d config.Dirs, logger *log.Logger) error {
 	mgmtCerts := mgmtcert.NewStore(d)
 	adminSrv := adminaccess.New(logger)
 	adminSrv.Certs = mgmtCerts
-	mgr := roles.NewManager(d, logger,
+	var mgr *roles.Manager
+	mgr = roles.NewManager(d, logger,
 		adguard.New(host),
 		dnsdist.New(host, d, cfg.DnsdistAPIKey, cfg.DnsdistConsoleKey),
 		keepalived.NewWithDirs(host, d),
@@ -217,6 +220,7 @@ func serve(d config.Dirs, logger *log.Logger) error {
 		certs,
 		activ,
 		aaccess.New(adminSrv, d.Certs(), agentPort(cfg.Listen)),
+		unboundrole.New(unboundrole.Env{Run: host.R, IsLoadBalancer: func() bool { return isLoadBalancer(mgr) }}, filepath.Join(d.State, "unbound")),
 	)
 	// The DoH gateway does not attempt activation while AdGuard Home's DoH policy is known to have
 	// failed: it could only fail too, and recreating it every 30 seconds helps nobody. It resumes by
@@ -253,4 +257,15 @@ func agentPort(listen string) int {
 	}
 	n, _ := strconv.Atoi(p)
 	return n
+}
+
+// isLoadBalancer is true while a dnsdist or keepalived role is enabled on this host: a dedicated director gets no Unbound (R6.3 C2).
+func isLoadBalancer(m *roles.Manager) bool {
+	if k, ok := m.Spec("keepalived").(*keepalived.Spec); ok && k != nil && k.Enabled {
+		return true
+	}
+	if d, ok := m.Spec("dnsdist").(*dnsdist.Spec); ok && d != nil && d.Enabled {
+		return true
+	}
+	return false
 }

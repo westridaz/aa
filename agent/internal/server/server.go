@@ -86,6 +86,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/keepalived", s.getRole("keepalived"))
 	mux.HandleFunc("POST /v1/keepalived/backends/{name}/drain", s.ipvsDrain(true))
 	mux.HandleFunc("POST /v1/keepalived/backends/{name}/undrain", s.ipvsDrain(false))
+	mux.HandleFunc("PUT /v1/unbound", s.putRole("unbound"))
+	mux.HandleFunc("GET /v1/unbound", s.getRole("unbound"))
+	mux.HandleFunc("POST /v1/unbound/retry", s.retryRole("unbound"))
 	mux.HandleFunc("PUT /v1/ipvs-backend", s.putRole("ipvs_backend"))
 	mux.HandleFunc("GET /v1/ipvs-backend", s.getRole("ipvs_backend"))
 	// Encrypted-DNS roles (R6.1). Reachable, but each refuses to act until its protocol is

@@ -170,8 +170,9 @@ func TestMTLSPolicy(t *testing.T) {
 	// R6.2.6 (modified historical assertion): admin-access.v2 (managed HTTPS identities, mutual-TLS hop, redirect) is listed too.
 	// R6.2.7 (modified historical assertion): doh-probe-identity.v1 (the readiness probe may identify itself) is listed too.
 	// R6.3 C1 (modified historical assertion): resolver.unbound.discovery.v1 (read-only discovery of an existing Unbound) is listed too.
-	if len(caps) != 5 || caps[0] != "admin-access.v1" || caps[1] != "admin-access.v2" || caps[2] != "doh-probe-identity.v1" || caps[3] != "ipvs.services.v1" || caps[4] != "resolver.unbound.discovery.v1" {
-		t.Fatalf("capabilities = %v, want [admin-access.v1 admin-access.v2 doh-probe-identity.v1 ipvs.services.v1 resolver.unbound.discovery.v1]", info["capabilities"])
+	// R6.3 C2 (modified historical assertion): resolver.unbound.install.v1 (gated managed Unbound installation) is listed too.
+	if len(caps) != 6 || caps[5] != "resolver.unbound.install.v1" || caps[0] != "admin-access.v1" || caps[1] != "admin-access.v2" || caps[2] != "doh-probe-identity.v1" || caps[3] != "ipvs.services.v1" || caps[4] != "resolver.unbound.discovery.v1" {
+		t.Fatalf("capabilities = %v, want [admin-access.v1 admin-access.v2 doh-probe-identity.v1 ipvs.services.v1 resolver.unbound.discovery.v1 resolver.unbound.install.v1]", info["capabilities"])
 	}
 }
 

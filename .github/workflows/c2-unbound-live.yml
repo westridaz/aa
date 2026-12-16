@@ -1,0 +1,119 @@
+name: R6.3 C2 live Unbound installation (real packages, real daemons, disposable hosts)
+
+# Run by hand (workflow_dispatch). Everything happens on disposable runner VMs, throwaway containers and QEMU guests; nothing touches a
+# TEST or production host and nothing is published. The tests are behind the `unboundlive` build tag so the normal suite never
+# collects them. Evidence tiers are kept apart: a runner VM and a QEMU guest have a real kernel and a real systemd; a container with
+# systemd as PID 1 shares the host kernel and is NOT presented as a real host; only the QEMU job reboots.
+on:
+  workflow_dispatch:
+    inputs:
+      jobs:
+        description: "which jobs to run: all, native, container or qemu"
+        default: all
+  push:
+    branches: ["testing/**"]
+    paths: [".github/workflows/c2-unbound-live.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: agent/GO_VERSION
+          cache-dependency-path: agent/go.sum
+      - name: compile the live tests (static, no cgo)
+        working-directory: agent
+        run: |
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -tags unboundlive -o "$RUNNER_TEMP/live.test" ./internal/roles/unbound
+          go version
+      - uses: actions/upload-artifact@v4
+        with: { name: live-test-binary, path: "${{ runner.temp }}/live.test", retention-days: 3 }
+
+  native:
+    name: "${{ matrix.os }} (runner VM, real systemd) + real AdGuard Home"
+    if: ${{ github.event_name == 'push' || inputs.jobs == 'all' || inputs.jobs == 'native' }}
+    needs: build
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: live-test-binary, path: "${{ runner.temp }}/bin" }
+      - run: bash .github/scripts/fetch_adguardhome.sh
+      - name: start a real AdGuard Home that answers DNS continuously
+        run: |
+          chmod +x "$RUNNER_TEMP/bin/live.test"
+          nohup python3 docs/design/live-test/c2/agh-continuity.py "$RUNNER_TEMP/aghc" "$RUNNER_TEMP/aghc.json" > "$RUNNER_TEMP/aghc.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/aghc.pid"
+          for i in $(seq 1 60); do [ -e "$RUNNER_TEMP/aghc/ready" ] && break; sleep 1; done
+          cat "$RUNNER_TEMP/aghc/ready"
+      - name: live installation tests
+        run: sudo bash docs/design/live-test/c2/run-live.sh "$RUNNER_TEMP/bin/live.test" "$PWD/docs/design/live-test/c2/signed-zones.sh"
+      - name: AdGuard Home must have answered every query and never restarted
+        if: always()
+        run: |
+          kill -TERM "$(cat "$RUNNER_TEMP/aghc.pid")"; for i in $(seq 1 30); do [ -e "$RUNNER_TEMP/aghc.json" ] && break; sleep 1; done
+          cat "$RUNNER_TEMP/aghc.json"; echo
+          python3 - <<PY
+          import json,os,sys
+          r=json.load(open(os.environ["RUNNER_TEMP"]+"/aghc.json"))
+          print(r)
+          sys.exit(0 if r["failures"]==0 and r["alive_at_end"] and r["queries"]>1000 else 1)
+          PY
+
+  container:
+    name: "${{ matrix.image }} (privileged container, systemd as PID 1, NOT a real host)"
+    if: ${{ github.event_name == 'push' || inputs.jobs == 'all' || inputs.jobs == 'container' }}
+    needs: build
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:12", "debian:13", "ubuntu:22.04", "ubuntu:24.04", "ubuntu:26.04"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: live-test-binary, path: "${{ runner.temp }}/bin" }
+      - name: boot an image with systemd
+        run: |
+          docker build -t c2sd - <<EOF
+          FROM ${{ matrix.image }}
+          RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends systemd systemd-sysv dbus iproute2 ca-certificates python3 && rm -rf /var/lib/apt/lists/*
+          EOF
+          docker run -d --name c2 --privileged --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup:rw --tmpfs /run --tmpfs /run/lock -v "$PWD:/w" -v "$RUNNER_TEMP/bin:/b" c2sd /lib/systemd/systemd
+          for i in $(seq 1 30); do docker exec c2 systemctl is-system-running 2>/dev/null | grep -qE 'running|degraded' && break; sleep 2; done
+          docker exec c2 systemctl is-system-running || true
+      - name: live installation tests (container tier)
+        run: |
+          docker exec c2 bash -c 'chmod +x /b/live.test && bash /w/docs/design/live-test/c2/run-live.sh /b/live.test /w/docs/design/live-test/c2/signed-zones.sh'
+
+  qemu:
+    name: "${{ matrix.name }} (QEMU guest with its own kernel and systemd, real reboot)"
+    if: ${{ github.event_name == 'push' || inputs.jobs == 'all' || inputs.jobs == 'qemu' }}
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: ubuntu-26.04, url: "https://cloud-images.ubuntu.com/resolute/current/resolute-server-cloudimg-amd64.img" }
+          - { name: ubuntu-24.04, url: "https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img" }
+          - { name: ubuntu-22.04, url: "https://cloud-images.ubuntu.com/jammy/current/jammy-server-cloudimg-amd64.img" }
+          - { name: debian-12, url: "https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-genericcloud-amd64.qcow2" }
+          - { name: debian-13, url: "https://cloud.debian.org/images/cloud/trixie/latest/debian-13-genericcloud-amd64.qcow2" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: live-test-binary, path: "${{ runner.temp }}/bin" }
+      - run: chmod +x "$RUNNER_TEMP/bin/live.test"
+      - run: bash docs/design/live-test/c2/qemu-vm.sh "${{ matrix.name }}" "${{ matrix.url }}" "$RUNNER_TEMP/bin/live.test" "$PWD"

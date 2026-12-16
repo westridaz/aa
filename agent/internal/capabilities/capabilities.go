@@ -47,11 +47,16 @@ const (
 	// ResolverUnboundDiscoveryV1 is the read-only discovery of an existing Unbound installation (R6.3 C1): GET /v1/resolver/unbound.
 	// It observes and changes nothing, so it is always on; it is not a managed Unbound role and does not imply one.
 	ResolverUnboundDiscoveryV1 = "resolver.unbound.discovery.v1"
+
+	// ResolverUnboundInstallV1 is the managed installation of a native Unbound on a fresh host (R6.3 C2). The code is always present, but
+	// it acts only on a spec that carries the operator's approval of an exact plan, so it is listed as effective like the other gated
+	// roles; the manager sends it nothing unless the operator approved.
+	ResolverUnboundInstallV1 = "resolver.unbound.install.v1"
 )
 
 func init() {
 	RegisterDynamic(func() []string {
-		return []string{AdminAccessV1, AdminAccessV2, DoHProbeIdentityV1, ResolverUnboundDiscoveryV1}
+		return []string{AdminAccessV1, AdminAccessV2, DoHProbeIdentityV1, ResolverUnboundDiscoveryV1, ResolverUnboundInstallV1}
 	})
 }
 
@@ -79,7 +84,7 @@ func Has(name string) bool { return supported[name] }
 // whether an upgrade is needed; it is NOT what makes a spec acceptable (that is
 // Effective) and it never activates anything (R6.3).
 func Artifact() []string {
-	out := []string{IPVSServicesV1, IPVSDoTProbeV1, IPVSDoHV1, IPVSDoQV1, AdminAccessV1, ResolverUnboundDiscoveryV1}
+	out := []string{IPVSServicesV1, IPVSDoTProbeV1, IPVSDoHV1, IPVSDoQV1, AdminAccessV1, ResolverUnboundDiscoveryV1, ResolverUnboundInstallV1}
 	sort.Strings(out)
 	return out
 }
