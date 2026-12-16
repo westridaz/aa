@@ -252,5 +252,15 @@ would take a serving gateway out of service. This is a pre-existing readiness po
 
 ## 12. Status
 
-Implementation `283e2fc` passed CI (8/8) and the image build; release-security failed on §9. Qualification, the roadmap update and the candidate pins in `docs/design/live-test/env.sh` wait for a green release-security run
-(and for the decision on CVE-2026-119586). All ten formal production release blockers remain open. No deployment, merge or activation.
+Implementation `283e2fc` passed CI (8/8) and the image build; release-security failed on §9.
+
+Checkpoint `84ff6ec` (the shadow-utils remediation, SQLite evidence, independent-exclusion tests; agent tree unchanged, `release/AGENT_COMMIT` still `a1e9041`):
+
+* CI `49778038169` 8/8 success (backend 1,217 locally, 0 skipped; the real-AdGuard job now also runs the 14 manager boundary tests on both releases); image build `49778037920` success. Build log: both `.deb` checksums `OK`, only
+  `login.defs` and `passwd` upgraded to 1:4.17.5-0+deb13u1. Only the amd64 checksum branch has been exercised by CI; the arm64/armhf values come from the signed index and were not built.
+* Release-security `49778038053`: the three dependency jobs succeed; **the container-image job fails with FIXABLE 0, UNREVIEWED 1, RELEASE BLOCKERS 0, ACCEPTED FOR TEST ONLY 48.** The one unreviewed finding is CVE-2026-119586 (SQLite shell
+  `.recover`), awaiting the operator decision in `encrypted-dns-r627-sqlite-proposal.md`. shadow-utils is gone from the findings (image: passwd and login.defs 1:4.17.5-0+deb13u1, 0 set-id files).
+  The evidence step confirmed: no sqlite executable in the image, `sqlite3` not on PATH, Python's module links libsqlite3 3.46.1.
+* Manager image `ghcr.io/westridaz/aa@sha256:7fb9ecc98e230d7e6d9b12f4b8e28bb388f4e1515699b4a84f7aec31347e1242` (provisional: not the qualified image); agent `0.6.0-rc1-dev.1f8bd9f2f2f7`, commit `a1e9041e5f0a6a743885fe01d0d7480f0436d5b5`.
+
+Qualification, the roadmap update and the candidate pins in `docs/design/live-test/env.sh` wait for a green release-security run. All ten formal production release blockers remain open. No deployment, merge or activation.
