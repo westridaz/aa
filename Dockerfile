@@ -98,6 +98,51 @@ FROM ${PYTHON_RUNTIME_IMAGE} AS runtime-raw
 # pkg_resources, wheel, the ensurepip bundle and their launchers. The step fails the build if anything
 # of them is left, and if the interpreter can still import them.
 FROM runtime-raw AS runtime-prepared
+# TEMPORARY, TARGETED SECURITY REMEDIATION (R6.2.7, CVE-2026-150246: shadow-utils, packages passwd and login.defs).
+# The pinned official base (python:3.14-slim, Debian 13.8) ships 1:4.17.4-2; Debian's security archive carries
+# the fix as 1:4.17.5-0+deb13u1, and no official python image contains it yet (.github/workflows/bases.yml lists
+# every candidate tag). Exactly these two packages are upgraded, nothing else:
+#   - the exact version is requested, never a minimum, and apt verifies the signed Debian-Security index;
+#   - the downloaded .deb files must then match the SHA-256 values below, taken from that signed index, so the
+#     installed bytes are fixed, not whatever the mirror serves that day;
+#   - the dpkg inventory before and after must differ in these two packages only (no dependency is touched:
+#     passwd's dependencies are already satisfied by the base, checked by the simulated install in bases.yml);
+#   - any failure (package gone from the archive, checksum, version, unexpected change, unknown architecture)
+#     fails the build; nothing falls back to the vulnerable version;
+#   - package lists and downloaded archives are removed afterwards.
+# Remaining limitation, stated plainly: the build needs the Debian security mirror, and Debian eventually
+# removes superseded versions from it, at which point this step fails closed and the pin must be refreshed
+# (or, better, removed). The image is not claimed to be byte-reproducible. REMOVE THIS STEP once an official
+# python base digest carries passwd/login.defs >= SHADOW_FIXED; the post-condition check below stays valid.
+ARG SHADOW_FIXED=1:4.17.5-0+deb13u1
+RUN set -eu; \
+    export DEBIAN_FRONTEND=noninteractive; \
+    arch="$(dpkg --print-architecture)"; \
+    case "$arch" in \
+      amd64) passwd_sha=35deae8ce611c865bc9fc88120d9e4eaa93e001324a1db8403adfec280ce693b ;; \
+      arm64) passwd_sha=d3155608228bd2a3d671cab10854cf2e0ad610695098dab78724cf794499af97 ;; \
+      armhf) passwd_sha=286c849304d43304f5b2641148dfba211569c18b1b3bf2b991b5a24635a4757d ;; \
+      *) echo "no pinned shadow-utils checksum for architecture $arch" >&2; exit 1 ;; \
+    esac; \
+    defs_sha=3fb067d6e9491eb88024ed12f2356394c1ae60e6da50291830ec9bccb28bd798; \
+    dpkg-query -W -f='${Package} ${Version}\n' | sort > /tmp/dpkg-before; \
+    mkdir /tmp/shadow-fix; cd /tmp/shadow-fix; \
+    apt-get update -qq; \
+    apt-get download "passwd=${SHADOW_FIXED}" "login.defs=${SHADOW_FIXED}"; \
+    set -- *.deb; [ "$#" -eq 2 ]; \
+    for f in passwd_*.deb;     do echo "${passwd_sha}  $f" | sha256sum -c -; done; \
+    for f in login.defs_*.deb; do echo "${defs_sha}  $f"   | sha256sum -c -; done; \
+    apt-get install -y --no-install-recommends -o Dpkg::Options::=--force-confold ./passwd_*.deb ./login.defs_*.deb; \
+    cd /; rm -rf /tmp/shadow-fix /var/lib/apt/lists/* /var/cache/apt/archives/*.deb /var/cache/apt/*.bin; \
+    dpkg-query -W -f='${Package} ${Version}\n' | sort > /tmp/dpkg-after; \
+    diff /tmp/dpkg-before /tmp/dpkg-after > /tmp/dpkg-diff || true; cat /tmp/dpkg-diff; \
+    [ "$(grep -c '^[<>]' /tmp/dpkg-diff)" -eq 4 ]; \
+    for p in passwd login.defs; do \
+      v="$(dpkg-query -W -f='${Version}' "$p")"; echo "$p $v"; \
+      [ "$v" = "${SHADOW_FIXED}" ]; \
+      grep -q "^> $p ${SHADOW_FIXED}$" /tmp/dpkg-diff; \
+    done; \
+    rm -f /tmp/dpkg-before /tmp/dpkg-after /tmp/dpkg-diff
 RUN python - <<'PY'
 import glob, importlib.util, os, shutil, sys, sysconfig
 paths = sysconfig.get_paths()

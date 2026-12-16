@@ -247,6 +247,36 @@ jobs:
           print('process-execution calls:', ex)
           sys.exit(1 if (pkg or ex) else 0)"
           echo "the application ships no dpkg or apt reference and executes no program"
+          # 7. R6.2.7, CVE-2026-150246 (shadow-utils): passwd and login.defs must be at or above the fixed version in the image
+          for pkg in passwd login.defs; do
+            v=$(awk -v p="$pkg" '/^Package: /{c=$2} /^Version: /{ if (c==p) print $2 }' /tmp/dpkg-status)
+            echo "installed $pkg $v"
+            dpkg --compare-versions "$v" ge "1:4.17.5-0+deb13u1"
+          done
+          # 8. R6.2.7, CVE-2026-119586 (SQLite CLI .recover command injection): what the image actually contains
+          echo "sqlite executables or shell in the image filesystem:"
+          if tar -tf /tmp/fs.tar | grep -E '(^|/)(sqlite3?|sqlite_analyzer|sqldiff|sqlite3_rsync)$'; then echo "an sqlite command-line tool is present"; exit 1; fi
+          echo "  none (no sqlite3, sqldiff, sqlite3_analyzer or sqlite3_rsync executable)"
+          echo "sqlite libraries and packages:"
+          tar -tf /tmp/fs.tar | grep -iE 'libsqlite3|_sqlite3.*\.so' | sort
+          awk '/^Package: /{p=$2} /^Version: /{ if (p ~ /sqlite/) print "  " p " " $2 }' /tmp/dpkg-status
+          docker run --rm --entrypoint python "${{ steps.ref.outputs.image }}" -c "
+          import sqlite3, shutil
+          print('python sqlite3 module links libsqlite3', sqlite3.sqlite_version)
+          print('sqlite3 on PATH:', shutil.which('sqlite3'))
+          assert shutil.which('sqlite3') is None"
+          echo "paths in the application that could feed a database or SQL text to SQLite (informational):"
+          docker run --rm --entrypoint python "${{ steps.ref.outputs.image }}" -c "
+          import os, re
+          pat = re.compile(r'executescript|iterdump|\.recover|\.backup\(|\.restore|ATTACH DATABASE|load_extension|UploadFile|sqlite3\.connect|restore|backup|import_db|\.dump')
+          for root, dirs, fs in os.walk('/app'):
+              dirs[:] = [d for d in dirs if d not in ('static', 'agent-bin')]
+              for f in fs:
+                  if not f.endswith('.py'): continue
+                  p = os.path.join(root, f)
+                  for n, line in enumerate(open(p, errors='replace'), 1):
+                      if pat.search(line): print('  %s:%d: %s' % (p, n, line.strip()[:140]))
+          "
       - name: installed dependency inventory equals the lock, and every dependency imports without pip
         run: |
           set -euo pipefail

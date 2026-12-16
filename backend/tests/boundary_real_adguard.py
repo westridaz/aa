@@ -223,3 +223,25 @@ def test_the_query_log_check_reports_what_the_real_log_shows(agh):
     fresh = reconcile(agh, settings=ON, previous={"state": "provisioned", "verified_at": "2999-01-01T00:00:00+00:00"}, identity="identified")
     assert fresh["querylog"] == "excluded"
     assert reconcile(agh, settings=ON, previous={"state": "provisioned", "verified_at": "2999-01-01T00:00:00+00:00"}, identity="refused")["querylog"] == "unknown"
+
+
+def _domains(a):
+    return [e.get("question", {}).get("name") for e in a.raw("/control/querylog?limit=500")["data"]]
+
+
+@pytest.mark.parametrize("excl_log,excl_stats", [(True, False), (False, True), (False, False), (True, True)], ids=["log-only", "stats-only", "neither", "both"])
+def test_query_log_and_statistics_exclusion_switch_independently_on_the_real_release(agh, excl_log, excl_stats):
+    st = reconcile(agh, settings={"enabled": True, "exclude_querylog": excl_log, "exclude_statistics": excl_stats})
+    assert st["state"] == "provisioned" and st["exclude_querylog"] is excl_log and st["exclude_statistics"] is excl_stats
+    c = [x for x in agh.raw("/control/clients")["clients"] if x["name"] == hi.PROBE_CLIENT_NAME][0]
+    assert c["ignore_querylog"] is excl_log and c["ignore_statistics"] is excl_stats and c["ids"] == [hi.PROBE_CLIENT_ID]
+    s0 = agh.stats()
+    for _ in range(4):
+        agh.doh(f"/dns-query/{hi.PROBE_CLIENT_ID}", "probe-marker.test", 2)
+    agh.doh("/dns-query", "plain-localhost-marker.test")                  # ordinary localhost client, no identity
+    agh.doh("/dns-query/external-client", "other-client-marker.test")      # another identified client
+    time.sleep(1.5)
+    d = _domains(agh)
+    assert ("probe-marker.test" in d) is (not excl_log), "probe queries reach the query log exactly when the log exclusion is off"
+    assert agh.stats() - s0 == (2 if excl_stats else 6), "probe queries are counted exactly when the statistics exclusion is off"
+    assert "plain-localhost-marker.test" in d and "other-client-marker.test" in d, "ordinary and other clients always stay visible"

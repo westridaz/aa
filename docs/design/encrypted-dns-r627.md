@@ -157,3 +157,100 @@ CI: `.github/workflows/ci.yml` (manager health-identity against the real release
   real `AdGuardClient`.
 * Browser: Query Log (7 tests: light/dark, desktop/mobile, resize, reset, saved widths, live refresh) and the health-check section
   (4 tests: light/dark × desktop/mobile).
+
+## 9. Security gate (follow-up of 2026-12-16)
+
+R6.2.7 is **not qualified** while the release-security run fails. The run for `283e2fc` stopped at the register check on two
+findings that are not caused by R6.2.7 code (the vulnerability database moved after R6.2.6):
+
+| Finding | Package | Installed | Fix | State |
+|---|---|---|---|---|
+| CVE-2026-150246 (shadow-utils) | `passwd`, `login.defs` | 1:4.17.4-2 | 1:4.17.5-0+deb13u1 | remediated in this checkpoint (§9.1), verified by the next run |
+| CVE-2026-119586 (SQLite shell `.recover`) | `libsqlite3-0` | 3.46.1-7+deb13u2 | none in Debian | **open**: evidence in §9.2, acceptance NOT requested here, see `encrypted-dns-r627-sqlite-proposal.md` |
+
+No register entry was added or changed. The 48 existing TEST-only acceptances, including CVE-2026-91094 (dpkg), which expires on
+**2027-01-15** and is neither extended nor broadened, are untouched.
+
+### 9.1 Temporary targeted remediation: shadow-utils
+
+* **Base images are unchanged and still official and digest-pinned.** `python:3.14-slim@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e`
+  (Python 3.14.11, Debian 13.8, `passwd`/`login.defs` 1:4.17.4-2) stays both builder and runtime. Old digest = new digest.
+  (`golang` and `node` pins are not part of this change.)
+* **Why no new base:** `bases.yml` run `49773786480` resolved every candidate official tag (`python:3.14-slim`, `-trixie`, `3.14.2`,
+  `3.14.3`, `3.13-slim`, `3.15-rc-slim`, `3-slim`/`slim` = 3.15.3). All carry `passwd`/`login.defs` 1:4.17.4-2. The bookworm tag is Debian 12 and is not a
+  substitute. No official image has the fix yet.
+* **What the Dockerfile now does** (stage `runtime-prepared`, so the shell-less `RUNTIME_BASE=runtime-raw` path is unaffected): requests
+  exactly `passwd=1:4.17.5-0+deb13u1` and `login.defs=1:4.17.5-0+deb13u1` from the signed Debian-Security index (apt verifies the
+  signature), then requires the downloaded `.deb` files to match pinned SHA-256 values (taken from that signed index in the run above):
+  | file | SHA-256 |
+  |---|---|
+  | `login.defs_4.17.5-0+deb13u1_all.deb` | `3fb067d6e9491eb88024ed12f2356394c1ae60e6da50291830ec9bccb28bd798` |
+  | `passwd_…_amd64.deb` | `35deae8ce611c865bc9fc88120d9e4eaa93e001324a1db8403adfec280ce693b` |
+  | `passwd_…_arm64.deb` | `d3155608228bd2a3d671cab10854cf2e0ad610695098dab78724cf794499af97` |
+  | `passwd_…_armhf.deb` | `286c849304d43304f5b2641148dfba211569c18b1b3bf2b991b5a24635a4757d` |
+  Installation is `--no-install-recommends`. No dependency is pulled in: the simulated install in the run above lists exactly "2 upgraded, 0 newly installed, 0 to remove".
+  The dpkg inventory before and after must differ in exactly these two packages. An unknown architecture, a missing package, a checksum mismatch,
+  a different version or any other change **fails the build**; there is no fallback to the vulnerable version. No general `upgrade`.
+  Package lists and downloaded archives are removed afterwards.
+* **Unchanged restrictions:** the set-id clearing (`passwd` re-installs set-id binaries; the following step clears every bit and fails the build if one is left),
+  pip removal, the container user/entrypoint, no new packages, read-only application files (COPY, root-owned), capability and `no-new-privileges` runtime settings (checked
+  by the release-security workflow, which also starts the application from the built image).
+* **Snapshot investigation:** `snapshot.debian.org` is reachable and lists 1:4.17.5-0+deb13u1, and the base's own sources carry a
+  snapshot timestamp (20261123, before the fix). A dated snapshot suite would need `Check-Valid-Until=false` (an expired signed
+  Release file) and a second trust decision; pinned file checksums give the same fixed bytes with a smaller trust surface, so they were chosen.
+* **Honest limitations:** the image is **not claimed to be byte-reproducible** (base layers, timestamps and the dpkg database
+  are not controlled). The `.deb` bytes are fixed, but the build needs the Debian security mirror, and Debian removes
+  superseded versions from it eventually, when this step fails closed and must be refreshed or removed.
+* **Temporary:** when an official python base digest ships `passwd`/`login.defs` >= `SHADOW_FIXED`, bump the digest and delete the step;
+  the release-security check "installed passwd/login.defs >= fixed version" stays.
+* **Verification** is in the release-security run for the commit that carries it: installed versions read from the built image's dpkg database,
+  the full Trivy scan with the register check, the set-id and application-start checks.
+
+### 9.2 SQLite CVE-2026-119586: evidence (no acceptance)
+
+* **Advisory / root cause** (Debian security tracker, NVD, VulnCheck, OpenCVE agree): the **sqlite3 command-line shell**, versions through 3.54.1: the `.recover`
+  command writes attacker-planted dot-commands stored in `sqlite_schema.sql` values verbatim, so `.shell`/`.system` lines run when that output is fed back into the shell.
+  The advisories describe no library flaw. Upstream fix status: reported fixed after 3.54.1 (3.54.2 per OpenCVE); Debian trixie has none at the time of the scan.
+* **Image facts** (release-security evidence step, from the built image, printed every run and failing the run if violated): no `sqlite3`, `sqldiff`,
+  `sqlite3_analyzer` or `sqlite3_rsync` executable anywhere in the filesystem; `sqlite3` is not on PATH; only `libsqlite3.so.0` (3.46.1-7+deb13u2) used by Python's `_sqlite3`.
+  The base image has no `sqlite3` executable either (`bases.yml` run `49773226084`).
+* **Reachability from the application:** the backend starts no process at all (`subprocess`, `os.system`, `os.popen` etc. are absent from `backend/app`
+  and `docker-entrypoint.py`), never calls `executescript`, `load_extension`, `iterdump`, or a recover/dump function, and never runs SQL text from a file. The only paths
+  that give SQLite an untrusted file are the admin-only backup restore routes: the file is size-limited and gunzipped, opened **read-only** through the library, refused if it declares a virtual
+  table, checked with `PRAGMA integrity_check` under `trusted_schema=OFF`, then copied with the online backup API. None emits or interprets dot-commands. These facts are now
+  pinned by `backend/tests/test_r627_sqlite_scope.py`.
+* Operator-side: an operator who runs the `sqlite3` shell on a downloaded backup with `.recover` is outside the image; the proposal records that as a reassessment trigger/note.
+* The library is not removed and database functionality is not weakened.
+
+## 10. Health-check identity verification (follow-up)
+
+| Requirement | Evidence |
+|---|---|
+| the managed ClientID is actually used | real v1.0.2 and v0.107.73: `boundary_real_adguard.py` (identified probe is logged before the client exists, with `client_id` = `aa-health-probe`); agent `real_probe_identity_test.go` |
+| log and statistics exclusion switch **independently** | new `test_query_log_and_statistics_exclusion_switch_independently_on_the_real_release`: all four combinations on both releases, effect checked on the real log and counter |
+| ordinary localhost and other clients stay visible | same test (plain `/dns-query` and `/dns-query/external-client` always logged and counted) |
+| operator persistent clients preserved; conflicts reported, never touched | `boundary_real_adguard.py` conflict and operator-client assertions; `test_an_operator_client_using_the_id_or_the_name_is_a_conflict_and_never_touched` |
+| access-list restrictions reported accurately | real allow-list/deny-list states `blocked_by_allowlist`/`blocked_by_denylist`; lists never altered |
+| persistence across restart | real restart on both releases; exclusion still `provisioned` and effective |
+| configuration failure never reports exclusion | unreachable server, failed write, failed read-back and conflict produce error/conflict states, never `provisioned`; `probe_client_id_for` hands the ID to the agent only for `provisioned` |
+| 5 s interval and native exclusions preserved | unchanged agent interval; exclusion is AdGuard Home's own `ignore_querylog`/`ignore_statistics` |
+
+### 10.1 Readiness semantics (documented, not changed)
+
+The 5 s DoH-gateway probe sends one DNS query through AdGuard Home's DoH endpoint. **A successful transport response is not proof of successful DNS
+resolution.** The gateway counts any well-formed DNS answer, including SERVFAIL and REFUSED, as "forwarding works"; only an HTTP/transport failure makes it not ready.
+The identity affects only how the probe is labelled; if the identified request is REFUSED (for example an access list), the plain probe is sent in the same cycle and the result is reported as
+`identity: refused` without changing readiness. An earlier idea of requiring NOERROR was withdrawn because the real test instances answer SERVFAIL (dead upstream) and an access list that refuses loopback
+would take a serving gateway out of service. This is a pre-existing readiness policy and a known limitation; changing it needs its own decision.
+
+## 11. Upgrade reconciliation: limitation and requirements
+
+* **Multi-director automatic upgrades:** a peer director whose upgrade record is `prepared` or `installed` (superseded or not) still blocks the other director's *automatic* upgrade. Superseding a record changes only how it is
+  presented, never the peer-director protection. With two directors in that state an operator must use the forced update. This is a deliberate limitation, **added to the HA acceptance requirements** for multi-director/multi-backend HA (a production blocker that stays open): the HA acceptance must show an automatic upgrade of both directors in sequence, a blocked-peer case, and recovery from a stale peer record.
+* **Superseded records stay historical evidence.** They remain in the operations response (`superseded`, with both versions, the rollback information and the exact reason) and in the audit history. Removal from "Active operations"
+  never erases a genuine failure (a rolled-back shipped artifact stays failed) and never implies the artifact was verified: nothing is confirmed unless the exact version, build commit, health and every role pass.
+
+## 12. Status
+
+Implementation `283e2fc` passed CI (8/8) and the image build; release-security failed on §9. Qualification, the roadmap update and the candidate pins in `docs/design/live-test/env.sh` wait for a green release-security run
+(and for the decision on CVE-2026-119586). All ten formal production release blockers remain open. No deployment, merge or activation.
