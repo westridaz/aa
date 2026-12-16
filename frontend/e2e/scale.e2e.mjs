@@ -345,6 +345,76 @@ test('management access: settings are validated, endpoints are the real addresse
   } finally { await ctx.close() }
 })
 
+const V2_CAPS = ['ipvs.services.v1', 'ipvs.dot-probe.v1', 'ipvs.doh.v1', 'ipvs.doq.v1', 'admin-access.v1', 'admin-access.v2']
+test('secure management transport: HTTPS, authenticated hop and redirect are chosen explicitly, never downgraded, and Ready only on runtime evidence', async () => {
+  seedAll()
+  seedZone('TEST', { caps: V2_CAPS })
+  const { ctx, page } = await open()
+  try {
+    await tab(page, 'TEST', 'management')
+    // the CA box: public certificate and fingerprint only
+    const fp = await page.getByTestId(`mgmt-ca-fp-${Z.TEST}`).innerText()
+    assert.match(fp, /^[0-9a-f]{64}$/)
+    const ca = (await api('GET', '/management/ca')).json
+    assert.equal(ca.fingerprint, fp); assert.ok(!JSON.stringify(ca).includes('PRIVATE'))
+    assert.equal(await page.getByTestId(`mgmt-ca-download-${Z.TEST}`).getAttribute('href'), '/api/management/ca.crt')
+    // choose HTTPS: the authenticated hop is required and shown as such
+    await page.getByTestId(`mgmt-edit-vip-${Z.TEST}`).click()
+    await page.getByTestId('mgmt-enabled').check()
+    await page.getByTestId('mgmt-port').fill('8099')
+    await page.getByTestId('mgmt-hop-port').fill('8098')
+    await page.getByTestId('mgmt-trusted').fill('10.0.1.0/24\n2001:db8:1::/64')
+    await page.getByTestId('mgmt-scheme').selectOption('https')
+    assert.equal(await page.getByTestId('mgmt-hop-secure').isDisabled(), true, 'HTTPS requires the authenticated hop')
+    await page.getByTestId('mgmt-redirect-port').fill('8099')
+    await page.getByTestId('mgmt-save').click()
+    assert.match(await page.getByTestId('mgmt-error').innerText(), /differ from the HTTPS port/)
+    await page.getByTestId('mgmt-redirect-port').fill('8097')
+    await saveDialog(page)
+    await until(async () => /https:\/\/10\.0\.1\.165:8099/.test(await page.getByTestId(`mgmt-vip-url-${Z.TEST}-4`).innerText()), 9000, 'the https endpoint')
+    assert.equal(await page.getByTestId(`mgmt-vip-url-${Z.TEST}-6`).innerText(), 'https://[2001:db8:1::165]:8099')
+    assert.equal(await page.getByTestId(`mgmt-open-${Z.TEST}-4`).count(), 0, 'no Open link on the strength of a saved setting')
+    // agents report listeners but NOT the certificate they serve: still not Ready
+    const L = (n, x = {}) => ({ name: n, kind: n.startsWith('hop') ? 'direct' : 'vip', state: 'listening', upstream_reachable: true, scheme: 'https', ...x })
+    seedMgmt('TEST', { 'TEST-LB': { listeners: [L('vip-v4'), L('vip-v6')] }, 'TEST-DNS-1': { listeners: [L('hop-v4')] } })
+    await page.getByTestId('refresh').click()
+    await until(async () => /Waiting|Not confirmed/.test(await page.getByTestId(`mgmt-vip-state-${Z.TEST}`).innerText()), 9000, 'not Ready without certificate evidence')
+    assert.equal(await page.getByTestId(`mgmt-open-${Z.TEST}-4`).count(), 0)
+    // full evidence: identity naming IPv4 only (a coverage gap), then complete
+    const tls = { source: 'management', state: 'ok', covers_bind: true, days_left: 29 }
+    const up = { state: 'verified', identity: 'aa-mgmt-hop://backend/1' }
+    const ident = (names) => [{ purpose: 'server', state: 'ok', names, days_left: 29, fingerprint: 'ab'.repeat(32), ca_fingerprint: fp }]
+    seedMgmt('TEST', {
+      'TEST-LB': { listeners: [L('vip-v4', { tls, upstream_tls: up }), L('vip-v6', { tls, upstream_tls: up }), L('vip-v4-redirect', { kind: 'redirect', scheme: 'http', redirect_to: 'vip-v4' })], identities: ident(['10.0.1.165']) },
+      'TEST-DNS-1': { listeners: [L('hop-v4', { tls: { ...tls, source: 'hop' }, mtls: { client_required: true, allowed_identities: 1 } })] },
+    })
+    await page.getByTestId('refresh').click()
+    await until(async () => /Ready/.test(await page.getByTestId(`mgmt-vip-state-${Z.TEST}`).innerText()), 9000, 'Ready with evidence')
+    const box = await page.getByTestId(`mgmt-vip-${Z.TEST}`).innerText()
+    assert.match(box, /Authenticated and encrypted/); assert.match(box, /requires a director certificate/)
+    assert.match(box, /IPv4 named in the certificate/); assert.match(box, /IPv6 not named/, 'the SAN gap is visible per family')
+    assert.equal(await page.getByTestId(`mgmt-open-${Z.TEST}-4`).getAttribute('href'), 'https://10.0.1.165:8099')
+    await shot(page, 'secure-management-desktop-light')
+    // no downgrade while on: HTTP is not selectable, the hop checkbox is locked, and the API says so
+    await page.getByTestId(`mgmt-edit-vip-${Z.TEST}`).click()
+    assert.equal(await page.getByTestId('mgmt-no-downgrade').count(), 1)
+    assert.equal(await page.getByTestId('mgmt-hop-secure').isDisabled(), true)
+    await page.getByTestId('mgmt-cancel').click()
+    const down = await api('PUT', `/management/zones/${Z.TEST}`, { enabled: true, port: 8099, hop_port: 8098, server_id: (await api('GET', `/management/zones/${Z.TEST}`)).json.vip.selected_server_id, trusted: ['10.0.1.0/24'], scheme: 'http', hop_secure: false })
+    assert.equal(down.status, 422)
+    // an agent that cannot do it is blocked, never downgraded
+    seedZone('TEST', { caps: ['ipvs.services.v1', 'ipvs.dot-probe.v1', 'ipvs.doh.v1', 'ipvs.doq.v1', 'admin-access.v1'] })
+    await page.getByTestId('refresh').click()
+    await until(async () => /Blocked/.test(await page.getByTestId(`mgmt-vip-state-${Z.TEST}`).innerText()), 9000, 'Blocked for an old agent')
+    assert.match(await page.getByTestId(`mgmt-vip-reason-${Z.TEST}`).innerText(), /admin-access\.v2.*plaintext/s)
+    // explicit withdrawal is the only way back
+    await page.getByTestId(`mgmt-edit-vip-${Z.TEST}`).click()
+    await page.getByTestId('mgmt-enabled').uncheck()
+    await saveDialog(page)
+    await until(async () => /Not exposed through the VIP/.test(await page.getByTestId(`mgmt-vip-${Z.TEST}`).innerText()), 9000, 'withdrawn')
+  } finally { await ctx.close() }
+})
+
 test('SYNTHETIC screenshots: authorized/active/blocked provisioning and the dark overview', async () => {
   if (!SHOTS) return
   seedAll()

@@ -35,7 +35,7 @@ BODIES = {
     "adguard": {"state": "ready"},
     "ipvs-backend": {"state": "ready", "vip_present": True},
     "activation": {"state": "ready"},
-    "certificates": {"available": True, "certificate": {"state": "ok"}},          # no "state" key
+    "certificates": {"available": False, "certificate": {"state": "ok"}},         # the live shape: compile-time flag false, no "state"
     "doh-gateway": {"available": True, "state": "ready", "ready": True},
     "admin-access": {"available": True, "enabled": True, "listeners": []},       # no "state" key
     "dnsdist": {"state": "ready"},
@@ -210,7 +210,8 @@ async def test_recovery_a_failed_check_is_followed_by_a_confirmation_when_the_ro
 
 @pytest.mark.parametrize("role,body,ok", [
     ("adguard", {"state": "ready"}, True), ("adguard", {"state": "installing"}, False), ("adguard", {}, False),
-    ("certificates", {"available": True}, True), ("certificates", {"available": False}, False),
+    ("certificates", {"available": True}, False), ("certificates", {"available": False, "certificate": {"state": "ok"}}, True),
+    ("certificates", {"available": False, "certificate": {"state": "expired"}}, False), ("certificates", {"available": False}, False),
     ("admin_access", {"available": True, "listeners": []}, True), ("admin_access", "x", False),
     ("doh_gateway", {"ready": True}, True), ("doh_gateway", {"state": "ready"}, True), ("doh_gateway", {"state": "error", "message": "m"}, False),
 ])

@@ -87,6 +87,17 @@ class AgentClient:
     async def get_role(self, role: str) -> dict:
         return await self._request("GET", f"/v1/{role.replace('_', '-')}")
 
+    async def mgmt_csr(self, purpose: str) -> str:
+        """A request for one management identity: the host makes the key and sends back only the public part (R6.2.6)."""
+        body = await self._request("POST", "/v1/admin-access/csr", json={"purpose": purpose})
+        return body["csr_pem"]
+
+    async def mgmt_install(self, purpose: str, cert_pem: str, ca_pem: str) -> dict:
+        return await self._request("PUT", f"/v1/admin-access/certs/{purpose}", json={"cert_pem": cert_pem, "ca_pem": ca_pem})
+
+    async def mgmt_remove(self, purpose: str) -> dict:
+        return await self._request("DELETE", f"/v1/admin-access/certs/{purpose}")
+
     async def retry(self, role: str) -> dict:
         """End a held deterministic failure of one role for one attempt (R6.2.2)."""
         return await self._request("POST", f"/v1/{role.replace('_', '-')}/retry")

@@ -36,7 +36,7 @@ def main(zone_id, spec):
                 key = a.name[: -len("-host")]
                 if key in spec["mgmt"]:
                     m = spec["mgmt"][key]
-                    a.admin_state = {"status": {"state": m.get("state", "ready"), "listeners": m.get("listeners", [])}, "collected_at": datetime.utcnow().isoformat() + "+00:00"}
+                    a.admin_state = {"status": {"state": m.get("state", "ready"), "listeners": m.get("listeners", []), "identities": m.get("identities", [])}, "collected_at": datetime.utcnow().isoformat() + "+00:00"}
                 a.status = SyncStatus.online
                 s.add(a)
             s.commit()

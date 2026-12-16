@@ -12,8 +12,8 @@ import {
 } from '../utils/encrypted'
 import { zoneAttention, zoneHealth, zoneActivity, protocolChip, groupCertificates, filterRows } from '../utils/zoneview'
 
-const props = defineProps({ z: { type: Object, required: true }, ui: { type: Object, required: true }, ctx: { type: Object, required: true } })
-const emit = defineEmits(['edit', 'retry', 'revoke', 'edit-mgmt-server', 'edit-mgmt-zone'])
+const props = defineProps({ z: { type: Object, required: true }, ui: { type: Object, required: true }, ctx: { type: Object, required: true }, mgmtCa: { type: Object, default: null } })
+const emit = defineEmits(['edit', 'retry', 'revoke', 'edit-mgmt-server', 'edit-mgmt-zone', 'load-ca'])
 
 const id = computed(() => props.z.zone.id)
 const attention = computed(() => zoneAttention(props.z))
@@ -53,6 +53,8 @@ const directorRows = computed(() => filterRows(props.z.directors.map((d) => ({ .
 const toggleKey = (obj, k) => { obj[k] = !obj[k] }
 const mgmtBadge = (st) => ({ ready: 'synced', failed: 'error', blocked: 'offline', pending: 'provisioning', unknown: 'unknown', off: 'unknown' }[st] || 'unknown')
 const mgmtLabel = (st) => ({ ready: 'Ready', failed: 'Failed', blocked: 'Blocked', pending: 'Waiting for the agent', unknown: 'Not confirmed', off: 'Off' }[st] || st)
+const identityLine = (i) => !i ? '' : i.state === 'none' ? t('No certificate installed') : `${t('Certificate')} ${i.state}${i.days_left != null ? ` · ${i.days_left} ${t('days left')}` : ''}${i.last_known_good ? ` · ${t('previous certificate kept')}` : ''}`
+const coverage = (i) => (i && i.coverage) || []
 const mg = computed(() => props.z.management || { enabled: false, state: 'off', endpoints: [], directors: [], trusted: [], notes: [] })
 </script>
 
@@ -344,15 +346,42 @@ const mg = computed(() => props.z.management || { enabled: false, state: 'off', 
           <div v-if="mg.reason" class="hint bad" :data-testid="`mgmt-vip-reason-${id}`">{{ mg.reason }}</div>
           <div v-if="mg.enabled">
             <div v-for="e in mg.endpoints" :key="e.url" class="mrow">
-              <span class="mono" :data-testid="`mgmt-vip-url-${id}-${e.family}`">{{ e.url }}</span><span class="muted">IPv{{ e.family }} · HTTP</span>
+              <span class="mono" :data-testid="`mgmt-vip-url-${id}-${e.family}`">{{ e.url }}</span><span class="muted" :data-testid="`mgmt-vip-scheme-${id}-${e.family}`">IPv{{ e.family }} · {{ e.url.startsWith('https') ? 'HTTPS' : 'HTTP' }}</span>
               <a v-if="mg.state === 'ready'" class="btn btn-sm" :href="e.url" target="_blank" rel="noopener noreferrer" :data-testid="`mgmt-open-${id}-${e.family}`">{{ t('Open AdGuard Home') }}</a>
               <span v-else class="muted" :title="mg.reason || ''">{{ t('Open AdGuard Home') }} — {{ t('available once ready') }}</span>
             </div>
-            <div class="hint">{{ t('Trusted networks') }}: <span class="mono">{{ mg.trusted.join(', ') || '—' }}</span> · {{ t('Port') }} {{ mg.port }} · {{ t('internal backend port') }} {{ mg.hop_port }}</div>
-            <div v-for="d in mg.directors" :key="d.name" class="hint">{{ d.name }}: <span class="badge" :class="mgmtBadge(d.state)">{{ t(mgmtLabel(d.state)) }}</span> <span v-if="d.reason" class="bad">{{ d.reason }}</span></div>
+            <div class="hint">{{ t('Trusted networks') }}: <span class="mono">{{ mg.trusted.join(', ') || '—' }}</span> · {{ t('Port') }} {{ mg.port }} · {{ t('internal backend port') }} {{ mg.hop_port }}<template v-if="mg.redirect_port"> · {{ t('HTTP redirect port') }} {{ mg.redirect_port }}</template></div>
+            <div v-for="d in mg.directors" :key="d.name" class="dline" :data-testid="`mgmt-director-${id}-${d.name}`">
+              <div class="hint">{{ d.name }}: <span class="badge" :class="mgmtBadge(d.state)">{{ t(mgmtLabel(d.state)) }}</span> <span v-if="d.reason" class="bad">{{ d.reason }}</span></div>
+              <div v-if="d.identity" class="hint" :data-testid="`mgmt-identity-${id}-${d.name}`">{{ identityLine(d.identity) }}
+                <span v-for="c in coverage(d.identity)" :key="c.address" class="badge" :class="c.covered ? 'synced' : 'error'" :title="c.address">IPv{{ c.family || (c.address.includes(':') ? 6 : 4) }} {{ c.covered ? t('named in the certificate') : t('not named') }}</span>
+              </div>
+              <div v-if="d.redirect && d.redirect.enabled" class="hint">{{ t('HTTP redirect') }}: <span v-for="r in d.redirect.listeners" :key="r.name" class="badge" :class="r.listening ? 'synced' : 'provisioning'">{{ r.name }}:{{ r.port }} {{ r.listening ? t('listening') : t('not confirmed') }}</span></div>
+              <div v-if="d.agent_supports_https === false && mg.scheme === 'https'" class="hint bad">{{ t('This director\'s agent does not support managed HTTPS yet: update it.') }}</div>
+            </div>
+            <div class="hint" :data-testid="`mgmt-transport-${id}`">
+              <strong>{{ t('Director to backend') }}:</strong>
+              <template v-if="mg.transport && mg.transport.mode === 'mutual-tls'">
+                <span class="badge" :class="mgmtBadge(mg.transport.state)">{{ mg.transport.authenticated ? t('Authenticated and encrypted') : t(mgmtLabel(mg.transport.state)) }}</span>
+                <span v-if="mg.transport.reason" class="bad"> {{ mg.transport.reason }}</span>
+                <span v-if="mg.transport.backend"> · {{ mg.transport.backend.name }}: {{ mg.transport.backend.requires_client_certificate ? t('requires a director certificate') : t('does not yet require a director certificate') }}<template v-if="mg.transport.backend.allowed_directors != null"> ({{ mg.transport.backend.allowed_directors }} {{ t('allowed') }})</template></span>
+                <span v-if="mg.transport.backend && mg.transport.backend.agent_supports_hop === false" class="bad"> · {{ t('this backend\'s agent must be updated') }}</span>
+              </template>
+              <template v-else><span class="badge unknown">{{ t('Plain HTTP') }}</span> {{ t('Limited to the directors\' addresses; not authenticated or encrypted.') }}</template>
+            </div>
             <ul class="hint notes"><li v-for="n in mg.notes" :key="n">{{ t(n) }}</li></ul>
-            <div class="hint">{{ t('The VIP serves plain HTTP: it is for trusted management networks only. Use the backend\'s own address with HTTPS where you need encryption.') }}</div>
+            <div v-if="mg.scheme !== 'https'" class="hint">{{ t('The VIP serves plain HTTP: it is for trusted management networks only. Switch to HTTPS in Settings for an encrypted, certificate-checked connection.') }}</div>
           </div>
+        </div>
+        <h3 class="mh">{{ t('Management CA') }}</h3>
+        <div class="mbox" :data-testid="`mgmt-ca-${id}`">
+          <template v-if="mgmtCa">
+            <div class="hint">{{ t('Fingerprint (SHA-256)') }}: <span class="mono" :data-testid="`mgmt-ca-fp-${id}`">{{ mgmtCa.fingerprint }}</span></div>
+            <div class="hint">{{ t('Valid until') }} {{ mgmtCa.not_after.slice(0, 10) }}. {{ t('Only this public certificate is ever offered; its key never leaves the manager.') }}</div>
+            <a class="btn btn-sm" href="/api/management/ca.crt" download :data-testid="`mgmt-ca-download-${id}`">{{ t('Download the CA certificate') }}</a>
+          </template>
+          <button v-else class="btn btn-sm" :data-testid="`mgmt-ca-show-${id}`" @click="emit('load-ca')">{{ t('Show the management CA') }}</button>
+          <div class="hint">{{ t('A browser shows no warning only on computers where you chose to trust this CA. Nothing installs it for you. Compare the fingerprint above with the one on the computer, then install it yourself: Windows: double-click the file, Install Certificate, Local Machine, “Trusted Root Certification Authorities”. macOS: Keychain Access, import, set Always Trust. Linux: copy to /usr/local/share/ca-certificates/ and run update-ca-certificates. Firefox: Settings, Certificates, Import. Trust it only on computers that administer this deployment.') }}</div>
         </div>
         <h3 class="mh">{{ t('Directly on each backend') }}</h3>
         <div class="table-wrap">
@@ -367,6 +396,9 @@ const mg = computed(() => props.z.management || { enabled: false, state: 'off', 
                     <span class="mono" :data-testid="`mgmt-url-${b.name}-${e.family}`">{{ e.url }}</span><span class="muted">IPv{{ e.family }} · {{ e.url.startsWith('https') ? 'HTTPS' : 'HTTP' }}</span>
                     <a v-if="e.listening" class="btn btn-sm" :href="e.url" target="_blank" rel="noopener noreferrer" :data-testid="`mgmt-open-${b.name}-${e.family}`">{{ t('Open AdGuard Home') }}</a>
                   </div>
+                  <div v-if="b.management && b.management.enabled && b.management.identity" class="hint">{{ identityLine(b.management.identity) }}
+                    <span v-for="c in coverage(b.management.identity)" :key="c.address" class="badge" :class="c.covered ? 'synced' : 'error'" :title="c.address">IPv{{ c.family || (c.address.includes(':') ? 6 : 4) }} {{ c.covered ? t('named in the certificate') : t('not named') }}</span></div>
+                  <div v-if="b.management && b.management.redirect && b.management.redirect.enabled" class="hint">{{ t('HTTP redirect') }}: <span v-for="r in b.management.redirect.listeners" :key="r.name" class="badge" :class="r.listening ? 'synced' : 'provisioning'">{{ r.port }} {{ r.listening ? t('listening') : t('not confirmed') }}</span></div>
                   <span v-if="!b.management || !b.management.enabled" class="muted">{{ t('Not exposed') }}</span>
                 </td>
                 <td class="mono">{{ (b.management && b.management.trusted || []).join(', ') || '—' }}</td>
@@ -440,6 +472,7 @@ const mg = computed(() => props.z.management || { enabled: false, state: 'off', 
 .attn .chip { white-space: normal; text-align: left; max-width: 100%; }
 .row-actions { white-space: nowrap; }
 .mh { margin: 14px 0 6px; font-size: 14px; }
+.dline { margin: 2px 0; }
 .mbox { border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px; }
 .mrow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 3px 0; }
 .mrow .spacer { flex: 1 1 auto; }

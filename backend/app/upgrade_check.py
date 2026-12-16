@@ -6,9 +6,12 @@ means depends on the role, because the agent's roles do not report the same thin
 
 * ``adguard``, ``ipvs_backend``, ``activation``, ``dnsdist``, ``keepalived`` report a lifecycle ``state``: ``ready``.
 * ``doh_gateway`` reports ``ready`` (a bool) and its own ``state``.
-* ``certificates`` and ``admin_access`` have no lifecycle state at all. They report that the build contains them
-  (``available``). A management listener that failed to bind is a management problem, shown on the Management tab, not
-  a reason to keep a healthy DNS agent's upgrade open for ever.
+* ``admin_access`` has no lifecycle state. It answers its status, and a management listener that failed to bind is a
+  management problem shown on the Management tab, not a reason to keep a healthy DNS agent's upgrade open for ever.
+* ``certificates`` is judged by what it actually holds. ``available`` is the COMPILE-TIME flag (false in every production
+  build, whose role runs through run-time activation) and says nothing about readiness (R6.2.6 live finding); it is
+  never used. A new agent reports ``ready`` itself; an older one is judged by its live certificate: ok, warning or
+  critical (valid, unexpired) is working, none or expired is not. Fail closed: no certificate evidence is never ready.
 
 Nothing here asks a DNS-only host for director evidence, and a reported version alone confirms nothing.
 """
@@ -36,10 +39,10 @@ def role_ready(role: str, status: object) -> tuple[bool, str | None]:
         if status.get("ready") is True or status.get("state") == "ready":
             return True, None
         return False, f"role {role} is {status.get('state') or 'not ready'}" + (f": {status['message']}" if status.get("message") else "")
-    if role in ("certificates", "admin_access"):
-        if status.get("available") is True:
-            return True, None
-        return False, f"role {role} reports that this build does not contain it"
+    if role == "certificates":
+        return certificates_ready(status)
+    if role == "admin_access":
+        return True, None   # it answered; its listeners are reported (and blocked or failed) on the Management tab
     state = status.get("state")
     if state == "ready":
         return True, None
@@ -47,6 +50,22 @@ def role_ready(role: str, status: object) -> tuple[bool, str | None]:
     if status.get("message"):
         why += f": {status['message']}"
     return False, why
+
+
+def certificates_ready(status: dict) -> tuple[bool, str | None]:
+    """The certificates role is ready when it holds a usable live certificate, whatever the build flag says."""
+    if status.get("ready") is True:
+        return True, None            # an agent that evaluates readiness itself (R6.2.6)
+    cert = status.get("certificate")
+    state = cert.get("state") if isinstance(cert, dict) else None
+    if status.get("ready") is False and state in ("ok", "warning", "critical"):
+        # a new agent says no although a certificate is held: it knows something the manager does not (not authorized)
+        return False, "role certificates is not authorized or not ready on the agent although a certificate is held"
+    if state in ("ok", "warning", "critical"):
+        return True, None            # an agent without the field: judged by the certificate it really serves
+    if state == "expired":
+        return False, "role certificates holds an expired certificate"
+    return False, "role certificates reports no live certificate" + ("" if status.get("authorized") is not False else " and is not authorized")
 
 
 def parse_time(value: object) -> datetime | None:

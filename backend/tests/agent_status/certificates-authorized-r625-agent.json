@@ -1,0 +1,22 @@
+{
+ "available": false,
+ "certificate": {
+  "days_left": 59,
+  "fingerprint": "5769fb63080a3fa83aaf56d682db7d516c47cb5370d33c0026a79d13c128f34d",
+  "generations": 1,
+  "key_type": "ecdsa-p-256",
+  "last_promoted": "2026-12-16T00:49:37.733806198+01:00",
+  "last_sync": "2026-12-16T00:49:37.733806198+01:00",
+  "names": [
+   "dns-test.example.test"
+  ],
+  "not_after": "2027-02-13T23:49:37Z",
+  "state": "ok"
+ },
+ "publication": {
+  "at": "2026-12-15T23:49:37.920887847Z",
+  "gateway_current": true,
+  "gateway_fingerprint": "5769fb63080a3fa83aaf56d682db7d516c47cb5370d33c0026a79d13c128f34d",
+  "result": "pushed"
+ }
+}

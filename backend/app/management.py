@@ -27,6 +27,7 @@ from .hosts import backend_address6, zone_vip6_address, zone_vip_address
 from .models import Agent, EncryptedZoneConfig, LoadBalancer, Server, SyncStatus, Zone
 
 CAPABILITY = "admin-access.v1"
+CAPABILITY_V2 = "admin-access.v2"  # https identities, the mutual-TLS hop and the redirect listener (R6.2.6)
 MIN_PORT = 1024
 # Ports that can never carry administration (kept in step with the agent's own list).
 RESERVED = {22: "SSH", 53: "DNS", 80: "HTTP", 443: "DoH/HTTPS", 784: "DoQ", 853: "DoT/DoQ",
@@ -83,6 +84,19 @@ def agent_v4(agent: Agent | None) -> str:
 def _agent_has_capability(agent: Agent | None) -> bool:
     caps = ((agent.info or {}).get("capabilities") or []) if agent else []
     return CAPABILITY in caps
+
+
+def agent_has_v2(agent: Agent | None) -> bool:
+    return CAPABILITY_V2 in (((agent.info or {}).get("capabilities") or []) if agent else [])
+
+
+def spec_needs_v2(spec: dict | None) -> bool:
+    """A specification needs the v2 agent when it asks for anything the v1 agent cannot do safely."""
+    for lis in (spec or {}).get("listeners") or []:
+        if (lis.get("cert") or lis.get("redirect_to") or lis.get("upstream_mtls") or lis.get("hop_clients")
+                or lis.get("kind") == "redirect" or lis.get("scheme") == "https"):
+            return True
+    return False
 
 
 def _url(scheme: str, host: str, port: int) -> str:
@@ -229,6 +243,115 @@ def validate_zone(session: Session, zone: Zone, *, enabled: bool, port, hop_port
     return p, h, sel.id, nets
 
 
+def _redirect_checks(session: Session, agents: list[Agent], main_port: int | None, redirect_port, *, what: str,
+                     skip_server: int | None = None, extra_used: dict[int, str] | None = None) -> int | None:
+    if redirect_port in (None, ""):
+        return None
+    p = validate_port(redirect_port, what=what)
+    if main_port is not None and p == main_port:
+        raise ManagementError(f"{what} must differ from the HTTPS port")
+    for agent in agents:
+        used = {**_used_ports(session, agent, skip_server=skip_server), **(extra_used or {})}
+        if p in used:
+            raise ManagementError(f"{what} {p} is already used by {used[p]} on this host")
+    return p
+
+
+def validate_server_extras(session: Session, s: Server, *, enabled: bool, scheme: str, redirect_port, port) -> int | None:
+    """The R6.2.6 settings of a backend's LAN listeners. Never downgrades https, and never redirects to nothing."""
+    scheme = (scheme or "http").lower()
+    if (s.mgmt_lan_scheme or "http") == "https" and scheme != "https" and s.mgmt_lan_enabled:
+        raise ManagementError("HTTPS cannot be turned back into plain HTTP while LAN management is on: turn management off first")
+    if redirect_port in (None, ""):
+        return None
+    if scheme != "https":
+        raise ManagementError("The HTTP-to-HTTPS redirect needs the HTTPS scheme")
+    if not enabled:
+        return int(redirect_port) if isinstance(redirect_port, int) else None
+    agent = session.get(Agent, s.agent_id)
+    p = _redirect_checks(session, [agent], port, redirect_port, what="Redirect port", skip_server=s.id)
+    if p is not None and p == int(s.web_port or 3000):
+        raise ManagementError(f"Redirect port {p} is AdGuard Home's own port on this host")
+    return p
+
+
+def validate_zone_extras(session: Session, zone: Zone, *, enabled: bool, scheme: str, hop_secure: bool, redirect_port, port, hop_port) -> tuple[str, bool, int | None]:
+    scheme = (scheme or "http").lower()
+    if scheme not in ("http", "https"):
+        raise ManagementError("scheme must be http or https")
+    if zone.mgmt_vip_enabled and zone.mgmt_hop_secure and not hop_secure:
+        raise ManagementError("The authenticated internal transport cannot be turned off while VIP management is on: turn VIP management off first")
+    if zone.mgmt_vip_enabled and (zone.mgmt_vip_scheme or "http") == "https" and scheme != "https":
+        raise ManagementError("HTTPS cannot be turned back into plain HTTP while VIP management is on: turn VIP management off first")
+    if scheme == "https" and not hop_secure:
+        raise ManagementError("HTTPS on the VIP needs the authenticated internal transport: the director-to-backend hop is never left in plaintext behind HTTPS")
+    if redirect_port in (None, ""):
+        return scheme, bool(hop_secure), None
+    if scheme != "https":
+        raise ManagementError("The HTTP-to-HTTPS redirect needs the HTTPS scheme")
+    if not enabled:
+        return scheme, bool(hop_secure), int(redirect_port) if isinstance(redirect_port, int) else None
+    agents = []
+    for lb in session.exec(select(LoadBalancer).where(LoadBalancer.zone_id == zone.id)).all():
+        a = session.get(Agent, lb.agent_id)
+        if a is not None:
+            agents.append(a)
+    p = _redirect_checks(session, agents, port, redirect_port, what="Redirect port",
+                         extra_used=_encrypted_ports(session, zone.id))
+    if p is not None and hop_port is not None and p == hop_port:
+        raise ManagementError("The redirect port must differ from the internal backend port")
+    return scheme, bool(hop_secure), p
+
+
+# --------------------------------------------------------------------------- authorized identities
+
+def _zone_secure_backends(session: Session, zone: Zone) -> list[Server]:
+    """The backends that may be the VIP target of a zone with the secure hop: the selected one, or all when failover is on."""
+    if not (zone.mgmt_vip_enabled and zone.mgmt_hop_secure):
+        return []
+    backends = [s for s in zone_backends(session, zone) if s.enabled]
+    if zone.mgmt_vip_failover:
+        return backends
+    eff, _ = effective_backend(session, zone)
+    return [eff] if eff is not None else []
+
+
+def wanted_identities(session: Session, agent: Agent):
+    """What THIS agent may be named in each management certificate purpose: derived from the records, never from a request."""
+    from .mgmt_pki import HOP_CLIENT, HOP_SERVER, SERVER, Names, backend_uri, director_uri
+    ips: set[str] = set()
+    for s in session.exec(select(Server).where(Server.agent_id == agent.id)).all():
+        zone = session.get(Zone, s.zone_id) if s.zone_id else None
+        if s.enabled and s.mgmt_lan_enabled and s.mgmt_lan_port and (s.mgmt_lan_scheme or "http") == "https":
+            nets = list(s.mgmt_lan_trusted or [])
+            for ver, bind in ((4, agent_v4(agent)), (6, backend_address6(s, agent, zone))):
+                if bind and _fam(nets, ver):
+                    ips.add(bind)
+    hop_ips: set[str] = set()
+    hop_uris: set[str] = set()
+    client_uris: set[str] = set()
+    for zone in session.exec(select(Zone).where(Zone.mgmt_vip_enabled == True)).all():  # noqa: E712
+        if (zone.mgmt_vip_scheme or "http") == "https":
+            for lb in session.exec(select(LoadBalancer).where(LoadBalancer.zone_id == zone.id, LoadBalancer.agent_id == agent.id, LoadBalancer.enabled == True)).all():  # noqa: E712
+                for ver, vip in ((4, zone_vip_address(zone)), (6, zone_vip6_address(zone))):
+                    if vip and _fam(list(zone.mgmt_vip_trusted or []), ver):
+                        ips.add(vip)
+        if zone.mgmt_hop_secure:
+            for lb in session.exec(select(LoadBalancer).where(LoadBalancer.zone_id == zone.id, LoadBalancer.agent_id == agent.id, LoadBalancer.enabled == True)).all():  # noqa: E712
+                client_uris.add(director_uri(zone.id, agent.id))
+            if any(b.agent_id == agent.id for b in _zone_secure_backends(session, zone)) and agent_v4(agent):
+                hop_ips.add(agent_v4(agent))
+                hop_uris.add(backend_uri(agent.id))
+    out = {}
+    if ips:
+        out[SERVER] = Names(tuple(sorted(ips)))
+    if hop_ips:
+        out[HOP_SERVER] = Names(tuple(sorted(hop_ips)), tuple(sorted(hop_uris)))
+    if client_uris:
+        out[HOP_CLIENT] = Names((), tuple(sorted(client_uris)))
+    return out
+
+
 # --------------------------------------------------------------------------- desired state
 
 def agent_spec(session: Session, agent: Agent) -> dict | None:
@@ -247,13 +370,25 @@ def agent_spec(session: Session, agent: Agent) -> dict | None:
             for ver, bind, name in ((4, v4, "lan-v4"), (6, v6, "lan-v6")):
                 n = _fam(nets, ver)
                 if bind and n:
-                    listeners.append({"name": name, "kind": "direct", "bind": bind, "port": int(s.mgmt_lan_port),
-                                      "scheme": s.mgmt_lan_scheme or "http", "trusted": n, "upstream": f"127.0.0.1:{int(s.web_port or 3000)}"})
+                    lan = {"name": name, "kind": "direct", "bind": bind, "port": int(s.mgmt_lan_port),
+                           "scheme": s.mgmt_lan_scheme or "http", "trusted": n, "upstream": f"127.0.0.1:{int(s.web_port or 3000)}"}
+                    if lan["scheme"] == "https":
+                        lan["cert"] = "management"
+                    listeners.append(lan)
+                    if lan["scheme"] == "https" and s.mgmt_lan_redirect_port:
+                        listeners.append({"name": f"{name}-redirect", "kind": "redirect", "bind": bind, "port": int(s.mgmt_lan_redirect_port),
+                                          "scheme": "http", "trusted": n, "redirect_to": name})
         if zone is not None and zone.mgmt_vip_enabled and zone.mgmt_hop_port and v4:
             eff, _why = effective_backend(session, zone)
             if eff is not None and eff.id == s.id:
                 srcs = [f"{a}/32" for _n, a in director_sources(session, zone)]
-                if srcs:
+                if srcs and zone.mgmt_hop_secure:
+                    from .mgmt_pki import director_uri
+                    clients = sorted({director_uri(zone.id, lb.agent_id) for lb in session.exec(select(LoadBalancer).where(
+                        LoadBalancer.zone_id == zone.id, LoadBalancer.enabled == True)).all()})  # noqa: E712
+                    listeners.append({"name": "hop-v4", "kind": "direct", "bind": v4, "port": int(zone.mgmt_hop_port), "scheme": "https",
+                                      "cert": "hop", "hop_clients": clients, "trusted": srcs, "upstream": f"127.0.0.1:{int(s.web_port or 3000)}"})
+                elif srcs:
                     listeners.append({"name": "hop-v4", "kind": "direct", "bind": v4, "port": int(zone.mgmt_hop_port), "scheme": "http",
                                       "trusted": srcs, "upstream": f"127.0.0.1:{int(s.web_port or 3000)}"})
     for lb in session.exec(select(LoadBalancer).where(LoadBalancer.agent_id == agent.id, LoadBalancer.enabled == True)).all():  # noqa: E712
@@ -269,8 +404,19 @@ def agent_spec(session: Session, agent: Agent) -> dict | None:
         for ver, vip, name in ((4, zone_vip_address(zone), "vip-v4"), (6, zone_vip6_address(zone), "vip-v6")):
             n = _fam(nets, ver)
             if vip and n:
-                listeners.append({"name": name, "kind": "vip", "bind": vip, "port": int(zone.mgmt_vip_port), "scheme": "http", "trusted": n,
-                                  "upstream": f"{backend_ip}:{int(zone.mgmt_hop_port)}", "upstream_source": src})
+                scheme = zone.mgmt_vip_scheme or "http"
+                v = {"name": name, "kind": "vip", "bind": vip, "port": int(zone.mgmt_vip_port), "scheme": scheme, "trusted": n,
+                     "upstream": f"{backend_ip}:{int(zone.mgmt_hop_port)}", "upstream_source": src}
+                if scheme == "https":
+                    v["cert"] = "management"
+                if zone.mgmt_hop_secure and eff is not None:
+                    from .mgmt_pki import backend_uri
+                    v.update({"upstream_scheme": "https", "upstream_tls_name": backend_ip, "upstream_mtls": True,
+                              "upstream_identity": backend_uri(eff.agent_id)})
+                listeners.append(v)
+                if scheme == "https" and zone.mgmt_vip_redirect_port:
+                    listeners.append({"name": f"{name}-redirect", "kind": "redirect", "bind": vip, "port": int(zone.mgmt_vip_redirect_port),
+                                      "scheme": "http", "trusted": n, "redirect_to": name})
     if not listeners:
         return None
     seen: set[str] = set()
@@ -316,6 +462,9 @@ def _state_of(obs: dict, want: dict | None, agent: Agent | None, names: list[str
         return "unknown", "no agent"
     if not _agent_has_capability(agent):
         return "blocked", "The agent on this host is too old for management access: update it first."
+    if want and spec_needs_v2({"listeners": [want[n] for n in names if n in want]}) and not agent_has_v2(agent):
+        return "blocked", ("This agent does not support managed HTTPS and the authenticated internal transport (admin-access.v2): "
+                           "update it first. Nothing is downgraded to plaintext meanwhile.")
     if obs["status"] is None or obs["stale"]:
         return "unknown", "no fresh report from the agent" if obs["status"] is not None else "the agent has not reported management access yet"
     if want is None:
@@ -331,7 +480,57 @@ def _state_of(obs: dict, want: dict | None, agent: Agent | None, names: list[str
             return ("failed", msg) if st == "error" and msg else ("pending", "waiting for the agent to apply it")
         if lis.get("upstream_reachable") is False:
             return "failed", "AdGuard Home does not answer on its internal address"
+        w = (want or {}).get(n) or {}
+        # R6.2.6: HTTPS and the authenticated hop are never Ready on the strength of the specification: the host must report
+        # the identity it actually serves, that it names the listener's own address, and a real handshake with the backend.
+        if w.get("scheme") == "https":
+            tls = lis.get("tls") or {}
+            if not tls:
+                return "pending", "waiting for the agent to report the certificate it serves"
+            if tls.get("state") not in ("ok", "expiring"):
+                return "failed", tls.get("error") or f"the certificate is {tls.get('state') or 'missing'}"
+            if not tls.get("covers_bind"):
+                return "failed", "the served certificate does not name this listener's address"
+        if w.get("upstream_mtls"):
+            ut = lis.get("upstream_tls") or {}
+            if not ut:
+                return "pending", "waiting for evidence of the authenticated handshake with the backend"
+            if ut.get("state") != "verified":
+                return "failed", "the authenticated connection to the backend failed: " + (ut.get("error") or "unverified")
+        if w.get("cert") == "hop":
+            mt = lis.get("mtls") or {}
+            if not mt.get("client_required"):
+                return "failed", "the internal listener does not require a client certificate"
     return "ready", None
+
+
+def _redirect_view(want: dict, obs: dict, names: list[str]) -> dict:
+    out = []
+    for n in names:
+        r = want.get(f"{n}-redirect")
+        if r is None:
+            continue
+        actual = _listener(obs, r["name"])
+        out.append({"name": r["name"], "port": r["port"], "target": r["redirect_to"],
+                    "listening": bool(actual and actual.get("state") == "listening" and not obs["stale"])})
+    return {"enabled": bool(out), "listeners": out}
+
+
+def identity_view(agent: Agent | None, purpose: str, binds: list[str], obs: dict) -> dict | None:
+    """The certificate this host actually reports for a purpose, and which wanted addresses it names (IPv4/IPv6 coverage)."""
+    held = {i.get("purpose"): i for i in (((obs.get("status") or {}).get("identities")) or [])}.get(purpose)
+    if held is None:
+        return {"state": "none", "names": [], "coverage": [{"address": b, "covered": False} for b in binds]} if binds else None
+    names = [str(n) for n in held.get("names") or []]
+    return {"state": held.get("state"), "names": names, "not_after": held.get("not_after"), "days_left": held.get("days_left"),
+            "fingerprint": held.get("fingerprint"), "ca_fingerprint": held.get("ca_fingerprint"),
+            "last_known_good": bool(held.get("last_known_good")),
+            "coverage": [{"address": b, "family": 6 if ":" in b else 4, "covered": _covers(names, b)} for b in binds]}
+
+
+def _covers(names: list[str], addr: str) -> bool:
+    a = _ip(addr)
+    return any(n == addr or (a is not None and _ip(n) == a) for n in names)
 
 
 def server_view(session: Session, s: Server, now: datetime | None = None) -> dict:
@@ -350,6 +549,9 @@ def server_view(session: Session, s: Server, now: datetime | None = None) -> dic
             endpoints.append({"family": 6 if ":" in lis["bind"] else 4, "url": _url(scheme, lis["bind"], int(s.mgmt_lan_port)),
                               "listening": bool(actual and actual.get("state") == "listening" and not obs["stale"])})
     return {"server_id": s.id, "name": s.name, "enabled": bool(s.mgmt_lan_enabled), "port": s.mgmt_lan_port, "scheme": scheme,
+            "redirect_port": s.mgmt_lan_redirect_port, "redirect": _redirect_view(want_listeners, obs, wanted),
+            "identity": identity_view(agent, "server", [want_listeners[n]["bind"] for n in wanted], obs),
+            "agent_supports_https": agent_has_v2(agent),
             "trusted": list(s.mgmt_lan_trusted or []), "state": state, "reason": reason, "endpoints": endpoints,
             "agent_capable": _agent_has_capability(agent), "legacy_web_ui_published": bool(s.expose_web_ui),
             "observed": {"collected_at": obs["collected_at"], "age_seconds": obs["age_seconds"], "stale": obs["stale"]}}
@@ -370,7 +572,11 @@ def zone_view(session: Session, zone: Zone, now: datetime | None = None) -> dict
             st, rs = _state_of(obs, want or None, agent, wanted or ["vip-v4"])
             if not wanted and st not in ("blocked", "unknown"):
                 st, rs = "blocked", "no VIP listener can be built (check the VIPs, trusted networks and the selected backend)"
-            directors.append({"name": lb.name, "state": st, "reason": rs, "stale": obs["stale"]})
+            vips = [want[n]["bind"] for n in wanted]
+            directors.append({"name": lb.name, "state": st, "reason": rs, "stale": obs["stale"],
+                              "identity": identity_view(agent, "server", vips, obs) if (zone.mgmt_vip_scheme or "http") == "https" else None,
+                              "redirect": _redirect_view(want, obs, wanted) if zone.mgmt_vip_redirect_port else {"enabled": False, "listeners": []},
+                              "agent_supports_https": agent_has_v2(agent)})
             names_seen.append(st)
         be_view = server_hop_state(session, zone, eff, now) if eff is not None else ("blocked", "no backend selected")
         sts = names_seen + [be_view[0]]
@@ -385,14 +591,58 @@ def zone_view(session: Session, zone: Zone, now: datetime | None = None) -> dict
     if zone.mgmt_vip_enabled and zone.mgmt_vip_port:
         for ver, vip in ((4, zone_vip_address(zone)), (6, zone_vip6_address(zone))):
             if vip and _fam(list(zone.mgmt_vip_trusted or []), ver):
-                endpoints.append({"family": ver, "url": _url("http", vip, int(zone.mgmt_vip_port))})
+                endpoints.append({"family": ver, "url": _url(zone.mgmt_vip_scheme or "http", vip, int(zone.mgmt_vip_port))})
+    scheme = zone.mgmt_vip_scheme or "http"
+    transport = _transport_view(session, zone, eff, now)
     return {"zone_id": zone.id, "enabled": bool(zone.mgmt_vip_enabled), "port": zone.mgmt_vip_port, "hop_port": zone.mgmt_hop_port,
             "selected_server_id": zone.mgmt_vip_server_id, "failover": bool(zone.mgmt_vip_failover),
-            "trusted": list(zone.mgmt_vip_trusted or []), "scheme": "http",
+            "redirect_port": zone.mgmt_vip_redirect_port, "hop_secure": bool(zone.mgmt_hop_secure), "transport": transport,
+            "trusted": list(zone.mgmt_vip_trusted or []), "scheme": scheme,
             "target": {"server_id": eff.id, "name": eff.name, "why": why} if eff is not None else None,
             "state": state, "reason": reason, "endpoints": endpoints, "directors": directors,
             "notes": ["Sessions do not move between backends: if the target changes you sign in again.",
                       "A change made through the VIP applies to the target backend only, unless this zone's settings sync copies it."]}
+
+
+def _transport_view(session: Session, zone: Zone, eff: Server | None, now) -> dict:
+    """The internal director-to-backend transport: what is wanted and what each end actually reports."""
+    if not zone.mgmt_hop_secure:
+        return {"mode": "plaintext", "state": "off", "authenticated": False, "encrypted": False,
+                "reason": "The internal hop is plain HTTP, restricted to the directors' addresses." if zone.mgmt_vip_enabled else None, "directors": []}
+    out = {"mode": "mutual-tls", "state": "pending", "authenticated": False, "encrypted": False, "reason": None, "directors": [],
+           "backend": None}
+    if not zone.mgmt_vip_enabled:
+        out["state"] = "off"
+        return out
+    verified = []
+    for lb in session.exec(select(LoadBalancer).where(LoadBalancer.zone_id == zone.id, LoadBalancer.enabled == True)).all():  # noqa: E712
+        agent = session.get(Agent, lb.agent_id)
+        obs = observed(agent, now)
+        ut = None
+        for lis in ((obs.get("status") or {}).get("listeners") or []):
+            if lis.get("kind") == "vip" and lis.get("upstream_tls"):
+                ut = lis["upstream_tls"]
+                break
+        hold = identity_view(agent, "hop-client", [], obs)
+        st = "unknown" if obs["stale"] else ("verified" if ut and ut.get("state") == "verified" else ("failed" if ut else "pending"))
+        out["directors"].append({"name": lb.name, "state": st, "error": (ut or {}).get("error"), "backend_identity": (ut or {}).get("identity"),
+                                 "identity": hold, "stale": obs["stale"]})
+        verified.append(st)
+    if eff is not None:
+        be_agent = session.get(Agent, eff.agent_id)
+        be_obs = observed(be_agent, now)
+        hop = next((x for x in ((be_obs.get("status") or {}).get("listeners") or []) if x.get("name") == "hop-v4"), None)
+        out["backend"] = {"name": eff.name, "identity": identity_view(be_agent, "hop-server", [agent_v4(be_agent)], be_obs),
+                          "requires_client_certificate": bool(((hop or {}).get("mtls") or {}).get("client_required")),
+                          "allowed_directors": ((hop or {}).get("mtls") or {}).get("allowed_identities"), "stale": be_obs["stale"],
+                          "agent_supports_hop": agent_has_v2(be_agent)}
+    if verified and all(v == "verified" for v in verified) and out.get("backend") and out["backend"]["requires_client_certificate"] and not out["backend"]["stale"]:
+        out.update(state="ready", authenticated=True, encrypted=True)
+    elif "failed" in verified:
+        out.update(state="failed", reason=next((d["error"] for d in out["directors"] if d["state"] == "failed" and d["error"]), "the authenticated connection failed"))
+    elif "unknown" in verified:
+        out.update(state="unknown", reason="no fresh report from a director")
+    return out
 
 
 def server_hop_state(session: Session, zone: Zone, eff: Server, now: datetime | None) -> tuple[str, str | None]:

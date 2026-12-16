@@ -69,17 +69,22 @@ const poller = createPoller({
 
 // ---- R6.2.4: management access dialogs. The server validates everything; the dialog only collects and shows its reason.
 const mgmt = ref(null)
+const mgmtCa = ref(null)
+async function loadMgmtCa() { try { mgmtCa.value = (await api.get('/management/ca')).data } catch { mgmtCa.value = null } }
 const csv = (a) => (a || []).join('\n')
 const nets = (text) => String(text || '').split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean)
 function openMgmtServer(b) {
   const m = b.management || {}
   mgmt.value = { kind: 'server', id: b.server_id ?? m.server_id, name: b.name, error: '', legacy: !!m.legacy_web_ui_published,
-    form: { enabled: !!m.enabled, port: m.port || null, scheme: m.scheme || 'http', trusted: csv(m.trusted) } }
+    form: { enabled: !!m.enabled, port: m.port || null, scheme: m.scheme || 'http', trusted: csv(m.trusted), redirect_port: m.redirect_port || null },
+    httpsLocked: !!m.enabled && m.scheme === 'https', httpsSupported: m.agent_supports_https !== false }
 }
 function openMgmtZone(z) {
   const m = z.management || {}
   mgmt.value = { kind: 'zone', id: z.zone.id, name: z.zone.name, error: '', backends: z.backends.map((x) => ({ id: x.management?.server_id, name: x.name })),
-    form: { enabled: !!m.enabled, port: m.port || null, hop_port: m.hop_port || null, server_id: m.selected_server_id || (z.backends[0]?.management?.server_id ?? null), failover: !!m.failover, trusted: csv(m.trusted) } }
+    form: { enabled: !!m.enabled, port: m.port || null, hop_port: m.hop_port || null, server_id: z.backends.some((x) => x.management?.server_id === m.selected_server_id) ? m.selected_server_id : (z.backends[0]?.management?.server_id ?? null), failover: !!m.failover, trusted: csv(m.trusted),
+      scheme: m.scheme || 'http', hop_secure: !!m.hop_secure, redirect_port: m.redirect_port || null },
+    httpsLocked: !!m.enabled && m.scheme === 'https', secureLocked: !!m.enabled && !!m.hop_secure }
 }
 async function saveMgmt() {
   const d = mgmt.value
@@ -88,8 +93,9 @@ async function saveMgmt() {
   d.error = ''
   try {
     const f = d.form
-    if (d.kind === 'server') await api.put(`/management/servers/${d.id}`, { enabled: f.enabled, port: f.port || null, scheme: f.scheme, trusted: nets(f.trusted) })
-    else await api.put(`/management/zones/${d.id}`, { enabled: f.enabled, port: f.port || null, hop_port: f.hop_port || null, server_id: f.server_id, failover: f.failover, trusted: nets(f.trusted) })
+    if (d.kind === 'server') await api.put(`/management/servers/${d.id}`, { enabled: f.enabled, port: f.port || null, scheme: f.scheme, trusted: nets(f.trusted), redirect_port: f.scheme === 'https' ? f.redirect_port || null : null })
+    else await api.put(`/management/zones/${d.id}`, { enabled: f.enabled, port: f.port || null, hop_port: f.hop_port || null, server_id: f.server_id, failover: f.failover, trusted: nets(f.trusted),
+      scheme: f.scheme, hop_secure: f.scheme === 'https' ? true : f.hop_secure, redirect_port: f.scheme === 'https' ? f.redirect_port || null : null })
     msg.value = t('Saved. This is the desired setting only: the page shows Ready when the agents report the listeners running.')
     mgmt.value = null
     await load()
@@ -201,6 +207,7 @@ function applyLink() {
   pendingLink = null
 }
 onMounted(() => {
+  loadMgmtCa()
   // A link from the Overview (?zone=&protocol=) opens that provisioning detail.
   const zq = Number(route.query.zone)
   const pq = String(route.query.protocol || '')
@@ -270,7 +277,7 @@ onBeforeUnmount(() => { poller.stop(); if (clockTimer) clearInterval(clockTimer)
 
     <div v-if="data && !zones.length" class="card"><div class="card-body muted">{{ t('No zones yet.') }}</div></div>
 
-    <EncZone v-for="z in zones" :key="z.zone.id" :z="z" :ui="uiFor(z)" :ctx="ctx" @edit="edit" @retry="retry" @revoke="revoke" @edit-mgmt-server="openMgmtServer" @edit-mgmt-zone="openMgmtZone" />
+    <EncZone v-for="z in zones" :key="z.zone.id" :z="z" :ui="uiFor(z)" :ctx="ctx" :mgmt-ca="mgmtCa" @load-ca="loadMgmtCa" @edit="edit" @retry="retry" @revoke="revoke" @edit-mgmt-server="openMgmtServer" @edit-mgmt-zone="openMgmtZone" />
 
     <div v-if="editing" class="modal-overlay" data-testid="settings-dialog" @click.self="editing = null">
       <div class="modal" role="dialog" aria-modal="true" :aria-label="PROTOCOL_LABEL[editing.protocol]" style="max-width:560px;width:calc(100% - 24px)"><div class="modal-body" style="max-height:85vh;overflow:auto">
@@ -309,10 +316,23 @@ onBeforeUnmount(() => { poller.stop(); if (clockTimer) clearInterval(clockTimer)
             <select v-model="mgmt.form.server_id" data-testid="mgmt-backend"><option v-for="b in mgmt.backends" :key="b.id" :value="b.id">{{ b.name }}</option></select></div>
           <label class="check"><input v-model="mgmt.form.failover" type="checkbox" data-testid="mgmt-failover" /> {{ t('Move to the next available backend if the target is down (you sign in again after a move)') }}</label>
         </template>
-        <div v-else class="form-row"><label>{{ t('Scheme') }}</label>
-          <select v-model="mgmt.form.scheme" data-testid="mgmt-scheme"><option value="http">HTTP</option><option value="https">HTTPS</option></select></div>
-        <div v-if="mgmt.kind === 'server' && mgmt.form.scheme === 'https'" class="hint">{{ t('HTTPS uses the zone\'s managed certificate, which names a host, not an IP address. Open the page by that host name; a browser will refuse a certificate that does not match the address you typed, and the check is never turned off.') }}</div>
-        <div v-else-if="mgmt.kind === 'server'" class="hint">{{ t('HTTP is not encrypted: use it only on a trusted management network.') }}</div>
+        <div class="form-row"><label>{{ t('Scheme') }}</label>
+          <select v-model="mgmt.form.scheme" data-testid="mgmt-scheme">
+            <option value="http" :disabled="mgmt.httpsLocked">HTTP</option>
+            <option value="https">HTTPS</option>
+          </select></div>
+        <div v-if="mgmt.httpsLocked" class="hint" data-testid="mgmt-no-downgrade">{{ t('HTTPS cannot be switched back to plain HTTP while this is on. Turn the exposure off first if you really want to withdraw it.') }}</div>
+        <template v-if="mgmt.form.scheme === 'https'">
+          <div class="hint" data-testid="mgmt-https-hint">{{ t('HTTPS uses a certificate from the management CA that names the exact IPv4 and IPv6 addresses you open, so no host name is needed. Browsers show no warning once you have chosen to trust the management CA on that computer (see the CA box on this tab). Certificate checks are never turned off.') }}</div>
+          <div v-if="mgmt.kind === 'server' && mgmt.httpsSupported === false" class="hint bad">{{ t('The agent on this host is too old for managed HTTPS: update it first. Nothing is sent to it meanwhile.') }}</div>
+          <div class="form-row"><label>{{ t('Redirect plain HTTP on this port to HTTPS (optional, empty = off)') }}</label><input v-model.number="mgmt.form.redirect_port" type="number" data-testid="mgmt-redirect-port" /></div>
+          <div class="hint">{{ t('The redirect only ever points at the HTTPS address configured here, answers the same trusted networks, and forwards nothing: no page, password or cookie is handled over HTTP.') }}</div>
+        </template>
+        <div v-else class="hint">{{ t('HTTP is not encrypted: use it only on a trusted management network.') }}</div>
+        <template v-if="mgmt.kind === 'zone'">
+          <label class="check"><input v-model="mgmt.form.hop_secure" type="checkbox" data-testid="mgmt-hop-secure" :disabled="mgmt.form.scheme === 'https' || mgmt.secureLocked" /> {{ t('Authenticate and encrypt the director-to-backend connection (mutual TLS)') }}</label>
+          <div class="hint">{{ mgmt.form.scheme === 'https' || mgmt.secureLocked ? t('Required with HTTPS, and it cannot be turned off while this is on: the hop is never left in plaintext behind HTTPS.') : t('Only directors of this zone are accepted by the backend, by certificate, not just by address.') }}</div>
+        </template>
         <div class="form-row"><label>{{ t('Trusted networks (one per line, IPv4 or IPv6 CIDR)') }}</label><textarea v-model="mgmt.form.trusted" rows="3" data-testid="mgmt-trusted" placeholder="10.0.1.0/24&#10;2a02:a469:614a:1001::/64"></textarea></div>
         <div class="hint">{{ t('Nothing outside these networks gets an answer. “Everyone” (0.0.0.0/0 or ::/0) is refused.') }}</div>
         <div style="display:flex;gap:8px;margin-top:12px">

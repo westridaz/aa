@@ -29,7 +29,7 @@ from datetime import datetime, timedelta, timezone
 
 from sqlmodel import Session, select
 
-from . import agent_bin, encrypted, upgrade_check
+from . import agent_bin, audit, encrypted, upgrade_check
 from .agent_client import AgentClient, AgentError
 from .capabilities import (
     CAP_IPVS_SERVICES, PeerAgent, capability_loss, missing_capabilities,
@@ -484,6 +484,8 @@ class AgentPlan:
     encrypted_roles: dict[str, dict] = field(default_factory=dict)
     # R6.2.4: the managed administration listeners of this host (None = none wanted).
     admin_access: dict | None = None
+    # R6.2.6: the names this host may carry in each management certificate purpose, derived from the records.
+    mgmt_names: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -556,6 +558,7 @@ def _agent_plan(session: Session, agent_id: int) -> AgentPlan | None:
         plan.activation = grants
     from . import management  # late: management imports this module
     plan.admin_access = management.agent_spec(session, agent)
+    plan.mgmt_names = management.wanted_identities(session, agent)
     return plan
 
 
@@ -785,16 +788,72 @@ async def _renew_if_due(client: AgentClient, plan: AgentPlan, outcome: AgentOutc
     logger.info("renewed the certificate of agent %s", plan.name)
 
 
+def _issue_management_identity(purpose: str, csr_pem: str, names) -> object:
+    """Sign one request (blocking: runs in a thread). The only inputs that decide the certificate are ``names`` and the CA."""
+    from . import mgmt_pki
+    with Session(engine) as session:
+        material = mgmt_pki.ca_material(session, mgmt_pki.CA_OF[purpose])
+    return mgmt_pki.sign(material, csr_pem, purpose, names)
+
+
+async def _provision_management_identities(client: AgentClient, plan: AgentPlan, held: dict[str, dict]) -> dict[str, str]:
+    """Bring the host's management identities to what the records authorize, BEFORE any listener needs them.
+
+    Returns the purposes that could not be provisioned, with the reason. A host that cannot get an identity is never sent a
+    specification that needs it; the page says exactly why.
+    """
+    from . import mgmt_pki
+    failed: dict[str, str] = {}
+    with Session(engine) as session:
+        fps = {p: mgmt_pki.public_ca_fingerprint(session, mgmt_pki.CA_OF[p]) for p in mgmt_pki.PURPOSES}
+    for purpose in mgmt_pki.PURPOSES:
+        names = plan.mgmt_names.get(purpose)
+        if names is None:
+            continue
+        why = mgmt_pki.needs_issue(held.get(purpose), purpose, names, fps[purpose])
+        if why is None:
+            continue
+        try:
+            csr = await client.mgmt_csr(purpose)
+            issued = await asyncio.to_thread(_issue_management_identity, purpose, csr, names)
+            await client.mgmt_install(purpose, issued.cert_pem, issued.ca_pem)
+            audit.record("system", "management.cert.issue", plan.name,
+                         f"purpose={purpose} serial={issued.serial} names={','.join(issued.names)} not_after={issued.not_after.date()} reason={why}")
+            logger.info("issued the %s identity of agent %s (%s)", purpose, plan.name, why)
+        except (AgentError, mgmt_pki.PkiError) as exc:
+            failed[purpose] = f"could not provision the {purpose} identity: {exc}"
+            audit.record("system", "management.cert.fail", plan.name, f"purpose={purpose} error={str(exc)[:300]}")
+    return failed
+
+
+async def _retire_management_identities(client: AgentClient, plan: AgentPlan, held: dict[str, dict], spec: dict) -> None:
+    """Remove identities nothing refers to any more (only after the spec that stopped using them was applied)."""
+    from . import mgmt_pki
+    for purpose in mgmt_pki.PURPOSES:
+        if purpose in plan.mgmt_names or held.get(purpose, {}).get("state") in (None, "none"):
+            continue
+        try:
+            await client.mgmt_remove(purpose)
+            audit.record("system", "management.cert.retire", plan.name, f"purpose={purpose}")
+        except AgentError as exc:
+            logger.warning("could not retire the %s identity of %s: %s", purpose, plan.name, exc)
+
+
 async def _provision_admin_access(client: AgentClient, plan: AgentPlan, outcome: AgentOutcome, desired: dict) -> None:
-    """Send the managed administration listeners (R6.2.4). Independent of everything else in the pass.
+    """Send the managed administration listeners (R6.2.4, R6.2.6). Independent of everything else in the pass.
 
     It runs after the DNS, certificate and gateway roles and can fail without affecting them: an error here is
     recorded as the management status and never marks the host or its servers failed. An agent that does not list
     the capability is left alone (the page says it must be updated). A spec the agent refuses (422) is recorded
     with the agent's own reason; the agent keeps what it was running.
+
+    R6.2.6: a specification that needs HTTPS, the authenticated hop or the redirect is sent only to an agent that lists
+    ``admin-access.v2`` and only once the identities it needs are installed. Otherwise nothing is sent: the listener the
+    host already runs is not replaced by a weaker one, and the status says what is missing.
     """
     info = outcome.info or {}
-    if "admin-access.v1" not in (info.get("capabilities") or []) or "admin_access" not in set(info.get("desired_hashes") or {}):
+    caps = info.get("capabilities") or []
+    if "admin-access.v1" not in caps or "admin_access" not in set(info.get("desired_hashes") or {}):
         return
     from . import management
     spec = plan.admin_access
@@ -803,10 +862,26 @@ async def _provision_admin_access(client: AgentClient, plan: AgentPlan, outcome:
         return
     if spec is None:
         spec = management.DISABLED
+    v2 = "admin-access.v2" in caps
     try:
+        if management.spec_needs_v2(spec) and not v2:
+            outcome.admin_status = {"state": "blocked", "listeners": [], "enabled": False,
+                                    "message": "this agent does not support managed HTTPS and the authenticated internal transport (admin-access.v2); update it. Nothing was sent."}
+            return
+        identities: dict[str, dict] = {}
+        if v2:
+            current = await client.get_role("admin-access")
+            identities = {i.get("purpose"): i for i in (current.get("identities") or [])}
+            failed = await _provision_management_identities(client, plan, identities) if plan.mgmt_names else {}
+            if failed and management.spec_needs_v2(spec):
+                outcome.admin_status = {"state": "blocked", "listeners": (current.get("listeners") or []), "enabled": bool(current.get("enabled")),
+                                        "identities": current.get("identities") or [], "message": "; ".join(failed.values())}
+                return
         if desired.get("admin_access") != spec_hash(spec):
             await client.put_role("admin-access", spec)
         outcome.admin_status = await client.get_role("admin-access")
+        if v2:
+            await _retire_management_identities(client, plan, identities, spec)
     except AgentError as exc:
         outcome.admin_status = {"state": "error", "message": str(exc), "listeners": []}
 

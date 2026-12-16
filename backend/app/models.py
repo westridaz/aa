@@ -180,6 +180,10 @@ class Zone(SQLModel, table=True):
     mgmt_vip_server_id: Optional[int] = None       # the backend the VIP management targets (explicit)
     mgmt_vip_failover: bool = False                # controlled failover to the next enabled backend
     mgmt_vip_trusted: Optional[list] = Field(default=None, sa_type=JSON)
+    # R6.2.6: https on the VIPs, authenticated (mutual TLS) director-to-backend hop, optional HTTP->HTTPS redirect.
+    mgmt_vip_scheme: str = "http"
+    mgmt_hop_secure: bool = False
+    mgmt_vip_redirect_port: Optional[int] = None
 
     servers: list["Server"] = Relationship(back_populates="zone")
 
@@ -240,6 +244,7 @@ class Server(SQLModel, table=True):
     mgmt_lan_port: Optional[int] = None
     mgmt_lan_scheme: str = "http"
     mgmt_lan_trusted: Optional[list] = Field(default=None, sa_type=JSON)
+    mgmt_lan_redirect_port: Optional[int] = None
     # Port AdGuard's web UI listens on (on the host's loopback, or its LAN
     # address when exposed). 3000 is AdGuard's default.
     web_port: int = 3000
@@ -485,6 +490,21 @@ class AgentCA(SQLModel, table=True):
     client_cert_pem: str
     client_key_enc: str
     created_at: datetime = Field(default_factory=utcnow)
+
+
+class ManagementCA(SQLModel, table=True):
+    """The management transport's certificate authorities (R6.2.6), kept apart from the agent identity CA.
+
+    ``purpose`` is ``management`` (signs the HTTPS identities browsers see; its public certificate is the one an operator
+    may choose to trust) or ``hop`` (signs the internal director-to-backend identities; never offered for download).
+    Keys are Fernet-encrypted at rest. A retired row stays for audit and is never used to sign.
+    """
+    id: Optional[int] = Field(default=None, primary_key=True)
+    purpose: str = Field(index=True)
+    cert_pem: str
+    key_enc: str
+    created_at: datetime = Field(default_factory=utcnow)
+    retired_at: Optional[datetime] = None
 
 
 class Agent(SQLModel, table=True):
