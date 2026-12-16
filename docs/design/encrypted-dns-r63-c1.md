@@ -1,6 +1,6 @@
 # R6.3 C1: Unbound data model, capability negotiation and read-only discovery
 
-Status: implemented and qualified in CI (section 9); **core live discovery passed on TEST-DNS (section 14, operator-supplied evidence); C1 live acceptance is NOT complete: the cases listed in section 14.3 remain open.** Scope is exactly the checkpoint the
+Status: implemented and qualified in CI (section 9); **live acceptance on TEST-DNS is complete (section 14): the core results are operator-supplied terminal and browser evidence, the remaining cases are operator-confirmed.** Scope is exactly the checkpoint the
 operator authorised: C1 only. Nothing in C2 to C8 exists. Nothing is merged, deployed or activated. The ten formal production release
 blockers of the Encrypted DNS work stay open, the 49 TEST-only acceptances are unchanged (CVE-2026-91094 and CVE-2026-119586 still
 expire 2027-01-15), and no acceptance was added.
@@ -224,16 +224,15 @@ this platform" section lists package installation, trust-anchor package set, sys
 ARM and armhf, and works as designed; an earlier remark about empty bullets was a copy-and-paste artefact of a collapsed section, so no
 frontend correction is needed. The operator found the live Resolver page good.
 
-### 14.3 Still OPEN (not reported as passed)
+### 14.3 Remaining acceptance checks: CLOSED (operator-confirmed)
 
-* Repeated discovery hash stability (several discoveries returning `a21717e27118`).
-* AdGuard Home upstream preservation (before and after).
-* DNS continuity regression testing during and after discovery.
-* Viewer authorization (viewer reads the tab, cannot discover, API answers 403).
-* Agent unavailability and recovery (last observation kept, failed attempt shown, recovery).
-* Any read-only invariant not covered by the captured snapshot.
+On 16 December 2026 (17:27, Europe/Paris) the operator confirmed that the remaining C1 checks completed successfully: repeated discovery hash
+stability; AdGuard Home upstream preservation; DNS continuity across all ten IPv4 and IPv6 transport combinations; a failed discovery
+preserving the previous observation; agent recovery; Unbound process preservation; viewer authorization; discovery authorization restrictions.
 
-C2 stays unstarted until these are complete and the operator explicitly approves it.
+**Evidence class.** These eight results are **operator-confirmed**. They are *not* independently captured terminal or browser evidence, and no
+command output, screenshot or measurement was supplied for them or invented here. They are recorded separately from sections 14.1 and 14.2,
+whose terminal snapshots and browser observations remain the live-measured (operator-supplied) evidence and are preserved as they were.
 
 ### 14.4 Future layout requirement (design only, not a C1 change)
 
