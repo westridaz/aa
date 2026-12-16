@@ -72,6 +72,9 @@ type Spec struct {
 	WebPort   int      `json:"web_port"`
 	CertFile  string   `json:"cert_file,omitempty"`
 	KeyFile   string   `json:"key_file,omitempty"`
+	// ProbeClientID makes the gateway's readiness probe identify itself to AdGuard Home (R6.2.7). The manager sets
+	// it only once the matching persistent client exists. Empty keeps the unidentified probe.
+	ProbeClientID string `json:"probe_client_id,omitempty"`
 }
 
 // Role implements roles.Role.
@@ -153,6 +156,11 @@ func (r *Role) Decode(raw []byte) (any, error) {
 	if ip, err := netip.ParseAddr(s.WebBind); err != nil || !ip.IsLoopback() {
 		return nil, fmt.Errorf("web_bind %q must be a loopback address: the gateway forwards to it and no client-facing address may answer the admin interface", s.WebBind)
 	}
+	if s.ProbeClientID != "" {
+		if err := dohgw.ValidProbeClientID(s.ProbeClientID); err != nil {
+			return nil, fmt.Errorf("probe_client_id: %w", err)
+		}
+	}
 	if err := r.plan(s).Err(); err != nil {
 		return nil, err
 	}
@@ -178,7 +186,7 @@ func (r *Role) config(s *Spec) ([]byte, error) {
 	c := dohgw.Config{TLSName: s.TLSName, CertFile: s.CertFile, KeyFile: s.KeyFile,
 		Upstream: "http://" + net.JoinHostPort(s.WebBind, fmt.Sprint(s.WebPort)),
 		// 3000 is also the first-run wizard port: nothing management-related may answer on a client address.
-		AdminPorts: adminPorts(s), StatusFile: r.StatusPath, ControlSocket: ControlSocket}
+		AdminPorts: adminPorts(s), StatusFile: r.StatusPath, ControlSocket: ControlSocket, ProbeClientID: s.ProbeClientID}
 	for _, a := range s.Addresses {
 		c.Listen = append(c.Listen, net.JoinHostPort(a, fmt.Sprint(s.Port)))
 	}
@@ -442,6 +450,8 @@ type statusBody struct {
 	Reasons    []string `json:"reasons,omitempty"`
 	Listening  []string `json:"listening,omitempty"`
 	CertState  string   `json:"certificate,omitempty"`
+	// Probe is the readiness probe's identity state (R6.2.7), as the gateway reports it.
+	Probe *dohgw.ProbeStatus `json:"probe,omitempty"`
 	// Message is the last converge's error, Retry the held failure (R6.2.2).
 	Message string           `json:"message,omitempty"`
 	Retry   *roles.RetryInfo `json:"retry,omitempty"`
@@ -478,6 +488,7 @@ func (r *Role) Status(ctx context.Context, _ any, c roles.Common) (any, error) {
 	}
 	if st, err := r.readStatus(time.Time{}); err == nil {
 		b.State, b.Reasons, b.Listening, b.Ready = st.State, st.Reasons, st.Listening, st.State == "ready" && b.Active
+		b.Probe = st.Probe
 	}
 	return b, nil
 }

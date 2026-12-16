@@ -39,9 +39,15 @@ const (
 	// AdminAccessV2 adds managed HTTPS identities (management CA, IP SANs), mutual TLS on the director-to-backend hop and the
 	// optional HTTP-to-HTTPS redirect listener (R6.2.6). The manager sends none of those to an agent that does not list it.
 	AdminAccessV2 = "admin-access.v2"
+
+	// DoHProbeIdentityV1 lets the DoH gateway's readiness probe identify itself to AdGuard Home with a ClientID (R6.2.7).
+	// The manager sends the probe_client_id field only to an agent that lists it.
+	DoHProbeIdentityV1 = "doh-probe-identity.v1"
 )
 
-func init() { RegisterDynamic(func() []string { return []string{AdminAccessV1, AdminAccessV2} }) }
+func init() {
+	RegisterDynamic(func() []string { return []string{AdminAccessV1, AdminAccessV2, DoHProbeIdentityV1} })
+}
 
 // supported is what this build can apply. A capability is added here in the
 // same change that implements it, never earlier.

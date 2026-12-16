@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -94,6 +95,10 @@ type Config struct {
 	// Only uid 0 may use it. Empty disables hot reload: the certificate is then fixed at start.
 	ControlSocket string `json:"control_socket,omitempty"`
 	Limits        Limits `json:"limits,omitempty"`
+	// ProbeClientID is the AdGuard Home ClientID the readiness probe identifies itself with (R6.2.7): the probe is
+	// sent to /dns-query/<id> so AdGuard Home can tell it apart from client traffic. Empty keeps the unidentified
+	// probe. Genuine client queries never carry it.
+	ProbeClientID string `json:"probe_client_id,omitempty"`
 
 	// allowLoopbackListen exists for tests only: nothing in a file can set it.
 	allowLoopbackListen bool
@@ -190,10 +195,26 @@ func (c Config) Validate() (*Parsed, error) {
 	if len(c.AdminPorts) == 0 {
 		return nil, errors.New("admin_ports must list the AdGuard Home management ports to guard")
 	}
+	if c.ProbeClientID != "" {
+		if err := ValidProbeClientID(c.ProbeClientID); err != nil {
+			return nil, fmt.Errorf("probe_client_id: %w", err)
+		}
+	}
 	if p.Lim, err = c.Limits.withDefaults(); err != nil {
 		return nil, err
 	}
 	return p, nil
+}
+
+var probeIDRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+
+// ValidProbeClientID accepts what AdGuard Home accepts as a ClientID path element: a lower-case DNS label.
+// Anything else would be refused by AdGuard Home or alter the request path.
+func ValidProbeClientID(id string) error {
+	if !probeIDRE.MatchString(id) {
+		return errors.New("must be a lower-case label of letters, digits and hyphens, at most 63 characters, not starting or ending with a hyphen")
+	}
+	return nil
 }
 
 // durations

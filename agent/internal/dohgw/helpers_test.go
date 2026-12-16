@@ -219,8 +219,17 @@ type gwOpt func(*Config)
 // startGateway starts a real gateway on a loopback port and waits until it is ready.
 func startGateway(t *testing.T, opts ...gwOpt) *gw {
 	t.Helper()
+	return startGatewayWith(t, nil, opts...)
+}
+
+// startGatewayWith is startGateway with a custom upstream handler (nil keeps the default fake).
+func startGatewayWith(t *testing.T, h http.Handler, opts ...gwOpt) *gw {
+	t.Helper()
 	pki := newPKI(t)
 	ag := newFakeAdGuard(t)
+	if h != nil {
+		ag.setHandler(h)
+	}
 	port := freePort(t)
 	cfg := Config{
 		Listen:              []string{fmt.Sprintf("127.0.0.1:%d", port)},

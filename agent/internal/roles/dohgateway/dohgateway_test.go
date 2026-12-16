@@ -132,6 +132,8 @@ func TestDecodeValidation(t *testing.T) {
 		"bad port":          {`{"tls_name":"dns-test.example.test","addresses":["192.0.2.53"],"port":70000}`, "port"},
 		"quoted cert path":  {`{"tls_name":"dns-test.example.test","addresses":["192.0.2.53"],"cert_file":"/etc/x\"y.pem"}`, "credential path"},
 		"relative key":      {`{"tls_name":"dns-test.example.test","addresses":["192.0.2.53"],"key_file":"key.pem"}`, "credential path"},
+		"bad probe id":      {`{"tls_name":"dns-test.example.test","addresses":["192.0.2.53"],"probe_client_id":"Bad_ID!"}`, "probe_client_id"},
+		"path probe id":     {`{"tls_name":"dns-test.example.test","addresses":["192.0.2.53"],"probe_client_id":"a/../b"}`, "probe_client_id"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := g.r.Decode([]byte(tc.spec)); err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -349,5 +351,23 @@ func TestStatusReportsReadinessOnlyWhenTheUnitIsActiveAndTheGatewayIsReady(t *te
 	b, _ = g.r.Status(context.Background(), nil, roles.Common{})
 	if sb := b.(statusBody); sb.Ready || len(sb.Reasons) != 1 || sb.Reasons[0] != "certificate" {
 		t.Fatalf("%+v", sb)
+	}
+}
+
+func TestTheProbeClientIDReachesTheGatewayConfigurationAndIsOptional(t *testing.T) {
+	unlock(t)
+	g := newRig(t)
+	plain := g.decode(goodSpec)
+	conf, err := g.r.config(plain)
+	if err != nil || strings.Contains(string(conf), "probe_client_id") {
+		t.Fatalf("an unset id must leave the configuration byte-identical to before: %v %s", err, conf)
+	}
+	id := g.decode(strings.Replace(goodSpec, "{", `{"probe_client_id":"aa-health-probe",`, 1))
+	conf, err = g.r.config(id)
+	if err != nil || !strings.Contains(string(conf), `"probe_client_id": "aa-health-probe"`) {
+		t.Fatalf("%v %s", err, conf)
+	}
+	if g.r.Fingerprint(context.Background(), plain) == g.r.Fingerprint(context.Background(), id) {
+		t.Fatal("a held failure must be tried again when the identity changes")
 	}
 }

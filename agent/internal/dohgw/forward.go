@@ -59,7 +59,15 @@ func newForwarder(up netip.AddrPort, timeout time.Duration) *forwarder {
 // routing preserves it); nothing the client sent is carried over, because the
 // outbound request is built from scratch.
 func (f *forwarder) exchange(ctx context.Context, msg []byte, id int, client netip.Addr) ([]byte, string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, f.url, bytes.NewReader(msg))
+	return f.exchangeURL(ctx, f.url, msg, id, client)
+}
+
+// probeURL is the identified readiness path: /dns-query/<ClientID>. Only the gateway's own probe uses it, and the
+// id was validated as a DNS label when the configuration was loaded.
+func (f *forwarder) probeURL(clientID string) string { return f.url + "/" + clientID }
+
+func (f *forwarder) exchangeURL(ctx context.Context, target string, msg []byte, id int, client netip.Addr) ([]byte, string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(msg))
 	if err != nil {
 		return nil, "", err
 	}

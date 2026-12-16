@@ -122,6 +122,14 @@ func ValidateQuery(msg []byte) (id int, err error) {
 	return u16(msg, 0), nil
 }
 
+// Rcode is the response code (low four bits of the flags) of a DNS message of at least a header.
+func Rcode(msg []byte) int {
+	if len(msg) < headerLen {
+		return -1
+	}
+	return u16(msg, 2) & 0x0f
+}
+
 // ValidateResponse checks the reply AdGuard Home returned before it is relayed:
 // a header of at least 12 bytes with QR=1, the ID of the query, and a question
 // section that parses. Record bodies are not interpreted.

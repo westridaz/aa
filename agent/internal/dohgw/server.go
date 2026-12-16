@@ -30,6 +30,18 @@ type Status struct {
 	Counters  map[string]uint64 `json:"counters,omitempty"`
 	// ClientIdentity names how the client address reaches AdGuard Home.
 	ClientIdentity string `json:"client_identity"`
+	// Probe describes the readiness probe itself (R6.2.7).
+	Probe *ProbeStatus `json:"probe,omitempty"`
+}
+
+// ProbeStatus is what the gateway knows about its own readiness probe.
+type ProbeStatus struct {
+	ClientID        string `json:"client_id,omitempty"`
+	IntervalSeconds int    `json:"interval_seconds"`
+	// Identity: "unconfigured" (no ClientID set), "identified" (AdGuard Home answered the identified probe), or
+	// "refused" (it answered REFUSED to the identified probe: an access list or a missing/invalid ID; the legacy
+	// probe decided readiness in that cycle).
+	Identity string `json:"identity"`
 }
 
 // Options are the replaceable parts of a Server.
@@ -115,7 +127,8 @@ func (s *Server) Evaluate(ctx context.Context) Status {
 	if !cs.Loaded {
 		reasons = append(reasons, "certificate")
 	}
-	if err := s.selfForward(ctx); err != nil {
+	probe, err := s.selfForward(ctx)
+	if err != nil {
 		reasons = append(reasons, "forwarding")
 	}
 	if cs.Loaded { // the self-probe needs the served certificate
@@ -126,6 +139,7 @@ func (s *Server) Evaluate(ctx context.Context) Status {
 	sort.Strings(reasons)
 	st := Status{State: "ready", Cert: cs, UpdatedAt: now.UTC(), Listening: s.addrs,
 		ClientIdentity: "x-forwarded-for from the connection peer; AdGuard Home must list loopback in trusted_proxies"}
+	st.Probe = &probe
 	if len(reasons) > 0 {
 		st.State, st.Reasons = "not_ready", reasons
 	}
@@ -143,15 +157,43 @@ func (s *Server) Evaluate(ctx context.Context) Status {
 // selfForward sends a real query ("." NS) through the forwarding path, exactly
 // as a client's request would travel, so readiness proves the local AdGuard
 // Home answers DNS over its DoH endpoint, not merely that a port is open.
-func (s *Server) selfForward(ctx context.Context) error {
+//
+// With a probe ClientID the query goes to /dns-query/<id>, so AdGuard Home can identify it (and, when the manager
+// provisioned the matching persistent client, leave it out of its query log and statistics). The identity never
+// decides readiness and never makes it stricter or looser than before: a REFUSED answer to the identified probe
+// (an access list that does not admit the ID) or a failure on the identified path alone falls back to the plain probe
+// in the same cycle, which is exactly the pre-R6.2.7 check. Like that check, any valid DNS answer proves that
+// AdGuard Home answers DNS over DoH; the response code is not judged (an operator access list that refuses loopback
+// must not take a gateway out of service while it serves clients), and an unreachable or HTTP-failing AdGuard Home
+// is still not ready.
+func (s *Server) selfForward(ctx context.Context) (ProbeStatus, error) {
+	ps := ProbeStatus{ClientID: s.p.ProbeClientID, IntervalSeconds: int(s.o.ReadyInterval / time.Second), Identity: "unconfigured"}
 	q, err := BuildQuery(0x5a5a, "", 2)
 	if err != nil {
-		return err
+		return ps, err
 	}
-	cctx, cancel := context.WithTimeout(ctx, s.fwd.timeout)
-	defer cancel()
-	_, _, err = s.fwd.exchange(cctx, q, 0x5a5a, netip.MustParseAddr("127.0.0.1"))
-	return err
+	local := netip.MustParseAddr("127.0.0.1")
+	try := func(target string) (int, error) {
+		cctx, cancel := context.WithTimeout(ctx, s.fwd.timeout)
+		defer cancel()
+		body, _, err := s.fwd.exchangeURL(cctx, target, q, 0x5a5a, local)
+		if err != nil {
+			return -1, err
+		}
+		return Rcode(body), nil
+	}
+	if s.p.ProbeClientID != "" {
+		rc, err := try(s.fwd.probeURL(s.p.ProbeClientID))
+		if err == nil && rc != 5 {
+			ps.Identity = "identified"
+			return ps, nil
+		}
+		ps.Identity = "refused" // REFUSED, or the identified path failed on its own: fall back below
+	}
+	if _, err := try(s.fwd.url); err != nil {
+		return ps, err
+	}
+	return ps, nil
 }
 
 func (s *Server) writeStatus() {
