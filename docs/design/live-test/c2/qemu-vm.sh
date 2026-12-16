@@ -25,7 +25,7 @@ EOF
 echo "instance-id: $name" > meta-data
 cloud-localds seed.img user-data meta-data
 boot() {
-  qemu-system-x86_64 $accel -m 3072 -smp 2 -nographic -daemonize -display none -serial file:$w/console.log -pidfile $w/qemu.pid \
+  qemu-system-x86_64 $accel -m 3072 -smp 2 -daemonize -display none -serial file:$w/console.log -pidfile $w/qemu.pid \
     -drive file=disk.qcow2,if=virtio -drive file=seed.img,format=raw,if=virtio \
     -netdev user,id=n0,hostfwd=tcp::2222-:22 -device virtio-net-pci,netdev=n0
 }

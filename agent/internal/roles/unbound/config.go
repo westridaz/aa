@@ -93,5 +93,5 @@ func Generate(p Params) string {
 // StagedCheck is a standalone configuration that checks the fragment's own options before the package has created its user or its
 // trust anchor, so a bad fragment is found before anything is started.
 func StagedCheck(fragment string) string {
-	return "server:\n    username: \"\"\n    chroot: \"\"\n    directory: \"/\"\n    pidfile: \"\"\n" + strings.TrimPrefix(fragment, strings.SplitN(fragment, "server:\n", 2)[0]+"server:\n")
+	return "remote-control:\n    control-enable: no\n    control-use-cert: no\n\nserver:\n    username: \"\"\n    chroot: \"\"\n    directory: \"/\"\n    pidfile: \"\"\n" + strings.TrimPrefix(fragment, strings.SplitN(fragment, "server:\n", 2)[0]+"server:\n")
 }
