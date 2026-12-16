@@ -37,14 +37,15 @@ export NPM=10.0.10.115
 # qualification, expiring 2027-01-15, and is NOT approved for production (docs/release/finding-register.json).
 # Superseded images: R6.1 177330493c25..., R6.1.1 5e01a5ac36ef..., R6.2 f1d93dfcf187..., R6.2.1 1b7e453f30d2..., R6.2.2 fe769ea1e002...,
 # R6.2.4 4181ae6ccf5c... R6.2.3 f8ed1d7d8eaec14b4f1e7f4537d34123bfa608b81c36f5a3264c670870986d1c.
-# R6.3 C1 CANDIDATE (read-only Unbound discovery; CI-qualified, NOT live-accepted; tested commit 4e1e103dc532cf7d03c0186f30ba18b4bf8acaec, image 28df6d47..., agent 0.6.0-rc1-dev.f25320a8b9a7, amd64 69890bd7..., arm64 f2cfef1f..., arm 58508b1a...).
-# The R6.2.7 pins below remain the last LIVE-ACCEPTED release; see docs/design/encrypted-dns-r63-c1.md for the C1 values.
-export AA_IMAGE=ghcr.io/westridaz/aa@sha256:fae884a89d6f3b570402a0b088ef8b67be5000ae33cfacff614f14c9e90ef2d5
-export AA_AGENT_VERSION=0.6.0-rc1-dev.1f8bd9f2f2f7
-export AA_COMMIT=a1e9041e5f0a6a743885fe01d0d7480f0436d5b5
-export AA_AGENT_SHA256_AMD64=960d8fb291e7e449cb6bfde7d8538fc700b0d7685da1c5438502879a2268db70
-export AA_AGENT_SHA256_ARM64=a8eed11e5065b04c1f805a4b8bbf8629d8af1a08cac125b07307844d88a0907e
-export AA_AGENT_SHA256_ARM=0aad7d880824ce09d223dff9e6d011da07544ac1d87a21c527f1cc30977b2ed3
+# R6.3 C1 (read-only Unbound discovery): CI-qualified AND live-accepted on TEST-DNS (operator, 16 December 2026). Tested commit
+# 4e1e103dc532cf7d03c0186f30ba18b4bf8acaec, CI 49804774258, image run 49804774358, release-security 49804774108. Supersedes R6.2.7
+# (image fae884a8..., agent 0.6.0-rc1-dev.1f8bd9f2f2f7, agent commit a1e9041e5f0a6a743885fe01d0d7480f0436d5b5).
+export AA_IMAGE=ghcr.io/westridaz/aa@sha256:28df6d474033c9f5a1bcc3ceaebdaa2820c1c2f3dd0e0e872054cec67357ffda
+export AA_AGENT_VERSION=0.6.0-rc1-dev.f25320a8b9a7
+export AA_COMMIT=4e1e103dc532cf7d03c0186f30ba18b4bf8acaec
+export AA_AGENT_SHA256_AMD64=69890bd717d3c5214ea63dc10defff0e3f2219b4bf91aa02432116695b38f79d
+export AA_AGENT_SHA256_ARM64=f2cfef1fe355bc70180a7095f80e3ec0912a510f85f49b9ae8f641f1ae90810f
+export AA_AGENT_SHA256_ARM=58508b1a4690cd76146c6221d26e221b0d9ecc1c96a66b608e13a53407310283
 
 # The tested topology: fill these for the test environment before running the acceptance script. A run with a
 # variable unset makes the checks that need it UNVERIFIED. The values are part of the topology fingerprint.
