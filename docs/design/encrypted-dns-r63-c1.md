@@ -1,6 +1,6 @@
 # R6.3 C1: Unbound data model, capability negotiation and read-only discovery
 
-Status: implemented and qualified in CI (see section 9 for the evidence); **not accepted live**. Scope is exactly the checkpoint the
+Status: implemented and qualified in CI (section 9); **core live discovery passed on TEST-DNS (section 14, operator-supplied evidence); C1 live acceptance is NOT complete: the cases listed in section 14.3 remain open.** Scope is exactly the checkpoint the
 operator authorised: C1 only. Nothing in C2 to C8 exists. Nothing is merged, deployed or activated. The ten formal production release
 blockers of the Encrypted DNS work stay open, the 49 TEST-only acceptances are unchanged (CVE-2026-91094 and CVE-2026-119586 still
 expire 2027-01-15), and no acceptance was added.
@@ -197,3 +197,51 @@ on a host to undo.
 
 Package installation, adoption, configuration generation or application, certificate handling beyond reading public metadata, AdGuard Home
 upstream management, startup or restart of Unbound, DNSSEC or resolution probes, ARM verification, and every C2 to C8 item. C2 needs its own approval.
+
+## 14. Live acceptance on TEST-DNS (operator-supplied)
+
+Recorded from the operator's message of 16 December 2026, 17:20 (Europe/Paris), using the qualified manager image and C1 agent in section 9.1
+(`sha256:28df6d47...`, agent `0.6.0-rc1-dev.f25320a8b9a7`). This is **operator-supplied terminal and browser evidence, not independently
+captured by Claude**. No implementation change and no new image were needed for these results.
+
+### 14.1 Core read-only invariants: PASSED
+
+The before and after snapshot comparison showed **no differences** in: Unbound configuration checksums; public certificate checksums; file
+owners, permissions and sizes (private key metadata included); MainPID 4064; ActiveEnterTimestamp 2026-12-13 21:03:42 CET; listening
+sockets; the system resolver symlink and configuration checksum; the package inventory checksum. Unbound stayed active; no restart, reload,
+installation, adoption or configuration change was requested.
+
+### 14.2 Live discovery results: PASSED
+
+The interface reported correctly: Ubuntu 26.04.1 LTS amd64; Unbound 1.24.2 from the distribution package; service active and enabled; IPv4 and
+IPv6 loopback listeners on 5335 and 8535; two worker threads with the matching multiple sockets; message cache 128 MiB, RRset cache 256 MiB;
+prefetch, prefetch-key, serve-expired and QNAME minimisation on; trust anchor and root hints present; control interface available; the
+existing FourNine Unbound Local CA with the right fingerprint, validity and loopback SAN coverage; certificate and key file permissions;
+**IPv4 and IPv6 TLS verification probes passed**; no conflicts. Classification **Discovered, unmanaged**; desired configuration unset;
+observed discovery hash `a21717e27118`. Configuration valid, process running, sockets listening and verified TLS transport are shown apart
+from DNS resolution and DNSSEC validation, which correctly read **Not checked** (discovery sends no queries). The expanded "Not verified on
+this platform" section lists package installation, trust-anchor package set, systemd behaviour of a fresh install, reboot persistence, and
+ARM and armhf, and works as designed; an earlier remark about empty bullets was a copy-and-paste artefact of a collapsed section, so no
+frontend correction is needed. The operator found the live Resolver page good.
+
+### 14.3 Still OPEN (not reported as passed)
+
+* Repeated discovery hash stability (several discoveries returning `a21717e27118`).
+* AdGuard Home upstream preservation (before and after).
+* DNS continuity regression testing during and after discovery.
+* Viewer authorization (viewer reads the tab, cannot discover, API answers 403).
+* Agent unavailability and recovery (last observation kept, failed attempt shown, recovery).
+* Any read-only invariant not covered by the captured snapshot.
+
+C2 stays unstarted until these are complete and the operator explicitly approves it.
+
+### 14.4 Future layout requirement (design only, not a C1 change)
+
+As R6.3 grows the Resolver page must not become one long page. Later checkpoints should group it into tabs: Overview, Configuration, DNSSEC
+and TLS, Statistics, Logs, Management. The main health summary stays visible; detailed technical information moves into the relevant tab. Reuse
+the existing AdGuard Admin visual language and the scalable Encrypted DNS layout patterns. C1 is not redesigned now.
+
+### 14.5 Unchanged
+
+Qualified C1 artifacts and the regression baseline of 2,145 events (section 9.2) are preserved. All 49 TEST-only acceptances, both expiry
+dates (2027-01-15), all ten production blockers, CLEAN-LB and CLEAN-DNS are unchanged. No merge, deployment or activation.
