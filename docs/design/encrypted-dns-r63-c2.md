@@ -1,6 +1,6 @@
 # R6.3 C2: automated native Unbound installation on fresh agent-managed hosts
 
-Status: implemented and **qualified in CI and on disposable real hosts (sections 8 to 10)**. **Not accepted live.** It awaits the operator's
+Status: implemented and **qualified in CI and on disposable real hosts (sections 8 to 10)**; revised on 16 December 2026 after the port-53 review (section 3, 15). The first candidate (head `844495271a57`, agent `0.6.0-rc1-dev.0cdaa3a3c2d3`, image `sha256:2c85f00b...`) is **superseded** and must not be used for live acceptance. **Not accepted live.** It awaits the operator's
 fresh-host acceptance (section 13). Authorized scope: C2 only. C3 (adoption), C4 (editing), C5 (upstream integration), C6 (DoT certificates),
 C7 (update lifecycle) and C8 do not exist. Nothing is merged, deployed or activated. The ten formal production release blockers stay open, the
 49 TEST-only acceptances are unchanged (CVE-2026-91094 and CVE-2026-119586 still expire 2027-01-15), no acceptance was added, and `aa/main`
@@ -63,21 +63,23 @@ Steady state sends nothing and restarts nothing (tested).
 Managed installation is allowed only where a real VM (own kernel and systemd) passed the full live suite on that platform and architecture.
 Containers are informational and never qualify a platform.
 
-| Platform | Arch | Tier | Managed install | Evidence (run `49864217674`, head `844495271a57`) |
+| Platform | Arch | Tier | Managed install | Evidence (QEMU: run `49876550207`, head `8400b3212`; runners: dispatch run `49881794994`, harness head `cbd8f1331`, same agent tree) |
 |---|---|---|---|---|
-| Ubuntu 26.04 | amd64 | real VM (QEMU, reboot) | **supported** | job 153657276598 success |
-| Ubuntu 24.04 | amd64 | real VM (QEMU, reboot) + runner VM with real AdGuard Home | **supported** | jobs 153657276772, 153657276599 success |
-| Ubuntu 22.04 | amd64 | real VM (QEMU, reboot) + runner VM with real AdGuard Home | **supported** | jobs 153657276634 success; runner job 153657276275 see note |
-| Debian 13 | amd64 | real VM (QEMU, reboot) | **supported** | job 153657276553 success |
-| Debian 12 | amd64 | real VM (QEMU, reboot) | **supported** | job 153657276587 success |
-| Debian 12/13, Ubuntu 22.04/24.04/26.04 containers | amd64 | container (NOT a real host) | informational only | jobs 153657276642, 153657276479, 153657276570, 153657276725, 153657276653 success |
+| Ubuntu 26.04 | amd64 | real VM (QEMU, reboot) | **supported** | job 153700947475 success |
+| Ubuntu 24.04 | amd64 | real VM (QEMU, reboot) + runner VM with real AdGuard Home | **supported** | jobs 153700947398 (QEMU), 153719498812 (runner, AdGuard Home on real port 53) success |
+| Ubuntu 22.04 | amd64 | real VM (QEMU, reboot) + runner VM with real AdGuard Home | **supported** | jobs 153700947528 (QEMU), 153719498897 (runner, AdGuard Home on real port 53) success; see note |
+| Debian 13 | amd64 | real VM (QEMU, reboot) | **supported** | job 153700947328 success |
+| Debian 12 | amd64 | real VM (QEMU, reboot) | **supported** | job 153700947564 success |
+| Debian 12/13, Ubuntu 22.04/24.04/26.04 containers | amd64 | container (NOT a real host) | informational only | jobs 153700947442, 153700947382, 153700947365, 153700947346, 153700947330 success |
 | any arm64 / armhf | arm64, arm | none | **refused (unverified)**: no real-VM infrastructure was available. The agent binaries are built for them but managed Unbound install is not claimed | - |
 
-Note on the 22.04 runner job: its first attempt hung in the live-installation step for about 42 minutes with no test output (its log holds none
-beyond the step header) and I cancelled it; the root cause is **not known**. Attempt 2 of the same job (job 153689565755, same commit, same
-inputs) passed all tests and the AdGuard Home continuity check (0 failures). The Ubuntu 22.04 QEMU guest passed in the first attempt, and the 22.04
-runner passed in the earlier iteration `49856459644`. Treat the hang as an open observation; if it reappears in a repeat, the 22.04 runner path
-needs investigation.
+Note on the Ubuntu 22.04 runner job (an **open observation**): in 2 of the 4 workflow runs on candidate code (`49864217674` attempt 1 and
+`49876550207`) this job stalled in the live-installation step for 15 to 42 minutes with no test output, and I cancelled it. No log survived, so the cause
+is **unknown**. It was suspected to be the unbounded host-preparation `apt-get upgrade` (its output went to /dev/null), so the harness now bounds and logs
+every preparation step (timeout 900 s, 300 s lock wait, per-test timeout 1800 s, step timeout 40 min). In the logged runs afterwards, preparation took 2 min and
+all 9 tests passed (one run failed only in my own final shutdown step, a harness bug: on 22.04 `sudo` does not relay SIGTERM; fixed by signalling the monitor
+directly). Passing runs of this job: attempt 2 of `49864217674` (job 153689565755), and `49881794994`. The stall was not reproduced after the
+harness change, but it was not explained either. The Ubuntu 22.04 QEMU guest passed in every run.
 
 Earlier iteration `49856459644` (before the final fixes) is superseded; its failures (ephemeral-port listener comparison on the 24.04 runner,
 Ubuntu container image mirror) are described in section 11.
@@ -101,32 +103,32 @@ ready, Dutch, light/dark, desktop/mobile, provisioning form, Active operations).
 
 | Item | Value |
 |---|---|
-| Tested implementation commit | `37d3cde9b251d9803af60fd73354bcf81712ffc8` |
-| Docs and screenshots commit | `da0c2675dcb5b3f4635bafacea6163b6eaeeabbd` |
-| Stamp commit (head) | `844495271a57f2318c5c261ee7cfdd3909c128ee` (changes only `release/AGENT_COMMIT`) |
-| CI | `49864217677` success (all 8 jobs) |
-| Image build | `49864217961` success |
-| Release security | `49864217665` success: FIXABLE 0, UNREVIEWED 0, RELEASE BLOCKERS 0, ACCEPTED FOR TEST ONLY 49 |
-| C2 live workflow | `49864217674` (attempt 1 hung and cancelled on one job, rerun of that job succeeded; section 5) |
-| Manager image (digest) | `ghcr.io/westridaz/aa@sha256:2c85f00be8f5df3267b03fbb75871dc1f80cceea4721aba4ae441543e577676e` |
-| Agent version | `0.6.0-rc1-dev.88f82f6e47ee` |
-| Agent source commit | `37d3cde9b251d9803af60fd73354bcf81712ffc8` |
-| Agent source tree | `88f82f6e47ee8e751e8c5449870307d3a8865ea7` |
+| Tested implementation commit | `f0df6a800ebefa3b614b3d4cb45598070c61220e` (adds the port-53 regression tests; C2 code unchanged from `37d3cde`) |
+| Earlier docs and screenshots commit | `da0c2675dcb5b3f4635bafacea6163b6eaeeabbd` (superseded candidate) |
+| Stamp commit (CI-tested head) | `8400b32125d03554a6ed79b9b718156b7c27d780` (changes only `release/AGENT_COMMIT`); later commits are docs and live-harness only and leave the agent tree unchanged (`git rev-parse HEAD:agent` identical) |
+| CI | `49876550672` success (all 8 jobs) |
+| Image build | `49876550370` success |
+| Release security | `49876550464` success: FIXABLE 0, UNREVIEWED 0, RELEASE BLOCKERS 0, ACCEPTED FOR TEST ONLY 49 |
+| C2 live workflow | `49876550207` (QEMU guests and containers all passed; its 22.04 runner job stalled and was cancelled) plus dispatch `49881794994` (both native runners passed); section 5 |
+| Manager image (digest) | `ghcr.io/westridaz/aa@sha256:9feb4305c33b91c27f506f5852c1c03e8910128b4541de54b3892cf1bf7d78d9` |
+| Agent version | `0.6.0-rc1-dev.0cdaa3a3c2d3` |
+| Agent source commit | `f0df6a800ebefa3b614b3d4cb45598070c61220e` |
+| Agent source tree | `0cdaa3a3c2d3da69a587571bde35b54893c344a8` |
 | Toolchain | go1.26.12 (5 modules) |
-| SHA-256 linux/amd64 | `951ed150b2fcbbf382463902c5b6e80ecc790191f77e22a8dda34cc91b8d7073` |
-| SHA-256 linux/arm64 | `7b47c929af68686a56725d282d4449603f512a2dffbc998392716c62b4732280` |
-| SHA-256 linux/arm | `ba1aa464988391a1989b59656fe0edb9bfa637a61cd2f6a7320a16cc1ca00e82` |
+| SHA-256 linux/amd64 | `b98934c21a2027cd63058cc8de45c078bf1a59f5a04b603171aa16f97e2040d7` |
+| SHA-256 linux/arm64 | `a79ad2b38b5427686e4c717ff07157abd71669d289da1100abad55203391447b` |
+| SHA-256 linux/arm | `daaa3a9a13258c4a6fdd2354e44987ca173e93a487da6f6d2a35f505df0b7559` |
 
 ### Reconciled counts
 
 | Suite | C1 baseline | C2 | Change |
 |---|---:|---:|---:|
 | Backend | 1,243 | 1,284 | +41 |
-| Go PASS events | 736 | 773 | +37 |
+| Go PASS events | 736 | 781 | +45 |
 | Frontend unit | 63 | 66 | +3 |
 | Browser e2e | 72 | 79 | +7 |
 | Acceptance self-test | 31 | 31 | 0 |
-| **Total** | **2,145** | **2,233** | **+88** |
+| **Total** | **2,145** | **2,241** | **+96** |
 
 Backend 1,284 passed, 0 skipped (CI forbids skips); Go count is the CI `--- PASS` count including `internal/dnsprobe`; e2e 79 pass, 0 fail. The real-Unbound
 live suite is separate and not part of these counts.
@@ -155,7 +157,7 @@ duplicate `provisioningtoken` migration key caught by ruff F601; ephemeral-port 
 ## 12. Upgrade and rollback
 
 Upgrade (when you decide; nothing is done automatically): pull the manager image by the digest above, restart the manager (the new nullable columns are
-added automatically; no data is rewritten), then update agents to `0.6.0-rc1-dev.88f82f6e47ee` through the existing agent update path. The feature is **off**
+added automatically; no data is rewritten), then update agents to `0.6.0-rc1-dev.0cdaa3a3c2d3` through the existing agent update path. The feature is **off**
 everywhere until an administrator enables it per host, and older agents keep working without receiving anything.
 
 Rollback of the software: redeploy the C1 image `ghcr.io/westridaz/aa@sha256:28df6d474033c9f5a1bcc3ceaebdaa2820c1c2f3dd0e0e872054cec67357ffda` and agent
@@ -192,3 +194,24 @@ All ten formal production blockers open; finding register and expiry enforcement
 validation, script security, verification window, rollback protections, last-known-good, drain preservation, durable applied-service verification, R1.1
 VRRP gate, 180 s runtime freshness and false-convergence protection untouched. Live-accepted C1 pins in `docs/design/live-test/env.sh` stay on the C1
 candidate; the C2 candidate above is **not** pinned until live acceptance. CLEAN-DNS, CLEAN-LB and TEST-DNS were not touched. `origin` and the frozen fork were not touched.
+
+## 15. Port 53, systemd-resolved and the C1 digest (review of 16 December 2026)
+
+**Port 53.** Confirmed from the code (`facts.go`, `plan.go`): the preflight conflict test looks only at the Unbound ports (5335 and the control port 8953,
+on loopback or a wildcard address). A listener on port 53 is not a conflict. The earlier wording "port 53 or 5335 already bound" in section 3 was wrong and
+is corrected. The runbook order (AdGuard Home first, then Unbound) is supported, with AdGuard Home on port 53 and the normal systemd-resolved stub left
+enabled. Nothing disables or reconfigures either service, and Unbound never takes port 53.
+Coverage added (agent tree changed, hence the new candidate): `agent/internal/roles/unbound/port53_test.go` (+8 Go PASS events): real `ss` format
+including `127.0.0.53%lo`; AdGuard Home on `0.0.0.0:53` and `[::]:53` plus the stub, each combination and AdGuard Home on `127.0.0.1:53` are not conflicts;
+a full install beside them reaches Ready, leaves `resolv.conf` byte-identical, runs nothing that stops, restarts, disables or masks systemd-resolved or touches AdGuard Home,
+and leaves all eight port-53 listeners in place; a foreign listener on `127.0.0.1:5335` is still refused beside them.
+Live: the two native runner jobs now run the real AdGuard Home on `127.0.0.1:53` while the real stub holds `127.0.0.53` and `127.0.0.54` port 53, fail if
+that precondition is not true, and compare afterwards: `systemd-resolved` still active, `/etc/resolv.conf` hash unchanged, AdGuard Home PID unchanged,
+0 failures over 7,185 queries (24.04) and 5,536 queries (22.04). All QEMU guests (default Ubuntu and Debian cloud images) also ran with the stock stub.
+Limits of this evidence: AdGuard Home on port 53 was bound to 127.0.0.1 (the stub occupies 127.0.0.53/.54, so a wildcard `0.0.0.0:53` AdGuard Home cannot
+coexist with an active stub; hosts with such an AdGuard Home have the stub disabled, a configuration covered by the unit tests only, not by a real VM run).
+
+**C1 rollback digest.** Verified against the previously qualified artifact: release-security run `49804774108` (job "container image") and image run
+`49804774358` both log `ghcr.io/westridaz/aa@sha256:28df6d474033c9f5a1bcc3ceaebdaa2820c1c2f3dd0e0e872054cec67357ffda` with agent
+`0.6.0-rc1-dev.f25320a8b9a7`, commit `4e1e103dc532cf7d03c0186f30ba18b4bf8acaec`. This equals `encrypted-dns-r63-c1.md` and `env.sh`. The discrepancy was a transcription
+error in section 12 of this document (`...6d473033...` instead of `...6d474033...`), now corrected; `env.sh` was never wrong and is unchanged.
