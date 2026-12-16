@@ -769,10 +769,15 @@ func (r *Role) convergeBare(ctx context.Context, s *Spec, hash string, report ro
 
 // networkOrdering is the unit drop-in for explicit binds: an address that is bound by number must already be assigned when AdGuard Home
 // starts at boot, so the service waits for the network to be configured (systemd-networkd or NetworkManager "online").
-const networkOrdering = `# Written by adguard-admin: AdGuard Home binds to this host's addresses by number, so it starts after the network is configured.
+const networkOrdering = `# Written by adguard-admin: AdGuard Home binds to this host's addresses by number, so it starts after the network is configured, and
+# (it exits when an address, say an IPVS VIP the agent has not added yet, is not assigned) is started again within seconds instead of minutes.
 [Unit]
 Wants=network-online.target
 After=network-online.target
+
+[Service]
+Restart=always
+RestartSec=5
 `
 
 func (r *Role) ensureNetworkOrdering(ctx context.Context) error {

@@ -465,6 +465,41 @@ func TestFirstRunBindsTheIPVSVIPsHeldOnLoopback(t *testing.T) {
 	hostSnapshot(t).mustEqual(t, before, "with VIPs")
 }
 
+// AdGuard Home exits when a bound address is not assigned. A direct-routing backend's VIPs are added by the agent, possibly after AdGuard Home starts (at
+// boot): the service must come back by itself once the VIP exists, and the agent's next pass must keep it.
+func TestFirstRunRecoversWhenAVIPAppearsLate(t *testing.T) {
+	bin := requireHost(t)
+	cleanHost(t)
+	installPinned(t, bin)
+	sh(t, "ip addr add 10.99.99.53/32 dev lo")
+	r := liveRole()
+	if _, err := r.Converge(context.Background(), liveSpec(), "h", report(t)); err != nil {
+		t.Fatalf("%v\n%s", err, sh(t, "journalctl -u AdGuardHome --no-pager -n 30"))
+	}
+	if stubPresent() && !contains(configuredBinds(t).DNSBindHosts, "10.99.99.53") {
+		t.Fatalf("VIP not bound: %v", configuredBinds(t).DNSBindHosts)
+	}
+	mustAnswer(t, "10.99.99.53")
+	// the VIP vanishes and AdGuard Home restarts, as at a boot where the agent has not added it yet
+	sh(t, "ip addr del 10.99.99.53/32 dev lo; systemctl restart AdGuardHome; sleep 8")
+	t.Logf("with the VIP missing: AdGuard Home is %s", sh(t, "systemctl is-active AdGuardHome"))
+	sh(t, "ip addr add 10.99.99.53/32 dev lo")
+	deadline := time.Now().Add(90 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := dnsQuery("udp", "10.99.99.53", "example.com"); err == nil {
+			break
+		}
+		time.Sleep(2 * time.Second)
+	}
+	mustAnswer(t, "10.99.99.53")
+	mustAnswer(t, "127.0.0.1")
+	t.Log("answering on the VIP again without the agent's help; now the agent's own pass:")
+	if _, err := r.Converge(context.Background(), liveSpec(), "h", report(t)); err != nil {
+		t.Fatal(err)
+	}
+	mustAnswer(t, "10.99.99.53")
+}
+
 // The reboot pair: TestFirstRunForReboot provisions and records; the harness reboots the guest; TestFirstRunAfterReboot proves it persisted.
 func TestFirstRunForReboot(t *testing.T) {
 	bin := requireHost(t)

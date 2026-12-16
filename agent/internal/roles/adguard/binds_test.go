@@ -350,7 +350,7 @@ func TestNetworkOrderingDropInIsWrittenOnceAndReloaded(t *testing.T) {
 		}
 	}
 	raw, err := os.ReadFile(filepath.Join(r.DropInDir, "10-adguard-admin-network.conf"))
-	if err != nil || !strings.Contains(string(raw), "After=network-online.target") {
+	if err != nil || !strings.Contains(string(raw), "After=network-online.target") || !strings.Contains(string(raw), "RestartSec=5") {
 		t.Fatalf("%v %q", err, raw)
 	}
 	reloads := 0
