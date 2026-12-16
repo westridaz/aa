@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Query
 from sqlmodel import Session, select
 
+from .. import health_identity
 from ..adguard_client import AdGuardClient, AdGuardError
 from ..certs import verify_for
 from ..config import settings
@@ -55,14 +56,21 @@ def _parse_time(value) -> datetime:
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
 
 
-def is_internal_health_check(client_ip: str, name, qtype) -> bool:
+def is_internal_health_check(client_ip: str, name, qtype, client_id: str = "") -> bool:
     """The DoH gateway's readiness probe (agent/internal/dohgw/server.go selfForward), and nothing else.
 
     The agent sends a root-zone NS query ("." type NS) through its own forwarding path every five seconds, so the
     query reaches AdGuard Home over loopback. The signature is all three together: a loopback client, the root name
     (AdGuard reports it as "." or an empty name) and type NS. A genuine query from the host itself for any other name
     or type, or a root NS query from any other client, is never matched.
+
+    R6.2.7: a probe that identifies itself carries the dedicated ClientID. It is matched by that exact id together with
+    the root name and type NS (the address is not needed); the unidentified signature above stays for probes that are
+    not migrated yet. A client that merely sends a root NS query under some other id is not matched.
     """
+    if (str(client_id or "") == health_identity.PROBE_CLIENT_ID
+            and str(name or "").strip() in ("", ".") and str(qtype or "").upper() == "NS"):
+        return True
     return (str(client_ip or "").strip() in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
             and str(name or "").strip() in ("", ".") and str(qtype or "").upper() == "NS")
 
@@ -146,7 +154,7 @@ async def query_log(
             client_ip = e.get("client") or ""
             # Prefer a friendly client name (rDNS / configured client) over the bare IP.
             client_name = (e.get("client_info") or {}).get("name") or e.get("client_id") or ""
-            internal = is_internal_health_check(client_ip, host, q.get("type"))
+            internal = is_internal_health_check(client_ip, host, q.get("type"), e.get("client_id") or "")
             if internal:
                 internal_seen += 1
                 if hide_internal:

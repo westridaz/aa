@@ -514,3 +514,185 @@ for (const theme of ['light', 'dark']) {
     }
   })
 }
+
+// ---------------- R6.2.7: Query Log table layout ----------------
+// The API is mocked (the table's layout does not depend on live servers); the SPA, its CSS and localStorage are real.
+const QL = (n, extra = {}) => Array.from({ length: n }, (_, i) => ({
+  time: `2026-12-16T10:${String(i % 60).padStart(2, '0')}:07.123456+01:00`, server: 'test-dns-primary', client: '2a02:a469:614a:100:250:56ff:fe8b:bce8', client_name: '',
+  question: `very-long-subdomain-${i}.example-hosting-provider.co.uk`, type: 'AAAA', blocked: false, reason: '', cached: i % 3 === 0,
+  answer: '2a02:a469:614a:1001:0:0:0:165, 2606:4700:4700::1111, 2001:4860:4860::8888', upstream: 'https://dns.example-resolver.net/dns-query/tenant-a', elapsed_ms: 12.34, ...extra,
+}))
+async function qopen(theme, viewport, rows = QL(30), pre) {
+  const ctx = await browser.newContext({ colorScheme: theme, viewport })
+  await ctx.addInitScript(([t, th]) => { localStorage.setItem('token', t); localStorage.setItem('theme', th); localStorage.setItem('querylog-live', '0') }, [token, theme])
+  const page = await ctx.newPage()
+  const state = { rows, calls: 0 }
+  await page.route('**/api/querylog**', (r) => { state.calls++; r.fulfill({ json: { entries: state.rows, servers_queried: 2, total_fetched: state.rows.length, internal_health_checks: 0 } }) })
+  if (pre) await page.addInitScript(pre)
+  await page.goto(`${BASE}/query-log`)
+  await page.getByTestId('ql-table').waitFor()
+  await page.locator('.qlog tbody tr').first().waitFor()
+  await page.waitForTimeout(250)
+  return { ctx, page, state }
+}
+const geo = (page) => page.evaluate(() => {
+  const s = document.querySelector('[data-testid=ql-scroll]'), t = document.querySelector('[data-testid=ql-table]')
+  return { card: s.clientWidth, table: t.getBoundingClientRect().width, scrollW: s.scrollWidth, page: [document.documentElement.scrollWidth, document.documentElement.clientWidth], cols: [...document.querySelectorAll('.qlog th')].map((h) => Math.round(h.getBoundingClientRect().width)) }
+})
+const clipped = (page, sel) => page.evaluate((q) => [...document.querySelectorAll(q)].filter((e) => e.scrollWidth > e.clientWidth + 1).length, sel)
+
+for (const theme of ['light', 'dark']) {
+  test(`Query Log (${theme}): the table fills the card on desktop, nothing important is clipped, tooltips carry full values, toolbar is grouped`, async () => {
+    const { ctx, page } = await qopen(theme, { width: 1360, height: 900 })
+    try {
+      const g = await geo(page)
+      assert.ok(Math.abs(g.table - g.card) <= 2, `table ${g.table} should fill the card ${g.card}`)
+      assert.ok(g.page[0] <= g.page[1] + 1, `page scrolls sideways ${g.page}`)
+      assert.equal(await clipped(page, '.qlog tbody td:nth-child(1)'), 0, 'timestamps clipped')
+      assert.equal(await clipped(page, '.qlog tbody td:nth-child(2)'), 0, 'server names clipped')
+      // a 39-character IPv6 address may be shortened, but never without its full value as a tooltip (checked below)
+      const tips = await page.evaluate(() => { const r = document.querySelector('.qlog tbody tr'); return [...r.children].map((c) => c.getAttribute('title')) })
+      assert.equal(tips[2], '2a02:a469:614a:100:250:56ff:fe8b:bce8')
+      assert.ok(tips[3].startsWith('very-long-subdomain-0'))
+      assert.ok(tips[6].includes('2606:4700:4700::1111'))
+      assert.equal(tips[7], 'https://dns.example-resolver.net/dns-query/tenant-a')
+      // Live sits next to Refresh; the health-check filter is one of the query filters.
+      assert.equal(await page.evaluate(() => document.querySelector('[data-testid=ql-live]').closest('.ql-actions') === document.querySelector('[data-testid=ql-refresh]').closest('.ql-actions')), true)
+      assert.equal(await page.evaluate(() => !!document.querySelector('[data-testid=hide-internal]').closest('.filters')), true)
+      await shot(page, `query-log-desktop-${theme}`)
+    } finally { await ctx.close() }
+  })
+
+  test(`Query Log (${theme}): a narrow legacy saved widths grow to fill the card; resize, saved widths and reset behave`, async () => {
+    // The old build saved PIXEL widths whose sum (here ~1,000) became the table width: the cause of the half-empty table.
+    const { ctx, page } = await qopen(theme, { width: 1760, height: 900 }, QL(30), () => { if (!localStorage.getItem('seeded')) { localStorage.setItem('seeded', '1'); localStorage.setItem('qlog-col-widths-v1', JSON.stringify([130, 90, 130, 280, 60, 90, 220, 200, 56])) } })
+    try {
+      let g = await geo(page)
+      assert.ok(Math.abs(g.table - g.card) <= 2, `legacy widths: table ${g.table} should fill ${g.card}`)
+      // Reset restores the defaults and removes the saved key.
+      await page.getByTestId('ql-reset').click()
+      assert.equal(await page.evaluate(() => [localStorage.getItem('qlog-col-widths-v1'), localStorage.getItem('qlog-col-widths-v2')]).then((a) => a.join('|')), '|')
+      g = await geo(page)
+      assert.ok(Math.abs(g.table - g.card) <= 2)
+      const before = g.cols
+      // Drag the Domain column edge 80px to the right.
+      const box = await page.locator('th[data-col=domain] .col-resizer').boundingBox()
+      await page.mouse.move(box.x + 4, box.y + 8); await page.mouse.down(); await page.mouse.move(box.x + 84, box.y + 8, { steps: 6 }); await page.mouse.up()
+      g = await geo(page)
+      assert.ok(Math.abs(g.cols[3] - (before[3] + 80)) <= 3, `domain ${before[3]} -> ${g.cols[3]}`)
+      assert.ok(g.page[0] <= g.page[1] + 1)
+      const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('qlog-col-widths-v2')))
+      assert.equal(saved.length, 9)
+      // The saved preference survives a reload.
+      await page.reload(); await page.locator('.qlog tbody tr').first().waitFor(); await page.waitForTimeout(250)
+      const after = await geo(page)
+      assert.ok(Math.abs(after.cols[3] - g.cols[3]) <= 3, `reload ${g.cols[3]} -> ${after.cols[3]}`)
+      // A column cannot be dragged below its minimum.
+      const b2 = await page.locator('th[data-col=type] .col-resizer').boundingBox()
+      await page.mouse.move(b2.x + 4, b2.y + 8); await page.mouse.down(); await page.mouse.move(b2.x - 300, b2.y + 8, { steps: 6 }); await page.mouse.up()
+      assert.ok((await geo(page)).cols[4] >= 58)
+      // Reset: sensible widths again, nothing saved.
+      await page.getByTestId('ql-reset').click()
+      g = await geo(page)
+      assert.ok(Math.abs(g.table - g.card) <= 2)
+      assert.ok(Math.abs(g.cols[3] - before[3]) <= 3, `reset domain ${g.cols[3]} vs ${before[3]}`)
+      assert.equal(await page.evaluate(() => localStorage.getItem('qlog-col-widths-v2')), null)
+    } finally { await ctx.close() }
+  })
+
+  test(`Query Log (${theme}): on a phone the table scrolls inside its card, never the page, and Live/Refresh stay together`, async () => {
+    const { ctx, page } = await qopen(theme, { width: 390, height: 844 })
+    try {
+      const g = await geo(page)
+      assert.ok(g.page[0] <= g.page[1] + 1, `page scrolls sideways ${g.page}`)
+      assert.ok(g.scrollW > g.card + 50, 'the table should scroll inside the card')
+      assert.ok(g.table >= g.card)
+      assert.equal(await page.evaluate(() => { const l = document.querySelector('[data-testid=ql-live]').getBoundingClientRect(), r = document.querySelector('[data-testid=ql-refresh]').getBoundingClientRect(); return Math.abs(l.top - r.top) < 30 }), true)
+      await page.evaluate(() => { document.querySelector('[data-testid=ql-scroll]').scrollLeft = 120 })
+      assert.ok((await page.evaluate(() => document.querySelector('[data-testid=ql-scroll]').scrollLeft)) > 0)
+      await shot(page, `query-log-mobile-${theme}`)
+    } finally { await ctx.close() }
+  })
+}
+
+test('Query Log: a live refresh keeps filters, column widths and the scroll position', async () => {
+  const { ctx, page, state } = await qopen('dark', { width: 900, height: 800 })
+  try {
+    await page.evaluate(() => localStorage.setItem('querylog-live', '1'))
+    await page.reload(); await page.locator('.qlog tbody tr').first().waitFor(); await page.waitForTimeout(250)
+    await page.getByPlaceholder(/Search domain/).fill('example')
+    await page.getByTestId('hide-internal').check()
+    const box = await page.locator('th[data-col=answer] .col-resizer').boundingBox()
+    await page.mouse.move(box.x + 4, box.y + 8); await page.mouse.down(); await page.mouse.move(box.x + 64, box.y + 8, { steps: 4 }); await page.mouse.up()
+    await page.evaluate(() => { document.querySelector('[data-testid=ql-scroll]').scrollLeft = 90; window.scrollTo(0, 0) })
+    const w0 = (await geo(page)).cols
+    const calls0 = state.calls
+    state.rows = QL(31, { server: 'test-dns-secondary' })
+    await page.waitForFunction(() => document.querySelectorAll('.qlog tbody tr').length === 31, null, { timeout: 12000 })
+    assert.ok(state.calls > calls0)
+    assert.deepEqual((await geo(page)).cols, w0)
+    assert.equal(await page.getByPlaceholder(/Search domain/).inputValue(), 'example')
+    assert.equal(await page.getByTestId('hide-internal').isChecked(), true)
+    assert.equal(await page.evaluate(() => document.querySelector('[data-testid=ql-scroll]').scrollLeft), 90)
+  } finally { await ctx.close() }
+})
+
+// ---------------- R6.2.7: health-check identity on the DNS backends tab ----------------
+const HC = (over = {}) => ({
+  settings: { enabled: true, exclude_querylog: true, exclude_statistics: true, ...over }, client_id: 'aa-health-probe', client_name: 'AdGuard Admin health check', interval_seconds: 5,
+  servers: [
+    { server_id: 1, name: 'LAB-DNS-1', zone: 'LAB', agent: { identity: 'identified', client_id: 'aa-health-probe', interval_seconds: 5 }, status: { state: 'provisioned', querylog: 'excluded', statistics: 'configured' } },
+    { server_id: 2, name: 'LAB-DNS-2', zone: 'LAB', agent: { identity: 'unconfigured' }, status: { state: 'conflict', reason: 'The client “My probe” already uses the identifier aa-health-probe.', querylog: 'unknown', statistics: 'unknown' } },
+    { server_id: 3, name: 'LAB-DNS-3', zone: 'LAB', agent: { identity: 'refused' }, status: { state: 'blocked', reason: 'The allowed-clients list is not empty and lists neither aa-health-probe nor the loopback address, so AdGuard Home refuses the probe.', querylog: 'unknown', statistics: 'configured' } },
+    { server_id: 4, name: 'LAB-DNS-4', zone: 'LAB', agent: { identity: 'identified' }, status: { state: 'provisioned', querylog: 'leaking', querylog_reason: '3 probe entries were logged after the exclusion was set.', statistics: 'configured' } },
+    { server_id: 9, name: 'SOMEONE-ELSES', zone: 'OTHER', agent: { identity: 'identified' }, status: { state: 'provisioned', querylog: 'excluded', statistics: 'configured' } },
+  ],
+})
+for (const theme of ['light', 'dark']) {
+  for (const [dev, viewport] of [['desktop', { width: 1360, height: 900 }], ['mobile', { width: 390, height: 844 }]]) {
+    test(`health-check identity (${theme}, ${dev}): identity, config, query log and statistics are shown per backend with reasons; toggles send exactly one change`, async () => {
+      seedAll()
+      const state = { cfg: HC(), puts: [] }
+      const ctx = await browser.newContext({ colorScheme: theme, viewport })
+      await ctx.addInitScript(([t, th]) => { localStorage.setItem('token', t); localStorage.setItem('theme', th); sessionStorage.clear() }, [token, theme])
+      const page = await ctx.newPage()
+      await page.route('**/api/health-identity', async (r) => {
+        if (r.request().method() === 'PUT') { const b = r.request().postDataJSON(); state.puts.push(b); state.cfg = HC({ ...state.cfg.settings, ...b }) }
+        await r.fulfill({ json: state.cfg })
+      })
+      try {
+        await page.goto(`${BASE}/encrypted-dns`)
+        await page.getByTestId(`zone-${Z.TEST}`).waitFor()
+        await tab(page, 'LAB', 'backends')
+        const hc = page.getByTestId(`hc-${Z.LAB}`)
+        await hc.waitFor()
+        const rows = hc.locator('tbody tr')
+        assert.equal(await rows.count(), 4, 'only this zone\'s backends')
+        const txt = (n) => hc.getByTestId(`hc-row-${n}`).innerText()
+        assert.match(await txt('LAB-DNS-1'), /Identified[\s\S]*Configured and verified[\s\S]*Excluded \(verified in the query log\)[\s\S]*Excluded \(client configuration verified\)/)
+        assert.match(await txt('LAB-DNS-2'), /Not identified[\s\S]*Conflict[\s\S]*My probe/)
+        assert.match(await txt('LAB-DNS-3'), /Refused by AdGuard Home[\s\S]*Blocked by access lists[\s\S]*allowed-clients/)
+        assert.match(await txt('LAB-DNS-4'), /Still logged/)
+        assert.match(await hc.innerText(), /every 5 seconds as client aa-health-probe/)
+        // one change per click, the other settings untouched; the displayed state is what the API returned
+        await hc.getByTestId('hc-statistics').uncheck()
+        await until(() => state.puts.length === 1, 5000, 'PUT sent')
+        assert.deepEqual(state.puts[0], { exclude_statistics: false })
+        await until(async () => !(await hc.getByTestId('hc-statistics').isChecked()), 5000, 'unchecked from the response')
+        assert.equal(await hc.getByTestId('hc-querylog').isChecked(), true)
+        await hc.getByTestId('hc-enabled').uncheck()
+        await until(() => state.puts.length === 2, 5000, 'second PUT')
+        assert.deepEqual(state.puts[1], { enabled: false })
+        assert.equal(await hc.getByTestId('hc-querylog').isDisabled(), true, 'exclusions follow the master switch')
+        await hc.getByTestId('hc-enabled').check()
+        await until(() => state.puts.length === 3, 5000, 'third PUT')
+        // no page-level overflow, readable pills
+        const w = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth])
+        assert.ok(w[0] <= w[1] + 1, `scrolls sideways: ${w}`)
+        const bad = (await contrast(page, `[data-testid="hc-${Z.LAB}"] .hc-pill`)).filter((r) => r.ratio < 4.5).map((r) => `${r.text} ${r.ratio.toFixed(2)}`)
+        assert.deepEqual(bad, [], `${theme} pill contrast`)
+        await shot(page, `health-identity-${dev}-${theme}`)
+      } finally { await ctx.close() }
+    })
+  }
+}

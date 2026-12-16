@@ -3,6 +3,7 @@
 // folded, and tabs for the detail. The state the operator chose (open/closed, tab, search, filter, which
 // details are open) lives in `ui`, owned by the page, so a live refresh replacing `z` never moves it.
 import { computed } from 'vue'
+import HealthIdentity from './HealthIdentity.vue'
 import { fmtDateTime } from '../format'
 import { t } from '../i18n'
 import { STAGE_LABEL, progressText, stageView, ageText, clocks, failureHeading } from '../utils/operations'
@@ -202,6 +203,7 @@ const mg = computed(() => props.z.management || { enabled: false, state: 'off', 
 
       <!-- DNS backends -->
       <div v-else-if="ui.tab === 'backends'" :id="`panel-${id}-backends`" role="tabpanel" :aria-labelledby="`tab-${id}-backends`" class="panel">
+        <HealthIdentity v-if="(z.protocols || []).some((p) => p.protocol === 'doh' && p.enabled)" :backends="z.backends" :can-configure="ctx.canConfigure" :zone-id="id" />
         <div class="toolbar">
           <input v-model="ui.bq" type="search" class="search" :placeholder="t('Search backends')" :aria-label="t('Search backends')" :data-testid="`bsearch-${id}`" />
           <select v-model="ui.bf" :aria-label="t('Filter backends')" :data-testid="`bfilter-${id}`"><option value="all">{{ t('All') }}</option><option value="attention">{{ t('Needs attention') }}</option><option value="offline">{{ t('Offline') }}</option></select>

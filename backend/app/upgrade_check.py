@@ -83,6 +83,16 @@ def utc(dt: datetime | None) -> datetime | None:
     return dt if dt is None or dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
 
+def is_superseded(up: dict, shipped: str | None) -> bool:
+    """An unconfirmed (installed) or rolled-back upgrade whose target is not the release this manager ships.
+
+    Only decided when the manager really ships a release: with none, nothing is known and nothing is reclassified. The
+    shipped target itself is never superseded, so an upgrade to the shipped artifact is verified as before, and the
+    check never confirms anything on its own.
+    """
+    return bool(shipped) and up.get("phase") in ("installed", "rolled_back") and up.get("to") != shipped
+
+
 def upgrade_state(*, phase: str, started: datetime | None, check: dict | None, last_seen: datetime | None,
                   now: datetime) -> tuple[str, str | None]:
     """The dashboard state of one upgrade in flight, with the exact reason: (state, reason).

@@ -55,6 +55,7 @@ from .models import (
     SyncStatus,
     Upstream,
 )
+from . import health_identity
 from .security import decrypt_secret
 from .settings_profile import effective_for_server, split_by_flag
 from .sync_settings import SETTINGS_AREAS, sync_clients, sync_dhcp
@@ -173,6 +174,8 @@ class ServerPlan:
     settings: dict = field(default_factory=dict)
     clients: list[dict] = field(default_factory=list)
     dhcp: dict = field(default_factory=dict)
+    # R6.2.7: the identified health-check client. None = not applicable to this server (no agent).
+    health: dict | None = None
 
     @property
     def prune_rewrites(self) -> bool:
@@ -198,6 +201,8 @@ class ServerUpdates:
     # None leaves the stored state alone (dry run, or the pass never got far
     # enough to learn anything).
     managed: ManagedState | None = None
+    # R6.2.7: the health-check identity's status for this server (None: unchanged).
+    health_status: dict | None = None
 
 
 @dataclass
@@ -376,6 +381,17 @@ def build_plan(session: Session, server: Server, *, prune_rewrites_once: bool = 
     if server.manage_clients:
         plan.clients = desired_clients_for_server(session, server)
 
+    if server.agent_id is not None:
+        from .models import Agent, EncryptedZoneConfig  # local: keeps this module's import graph unchanged
+        wanted = server.zone_id is not None and session.exec(select(EncryptedZoneConfig).where(
+            EncryptedZoneConfig.zone_id == server.zone_id, EncryptedZoneConfig.protocol == "doh",
+            EncryptedZoneConfig.enabled == True)).first() is not None  # noqa: E712
+        agent = session.get(Agent, server.agent_id)
+        gw = ((agent.encrypted_state or {}).get("dohgateway") or {}) if agent else {}
+        plan.health = {"settings": health_identity.get_settings(session), "wanted": wanted,
+                       "previous": health_identity.get_status(session, server.id),
+                       "agent_identity": (gw.get("probe") or {}).get("identity")}
+
     return plan
 
 
@@ -404,6 +420,9 @@ def apply_updates(session: Session, server_id: int, updates: ServerUpdates) -> N
         server.cooldown_until = updates.cooldown_until
     if updates.managed is not None:
         server.managed_state = updates.managed.to_json()
+    if updates.health_status is not None:
+        # An "off" result for a server that no longer serves DoH just clears the record.
+        health_identity.put_status(session, server_id, None if updates.health_status.get("state") == "off" else updates.health_status)
     session.add(server)
     # Bookkeeping of a pass, not a change to desired state.
     session.info[NO_PUSH] = True
@@ -705,6 +724,13 @@ async def apply_plan(plan: ServerPlan, *, dry_run: bool = False) -> tuple[Server
                 if _ends_the_pass(exc):
                     raise
                 p.errors.append(f"read clients: {exc}")
+        if plan.health is not None:
+            # Independent of manage_clients: this client belongs to the encrypted-DNS probe, not to the profile.
+            prev = plan.health["previous"]
+            if plan.health["wanted"] or prev:
+                updates.health_status = await health_identity.reconcile(
+                    client, plan.health["settings"], plan.health["wanted"], prev,
+                    plan.health["agent_identity"], dry_run=dry_run)
         if plan.manage_dhcp and plan.dhcp:
             try:
                 result.dhcp_changed = await sync_dhcp(plan.dhcp, client, p)

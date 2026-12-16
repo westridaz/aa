@@ -116,11 +116,31 @@ jobs:
         env:
           GOFLAGS: -buildvcs=false
         run: go test -tags realadguard -race -count=1 -v -timeout 20m ./internal/roles/adguard/ ./internal/dohgw/ ./internal/adminaccess/ -run 'TestReal' 2>&1 | tee ../real-adguard-test.log; exit "${PIPESTATUS[0]}"
+      # R6.2.7: the MANAGER's health-identity code (real AdGuardClient, real clients/access/query-log APIs) against the same
+      # two releases. Not collected by the normal backend run: it needs the binaries and CI forbids skipped tests.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.lock
+            backend/requirements-dev.txt
+      - run: pip install --require-hashes --no-deps -r ../backend/requirements.lock
+      - run: pip install -r ../backend/requirements-dev.txt
+      - name: manager health-identity against real AdGuard Home
+        working-directory: backend
+        shell: bash
+        env:
+          SECRET_KEY: boundary-test
+          FERNET_KEY: ""
+        run: python -m pytest -q -p no:warnings tests/boundary_real_adguard.py 2>&1 | tee ../real-adguard-manager.log; exit "${PIPESTATUS[0]}"
       - if: always()
         uses: actions/upload-artifact@v4
         with:
           name: real-adguard-test-log
-          path: real-adguard-test.log
+          path: |
+            real-adguard-test.log
+            real-adguard-manager.log
 
   backend:
     name: backend tests

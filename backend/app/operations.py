@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 
 from sqlmodel import Session, select
 
-from . import encrypted, upgrade_check
+from . import agent_bin, encrypted, upgrade_check
 from .models import Agent, EncryptedZoneConfig, LoadBalancer, Server, SyncStatus, Zone
 
 STATES = ("waiting", "applying", "verifying", "provisioning", "blocked", "retrying", "degraded", "failed",
@@ -158,6 +158,9 @@ def _upgrade_view(ag: Agent, up: dict, now: datetime) -> dict | None:
     ``rolled_back`` (or a newer record replaces it), so the dashboard cannot invent success.
     """
     phase = up.get("phase")
+    shipped = agent_bin.shipped_version()
+    if phase in ("installed", "rolled_back") and upgrade_check.is_superseded(up, shipped):
+        return _superseded_view(ag, up, shipped)
     if phase == "rolled_back":
         # The agent itself restored the previous binary: a failed upgrade, shown with the agent's own reason until a
         # newer upgrade record replaces it. Nothing here retries or reinstalls.
@@ -193,6 +196,26 @@ def _upgrade_view(ag: Agent, up: dict, now: datetime) -> dict | None:
             "link": "/hosts?host=" + urllib.parse.quote(ag.name, safe="")}
 
 
+def _superseded_view(ag: Agent, up: dict, shipped: str | None) -> dict:
+    """An older upgrade that this manager no longer ships: history, not an operation in flight (R6.2.7).
+
+    Nothing is confirmed or completed here. The record keeps what really happened (installed but never confirmed, or
+    rolled back), and says that a newer artifact is what this manager would install next. It is not active, so it does
+    not occupy the Overview, and it is not a failure of the current artifact.
+    """
+    what = ("was installed but never confirmed" if up.get("phase") == "installed"
+            else f"was rolled back by the agent ({up.get('reason') or 'no reason was recorded'})")
+    return {"type": "agent_upgrade", "zone": None, "zone_id": None, "protocol": None, "hostname": None, "port": None,
+            "agent": ag.name, "agent_id": ag.id, "state": "superseded", "active": False,
+            "reason": (f"{up.get('to') or 'An earlier release'} {what}. This manager now ships {shipped}, which cannot be "
+                       "compared with it, so the earlier record is kept as history. Updating the agent to the shipped "
+                       "release starts a new, separately verified upgrade."),
+            "last_observation": {"collected_at": _iso(ag.last_seen), "observed_at": up.get("at"), "verified_at": None},
+            "from_version": up.get("from"), "to_version": up.get("to"), "shipped_version": shipped, "observed_at": up.get("at"),
+            "failures": [], "affected": [ag.name], "retry": _retry_summary([]),
+            "link": "/hosts?host=" + urllib.parse.quote(ag.name, safe="")}
+
+
 def upgrade_operations(session: Session, now: datetime | None = None) -> list[dict]:
     """Agent upgrades in flight, from the agent's own upgrade record: prepared and installed are not
     finished until the manager confirms the runtime (confirmed) or the agent rolled back."""
@@ -212,5 +235,7 @@ def active_operations(session: Session, now: datetime | None = None) -> dict:
     ops = []
     for z in session.exec(select(Zone).order_by(Zone.name)).all():
         ops.extend(o for o in zone_operations(session, z, now, grants) if o["active"])
-    ops.extend(upgrade_operations(session, now))
-    return {"operations": ops, "idle": not ops, "server_time": _iso(now)}
+    all_upgrades = upgrade_operations(session, now)
+    ops.extend(o for o in all_upgrades if o.get("active", True))
+    history = [o for o in all_upgrades if not o.get("active", True)]
+    return {"operations": ops, "idle": not ops, "superseded": history, "server_time": _iso(now)}

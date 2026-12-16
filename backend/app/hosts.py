@@ -29,7 +29,7 @@ from datetime import datetime, timedelta, timezone
 
 from sqlmodel import Session, select
 
-from . import agent_bin, audit, encrypted, upgrade_check
+from . import agent_bin, audit, encrypted, health_identity, upgrade_check
 from .agent_client import AgentClient, AgentError
 from .capabilities import (
     CAP_IPVS_SERVICES, PeerAgent, capability_loss, missing_capabilities,
@@ -537,6 +537,10 @@ def _agent_plan(session: Session, agent_id: int) -> AgentPlan | None:
         if zone is not None:
             roles = encrypted.backend_roles(session, zone, s)
             _merge_encrypted_backend(plan, spec, roles, s, zone, agent)
+            if "dohgateway" in roles:
+                pid = health_identity.probe_client_id_for(session, s.id)
+                if pid:
+                    plan.encrypted_roles["doh-gateway"]["probe_client_id"] = pid
     # Directors sharing a zone with this host's balancers (for one-at-a-time upgrades).
     seen: set[int] = set()
     for lb in session.exec(select(LoadBalancer).where(LoadBalancer.agent_id == agent.id)).all():
@@ -714,6 +718,9 @@ async def _provision_encrypted(client: AgentClient, plan: AgentPlan, outcome: Ag
             continue
         if spec is None:
             spec = {"enabled": False, "tls_name": "disabled.invalid"} if name == "certificates" else {"enabled": False}
+        if name == "doh-gateway" and "probe_client_id" in spec and "doh-probe-identity.v1" not in (info.get("capabilities") or []):
+            # An agent that does not know the field would refuse the whole spec (strict decoding): send none of it.
+            spec = {k: v for k, v in spec.items() if k != "probe_client_id"}
         if desired.get(role) != spec_hash(spec):
             await client.put_role(name, spec)
         try:

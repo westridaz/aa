@@ -1,0 +1,39 @@
+package dohgateway
+
+// R6.2.7. NOT part of the agent source tree: .github/scripts/agent_decode_check.sh copies this file into the package for
+// one CI step, so the agent tree identity stays as built. It feeds the doh-gateway specifications built by the REAL manager
+// host plan (backend/tests/test_r627_health_identity.py, MANAGER_SPEC_EXPORT) to the REAL agent decoder.
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestManagerGeneratedGatewaySpecsAreAcceptedByTheAgent(t *testing.T) {
+	dir := os.Getenv("MANAGER_SPEC_EXPORT")
+	if dir == "" {
+		t.Skip("MANAGER_SPEC_EXPORT is not set")
+	}
+	files, _ := filepath.Glob(filepath.Join(dir, "gateway", "*.json"))
+	if len(files) != 2 {
+		t.Fatalf("expected the manager's two exported gateway specs, found %d in %s", len(files), dir)
+	}
+	unlock(t)
+	g := newRig(t)
+	for _, f := range files {
+		name := strings.TrimSuffix(filepath.Base(f), ".json")
+		raw, _ := os.ReadFile(f)
+		t.Run(name, func(t *testing.T) {
+			dec, err := g.r.Decode(raw)
+			if err != nil {
+				t.Fatalf("the real agent decoder rejected the manager's specification: %v", err)
+			}
+			s := dec.(*Spec)
+			if want := name == "identified"; (s.ProbeClientID != "") != want {
+				t.Fatalf("probe_client_id %q for %s", s.ProbeClientID, name)
+			}
+		})
+	}
+}

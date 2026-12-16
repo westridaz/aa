@@ -269,7 +269,7 @@ def test_the_details_link_goes_to_the_hosts_page_and_names_the_host(client, sess
     prepared_zone(session, zone, proto="dot")
     ag = session.exec(select(Agent)).first()
     now = datetime.now(timezone.utc)
-    _set(session, ag, {"upgrade": {"from": "a", "to": "b", "phase": "installed", "at": now.isoformat()}}, now)
+    _set(session, ag, {"upgrade": {"from": "a", "to": "0.6.0", "phase": "installed", "at": now.isoformat()}}, now)
     (op,) = _ops(client, admin_headers)
     assert op["link"] == "/hosts?host=" + ag.name.replace(" ", "%20") and not op["link"].startswith("/agents")
 
@@ -279,7 +279,7 @@ def test_a_stuck_record_from_the_live_test_reconciles_and_disappears_once_the_ag
     prepared_zone(session, zone, proto="dot")
     ag = session.exec(select(Agent)).first()
     now = datetime.now(timezone.utc)
-    stuck = {"from": "x", "to": "y", "phase": "installed", "at": (now - timedelta(minutes=13)).isoformat()}
+    stuck = {"from": "x", "to": "0.6.0", "phase": "installed", "at": (now - timedelta(minutes=13)).isoformat()}
     _set(session, ag, {"upgrade": stuck}, now)
     (op,) = _ops(client, admin_headers)                      # existing record, no verification result yet: still honest
     assert op["state"] == "verifying" and "first runtime verification" in op["reason"]
@@ -293,7 +293,7 @@ def test_an_agent_that_is_not_heard_from_shows_unknown_and_never_complete(client
     prepared_zone(session, zone, proto="dot")
     ag = session.exec(select(Agent)).first()
     now = datetime.now(timezone.utc)
-    _set(session, ag, {"upgrade": {"from": "x", "to": "y", "phase": "installed", "at": (now - timedelta(minutes=13)).isoformat()}}, now - timedelta(minutes=13))
+    _set(session, ag, {"upgrade": {"from": "x", "to": "0.6.0", "phase": "installed", "at": (now - timedelta(minutes=13)).isoformat()}}, now - timedelta(minutes=13))
     (op,) = _ops(client, admin_headers)
     assert op["state"] == "unknown" and "no fresh observation" in op["reason"]
 
@@ -303,8 +303,8 @@ def test_a_timed_out_upgrade_stays_visible_as_blocked_with_the_reason(client, se
     prepared_zone(session, zone, proto="dot")
     ag = session.exec(select(Agent)).first()
     now = datetime.now(timezone.utc)
-    info = {"upgrade": {"from": "x", "to": "y", "phase": "installed", "at": (now - timedelta(hours=2)).isoformat()},
-            "upgrade_check": {"ok": False, "reason": "role adguard is error: crash looping", "checked_at": now.isoformat(), "to": "y"}}
+    info = {"upgrade": {"from": "x", "to": "0.6.0", "phase": "installed", "at": (now - timedelta(hours=2)).isoformat()},
+            "upgrade_check": {"ok": False, "reason": "role adguard is error: crash looping", "checked_at": now.isoformat(), "to": "0.6.0"}}
     _set(session, ag, info, now)
     (op,) = _ops(client, admin_headers)
     assert op["state"] == "blocked" and "timed out" in op["reason"] and "crash looping" in op["reason"]
@@ -316,7 +316,7 @@ def test_a_verification_of_an_earlier_upgrade_is_not_used_for_this_one(client, s
     prepared_zone(session, zone, proto="dot")
     ag = session.exec(select(Agent)).first()
     now = datetime.now(timezone.utc)
-    info = {"upgrade": {"from": "y", "to": "z", "phase": "installed", "at": now.isoformat()},
+    info = {"upgrade": {"from": "y", "to": "0.6.0", "phase": "installed", "at": now.isoformat()},
             "upgrade_check": {"ok": True, "reason": None, "checked_at": now.isoformat(), "to": "y"}}
     _set(session, ag, info, now)
     (op,) = _ops(client, admin_headers)
@@ -328,7 +328,7 @@ def test_a_rolled_back_upgrade_stays_visible_as_failed_with_the_agents_reason(cl
     prepared_zone(session, zone, proto="dot")
     ag = session.exec(select(Agent)).first()
     now = datetime.now(timezone.utc)
-    _set(session, ag, {"upgrade": {"from": "x", "to": "y", "phase": "rolled_back", "reason": "the new binary did not stay up", "at": now.isoformat()}}, now)
+    _set(session, ag, {"upgrade": {"from": "x", "to": "0.6.0", "phase": "rolled_back", "reason": "the new binary did not stay up", "at": now.isoformat()}}, now)
     (op,) = _ops(client, admin_headers)
     assert op["state"] == "failed" and "did not stay up" in op["reason"]
 
