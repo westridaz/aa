@@ -160,12 +160,12 @@ CI: `.github/workflows/ci.yml` (manager health-identity against the real release
 
 ## 9. Security gate (follow-up of 2026-12-16)
 
-R6.2.7 is **not qualified** while the release-security run fails. The run for `283e2fc` stopped at the register check on two
+The release-security run for `283e2fc` stopped at the register check on two
 findings that are not caused by R6.2.7 code (the vulnerability database moved after R6.2.6):
 
 | Finding | Package | Installed | Fix | State |
 |---|---|---|---|---|
-| CVE-2026-150246 (shadow-utils) | `passwd`, `login.defs` | 1:4.17.4-2 | 1:4.17.5-0+deb13u1 | remediated in this checkpoint (§9.1), verified by the next run |
+| CVE-2026-150246 (shadow-utils) | `passwd`, `login.defs` | 1:4.17.4-2 | 1:4.17.5-0+deb13u1 | remediated (§9.1), verified in the built image by run `49779618756` |
 | CVE-2026-119586 (SQLite shell `.recover`) | `libsqlite3-0` | 3.46.1-7+deb13u2 | none in Debian | accepted by the operator 2026-12-16 for isolated TEST qualification only (expires 2027-01-15), see §9.2 and `encrypted-dns-r627-sqlite-proposal.md` |
 
 One register entry was added, for CVE-2026-119586, only after the operator's explicit approval; no existing entry was changed. The 48 earlier TEST-only acceptances, including CVE-2026-91094 (dpkg), which expires on
@@ -251,17 +251,104 @@ would take a serving gateway out of service. This is a pre-existing readiness po
 * **Superseded records stay historical evidence.** They remain in the operations response (`superseded`, with both versions, the rollback information and the exact reason) and in the audit history. Removal from "Active operations"
   never erases a genuine failure (a rolled-back shipped artifact stays failed) and never implies the artifact was verified: nothing is confirmed unless the exact version, build commit, health and every role pass.
 
-## 12. Status
+## 12. Qualification (TEST candidate, 16 December 2026)
 
-Implementation `283e2fc` passed CI (8/8) and the image build; release-security failed on §9.
+**R6.2.7 is qualified as a TEST release candidate. This is CI and release-security qualification of the implementation only: there is no R6.2.7 live evidence yet, nothing is deployed, and all ten formal production release blockers stay open.**
 
-Checkpoint `84ff6ec` (the shadow-utils remediation, SQLite evidence, independent-exclusion tests; agent tree unchanged, `release/AGENT_COMMIT` still `a1e9041`):
+### 12.1 What was qualified
 
-* CI `49778038169` 8/8 success (backend 1,217 locally, 0 skipped; the real-AdGuard job now also runs the 14 manager boundary tests on both releases); image build `49778037920` success. Build log: both `.deb` checksums `OK`, only
-  `login.defs` and `passwd` upgraded to 1:4.17.5-0+deb13u1. Only the amd64 checksum branch has been exercised by CI; the arm64/armhf values come from the signed index and were not built.
-* Release-security `49778038053`: the three dependency jobs succeed; **the container-image job fails with FIXABLE 0, UNREVIEWED 1, RELEASE BLOCKERS 0, ACCEPTED FOR TEST ONLY 48.** The one unreviewed finding is CVE-2026-119586 (SQLite shell
-  `.recover`), awaiting the operator decision in `encrypted-dns-r627-sqlite-proposal.md`. shadow-utils is gone from the findings (image: passwd and login.defs 1:4.17.5-0+deb13u1, 0 set-id files).
-  The evidence step confirmed: no sqlite executable in the image, `sqlite3` not on PATH, Python's module links libsqlite3 3.46.1.
-* Manager image `ghcr.io/westridaz/aa@sha256:7fb9ecc98e230d7e6d9b12f4b8e28bb388f4e1515699b4a84f7aec31347e1242` (provisional: not the qualified image); agent `0.6.0-rc1-dev.1f8bd9f2f2f7`, commit `a1e9041e5f0a6a743885fe01d0d7480f0436d5b5`.
+| Item | Value |
+|---|---|
+| Tested implementation commit | `0ebc10780e3cbe5fa05d128ca307ec4bf4b0c96a` (branch `testing/encrypted-dns` on the private repo `aa`; later commits on the branch are documentation and candidate pins only, `[skip ci]`, and change no code, Dockerfile, workflow or register) |
+| CI | run `49779619059`: **8/8 jobs success** (backend tests, frontend build, agent tests, agent build amd64, arm64 and arm, browser e2e, real AdGuard Home integration) |
+| Image build | run `49779618736`: success |
+| Release security | run `49779618756`: **4/4 jobs success** (frontend dependencies, agent modules, python dependencies, container image) |
+| Scan result | **FIXABLE 0, UNREVIEWED 0, RELEASE BLOCKERS 0, ACCEPTED FOR TEST ONLY 49** (the 48 earlier acceptances plus CVE-2026-119586) |
+| Qualified manager image | `ghcr.io/westridaz/aa@sha256:fae884a89d6f3b570402a0b088ef8b67be5000ae33cfacff614f14c9e90ef2d5` |
+| Agent version | `0.6.0-rc1-dev.1f8bd9f2f2f7` |
+| Agent source commit (`release/AGENT_COMMIT`) | `a1e9041e5f0a6a743885fe01d0d7480f0436d5b5` |
+| Agent source-tree hash | `1f8bd9f2f2f70401ea4119bfcfa5228ad2394cd4` (`git rev-parse HEAD:agent`, identical at the tested commit; `git diff --stat a1e9041 HEAD -- agent` is empty) |
+| Toolchain | go1.26.12, 5 modules |
+| Agent SHA-256, linux/amd64 | `960d8fb291e7e449cb6bfde7d8538fc700b0d7685da1c5438502879a2268db70` |
+| Agent SHA-256, linux/arm64 | `a8eed11e5065b04c1f805a4b8bbf8629d8af1a08cac125b07307844d88a0907e` |
+| Agent SHA-256, linux/arm | `0aad7d880824ce09d223dff9e6d011da07544ac1d87a21c527f1cc30977b2ed3` |
+| Base images (digests unchanged) | `python:3.14-slim@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e` (builder and runtime); golang and node pins unchanged |
 
-Qualification, the roadmap update and the candidate pins in `docs/design/live-test/env.sh` wait for a green release-security run. All ten formal production release blockers remain open. No deployment, merge or activation.
+The agent checksums are the ones the release-security job verified against the manifest inside the published image ("OK linux/…"). The agent is **new** compared with R6.2.6 (`0.6.0-rc1-dev.971c77dafd5e`): the manager must be updated and the agents must be updated too (section 13).
+
+**Scope of the qualification: the actual hardened runtime image**, i.e. the default build (`RUNTIME_BASE=runtime-prepared`, the Debian image that contains the shadow-utils step, pip removal and set-id clearing). The alternative `runtime-raw` target (the shell-less hardened base, built with `--build-arg RUNTIME_BASE=runtime-raw`) does not run that step, was neither built nor scanned here, and **does not inherit this qualification**.
+
+### 12.2 Test-count reconciliation against R6.2.6
+
+| Suite | R6.2.6 | R6.2.7 (run `49779619059`) | Change |
+|---|---|---|---|
+| Backend (pytest, 0 skipped) | 1,192 | **1,217** | +25: 15 health-identity, 7 upgrade reconciliation, 3 SQLite scope |
+| Go (PASS events, 0 FAIL) | 702 | **710** | +8: probe identity, spec decoding, capability |
+| Frontend unit | 55 | **55** | 0 |
+| Browser e2e (all pass, 0 fail) | 57 | **68** | +11: 7 Query Log layout, 4 health-check section |
+| Acceptance self-test | 31 | **31** | 0 (re-run locally on this branch: 31) |
+| Backend + Go | 1,894 | 1,927 | +33 |
+| Total reported events and assertions | 2,037 | **2,081** | +44 (= 25 + 8 + 11) |
+
+Not in these counts: 14 manager boundary tests (`backend/tests/boundary_real_adguard.py`: 6 original plus 8 for the four independent exclusion combinations, each on both AdGuard Home releases) and the Go `realadguard` tests. Both run in the real-AdGuard CI job, which succeeded; CI forbids skipped tests, so they live in non-collected files. The real AdGuard Home releases tested are **v1.0.2 and v0.107.73**, from the pinned binaries.
+Historical tests modified are disclosed in section 6; none was weakened.
+
+### 12.3 Security gate (final)
+
+* shadow-utils CVE-2026-150246: fixed. The built image holds `passwd` and `login.defs` 1:4.17.5-0+deb13u1; zero set-id files; zero fixable findings. Temporary step, to be removed when an official base carries the fix (section 9.1).
+* SQLite CVE-2026-119586: **one** new register entry, TEST only, applied after the operator's approval on 2026-12-16, machine-readable `expires` 2027-01-15, five reassessment triggers; the finding is still reported by the scanner. Not approved for production. See section 9.2 and the proposal file.
+* CVE-2026-91094 (dpkg) is unchanged and still **expires 2027-01-15**; the 48 earlier entries are byte-identical.
+
+### 12.4 Limitations that remain (stated, not hidden)
+
+* **Readiness semantics (section 10.1):** a successful transport response from the 5 s DoH probe is not proof of successful DNS resolution (any well-formed DNS answer counts). Unchanged policy.
+* **Multi-director automatic upgrade (section 11):** a peer director's unconfirmed `prepared`/`installed` record blocks the other director's automatic upgrade, superseded or not; two directors in that state need the forced update. Part of the HA acceptance requirements.
+* The image is not byte-reproducible; the shadow-utils step needs the Debian security mirror; only the amd64 checksum branch has run in CI (section 9.1).
+* No live R6.2.7 evidence. No claim of live qualification is made from CI, mocked or synthetic tests.
+* Ten formal production blockers open: B2 rollback/reboot; B5 fresh port-3000 provisioning; B8 DEV isolation; dual-stack encrypted interoperability; DoH external admin exposure; client identity; certificate renewal/generation race; multi-director/multi-backend HA; DoQ/QUIC limits; production security assessment.
+
+## 13. Exact manager upgrade instructions (TEST only)
+
+Nothing here is run by the automation; the operator performs it on the TEST manager, never on DEV or production.
+
+1. Record the running image: `docker inspect --format '{{.Image}} {{index .RepoDigests 0}}' <manager container>` (this is the rollback target; the R6.2.6 image is `ghcr.io/westridaz/aa@sha256:67996dff62ee25015137be64254eafa2b115fe1a0c4decb1a15d3b73aa5df7db`).
+2. Back up the manager database with the built-in backup (Settings, Backups, "Back up now") and copy the file off the host.
+3. Set the image to the immutable digest, never a tag: `ghcr.io/westridaz/aa@sha256:fae884a89d6f3b570402a0b088ef8b67be5000ae33cfacff614f14c9e90ef2d5`, then `docker compose pull && docker compose up -d`. The manager keeps its existing `SECRET_KEY`/`FERNET_KEY`; the database migrates itself (no destructive change).
+4. Check `GET /api/health` returns 200 and the container is healthy. Overview, Active operations: the stale R6.2.6 TEST-DNS operation may now appear under "superseded" with its reason (history, not success).
+5. Update the TEST agents (normal TEST agent update): expected agent version `0.6.0-rc1-dev.1f8bd9f2f2f7`, commit `a1e9041e5f0a6a743885fe01d0d7480f0436d5b5`. Directors and backends in any order. Until an agent lists `doh-probe-identity.v1` the manager does not send it `probe_client_id`, so a mixed fleet keeps working with the legacy probe.
+6. In DNS backends of the TEST zone, "Internal health-check identity" turns on by default for DoH zones: the managed AdGuard Home client `AdGuard Admin health check` (id `aa-health-probe`) is created on the backends. Operator clients and access lists are not changed.
+7. **Rollback:** restore the recorded image digest (step 1) and `docker compose up -d`; restore the step-2 backup only if the database needs it (the restore creates a pre-restore safety copy). The agents can stay: an R6.2.6 manager ignores nothing it was sent. The managed AdGuard Home client can be left in place or removed by switching the setting off before rolling back.
+8. Do not touch DEV or production; do not deploy on the production manager.
+
+## 14. Live acceptance checklist (operator, TEST only)
+
+Record each line as PASS, FAIL or not run, with the captured command output or screenshot, against the candidate values in `docs/design/live-test/env.sh`.
+
+**A. Upgrade and reconciliation**
+1. Manager runs the digest `sha256:fae884a8…`; `/api/health` 200.
+2. The old TEST-DNS upgrade operation is shown as superseded (not Active) with both versions and the rollback information; it is not displayed as success or as a failure of the new artifact.
+3. After the agent update: all hosts online with version `0.6.0-rc1-dev.1f8bd9f2f2f7`, commit `a1e9041e…`; the upgrade is confirmed only after exact version, commit, health and roles match.
+4. (Open, HA requirement) with two directors, note whether the peer record blocks the automatic upgrade; record the forced-update path.
+
+**B. Health-check identity**
+5. DNS backends tab shows the section with per-backend state `provisioned` (or an accurate conflict/blocked reason) after the agent update.
+6. On each backend's AdGuard Home UI (Settings, Client settings) exactly one client `AdGuard Admin health check`, id `aa-health-probe`, with the expected exclusions; operator clients unchanged.
+7. Query Log (AdGuard Home and Insights): after 60 s no entries for `aa-health-probe` and no rise of the statistics counter from the probe; a manual `dig`/DoH query from an ordinary client still appears and is counted.
+8. Switch only "query log" exclusion off: probe entries appear, statistics stay unchanged; back on. Then only "statistics". Restore both.
+9. Restart AdGuard Home on a backend: client and exclusions persist.
+10. If an access list is set that refuses the ID, the page says `blocked_by_allowlist`/`blocked_by_denylist`; the list is untouched; the gateway readiness behaves as documented in section 10.1.
+11. The probe interval is still 5 s (agent status, `probe.interval_seconds`).
+
+**C. Insights, Query Log**
+12. Full-width table, no page overflow, horizontal scroll inside the table only; timestamps, server and client not truncated; tooltips show full IPv6 addresses, domains, answers and upstream URLs.
+13. Resize a column, reload: width kept; Reset restores the default widths. Live sits next to Refresh; "Hide internal health checks" sits with the other filters; live refresh keeps filters, widths and scroll position. Check light and dark themes on desktop and a phone-sized window.
+
+**D. Regression**
+14. DNS continuity on IPv4 and IPv6 (UDP/TCP 53, DoT 853, DoH 443, DoQ 853) before and after; DoH administration paths still 404.
+15. Secure management (HTTPS direct and VIP, redirects, untrusted-source denial) unchanged from R6.2.6.
+
+Not covered by this checklist and still open: established-connection revocation, restart persistence of the whole fleet, certificate renewal lifecycle, multi-director and multi-backend failover, withdrawal and rollback, the production security assessment.
+
+## 15. Status
+
+Qualified as a TEST candidate (section 12). Next: wait for the operator's live acceptance results. No merge, deployment or production activation; `aa/main` stays at `7f965a56673b7b967e66d7383a2ede9c54f8d722`.
