@@ -16,7 +16,9 @@ def free():
     s = socket.socket(); s.bind(("127.0.0.1", 0)); p = s.getsockname()[1]; s.close(); return p
 
 
-web, dns = free(), free()
+web = free()
+# AGH_DNS_PORT=53 puts the real AdGuard Home on its normal DNS port (127.0.0.1:53, beside the systemd-resolved stub on 127.0.0.53); default is an ephemeral port
+dns = int(os.environ.get("AGH_DNS_PORT") or 0) or free()
 up = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); up.bind(("127.0.0.1", 0))
 
 

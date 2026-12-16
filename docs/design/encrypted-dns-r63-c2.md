@@ -40,10 +40,15 @@ changes, no automatic updates. Golden plan hash for the defaults is `dbef1691e51
 
 ## 3. Refusals (all tested)
 
-Load balancer host; any existing Unbound (package, files, process or unit; never overwritten or adopted); port 53 or 5335 already bound; the
+Load balancer host; any existing Unbound (package, files, process or unit; never overwritten or adopted); something other than Unbound already listening on the Unbound ports (5335 and the control port 8953 on loopback or a wildcard address; **port 53 is not a conflict**); the
 `resolvconf` package present (it would redirect the OS resolver); package manager not usable; closure needs an upgrade or removal; platform not
 qualified; memory plan unsafe; older agent; no approval or stale approval. `systemd-resolved`, `/etc/resolv.conf`, `policy-rc.d` and AppArmor
-files are never changed. Existing AdGuard Home is not touched (continuity tests below).
+files are never changed. 
+**Port 53 and systemd-resolved.** Fresh installation is supported beside an existing AdGuard Home on port 53 and beside the normal systemd-resolved stub
+(127.0.0.53 and 127.0.0.54, port 53), **without disabling or changing either**. Preflight looks only at 5335 and 8953; Unbound itself uses 127.0.0.1 and
+::1 port 5335 and so never competes for port 53. Verification fails the install if an Unbound socket appears on port 53 or off loopback, but ignores other
+programs' listeners; the agent only reads systemd-resolved (`systemctl is-active`) and checks `/etc/resolv.conf` is byte-identical afterwards.
+(AdGuard Home and the stub cannot both bind the same address; that is your existing host setup and C2 never changes it.)
 
 Hosts must be up to date: the installer never upgrades other packages, so a host that needs, for example, a newer `libevent` is refused with the package named.
 
@@ -153,7 +158,7 @@ Upgrade (when you decide; nothing is done automatically): pull the manager image
 added automatically; no data is rewritten), then update agents to `0.6.0-rc1-dev.88f82f6e47ee` through the existing agent update path. The feature is **off**
 everywhere until an administrator enables it per host, and older agents keep working without receiving anything.
 
-Rollback of the software: redeploy the C1 image `ghcr.io/westridaz/aa@sha256:28df6d473033c9f5a1bcc3ceaebdaa2820c1c2f3dd0e0e872054cec67357ffda` and agent
+Rollback of the software: redeploy the C1 image `ghcr.io/westridaz/aa@sha256:28df6d474033c9f5a1bcc3ceaebdaa2820c1c2f3dd0e0e872054cec67357ffda` and agent
 `0.6.0-rc1-dev.f25320a8b9a7`. The added columns are ignored by C1.
 
 Removing an Unbound that C2 installed (agent-side removal is out of scope, so manual and only on a host you chose for the test):
@@ -167,11 +172,11 @@ Check that `/etc/resolv.conf` and systemd-resolved were never changed (they are 
 fully up to date (`apt-get update && apt-get full-upgrade`, reboot), no Unbound, no resolvconf, nothing on 5335. Using CLEAN-DNS is possible only after
 its predecessor-version and isolation requirements are done **and** you separately authorize its reinstallation; I will not wipe or repurpose it.
 
-1. Deploy the candidate manager and enroll the VM through Provision with the DNS and AdGuard Home role, Unbound section **off**. Expect: no Unbound, no
+1. Deploy the candidate manager and enroll the VM through Provision with the DNS and AdGuard Home role, Unbound section **off**. AdGuard Home may listen on port 53 and the systemd-resolved stub may stay enabled; record `ss -lntup | grep ':53 '` and `sha256sum /etc/resolv.conf` now, for the comparison in step 4. Expect: no Unbound, no
    Resolver install offer sent, agent shows capability `resolver.unbound.install.v1`.
 2. Enable Unbound on the host. Expect the plan (hash, cache sizes, ports) and `awaiting_approval`; nothing installed (check `dpkg -l unbound`).
 3. Approve. Expect phases in Active operations: packages, configuration, start, verification, then Ready only after all facts verify.
-4. On the VM: `ss -lntup | grep -E ':(53|5335)\b'` shows only 127.0.0.1 and ::1 on 5335 (and any existing AdGuard Home on 53);
+4. On the VM: `ss -lntup | grep -E ':(53|5335)\b'` shows only 127.0.0.1 and ::1 on 5335 (plus the unchanged AdGuard Home and resolved-stub listeners on 53);
    `dig @127.0.0.1 -p 5335 cloudflare.com +dnssec` has `ad`; `dig @127.0.0.1 -p 5335 dnssec-failed.org` is SERVFAIL; `cat /etc/resolv.conf` and
    `resolvectl status` unchanged from before; `systemctl is-enabled unbound` enabled; `unbound-checkconf` OK.
 5. Resolver page: shows Managed (not Discovered, unmanaged); light/dark, desktop/mobile, English/Dutch.

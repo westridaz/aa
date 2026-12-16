@@ -51,10 +51,17 @@ jobs:
       - name: start a real AdGuard Home that answers DNS continuously
         run: |
           chmod +x "$RUNNER_TEMP/bin/live.test"
-          nohup python3 docs/design/live-test/c2/agh-continuity.py "$RUNNER_TEMP/aghc" "$RUNNER_TEMP/aghc.json" > "$RUNNER_TEMP/aghc.log" 2>&1 &
+          # AdGuard Home runs on its normal port 53 (127.0.0.1:53) next to the host's own systemd-resolved stub (127.0.0.53:53)
+          sudo -E AGH_DNS_PORT=53 nohup python3 docs/design/live-test/c2/agh-continuity.py "$RUNNER_TEMP/aghc" "$RUNNER_TEMP/aghc.json" > "$RUNNER_TEMP/aghc.log" 2>&1 &
           echo $! > "$RUNNER_TEMP/aghc.pid"
           for i in $(seq 1 60); do [ -e "$RUNNER_TEMP/aghc/ready" ] && break; sleep 1; done
           cat "$RUNNER_TEMP/aghc/ready"
+      - name: port 53 precondition (AdGuard Home on 53, systemd-resolved stub present)
+        run: |
+          sudo ss -H -lntup | grep -E ':53 ' | tee "$RUNNER_TEMP/port53.before"
+          grep -E '127\.0\.0\.1:53 .*AdGuardHome' "$RUNNER_TEMP/port53.before" >/dev/null || { echo "::error::AdGuard Home is not listening on 127.0.0.1:53"; exit 1; }
+          grep -E '127\.0\.0\.53(%lo)?:53 .*systemd-resolve' "$RUNNER_TEMP/port53.before" >/dev/null || { echo "::error::the systemd-resolved stub is not on 127.0.0.53:53, so this run would not prove the coexistence"; exit 1; }
+          systemctl is-active systemd-resolved; readlink -f /etc/resolv.conf; sha256sum /etc/resolv.conf | tee "$RUNNER_TEMP/resolv.before"
       - name: live installation tests
         run: sudo bash docs/design/live-test/c2/run-live.sh "$RUNNER_TEMP/bin/live.test" "$PWD/docs/design/live-test/c2/signed-zones.sh"
       - name: AdGuard Home must have answered every query and never restarted
@@ -62,6 +69,8 @@ jobs:
         run: |
           kill -TERM "$(cat "$RUNNER_TEMP/aghc.pid")"; for i in $(seq 1 30); do [ -e "$RUNNER_TEMP/aghc.json" ] && break; sleep 1; done
           cat "$RUNNER_TEMP/aghc.json"; echo
+          sudo ss -H -lntup | grep -E ':53 ' | grep -v unbound || true
+          systemctl is-active systemd-resolved; sha256sum -c "$RUNNER_TEMP/resolv.before"
           python3 - <<PY
           import json,os,sys
           r=json.load(open(os.environ["RUNNER_TEMP"]+"/aghc.json"))
