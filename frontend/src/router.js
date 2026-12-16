@@ -17,6 +17,7 @@ import Filtering from './views/Filtering.vue'
 import Lists from './views/Lists.vue'
 import ListSources from './views/ListSources.vue'
 import ServerSettings from './views/ServerSettings.vue'
+import ServerDetail from './views/ServerDetail.vue'
 import Clients from './views/Clients.vue'
 import QueryLog from './views/QueryLog.vue'
 import Provision from './views/Provision.vue'
@@ -49,6 +50,7 @@ const routes = [
   { path: '/zones', name: 'zones', component: Zones },
   { path: '/hosts', name: 'hosts', component: Hosts },
   { path: '/servers', name: 'servers', component: Servers },
+  { path: '/servers/:id(\\d+)', name: 'server-detail', component: ServerDetail },
   { path: '/load-balancers', name: 'load-balancers', component: LoadBalancers },
   { path: '/encrypted-dns', name: 'encrypted-dns', component: EncryptedDns },
   { path: '/records', name: 'records', component: Records },

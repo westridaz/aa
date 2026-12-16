@@ -39,6 +39,7 @@ from .routers import (
     audit as audit_router,
     encrypted_dns as encrypted_dns_router,
     health_identity as health_identity_router,
+    unbound as unbound_router,
     management as management_router,
     provision,
     proxy,
@@ -310,6 +311,7 @@ app.include_router(loadbalancers.router)
 app.include_router(encrypted_dns_router.router)
 app.include_router(management_router.router)
 app.include_router(health_identity_router.router)
+app.include_router(unbound_router.router)
 
 # The AdGuard-compatible API. Home Assistant's config flow has no base-path
 # field, so the fleet-wide tree has to sit at /control exactly where AdGuard Home

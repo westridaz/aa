@@ -1,0 +1,406 @@
+{
+  "schema_version": 1,
+  "observed_at": "2026-12-16T12:29:22Z",
+  "state": "discovered_unmanaged",
+  "state_reason": "distribution_package",
+  "host": {
+    "os_id": "ubuntu",
+    "version_id": "26.04",
+    "codename": "resolute",
+    "pretty_name": "Ubuntu 26.04.1 LTS",
+    "arch": "amd64",
+    "systemd": true
+  },
+  "package": {
+    "source": "distribution_package",
+    "binary_path": "/usr/sbin/unbound",
+    "version": "1.24.2",
+    "packages": [
+      {
+        "name": "dns-root-data",
+        "version": "2025080400build1",
+        "status": "ii"
+      },
+      {
+        "name": "unbound",
+        "version": "1:1.24.2-1ubuntu2.4",
+        "status": "ii"
+      }
+    ]
+  },
+  "service": {
+    "unit": "unbound",
+    "active_state": "active",
+    "sub_state": "running",
+    "unit_file_state": "enabled",
+    "main_pid": 4064,
+    "active_enter_timestamp": "Thu 2026-12-10 11:02:13 CET",
+    "fragment_path": "/usr/lib/systemd/system/unbound.service",
+    "drop_ins": [],
+    "user": ""
+  },
+  "listeners": [
+    {
+      "address": "127.0.0.1",
+      "port": 5335,
+      "proto": "tcp",
+      "loopback": true,
+      "role": "plain",
+      "sockets": 2
+    },
+    {
+      "address": "127.0.0.1",
+      "port": 5335,
+      "proto": "udp",
+      "loopback": true,
+      "role": "plain",
+      "sockets": 2
+    },
+    {
+      "address": "::1",
+      "port": 5335,
+      "proto": "tcp",
+      "loopback": true,
+      "role": "plain",
+      "sockets": 2
+    },
+    {
+      "address": "::1",
+      "port": 5335,
+      "proto": "udp",
+      "loopback": true,
+      "role": "plain",
+      "sockets": 2
+    },
+    {
+      "address": "127.0.0.1",
+      "port": 35631,
+      "proto": "tcp",
+      "loopback": true,
+      "role": "tls",
+      "sockets": 2
+    },
+    {
+      "address": "::1",
+      "port": 35631,
+      "proto": "tcp",
+      "loopback": true,
+      "role": "tls",
+      "sockets": 2
+    }
+  ],
+  "config": {
+    "files": [
+      {
+        "path": "/etc/unbound/unbound.conf",
+        "kind": "main",
+        "owner": "root",
+        "group": "root",
+        "mode": "0644",
+        "size": 55,
+        "sha256": "7ff0de65bf6a1357ef03b2dfd8fa7ad4ec9df78ca5ba0cefc4383007236a557b",
+        "symlink": false,
+        "followed": false
+      },
+      {
+        "path": "/etc/unbound/unbound.conf.d/fournine.conf",
+        "kind": "include",
+        "owner": "root",
+        "group": "root",
+        "mode": "0644",
+        "size": 120,
+        "sha256": "01ceaa5becec4199e5fb6b960bfae71f222166838137b6c9774d4050776ef2c9",
+        "symlink": false,
+        "followed": false
+      },
+      {
+        "path": "/etc/unbound/unbound.conf.d/remote-control.conf",
+        "kind": "include",
+        "owner": "root",
+        "group": "root",
+        "mode": "0644",
+        "size": 76,
+        "sha256": "3c70386fdc298e54c36e9bcc0c3a4000508c205987a375ecd0fd1bf5798dd513",
+        "symlink": false,
+        "followed": false
+      },
+      {
+        "path": "/etc/unbound/unbound.conf.d/root-auto-trust-anchor-file.conf",
+        "kind": "include",
+        "owner": "root",
+        "group": "root",
+        "mode": "0644",
+        "size": 64,
+        "sha256": "814aac56ac36d2c616cd094a113985d1a98d665ab7bc2c7ae4516bac3a8e75ea",
+        "symlink": false,
+        "followed": false
+      }
+    ],
+    "effective": {
+      "access-control": [
+        "::1/128 allow",
+        "127.0.0.0/8 allow"
+      ],
+      "auto-trust-anchor-file": [
+        "/var/lib/unbound/root.key"
+      ],
+      "cache-max-ttl": [
+        "86400"
+      ],
+      "cache-min-ttl": [
+        "0"
+      ],
+      "control-enable": [
+        "yes"
+      ],
+      "control-interface": [
+        "/run/unbound.ctl"
+      ],
+      "do-ip4": [
+        "yes"
+      ],
+      "do-ip6": [
+        "yes"
+      ],
+      "do-tcp": [
+        "yes"
+      ],
+      "do-udp": [
+        "yes"
+      ],
+      "interface": [
+        "127.0.0.1@5335",
+        "127.0.0.1@35631",
+        "::1@5335",
+        "::1@35631"
+      ],
+      "msg-cache-size": [
+        "134217728"
+      ],
+      "num-threads": [
+        "2"
+      ],
+      "port": [
+        "5335"
+      ],
+      "prefetch": [
+        "yes"
+      ],
+      "prefetch-key": [
+        "yes"
+      ],
+      "qname-minimisation": [
+        "yes"
+      ],
+      "root-hints": [
+        "/usr/share/dns/root.hints"
+      ],
+      "rrset-cache-size": [
+        "268435456"
+      ],
+      "serve-expired": [
+        "yes"
+      ],
+      "so-reuseport": [
+        "yes"
+      ],
+      "tls-port": [
+        "35631"
+      ],
+      "tls-service-key": [
+        "/etc/unbound/certs/unbound.key"
+      ],
+      "tls-service-pem": [
+        "/etc/unbound/certs/unbound.crt"
+      ],
+      "username": [
+        "unbound"
+      ]
+    },
+    "validation": {
+      "ran": true,
+      "valid": true,
+      "errors": []
+    },
+    "include_issues": []
+  },
+  "settings": {
+    "plain_ports": [
+      5335
+    ],
+    "tls_ports": [
+      35631
+    ],
+    "threads": 2,
+    "msg_cache_bytes": 134217728,
+    "rrset_cache_bytes": 268435456,
+    "prefetch": "yes",
+    "prefetch_key": "yes",
+    "serve_expired": "yes",
+    "qname_minimisation": "yes",
+    "dnssec": {
+      "auto_trust_anchor": {
+        "path": "/var/lib/unbound/root.key",
+        "exists": true,
+        "owner": "root",
+        "group": "root",
+        "mode": "0644",
+        "size": 30,
+        "symlink": false,
+        "writable_by_unbound": false
+      },
+      "trust_anchor_file": "",
+      "root_hints": {
+        "path": "/usr/share/dns/root.hints",
+        "exists": true,
+        "owner": "root",
+        "group": "root",
+        "mode": "0644",
+        "size": 33,
+        "symlink": false,
+        "writable_by_unbound": false
+      },
+      "validator_module": "present"
+    },
+    "so_reuseport": "yes",
+    "username": "unbound",
+    "chroot": "",
+    "log_queries": "",
+    "cache_min_ttl": "0",
+    "cache_max_ttl": "86400",
+    "configured_bindings": [
+      "127.0.0.1@5335/plain",
+      "127.0.0.1@35631/tls",
+      "::1@5335/plain",
+      "::1@35631/tls"
+    ]
+  },
+  "certificates": [
+    {
+      "role": "tls-service",
+      "path": "/etc/unbound/certs/unbound.crt",
+      "exists": true,
+      "owner": "root",
+      "group": "root",
+      "mode": "0644",
+      "size": 627,
+      "parsed": true,
+      "subject": "CN=localhost",
+      "issuer": "CN=FourNine Unbound Local CA",
+      "not_before": "2026-12-16T11:29:22Z",
+      "not_after": "2027-12-16T12:29:22Z",
+      "days_remaining": 364,
+      "expired": false,
+      "dns_names": [
+        "localhost"
+      ],
+      "ip_addresses": [
+        "127.0.0.1",
+        "::1"
+      ],
+      "serial_hex": "18f1bbc0c3930611",
+      "sha256_fingerprint": "bc7b42726c52e6bef7d4a4c34475821a245d75e55dc6c074fa1d856f3559f776",
+      "self_signed": false,
+      "covers_loopback": true,
+      "key": {
+        "path": "/etc/unbound/certs/unbound.key",
+        "exists": true,
+        "owner": "root",
+        "group": "root",
+        "mode": "0640",
+        "size": 0,
+        "readable_by_unbound": true
+      },
+      "key_match": "not_verified",
+      "tls": [
+        {
+          "address": "127.0.0.1",
+          "port": 35631,
+          "status": "pass",
+          "detail": "certificate chain and the IP identity 127.0.0.1 verified",
+          "verified_with": "system_roots_and_local_issuer",
+          "tls_version": "TLS 1.3",
+          "cipher": "TLS_AES_128_GCM_SHA256",
+          "served_matches_file": true
+        },
+        {
+          "address": "::1",
+          "port": 35631,
+          "status": "pass",
+          "detail": "certificate chain and the IP identity ::1 verified",
+          "verified_with": "system_roots_and_local_issuer",
+          "tls_version": "TLS 1.3",
+          "cipher": "TLS_AES_128_GCM_SHA256",
+          "served_matches_file": true
+        }
+      ]
+    }
+  ],
+  "control": {
+    "enabled": true,
+    "interface": "/run/unbound.ctl",
+    "reachable": true,
+    "version": "1.24.2",
+    "threads": 2,
+    "modules": [
+      "validator",
+      "iterator"
+    ],
+    "uptime_s": 230543,
+    "options": [
+      "reuseport",
+      "control(namedpipe)"
+    ]
+  },
+  "system": {
+    "resolv_conf": "symlink",
+    "resolv_conf_target": "/run/systemd/resolve/resolv.conf",
+    "systemd_resolved": "active",
+    "policy_rc_d": {
+      "path": "/usr/sbin/policy-rc.d",
+      "exists": false,
+      "owner": "",
+      "group": "",
+      "mode": "",
+      "size": 0,
+      "symlink": false,
+      "writable_by_unbound": false
+    },
+    "policy_rc_d_sha256": ""
+  },
+  "checks": {
+    "config_valid": {
+      "status": "pass",
+      "detail": "unbound-checkconf accepted the configuration."
+    },
+    "process_running": {
+      "status": "pass",
+      "detail": "The service is active."
+    },
+    "sockets_listening": {
+      "status": "pass",
+      "detail": "Every configured address is listening."
+    },
+    "transport_verified": {
+      "status": "pass",
+      "detail": "2 verifying TLS handshake(s) to loopback listeners succeeded. This does not show that AdGuard Home trusts the issuer."
+    },
+    "dns_resolution": {
+      "status": "not_checked",
+      "detail": "Discovery sends no DNS queries."
+    },
+    "dnssec_validation": {
+      "status": "not_checked",
+      "detail": "Discovery sends no DNS queries; validation was not demonstrated."
+    }
+  },
+  "conflicts": [
+    {
+      "code": "trust_anchor_not_writable",
+      "severity": "warning",
+      "detail": "Unbound may not be able to maintain its RFC 5011 trust-anchor file."
+    }
+  ],
+  "truncated": false,
+  "discovery_hash": "3bb399256acb135b4e0b1f485382149558d11c00a36c0c69faf7f6ade3e9edf5"
+}

@@ -43,10 +43,16 @@ const (
 	// DoHProbeIdentityV1 lets the DoH gateway's readiness probe identify itself to AdGuard Home with a ClientID (R6.2.7).
 	// The manager sends the probe_client_id field only to an agent that lists it.
 	DoHProbeIdentityV1 = "doh-probe-identity.v1"
+
+	// ResolverUnboundDiscoveryV1 is the read-only discovery of an existing Unbound installation (R6.3 C1): GET /v1/resolver/unbound.
+	// It observes and changes nothing, so it is always on; it is not a managed Unbound role and does not imply one.
+	ResolverUnboundDiscoveryV1 = "resolver.unbound.discovery.v1"
 )
 
 func init() {
-	RegisterDynamic(func() []string { return []string{AdminAccessV1, AdminAccessV2, DoHProbeIdentityV1} })
+	RegisterDynamic(func() []string {
+		return []string{AdminAccessV1, AdminAccessV2, DoHProbeIdentityV1, ResolverUnboundDiscoveryV1}
+	})
 }
 
 // supported is what this build can apply. A capability is added here in the
@@ -73,7 +79,7 @@ func Has(name string) bool { return supported[name] }
 // whether an upgrade is needed; it is NOT what makes a spec acceptable (that is
 // Effective) and it never activates anything (R6.3).
 func Artifact() []string {
-	out := []string{IPVSServicesV1, IPVSDoTProbeV1, IPVSDoHV1, IPVSDoQV1, AdminAccessV1}
+	out := []string{IPVSServicesV1, IPVSDoTProbeV1, IPVSDoHV1, IPVSDoQV1, AdminAccessV1, ResolverUnboundDiscoveryV1}
 	sort.Strings(out)
 	return out
 }

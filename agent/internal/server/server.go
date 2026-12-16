@@ -31,6 +31,7 @@ import (
 	"adguard-admin/agent/internal/selfupdate"
 	"adguard-admin/agent/internal/services"
 	"adguard-admin/agent/internal/sysinfo"
+	"adguard-admin/agent/internal/unbounddisc"
 )
 
 // Version is set by the build (ldflags) and read by /v1/info.
@@ -52,6 +53,10 @@ type Server struct {
 	Updater *selfupdate.Updater
 	// MgmtCerts holds the management identities (R6.2.6); nil on a build without them.
 	MgmtCerts *mgmtcert.Store
+	// UnboundDiscovery observes an existing Unbound (R6.3 C1, read-only); nil runs the real discovery. Tests replace it.
+	UnboundDiscovery func(context.Context) unbounddisc.Observation
+
+	unboundMu sync.Mutex
 
 	renewMu    sync.Mutex
 	pendingKey *ecdsa.PrivateKey
@@ -62,6 +67,7 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/info", s.info)
 	mux.HandleFunc("GET /v1/health", s.health)
+	mux.HandleFunc("GET /v1/resolver/unbound", s.unboundDiscovery)
 	mux.HandleFunc("PUT /v1/adguard", s.putRole("adguard"))
 	mux.HandleFunc("GET /v1/adguard", s.getRole("adguard"))
 	mux.HandleFunc("POST /v1/adguard/update", s.adguardUpdate)
@@ -652,4 +658,26 @@ func (s *Server) mgmtCertDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]bool{"removed": true})
+}
+
+// unboundDiscovery is the read-only observation of an existing Unbound (R6.3 C1). It takes no input at all: no path, command or
+// option comes from the request. One discovery runs at a time; a second request while one is running is refused, so a client cannot
+// pile up work on the host.
+func (s *Server) unboundDiscovery(w http.ResponseWriter, r *http.Request) {
+	if !s.unboundMu.TryLock() {
+		writeErr(w, http.StatusTooManyRequests, errors.New("a discovery is already running"))
+		return
+	}
+	defer s.unboundMu.Unlock()
+	if r.URL.RawQuery != "" {
+		writeErr(w, http.StatusBadRequest, errors.New("this endpoint takes no parameters"))
+		return
+	}
+	run := s.UnboundDiscovery
+	if run == nil {
+		run = func(ctx context.Context) unbounddisc.Observation {
+			return unbounddisc.Discover(ctx, unbounddisc.Env{Run: unbounddisc.Checked{Inner: s.Host.R}, Arch: runtime.GOARCH})
+		}
+	}
+	writeJSON(w, 200, run(r.Context()))
 }

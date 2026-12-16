@@ -1,0 +1,308 @@
+<script setup>
+// R6.3 C1: the Resolver (Unbound) tab. Read-only: it shows what discovery observed on the host. Nothing here adopts, installs,
+// configures, restarts or applies anything, and an existing installation is never presented as managed.
+import { ref, computed, onMounted } from 'vue'
+import api from '../api'
+import { fmtDateTime } from '../format'
+import { useAuth } from '../stores/auth'
+import { t } from '../i18n'
+import { stateLabel, checkRows, checkTone, supportLabel, mib, shortHash, SEVERITY_TONE, CHECK_LABEL } from '../utils/unbound'
+
+const props = defineProps({ serverId: { type: [Number, String], required: true } })
+const auth = useAuth()
+const data = ref(null)
+const error = ref('')
+const busy = ref(false)
+const showFiles = ref(false)
+
+async function load() {
+  try { data.value = (await api.get(`/servers/${props.serverId}/unbound`)).data; error.value = '' } catch (e) { error.value = e?.response?.data?.detail || String(e.message || e) }
+}
+async function discover() {
+  busy.value = true
+  try { data.value = (await api.post(`/servers/${props.serverId}/unbound/discover`)).data; error.value = '' } catch (e) { error.value = e?.response?.data?.detail || String(e.message || e) } finally { busy.value = false }
+}
+onMounted(load)
+
+const o = computed(() => data.value?.observation || null)
+const latest = computed(() => data.value?.latest || null)
+const meta = computed(() => data.value?.observation_meta || null)
+const state = computed(() => data.value?.config?.state || 'unknown')
+const staleBanner = computed(() => latest.value && latest.value.ok === false)
+
+const stateView = computed(() => { const s = stateLabel(state.value); return [t(s[0]), s[1]] })
+const STATE_HELP = {
+  discovered_unmanaged: 'Unbound is installed and running as the operator set it up. It is shown as found; nothing has been adopted or changed.',
+  not_installed: 'No Unbound binary, unit or configuration was found on this host.',
+  existing_unsupported: 'An Unbound exists, but not in a form this release can manage later (not a distribution package, no systemd, or an operating system outside the support matrix).',
+  unreachable: 'The agent on this host could not be reached, so nothing new was observed.',
+  unknown: 'This host has not been observed, or the agent could not provide an observation.',
+}
+
+const checks = computed(() => (o.value ? checkRows(o.value.checks).map((c) => ({ ...c, label: t(c.label), text: t(c.text) })) : []))
+const checkTone2 = checkTone
+const support = computed(() => data.value?.support || null)
+const supportView = computed(() => { const s = supportLabel(support.value?.status); return [t(s[0]), s[1]] })
+
+const yn = (v) => (v === 'yes' ? t('Yes') : v === 'no' ? t('No') : v || '—')
+const bool = (v) => (v ? t('Yes') : t('No'))
+const ROLE = { plain: 'Plain DNS', tls: 'DNS over TLS', control: 'Control', other: 'Other' }
+const listeners = computed(() => (o.value ? o.value.listeners : []))
+const cert = computed(() => (o.value && o.value.certificates.length ? o.value.certificates[0] : null))
+const sevOrder = SEVERITY_TONE
+const SEV = { error: 'Error', warning: 'Warning', info: 'Note' }
+const short = shortHash
+</script>
+
+<template>
+  <section class="ub" data-testid="ub-root" :aria-label="t('Resolver (Unbound)')">
+    <div v-if="error" class="ub-alert bad" role="alert" data-testid="ub-error">{{ error }}</div>
+
+    <div class="ub-head">
+      <div>
+        <h2>{{ t('Resolver (Unbound)') }}</h2>
+        <div class="ub-state">
+          <span :class="['pill', stateView[1]]" data-testid="ub-state">{{ stateView[0] }}</span>
+          <span class="muted" v-if="meta" data-testid="ub-observed">{{ t('Last observed {time}', { time: fmtDateTime(meta.observed_at) }) }}</span>
+          <span class="muted" v-else>{{ t('Not observed yet') }}</span>
+        </div>
+      </div>
+      <button v-if="auth.can('servers') && data?.actions?.discover" class="btn btn-primary" :disabled="busy" data-testid="ub-discover" @click="discover">
+        {{ busy ? t('Discovering…') : t('Discover now') }}
+      </button>
+    </div>
+
+    <p class="hint" data-testid="ub-state-help">{{ t(STATE_HELP[state] || STATE_HELP.unknown) }}</p>
+    <div class="ub-alert info" data-testid="ub-readonly">
+      <strong>{{ t('Read-only.') }}</strong> {{ t('Discovery looks at the host and changes nothing: no package, configuration, certificate, service, resolver or AdGuard Home setting is touched, and nothing is adopted or managed. Adoption and configuration are not available in this release.') }}
+    </div>
+
+    <div v-if="data && data.capability.status === 'not_listed'" class="ub-alert warn" data-testid="ub-capability">
+      {{ t('The agent on this host does not support Unbound discovery yet. Update the agent to observe Unbound.') }}
+    </div>
+    <div v-if="staleBanner" class="ub-alert warn" data-testid="ub-failed">
+      <strong>{{ t('The last attempt did not observe the host.') }}</strong> {{ latest.error }}
+      <span v-if="meta"> {{ t('Showing the last successful observation from {time}.', { time: fmtDateTime(meta.observed_at) }) }}</span>
+    </div>
+
+    <template v-if="o">
+      <!-- six separate statements: one passing says nothing about the others -->
+      <div class="ub-card">
+        <h3>{{ t('What was verified') }}</h3>
+        <p class="hint">{{ t('Each statement stands alone: one passing does not establish the others.') }}</p>
+        <ul class="ub-checks" data-testid="ub-checks">
+          <li v-for="c in checks" :key="c.key" :data-testid="`ub-check-${c.key}`">
+            <span :class="['pill', checkTone(c.status)]">{{ c.text }}</span>
+            <div><strong>{{ c.label }}</strong><div class="hint">{{ c.detail }}</div></div>
+          </li>
+        </ul>
+      </div>
+
+      <div class="ub-grid">
+        <div class="ub-card">
+          <h3>{{ t('Host and package') }}</h3>
+          <dl>
+            <dt>{{ t('Operating system') }}</dt><dd data-testid="ub-os">{{ o.host.pretty_name || `${o.host.os_id} ${o.host.version_id}` }} · {{ o.host.arch }}</dd>
+            <dt>{{ t('Unbound version') }}</dt><dd data-testid="ub-version">{{ o.package.version || '—' }}</dd>
+            <dt>{{ t('Package source') }}</dt>
+            <dd>{{ o.package.source === 'distribution_package' ? t('Distribution package') : o.package.source === 'binary_without_package' ? t('Binary without a distribution package') : t('None') }}</dd>
+            <dt>{{ t('Packages') }}</dt><dd>{{ (o.package.packages || []).map((p) => `${p.name} ${p.version}`).join(', ') || '—' }}</dd>
+            <dt>{{ t('Support level') }}</dt>
+            <dd v-if="support"><span :class="['pill', supportView[1]]" data-testid="ub-support">{{ supportView[0] }}</span>
+              <div class="hint" v-if="support.arch_status !== 'tested'">{{ t('Architecture {arch} has not been tested.', { arch: support.arch }) }}</div></dd>
+          </dl>
+          <details v-if="support && support.unverified.length" class="ub-details">
+            <summary>{{ t('Not verified on this platform') }}</summary>
+            <ul><li v-for="u in support.unverified" :key="u">{{ u }}</li></ul>
+          </details>
+        </div>
+
+        <div class="ub-card">
+          <h3>{{ t('Service') }}</h3>
+          <dl>
+            <dt>{{ t('Status') }}</dt><dd data-testid="ub-service">{{ o.service.active_state }}{{ o.service.sub_state ? ` (${o.service.sub_state})` : '' }}</dd>
+            <dt>{{ t('Starts at boot') }}</dt><dd>{{ o.service.unit_file_state || '—' }}</dd>
+            <dt>{{ t('Running since') }}</dt><dd>{{ o.service.active_enter_timestamp || '—' }}</dd>
+            <dt>{{ t('Unit file') }}</dt><dd class="mono">{{ o.service.fragment_path || '—' }}</dd>
+            <dt>{{ t('Unit overrides') }}</dt><dd>{{ o.service.drop_ins?.length ? o.service.drop_ins.join(', ') : t('None') }}</dd>
+            <dt>{{ t('Control interface') }}</dt>
+            <dd data-testid="ub-control">{{ o.control.enabled ? (o.control.reachable ? t('Available') : t('Not answering')) : t('Not enabled') }}<span v-if="o.control.interface" class="mono"> · {{ o.control.interface }}</span></dd>
+          </dl>
+        </div>
+      </div>
+
+      <div class="ub-card">
+        <h3>{{ t('Listening sockets') }}</h3>
+        <div class="table-wrap">
+          <table class="ub-table" data-testid="ub-listeners">
+            <thead><tr><th>{{ t('Address') }}</th><th>{{ t('Port') }}</th><th>{{ t('Transport') }}</th><th>{{ t('Use') }}</th><th>{{ t('Sockets') }}</th></tr></thead>
+            <tbody>
+              <tr v-for="l in listeners" :key="`${l.address}|${l.port}|${l.proto}`">
+                <td :data-label="t('Address')" class="mono">{{ l.address }}<span v-if="!l.loopback" class="pill warn" style="margin-left:6px">{{ t('not loopback') }}</span></td>
+                <td :data-label="t('Port')">{{ l.port }}</td>
+                <td :data-label="t('Transport')">{{ l.proto.toUpperCase() }}</td>
+                <td :data-label="t('Use')">{{ t(ROLE[l.role] || 'Other') }}</td>
+                <td :data-label="t('Sockets')">{{ l.sockets }}</td>
+              </tr>
+              <tr v-if="!listeners.length"><td colspan="5" class="muted">{{ t('No Unbound sockets were found.') }}</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="hint" v-if="o.settings.so_reuseport === 'yes' && o.settings.threads > 1">{{ t('Several sockets per address are expected: {n} worker threads with reuseport.', { n: o.settings.threads }) }}</p>
+      </div>
+
+      <div class="ub-grid">
+        <div class="ub-card">
+          <h3>{{ t('Resolver settings (as found)') }}</h3>
+          <dl data-testid="ub-settings">
+            <dt>{{ t('Plain DNS ports') }}</dt><dd>{{ (o.settings.plain_ports || []).join(', ') || '—' }}</dd>
+            <dt>{{ t('TLS ports') }}</dt><dd>{{ (o.settings.tls_ports || []).join(', ') || '—' }}</dd>
+            <dt>{{ t('Worker threads') }}</dt><dd>{{ o.settings.threads || '—' }}</dd>
+            <dt>{{ t('Message cache') }}</dt><dd>{{ mib(o.settings.msg_cache_bytes) }}</dd>
+            <dt>{{ t('RRset cache') }}</dt><dd>{{ mib(o.settings.rrset_cache_bytes) }}</dd>
+            <dt>{{ t('Prefetch') }}</dt><dd>{{ yn(o.settings.prefetch) }}<span v-if="o.settings.prefetch_key"> · {{ t('keys') }}: {{ yn(o.settings.prefetch_key) }}</span></dd>
+            <dt>{{ t('Serve expired') }}</dt><dd>{{ yn(o.settings.serve_expired) }}</dd>
+            <dt>{{ t('QNAME minimisation') }}</dt><dd>{{ yn(o.settings.qname_minimisation) }}</dd>
+            <dt>{{ t('Cache TTL (min / max)') }}</dt><dd>{{ o.settings.cache_min_ttl || '—' }} / {{ o.settings.cache_max_ttl || '—' }}</dd>
+            <dt>{{ t('Query logging') }}</dt><dd>{{ yn(o.settings.log_queries) }}</dd>
+          </dl>
+          <p class="hint">{{ t('These are the values found on the host. They are not compared with any default.') }}</p>
+        </div>
+
+        <div class="ub-card">
+          <h3>{{ t('DNSSEC') }}</h3>
+          <dl data-testid="ub-dnssec">
+            <dt>{{ t('Validator module') }}</dt><dd>{{ o.settings.dnssec.validator_module === 'present' ? t('Loaded') : o.settings.dnssec.validator_module === 'absent' ? t('Not loaded') : t('Unknown') }}</dd>
+            <dt>{{ t('Trust anchor file') }}</dt>
+            <dd class="mono">{{ o.settings.dnssec.auto_trust_anchor.path || o.settings.dnssec.trust_anchor_file || '—' }}
+              <div class="hint" v-if="o.settings.dnssec.auto_trust_anchor.path">{{ o.settings.dnssec.auto_trust_anchor.exists ? t('Present') : t('Missing') }} · {{ o.settings.dnssec.auto_trust_anchor.owner }}:{{ o.settings.dnssec.auto_trust_anchor.group }} {{ o.settings.dnssec.auto_trust_anchor.mode }} · {{ o.settings.dnssec.auto_trust_anchor.writable_by_unbound ? t('Unbound can update it (RFC 5011)') : t('Unbound may not be able to update it') }}</div></dd>
+            <dt>{{ t('Root hints') }}</dt>
+            <dd class="mono">{{ o.settings.dnssec.root_hints.path || t('Built in') }}<div class="hint" v-if="o.settings.dnssec.root_hints.path">{{ o.settings.dnssec.root_hints.exists ? t('Present') : t('Missing') }}</div></dd>
+          </dl>
+          <p class="hint">{{ t('A loaded validator and a trust anchor do not show that validation works. Discovery sends no DNS queries, so validation is not demonstrated here.') }}</p>
+        </div>
+      </div>
+
+      <div class="ub-card" v-if="cert" data-testid="ub-cert">
+        <h3>{{ t('TLS certificate (public metadata)') }}</h3>
+        <dl>
+          <dt>{{ t('Subject') }}</dt><dd class="mono">{{ cert.subject || '—' }}</dd>
+          <dt>{{ t('Issuer') }}</dt><dd class="mono">{{ cert.issuer || '—' }}<span v-if="cert.self_signed" class="pill neutral" style="margin-left:6px">{{ t('self-signed') }}</span></dd>
+          <dt>{{ t('Valid until') }}</dt>
+          <dd>{{ cert.parsed ? fmtDateTime(cert.not_after) : '—' }}
+            <span v-if="cert.parsed" :class="['pill', cert.expired ? 'bad' : cert.days_remaining < 30 ? 'warn' : 'ok']" data-testid="ub-cert-expiry">{{ cert.expired ? t('Expired') : t('{n} days left', { n: cert.days_remaining }) }}</span></dd>
+          <dt>{{ t('Names covered') }}</dt>
+          <dd data-testid="ub-cert-san">{{ [...(cert.dns_names || []).map((d) => 'DNS:' + d), ...(cert.ip_addresses || []).map((i) => 'IP:' + i)].join(', ') || '—' }}
+            <span v-if="cert.parsed" :class="['pill', cert.covers_loopback ? 'ok' : 'warn']">{{ cert.covers_loopback ? t('Covers 127.0.0.1 and ::1') : t('Does not list both loopback addresses') }}</span></dd>
+          <dt>{{ t('Fingerprint (SHA-256)') }}</dt><dd class="mono ub-fp">{{ cert.sha256_fingerprint || '—' }}</dd>
+          <dt>{{ t('Certificate file') }}</dt><dd class="mono">{{ cert.path }} · {{ cert.owner }}:{{ cert.group }} {{ cert.mode }}</dd>
+          <dt>{{ t('Key file') }}</dt>
+          <dd class="mono" data-testid="ub-key">{{ cert.key.path || '—' }}<span v-if="cert.key.exists"> · {{ cert.key.owner }}:{{ cert.key.group }} {{ cert.key.mode }}</span>
+            <span v-if="cert.key.exists" :class="['pill', cert.key.readable_by_unbound ? 'ok' : 'bad']" style="margin-left:6px">{{ cert.key.readable_by_unbound ? t('Readable by the unbound user') : t('Not readable by the unbound user') }}</span></dd>
+        </dl>
+        <p class="hint">{{ t('The private key is never opened or hashed, so whether it matches the certificate is not verified here. Only its file owner, mode and size are shown.') }}</p>
+        <div v-if="cert.problem" class="ub-alert warn">{{ cert.problem }}</div>
+        <div class="table-wrap" v-if="cert.tls.length">
+          <table class="ub-table" data-testid="ub-tls">
+            <thead><tr><th>{{ t('Probe') }}</th><th>{{ t('Result') }}</th><th>{{ t('Detail') }}</th></tr></thead>
+            <tbody>
+              <tr v-for="p in cert.tls" :key="p.address + p.port">
+                <td :data-label="t('Probe')" class="mono">{{ p.address }}:{{ p.port }}</td>
+                <td :data-label="t('Result')"><span :class="['pill', checkTone(p.status)]">{{ t(CHECK_LABEL[p.status] || 'Not checked') }}</span></td>
+                <td :data-label="t('Detail')">{{ p.detail }}<span v-if="p.tls_version"> · {{ p.tls_version }}</span><span v-if="p.status === 'pass' && p.served_matches_file"> · {{ t('the served certificate is the one on disk') }}</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="hint">{{ t('A passed probe shows that the agent could verify the certificate chain and the address against the system roots and the issuer found next to the certificate. It does not show that AdGuard Home trusts that issuer.') }}</p>
+      </div>
+
+      <div class="ub-card" data-testid="ub-boundaries">
+        <h3>{{ t('Ownership boundaries') }}</h3>
+        <ul class="ub-plain">
+          <li>{{ t('Everything on this page belongs to the operator. Nothing is managed by AdGuard Admin.') }}</li>
+          <li>{{ t('System resolver') }}: /etc/resolv.conf {{ o.system.resolv_conf === 'symlink' ? t('is a symlink to {target}', { target: o.system.resolv_conf_target }) : o.system.resolv_conf === 'file' ? t('is a regular file') : t('is missing') }}; systemd-resolved {{ o.system.systemd_resolved || '—' }}.</li>
+          <li v-if="o.system.policy_rc_d.exists">{{ t('A policy-rc.d file exists and would be preserved by any later installation step.') }}</li>
+        </ul>
+      </div>
+
+      <div class="ub-card" data-testid="ub-conflicts">
+        <h3>{{ t('Detected conflicts and notes') }}</h3>
+        <ul class="ub-plain" v-if="o.conflicts.length">
+          <li v-for="c in o.conflicts" :key="c.code + c.detail"><span :class="['pill', sevOrder[c.severity] || 'neutral']">{{ t(SEV[c.severity] || 'Note') }}</span> {{ c.detail }}</li>
+        </ul>
+        <p class="muted" v-else>{{ t('None found.') }}</p>
+      </div>
+
+      <div class="ub-card">
+        <h3>{{ t('Observed and desired configuration') }}</h3>
+        <div class="ub-two">
+          <div><strong>{{ t('Observed (from the host)') }}</strong><div class="hint">{{ t('Discovery hash') }}: <span class="mono" data-testid="ub-hash">{{ short(o.discovery_hash) }}</span></div></div>
+          <div><strong>{{ t('Desired (set by the operator)') }}</strong><div class="hint" data-testid="ub-desired">{{ data.config.desired ? '' : t('Nothing is set. Configuration cannot be set in this release.') }}</div></div>
+        </div>
+        <p class="hint">{{ t('A later release will show here the exact change an adoption would make, bound to the discovery hash, and will refuse it if the host has changed since.') }}</p>
+      </div>
+
+      <div class="ub-card">
+        <h3>{{ t('Configuration files') }}</h3>
+        <button class="btn btn-sm" type="button" :aria-expanded="showFiles" @click="showFiles = !showFiles">{{ showFiles ? t('Hide files') : t('Show {n} files', { n: o.config.files.length }) }}</button>
+        <div class="table-wrap" v-if="showFiles">
+          <table class="ub-table" data-testid="ub-files">
+            <thead><tr><th>{{ t('File') }}</th><th>{{ t('Owner') }}</th><th>{{ t('Mode') }}</th><th>{{ t('Size') }}</th><th>{{ t('Content hash') }}</th></tr></thead>
+            <tbody>
+              <tr v-for="f in o.config.files" :key="f.path">
+                <td :data-label="t('File')" class="mono">{{ f.path }}<div class="hint" v-if="f.note">{{ f.note }}</div></td>
+                <td :data-label="t('Owner')">{{ f.owner }}:{{ f.group }}</td><td :data-label="t('Mode')">{{ f.mode }}</td><td :data-label="t('Size')">{{ f.size }}</td>
+                <td :data-label="t('Content hash')" class="mono">{{ short(f.sha256) }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="hint">{{ t('Only file facts and a hash are shown, never the content of a configuration file.') }}</p>
+        <ul class="ub-plain" v-if="o.config.include_issues.length"><li v-for="i in o.config.include_issues" :key="i">{{ i }}</li></ul>
+      </div>
+    </template>
+    <p v-else-if="data && !error" class="muted" data-testid="ub-empty">{{ t('No observation yet. Use "Discover now" to look at this host.') }}</p>
+  </section>
+</template>
+
+<style scoped>
+.ub { display: flex; flex-direction: column; gap: 12px; }
+.ub-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.ub-head h2 { font-size: 18px; margin-bottom: 6px; }
+.ub-state { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ub-card { border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 16px; background: var(--surface, transparent); }
+.ub-card h3 { font-size: 14px; margin: 0 0 6px; }
+.ub-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px; }
+.ub-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+dl { display: grid; grid-template-columns: minmax(130px, 38%) 1fr; gap: 5px 12px; margin: 6px 0; font-size: 13.5px; }
+dt { color: var(--text-muted); }
+dd { margin: 0; overflow-wrap: anywhere; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
+.ub-fp { font-size: 11.5px; }
+.ub-checks { list-style: none; margin: 8px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 10px 16px; }
+.ub-checks li { display: flex; gap: 10px; align-items: flex-start; }
+.ub-checks .pill { flex: none; min-width: 86px; text-align: center; }
+.ub-plain { margin: 6px 0 0; padding-left: 18px; font-size: 13.5px; }
+.ub-plain li { margin: 3px 0; }
+.ub-details { margin-top: 6px; font-size: 13px; }
+.ub-alert { border-radius: var(--radius); padding: 9px 13px; font-size: 13.5px; border: 1px solid var(--border); }
+.ub-alert.info { background: var(--hover); }
+.ub-alert.warn { background: var(--amber-bg, var(--hover)); color: var(--amber-text, inherit); }
+.ub-alert.bad { background: var(--red-light); color: var(--red); }
+.pill { display: inline-block; padding: 2px 9px; border-radius: 20px; font-size: 12px; font-weight: 600; background: var(--hover); color: var(--text-muted); white-space: nowrap; }
+.pill.ok { background: var(--green-light); color: var(--green-dark); }
+.pill.bad { background: var(--red-light); color: var(--red); }
+.pill.warn { background: var(--amber-bg, var(--hover)); color: var(--amber-text, var(--text-muted)); }
+.pill.neutral { background: var(--hover); color: var(--text); border: 1px solid var(--border); }
+.ub-table th, .ub-table td { padding: 6px 10px; }
+@media (max-width: 720px) {
+  dl { grid-template-columns: 1fr; gap: 0; }
+  dt { margin-top: 6px; }
+  .ub-table thead { display: none; }
+  .ub-table, .ub-table tbody, .ub-table tr, .ub-table td { display: block; }
+  .ub-table tr { border-top: 1px solid var(--border); padding: 6px 0; }
+  .ub-table td { border: 0; padding: 3px 4px; }
+  .ub-table td::before { content: attr(data-label) ': '; color: var(--text-muted); font-size: 12px; }
+}
+</style>

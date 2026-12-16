@@ -543,6 +543,47 @@ class Agent(SQLModel, table=True):
 
 
 # --------------------------------------------------------------------------- #
+# Unbound resolver (R6.3 C1: read-only discovery; no managed role yet)
+# --------------------------------------------------------------------------- #
+class UnboundConfig(SQLModel, table=True):
+    """What the manager knows about the Unbound on one DNS server, apart from what it saw.
+
+    The three parts are kept apart on purpose. ``state`` is the manager's reading of the latest discovery. ``desired`` is what the
+    operator asked for and is never written in C1 (it stays null; there is no endpoint that sets it). ``managed`` says whether the
+    manager runs the role, and discovery never changes it: an existing installation stays unmanaged until a later checkpoint's
+    explicit, previewed, hash-bound adoption.
+    """
+    id: Optional[int] = Field(default=None, primary_key=True)
+    server_id: int = Field(foreign_key="server.id", unique=True, index=True)
+    # not_installed | discovered_unmanaged | existing_unsupported | unreachable | unknown   (reserved for later checkpoints:
+    # adopted_fragment | managed; nothing in C1 can set them)
+    state: str = "unknown"
+    managed: bool = False
+    desired: Optional[dict] = Field(default=None, sa_type=JSON)
+    desired_hash: Optional[str] = None
+    # The discovery hash of the latest successful observation: what a later approval would be bound to.
+    observed_hash: Optional[str] = None
+    last_observed_at: Optional[datetime] = None
+    created_at: datetime = Field(default_factory=utcnow)
+    updated_at: datetime = Field(default_factory=utcnow)
+
+
+class UnboundObservation(SQLModel, table=True):
+    """One discovery attempt. ``payload`` is the sanitized observation, never the raw agent answer; a failed attempt has only ``error``."""
+    id: Optional[int] = Field(default=None, primary_key=True)
+    server_id: int = Field(foreign_key="server.id", index=True)
+    observed_at: datetime = Field(default_factory=utcnow, index=True)
+    ok: bool = False
+    state: str = "unknown"
+    reason: str = ""
+    discovery_hash: Optional[str] = None
+    agent_version: Optional[str] = None
+    actor: str = ""
+    payload: Optional[dict] = Field(default=None, sa_type=JSON)
+    error: Optional[str] = None
+
+
+# --------------------------------------------------------------------------- #
 # Load balancers (dnsdist in front of a zone's AdGuard servers)
 # --------------------------------------------------------------------------- #
 class LoadBalancer(SQLModel, table=True):

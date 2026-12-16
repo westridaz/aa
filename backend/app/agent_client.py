@@ -78,6 +78,10 @@ class AgentClient:
     async def health(self) -> dict:
         return await self._request("GET", "/v1/health")
 
+    async def unbound_discovery(self) -> dict:
+        """The read-only observation of an existing Unbound (R6.3 C1). It takes no parameters; nothing here can select a path or a command."""
+        return await self._request("GET", "/v1/resolver/unbound")
+
     # ---- roles ----------------------------------------------------------- #
     # The agent routes roles with hyphens (/v1/ipvs-backend) while its role names use underscores (ipvs_backend, which is
     # what /v1/info lists). Both spellings are accepted here, so a role name taken from /v1/info can be used as it is.

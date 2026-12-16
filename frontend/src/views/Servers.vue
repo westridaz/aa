@@ -457,6 +457,7 @@ onBeforeUnmount(() => unsubscribe && unsubscribe())
             <td class="row-actions">
               <button class="btn btn-sm" @click="openUi(s)">{{ t('Open UI') }}</button>
               <ActionMenu>
+                <router-link v-if="s.agent_id" class="menu-item" :to="{ path: `/servers/${s.id}`, query: { tab: 'resolver' } }">{{ t('Resolver (Unbound)') }}</router-link>
                 <button class="menu-item" @click="openUi(s)">{{ t('Open UI (embedded)') }}</button>
                 <button class="menu-item" @click="openTab(s)">{{ t('Open UI in new tab') }} ↗</button>
                 <button class="menu-item" @click="test(s)">{{ t('Test connection') }}</button>

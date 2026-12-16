@@ -414,9 +414,27 @@ s_systemd() {
   say "disable --now to leave a clean state"; systemctl disable --now unbound >/dev/null 2>&1
 }
 
+s_distro() {
+  say "os-release"; grep -E '^(ID|VERSION_ID|VERSION_CODENAME|PRETTY_NAME)=' /etc/os-release; dpkg --print-architecture; dpkg --print-foreign-architectures
+  say "candidate packages (R6.3 C1: real package evidence for the distribution matrix)"
+  for p in unbound unbound-anchor unbound-host libunbound8 dns-root-data; do printf '%s: ' $p; apt-cache policy $p 2>/dev/null | awk '/Candidate:/{print $2}' | head -1; done
+  say "unbound dependencies and recommendations"; apt-cache depends unbound 2>/dev/null | grep -E 'Depends|Recommends|Suggests'
+  install_quiet
+  say "installed set"; unbound_pkgs; command -v unbound unbound-checkconf unbound-control unbound-anchor 2>&1
+  say "trust anchor provisioning by the package"; ls -l /var/lib/unbound/ /usr/share/dns/ 2>&1; dpkg -S /var/lib/unbound/root.key 2>&1; dpkg -S /usr/share/dns/root.key 2>&1
+  grep -rn "auto-trust-anchor-file\|trust-anchor-file\|root-hints" /etc/unbound 2>/dev/null
+  say "shipped configuration includes"; ls -l /etc/unbound /etc/unbound/unbound.conf.d 2>&1
+  say "service state straight after a plain install"; if [ "$SYSTEMD" = 1 ]; then systemctl is-enabled unbound 2>&1; systemctl is-active unbound 2>&1; systemctl show unbound -p MainPID -p ActiveEnterTimestamp -p FragmentPath -p DropInPaths 2>&1; else echo "no systemd as PID 1 here"; fi
+  listeners | grep -i unbound
+  say "unbound-checkconf on the shipped configuration"; unbound-checkconf 2>&1 | tail -3
+  say "the read-only commands the C1 discovery uses, as they answer on this distribution"
+  dpkg-query -W -f='${Package} ${Version}\n' unbound unbound-anchor 'libunbound*' dns-root-data unbound-host 2>&1 | head
+  dpkg -S /usr/sbin/unbound 2>&1; unbound-checkconf -o port /etc/unbound/unbound.conf 2>&1; unbound-checkconf -o interface /etc/unbound/unbound.conf 2>&1
+}
+
 tools
 want env && emit env s_env && cat "$OUT/env.txt"
-for s in install locks pkgfiles dups stage reload dnssec internet_dnssec dot rollback apparmor systemd; do
+for s in distro install locks pkgfiles dups stage reload dnssec internet_dnssec dot rollback apparmor systemd; do
   if want $s; then emit $s s_$s; echo; echo "=================== SECTION $s"; cat "$OUT/$s.txt"; fi
 done
 echo "=================== DONE"

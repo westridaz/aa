@@ -19,6 +19,7 @@ KEEP_DAYS = 365
 KEEP_MAX = 50_000
 
 ACTIONS = {
+    "unbound.discover": "Ran a read-only Unbound discovery on a server",
     "encrypted.authorize": "Authorized an encrypted DNS protocol",
     "encrypted.revoke": "Revoked an encrypted DNS authorization",
     "encrypted.config": "Changed a zone's encrypted DNS settings",
