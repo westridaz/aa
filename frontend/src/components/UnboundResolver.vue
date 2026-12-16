@@ -9,7 +9,7 @@ import api from '../api'
 import { fmtDateTime } from '../format'
 import { useAuth } from '../stores/auth'
 import { t } from '../i18n'
-import { stateLabel, MANAGED_LABEL, checkRows, checkTone, supportLabel, mib, shortHash, SEVERITY_TONE, CHECK_LABEL } from '../utils/unbound'
+import { stateLabel, MANAGED_LABEL, installPhase, checkRows, checkTone, supportLabel, mib, shortHash, SEVERITY_TONE, CHECK_LABEL } from '../utils/unbound'
 
 const props = defineProps({ serverId: { type: [Number, String], required: true } })
 const route = useRoute()
@@ -36,10 +36,16 @@ const o = computed(() => data.value?.observation || null)
 const latest = computed(() => data.value?.latest || null)
 const meta = computed(() => data.value?.observation_meta || null)
 const state = computed(() => data.value?.config?.state || 'unknown')
+const instPhase = ref('off')
 const managed = computed(() => state.value === 'managed' || !!data.value?.config?.managed)
 const staleBanner = computed(() => latest.value && latest.value.ok === false)
 
-const stateView = computed(() => { const s = managed.value ? MANAGED_LABEL : stateLabel(state.value); return [t(s[0]), s[1]] })
+// While an installation is under way the header says so, instead of repeating what discovery saw before it started.
+const IN_FLIGHT = ['installing', 'not_verified', 'retrying', 'failed']
+const stateView = computed(() => {
+  const s = managed.value ? MANAGED_LABEL : IN_FLIGHT.includes(instPhase.value) ? installPhase(instPhase.value) : stateLabel(state.value)
+  return [t(s[0]), s[1]]
+})
 const STATE_HELP = {
   discovered_unmanaged: 'Unbound is installed and running as the operator set it up. It is shown as found; nothing has been adopted or changed.',
   not_installed: 'No Unbound binary, unit or configuration was found on this host.',
@@ -72,7 +78,7 @@ const short = shortHash
       <div>
         <h2>{{ t('Resolver (Unbound)') }}</h2>
         <div class="ub-state">
-          <span :class="['pill', stateView[1]]" data-testid="ub-state">{{ stateView[0] }}</span>
+          <span v-if="data" :class="['pill', stateView[1]]" data-testid="ub-state">{{ stateView[0] }}</span>
           <span class="muted" v-if="meta" data-testid="ub-observed">{{ t('Last observed {time}', { time: fmtDateTime(meta.observed_at) }) }}</span>
           <span class="muted" v-else>{{ t('Not observed yet') }}</span>
         </div>
@@ -98,12 +104,12 @@ const short = shortHash
       <span v-if="meta"> {{ t('Showing the last successful observation from {time}.', { time: fmtDateTime(meta.observed_at) }) }}</span>
     </div>
 
-    <nav class="seg ub-sections" role="tablist" :aria-label="t('Resolver sections')">
-      <button v-for="[k, label] in SUBS" :key="k" type="button" role="tab" class="seg-btn" :class="{ on: sub === k }" :aria-selected="sub === k"
+    <nav class="seg settings-tabs ub-sections" role="tablist" :aria-label="t('Resolver sections')">
+      <button v-for="[k, label] in SUBS" :key="k" type="button" role="tab" class="seg-btn wide" :class="{ on: sub === k }" :aria-selected="sub === k"
               :data-testid="`ub-sec-${k}`" @click="pickSub(k)">{{ t(label) }}</button>
     </nav>
 
-    <UnboundInstall v-if="sub === 'overview' && data?.agent_managed" :server-id="serverId" :discovery-state="state" @changed="load" />
+    <UnboundInstall v-if="sub === 'overview' && data?.agent_managed" :server-id="serverId" :discovery-state="state" @changed="load" @phase="instPhase = $event" />
 
     <template v-if="o">
       <!-- six separate statements: one passing says nothing about the others -->

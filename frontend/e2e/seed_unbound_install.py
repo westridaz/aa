@@ -53,6 +53,9 @@ def main(zone_id, patch):
         if variant == "load_balancer":
             s.add(LoadBalancer(name=f"{name}-lb", zone_id=zone_id, agent_id=agent.id))
         obs = seed_unbound.payload("reference" if variant == "existing" else "not_installed")
+        if variant != "existing":
+            # a host with nothing on it has nothing to have verified: every discovery statement is "not checked"
+            obs["checks"] = {k: {"status": "not_checked", "detail": "nothing is installed"} for k in obs["checks"]}
         s.add(UnboundObservation(server_id=server.id, ok=True, state=obs["state"], reason=obs["state_reason"], discovery_hash=obs["discovery_hash"],
                                  agent_version="0.6.0-rc1-dev.synthetic0000", actor="synthetic", payload=obs))
         cfg = UnboundConfig(server_id=server.id, state=obs["state"], managed=False, observed_hash=obs["discovery_hash"], last_observed_at=utcnow())

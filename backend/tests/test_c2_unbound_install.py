@@ -309,3 +309,14 @@ def test_columns_are_added_to_a_database_from_before_c2(tmp_path, monkeypatch):
     insp = inspect(eng)
     assert "unbound" in {c["name"] for c in insp.get_columns("provisioningtoken")}
     assert "install" in {c["name"] for c in insp.get_columns("unboundconfig")}
+
+
+def test_an_unqualified_platform_cannot_be_approved(client, admin_headers, session, host):
+    client.put(url(host), json={}, headers=admin_headers)
+    FakeAgent.status = agent_status(platform={"id": "debian", "version": "11", "arch": "amd64", "pretty": "Debian 11", "managed_install_supported": False})
+    session.expire_all()
+    import asyncio
+    asyncio.run(ui.drive_server(session, session.get(Server, host.id)))
+    r = client.post(url(host, "/approve"), json={"plan_hash": GOLDEN_DEFAULT_HASH}, headers=admin_headers)
+    assert r.status_code == 409 and "not qualified" in r.json()["detail"]
+    assert FakeAgent.puts == []

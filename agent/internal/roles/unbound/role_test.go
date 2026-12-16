@@ -24,7 +24,9 @@ func withMatrix(t *testing.T, rows ...Support) {
 	t.Cleanup(func() { Matrix = old })
 }
 
-func supported() Support { return Support{Platform: testPlatform, Managed: true, Evidence: "test"} }
+func supported() Support {
+	return Support{Platform: testPlatform, Managed: true, Tier: TierRealVM, Evidence: "test"}
+}
 
 const simOK = `NOTE: This is only a simulation!
 Inst libunbound8 (1.24.2-1ubuntu2.4 Ubuntu:26.04/resolute-updates [amd64])
@@ -793,4 +795,42 @@ func TestStatusNeverContainsSecrets(t *testing.T) {
 		}
 	}
 	_ = fmt.Sprint()
+}
+
+// The matrix only ever says "managed" for a platform shown to work in a real virtual machine, and only for amd64: nothing that was
+// tested in a container, or not at all (arm64, armhf, other releases), may be installed on.
+func TestMatrixOnlyHoldsRealMachineEvidence(t *testing.T) {
+	orig := Matrix
+	if len(orig) == 0 {
+		t.Skip()
+	}
+	for _, s := range orig {
+		if !s.Managed || s.Tier != TierRealVM || s.Platform.Arch != "amd64" || s.Evidence == "" {
+			t.Errorf("row %+v is not real-machine amd64 evidence", s)
+		}
+	}
+	for _, p := range []Platform{{ID: "ubuntu", Version: "26.04", Arch: "arm64"}, {ID: "ubuntu", Version: "26.04", Arch: "arm"}, {ID: "debian", Version: "11", Arch: "amd64"},
+		{ID: "ubuntu", Version: "25.10", Arch: "amd64"}, {ID: "fedora", Version: "41", Arch: "amd64"}} {
+		if _, ok := SupportFor(p); ok {
+			t.Errorf("%v must not be supported", p)
+		}
+	}
+	for _, p := range []Platform{{ID: "ubuntu", Version: "26.04", Arch: "amd64"}, {ID: "debian", Version: "13", Arch: "amd64"}} {
+		if _, ok := SupportFor(p); !ok {
+			t.Errorf("%v is qualified and must be listed", p)
+		}
+	}
+}
+
+func TestContainerEvidenceCannotMakeAPlatformManaged(t *testing.T) {
+	orig := Matrix
+	defer func() { Matrix = orig }()
+	p := Platform{ID: "ubuntu", Version: "26.04", Arch: "amd64"}
+	Matrix = []Support{{Platform: p, Managed: true, Tier: TierContainer, Evidence: "container"}}
+	for _, r := range Refusals(Facts{Platform: p, Systemd: true, HasApt: true}, Settings{IPv6: "auto"}) {
+		if r.Code == "unsupported_platform" {
+			return
+		}
+	}
+	t.Fatal("a container-tier row must still be refused")
 }

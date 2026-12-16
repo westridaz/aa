@@ -204,6 +204,10 @@ def approve(session: Session, server: Server, given_hash: str, actor: str) -> Un
         raise Invalid(err)
     if plan is None:
         raise Invalid("The host has not reported its memory yet, so the plan cannot be computed. Try again in a moment.")
+    plat = (((cfg.install or {}).get("agent") or {}).get("platform")) or {}
+    if plat.get("managed_install_supported") is False:
+        raise Invalid(f"Managed installation is not qualified on {plat.get('pretty') or plat.get('id', '') + ' ' + plat.get('version', '')} "
+                      f"({plat.get('arch', '')}); nothing was approved.")
     if given_hash != plan["plan_hash"]:
         raise Invalid("The plan changed since it was shown. Review the current plan and approve again.")
     inst = dict(cfg.install)
@@ -274,6 +278,7 @@ def view(session: Session, server: Server) -> dict:
         "capability": {"name": CAP_INSTALL, "listed": CAP_INSTALL in caps},
         "intent": inst.get("intent"),
         "plan": plan, "plan_error": plan_error,
+        "platform": ((inst.get("agent") or {}).get("platform")),
         "approval": inst.get("approval"),
         "agent": inst.get("agent"),
         "checked_at": inst.get("checked_at"),

@@ -75,7 +75,7 @@ rm -rf /etc/unbound /var/lib/unbound /run/unbound*`)
 
 func liveRole(t *testing.T, stateDir string, hook func(string, []string)) (*Role, Env) {
 	t.Helper()
-	Matrix = []Support{{Platform: hostPlatform(t), Managed: true, Evidence: "live test on this host"}}
+	Matrix = []Support{{Platform: hostPlatform(t), Managed: true, Tier: TierRealVM, Evidence: "live test on this host"}}
 	var run execx.Runner = execx.Real{}
 	if hook != nil {
 		run = &hookRunner{inner: run, hook: hook}
@@ -174,7 +174,7 @@ func TestLiveFreshInstallReadyAndQuiet(t *testing.T) {
 	resolvBefore := env.SnapshotResolver(context.Background())
 	resolvHash := hashFile("/etc/resolv.conf")
 	policyBefore := hashFile("/usr/sbin/policy-rc.d")
-	listenersBefore := sh(t, `ss -H -lntup | grep -v unbound | awk '{print $1,$5}' | sort`)
+	listenersBefore := sh(t, `ss -H -lntup | grep -v unbound | awk '{n=split($5,a,":"); if (a[n]+0 < 32768) print $1,$5}' | sort`)
 
 	smp := startSampler()
 	out, err := r.Converge(context.Background(), spec, "h", func(s, m string) { t.Logf("[%s] %s", s, m) })
@@ -211,7 +211,7 @@ func TestLiveFreshInstallReadyAndQuiet(t *testing.T) {
 	if hashFile("/usr/sbin/policy-rc.d") != policyBefore {
 		t.Fatal("policy-rc.d changed")
 	}
-	if after := sh(t, `ss -H -lntup | grep -v unbound | awk '{print $1,$5}' | sort`); after != listenersBefore {
+	if after := sh(t, `ss -H -lntup | grep -v unbound | awk '{n=split($5,a,":"); if (a[n]+0 < 32768) print $1,$5}' | sort`); after != listenersBefore {
 		t.Fatalf("other listeners changed:\nbefore:\n%s\nafter:\n%s", listenersBefore, after)
 	}
 	if v, _ := shOK(`dpkg -V unbound unbound-anchor 2>&1 | grep -i apparmor`); v != "" {

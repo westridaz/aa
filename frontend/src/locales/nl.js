@@ -2390,4 +2390,9 @@ export default {
   'Unbound was installed by AdGuard Admin and every check passed.': 'Unbound is door AdGuard Admin geïnstalleerd en elke controle is geslaagd.',
   'Unbound can only be installed on a server managed by an agent.': 'Unbound kan alleen worden geïnstalleerd op een server die door een agent wordt beheerd.',
   'This host is a load balancer. Unbound is never installed on a dedicated load balancer.': 'Deze host is een load balancer. Unbound wordt nooit op een dedicated load balancer geïnstalleerd.',
+
+  // R6.3 C2: platform
+  'Platform': 'Platform',
+  'Qualified (real machine)': 'Gekwalificeerd (echte machine)',
+  'Not qualified': 'Niet gekwalificeerd',
 }

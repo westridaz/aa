@@ -14,7 +14,7 @@ const props = defineProps({
   // the manager's reading of the latest discovery: an installation is offered only when nothing was found on the host
   discoveryState: { type: String, default: 'unknown' },
 })
-const emit = defineEmits(['changed'])
+const emit = defineEmits(['changed', 'phase'])
 const auth = useAuth()
 const d = ref(null)
 const error = ref('')
@@ -49,6 +49,7 @@ watch(() => props.serverId, load)
 
 const isAdmin = computed(() => auth.isAdmin)
 const phase = computed(() => d.value?.phase || 'off')
+watch(phase, (p) => emit('phase', p), { immediate: true })
 const pv = computed(() => { const p = installPhase(phase.value); return [t(p[0]), p[1]] })
 const agentInstall = computed(() => d.value?.agent?.install || null)
 const steps = computed(() => installSteps(agentInstall.value, phase.value))
@@ -116,6 +117,9 @@ const STEP_TEXT = { done: 'Done', current: 'In progress', failed: 'Stopped', wai
           <dt>{{ t('Message cache') }}</dt><dd>{{ plan.settings.msg_cache_mib }} MiB</dd>
           <dt>{{ t('RRset cache') }}</dt><dd>{{ plan.settings.rrset_cache_mib }} MiB</dd>
           <dt>{{ t('IPv6 on ::1') }}</dt><dd>{{ plan.settings.ipv6 }}</dd>
+          <dt v-if="d.platform">{{ t('Platform') }}</dt>
+          <dd v-if="d.platform" data-testid="ui-platform">{{ d.platform.pretty || `${d.platform.id} ${d.platform.version}` }} · {{ d.platform.arch }}
+            <span :class="['pill', d.platform.managed_install_supported ? 'ok' : 'bad']">{{ d.platform.managed_install_supported ? t('Qualified (real machine)') : t('Not qualified') }}</span></dd>
           <dt>{{ t('Host memory') }}</dt><dd>{{ plan.host.mem_mib }} MiB · {{ plan.host.cpus }} CPU</dd>
           <dt>{{ t('DNSSEC test names') }}</dt><dd class="mono">{{ plan.verify.signed }} ({{ t('must validate') }}) · {{ plan.verify.bogus }} ({{ t('must be rejected') }})</dd>
           <dt>{{ t('Plan fingerprint') }}</dt><dd class="mono" data-testid="ui-hash">{{ shortHash(plan.plan_hash) }}</dd>
@@ -146,7 +150,7 @@ const STEP_TEXT = { done: 'Done', current: 'In progress', failed: 'Stopped', wai
       </div>
 
       <div class="ui-actions" v-if="isAdmin">
-        <button v-if="phase === 'awaiting_approval' && plan" class="btn btn-primary" :disabled="busy" data-testid="ui-approve" @click="approve">{{ t('Approve and install') }}</button>
+        <button v-if="phase === 'awaiting_approval' && plan" class="btn btn-primary" :disabled="busy || d.platform?.managed_install_supported === false" data-testid="ui-approve" @click="approve">{{ t('Approve and install') }}</button>
         <button v-if="phase === 'approval_stale' && plan" class="btn btn-primary" :disabled="busy" data-testid="ui-approve" @click="approve">{{ t('Approve the new plan') }}</button>
         <button v-if="['failed', 'retrying', 'not_verified'].includes(phase)" class="btn" :disabled="busy" data-testid="ui-retry" @click="retry">{{ t('Retry now') }}</button>
         <button v-if="['awaiting_approval', 'approval_stale', 'awaiting_capability'].includes(phase) && !started" class="btn" :disabled="busy" data-testid="ui-cancel" @click="cancel">{{ t('Cancel the request') }}</button>

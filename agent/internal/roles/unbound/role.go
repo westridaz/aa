@@ -150,7 +150,7 @@ func (r *Role) Status(ctx context.Context, spec any, c roles.Common) (any, error
 	}
 	sup, _ := SupportFor(f.Platform)
 	out["platform"] = map[string]any{"id": f.Platform.ID, "version": f.Platform.Version, "arch": f.Platform.Arch, "pretty": f.PrettyName,
-		"managed_install_supported": sup.Managed, "evidence": sup.Evidence}
+		"managed_install_supported": sup.Managed, "tier": string(sup.Tier), "evidence": sup.Evidence}
 	host := map[string]any{"cpus": runtime.NumCPU()}
 	if b, err := r.Env.read("/proc/meminfo"); err == nil {
 		host["mem_total_mib"] = meminfoMiB(b)

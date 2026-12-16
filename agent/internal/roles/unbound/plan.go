@@ -19,11 +19,26 @@ const (
 type Support struct {
 	Platform Platform
 	Managed  bool
+	Tier     Tier   // the strongest environment the platform was shown to work in (only TierRealVM may be Managed)
 	Evidence string // which test established it
 }
 
 // Matrix is the agent's authority on where it installs Unbound. It is filled only from workflow results (see the C2 document).
-var Matrix = []Support{}
+var Matrix = []Support{
+	rowQEMU("ubuntu", "26.04"),
+	rowQEMU("ubuntu", "24.04"),
+	rowQEMU("ubuntu", "22.04"),
+	rowQEMU("debian", "13"),
+	rowQEMU("debian", "12"),
+}
+
+// rowQEMU is a platform shown to work end to end in a QEMU guest with its own kernel and systemd, including a real reboot: fresh
+// install to ready, refusals, interrupted-install recovery, rollback, valid and invalid DNSSEC against a local signed zone, and
+// persistence across a reboot (workflow c2-unbound-live, job "qemu"). Only amd64 was run; every other architecture is refused.
+func rowQEMU(id, version string) Support {
+	return Support{Platform: Platform{ID: id, Version: version, Arch: "amd64"}, Managed: true, Tier: TierRealVM,
+		Evidence: "c2-unbound-live: QEMU guest (own kernel and systemd), full suite and real reboot, amd64"}
+}
 
 // SupportFor finds the row for a platform.
 func SupportFor(p Platform) (Support, bool) {
@@ -50,7 +65,7 @@ func Refusals(f Facts, s Settings) []Refusal {
 	if f.LoadBalancer {
 		add("load_balancer", "this host runs a load-balancer role; Unbound is not installed on dedicated load balancers")
 	}
-	if sup, ok := SupportFor(f.Platform); !ok || !sup.Managed {
+	if sup, ok := SupportFor(f.Platform); !ok || !sup.Managed || sup.Tier != TierRealVM {
 		add("unsupported_platform", "managed installation is not qualified on %s (%s)", f.Platform, f.PrettyName)
 	}
 	if !f.Systemd {
