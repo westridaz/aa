@@ -30,7 +30,7 @@ Three things were being conflated and are now reported separately by the agent:
 The manager (`upgrade_check.certificates_ready`) now judges the role by that evidence. It never forces availability and never
 ignores the role: a locked role, an expired certificate or a certificate-less role blocks with an accurate reason, and an
 agent that predates the change (no `ready` field) is judged from its reported certificate state, which is exactly the live
-shape of the stuck TEST-DNS upgrade. **The stuck upgrade reconciles after a manager-only update, with no agent reinstall.**
+shape of the stuck TEST-DNS upgrade. **CORRECTION (live result, 16 December 2026): an earlier version of this document predicted that the stuck upgrade would reconcile after a manager-only update. That prediction was wrong and is withdrawn.** The operation reported "The agent runs 0.6.0-rc1-dev.e1d66fefe51d, the upgrade record targets 0.6.0-rc1-dev.e1d66fefe51d, this manager ships 0.6.0-rc1-dev.971c77dafd5e." `_confirm_upgrade_if_verified` correctly requires both the running version and the upgrade target to equal the artifact the manager currently ships, and the manager update changed the shipped artifact. The old operation stayed until the operator ran the normal TEST agent update; the Active operations card then disappeared and all four hosts were online. The certificate-role fix is therefore **not** shown to have cleared that operation by itself. Artifact verification was not weakened, and must not be to clear an operation. Follow-up regression requirement (open): an installed-but-unconfirmed older artifact, when a newer manager ships a different artifact, needs a defined, tested outcome (for example an explicit, still artifact-verified "superseded: update to the shipped version" state) instead of a card that can only be cleared by the next update.
 Other dynamically activated roles were reviewed: `doh_gateway` already reports `ready`/`state` (it now also reports
 `authorized`); `admin_access` is always compiled in and judged by answering; DNS roles are not activation-gated.
 
@@ -119,7 +119,7 @@ The direct and VIP switches stay independent; the compact R6.2.5 layout is kept.
 Existing R6.2.4/R6.2.5 deployments keep **exactly** what they run: new columns default to `http`, no secure hop, no redirect;
 no CA is even created until something asks for HTTPS; no port, exposure or trust root changes. Migration is explicit:
 
-1. Update the manager (no change to management, DNS or any host). The R6.2.5 stuck upgrade confirms.
+1. Update the manager (no change to management, DNS or any host). Do not expect an older unconfirmed agent-upgrade operation to clear: it clears with the normal agent update (section 11).
 2. Update the agents (`admin-access.v2` appears). Directors and backends in any order: until **both ends** list it, an
    HTTPS/secure-hop zone is **Blocked** ("update it first. Nothing is downgraded to plaintext") and **nothing is sent**.
 3. Switch the zone (and/or backend LAN listener) to HTTPS in Settings; the authenticated hop is switched on with it. Identities
@@ -205,7 +205,7 @@ point-in-time probe, not a continuous monitor; the localhost probe identity (sec
 Deployment order: manager, then agents (directors and backends), then enable HTTPS in Settings. Expect management (not DNS) to
 be unavailable for a few seconds when a listener is replaced.
 
-1. Update the manager; confirm the TEST-DNS agent upgrade confirms without reinstalling anything.
+1. Update the manager, then the TEST agents; the stuck operation clears with the agent update (observed live, section 11).
 2. Update the TEST agents; confirm the Management tab no longer says "update it first".
 3. Enable HTTPS + authenticated hop for the TEST VIP and HTTPS for the backend; confirm Ready only after certificates and a
    handshake are reported; check `https://10.0.1.165:<port>` and `https://[2a02:a469:614a:1001::165]:<port>` with the CA trusted
@@ -217,3 +217,78 @@ be unavailable for a few seconds when a listener is replaced.
 7. **Still pending from R6.4**: live revocation of a trusted network on an established connection; management persistence through
    controlled agent and manager restarts; multi-director/multi-backend management failover. This checkpoint does not close them.
 8. Withdraw management, confirm `ss -lntp | grep -E ':(<ports>)\b'` prints nothing.
+
+## 11. Live acceptance, 16 December 2026 (focused; operator-controlled)
+
+Candidate: implementation `713199910d4f40dbdc6b250cff7b9d79834397cd` (documentation head `bdca125` before this checkpoint); manager image
+`ghcr.io/westridaz/aa@sha256:67996dff62ee25015137be64254eafa2b115fe1a0c4decb1a15d3b73aa5df7db`; agent `0.6.0-rc1-dev.971c77dafd5e`,
+source commit `a5a3a5a84b25652dfe73ffa3f273254e1bc3942e`. The pins, agent artifacts and checksums above are unchanged and immutable.
+Regression baseline (unchanged): CI `49683839610` 8/8, image build `49683839580`, release-security `49683839935` 4/4; backend 1,192;
+Go PASS 702, 0 FAIL; combined 1,894; frontend unit 55; browser e2e 57; acceptance self-test 31; total reported events and assertions 2,037.
+Security register unchanged: 48 acceptances, TEST-only; CVE-2026-91094 (dpkg) conditionally accepted for isolated TEST qualification
+only, **expires 15 January 2027**, not extended or broadened.
+
+Topology: TEST-LB 10.0.1.170 / 2a02:a469:614a:1001::170; TEST-DNS 10.0.1.175 / 2a02:a469:614a:1001::175; VIP 10.0.1.165 /
+2a02:a469:614a:1001::165; encrypted DNS name dns-test.fournine.cloud. Direct backend and VIP management: HTTPS TCP 9080; authenticated
+internal hop TCP 9081; HTTP redirect listeners TCP 9082 on backend and VIP; selected backend test-dns; automatic failover disabled.
+Trusted management networks: 10.0.100.0/24, 2a02:a469:614a:100::/64, 10.0.102.0/24, 2a02:a469:614a:102::/64.
+
+Evidence classes: **Live-measured** = command output captured by the operator; **Operator-reported** = observed and stated by the
+operator, no captured transcript; **Automated** = CI/implementation tests only; **Pending** = not yet exercised.
+
+| Area | Result | Class |
+|---|---|---|
+| Agent upgrade | Manager-only update did NOT clear the old TEST-DNS operation (see the correction in section 1); the normal TEST agent update did, and all four hosts reported online | Operator-reported |
+| Management CA trust and HTTPS access | Operator followed the CA procedure and reached all four HTTPS endpoints (direct and VIP, IPv4 and IPv6). Not an independently captured browser TLS transcript | Operator-reported |
+| Certificate status in the UI | Valid IPv4 and IPv6 SAN coverage, about 29 days validity, internal connection shown authenticated and encrypted | Operator-reported (UI) |
+| HTTP/HTTPS switching | Operator briefly switched back to HTTP and restored HTTPS successfully. A phone failure was attributed to its separate VLAN and is **not** treated as agent-level denial evidence | Operator-reported |
+| HTTP redirect (09:54:42 CET, Windows PowerShell curl) | VIP IPv4/IPv6 and direct backend IPv4/IPv6 each HTTP 308 to the correct HTTPS address, with `Cache-Control: no-store` and `Connection: close` | Live-measured |
+| Forged Host header (VIP IPv4, Host: example.com) | 308, `Location: https://10.0.1.165:9080/` | Live-measured, PASS |
+| POST to the VIP redirect listener | 405, `Allow: GET, HEAD`, points to HTTPS; the tested POSTs were not forwarded to AdGuard Home | Live-measured, PASS |
+| Untrusted source (KMS 10.0.10.30 / 2a02:a469:614a:30:250:56ff:fe8b:bce8) | Direct and VIP HTTPS over IPv4 and IPv6: TLS unexpected EOF / broken pipe; direct and VIP redirect over IPv4 and IPv6: empty reply. All eight attempts denied before any management content or redirect | Live-measured; denial from the tested addresses only, not a security assessment |
+| Plaintext to the hop (from director 10.0.1.170 to 10.0.1.175:9081) | `HTTP/1.0 400 Bad Request`, "Client sent an HTTP request to an HTTPS server": plaintext not accepted. Agent runtime evidence reports the hop authenticated and encrypted | Live-measured (plaintext test); runtime evidence |
+| DNS continuity (09:57:07 CET, KMS client, secure management and four redirect listeners on) | UDP 53, TCP 53, DoT 853 (6.0 / 6.6 ms), DoH 443 POST (6.5 / 6.1 ms), DoQ 853 (7.1 / 6.5 ms) all PASS on IPv4 and IPv6; encrypted queries verified CA and hostname, NOERROR, DNSSEC AD; TLS 1.3, HTTP/2, QUICv1; all ten IPVS services programmed, weight 1; `verify-services` exit 0. Single observed timings, not benchmarks | Live-measured |
+| DoH isolation | `/`, `/login.html`, `/control/status`, `/control/dns_info` on the DoH VIP over IPv4 and IPv6: all eight HTTP 404 | Live-measured, PASS for those paths |
+| Other unauthorized identities, cross-zone identity, expired/mismatched certificates, revoked identity, issuance refusal, no-fallback variants, rotation, last known good, failover selection | Covered by the Go and Python implementation tests and the real-AdGuard job | Automated only; **not exercised live** |
+
+Conclusion: the focused secure management functionality is live-tested successfully for the cases above. This is not full production
+qualification and does not close the production management-transport requirement or any of the ten formal release blockers.
+
+### Still unverified or incomplete (unchanged by this checkpoint)
+
+Established-connection trusted-network revocation; controlled agent and manager restart persistence; multi-director and multi-backend
+management failover; management certificate renewal, expiry and recovery lifecycle; additional unauthorized-identity and cross-zone live
+tests; secure management withdrawal and rollback on this candidate; the full production security assessment. The ten formal blockers (B2
+rollback/reboot; B5 fresh port-3000 provisioning; B8 DEV isolation; dual-stack encrypted interoperability; DoH external admin exposure;
+client identity; certificate renewal/generation race; multi-director/multi-backend HA; DoQ/QUIC limits; production security assessment)
+all remain open.
+
+### Health-check attribution (spec section 7), unchanged
+
+The dedicated readiness-probe client identity is still not implemented. The five-second readiness interval is unchanged and no
+statistics are estimated. It stays an optional future improvement requiring explicit management of reserved infrastructure client
+identities and safe interaction with AdGuard Home access settings.
+
+## 12. Recommended sequence for the remaining formal release blockers
+
+Order by what unblocks the others and what can invalidate earlier evidence; every step is a TEST checkpoint with its own live acceptance.
+
+1. **Close the R6.2.6 live gaps first (small, same candidate):** restart persistence, withdrawal/rollback, established-connection revocation,
+   certificate renewal/expiry/recovery, and the extra unauthorized and cross-zone identity cases. These reuse the existing TEST topology and
+   would otherwise leave every later test resting on unproven management recovery. Also fix the open installed-but-unconfirmed-artifact
+   regression (section 1) so the next agent change does not strand an operation again.
+2. **B2 rollback/reboot and B5 fresh port-3000 provisioning:** both are about recovering from, and starting from, a known state. Do them
+   next so every later test can reset the environment reliably.
+3. **Certificate renewal/generation race:** with a real renewal cycle available from step 1, test the race between generation change and
+   serving, then rerun the encrypted-DNS dual-stack checks after it.
+4. **Dual-stack encrypted interoperability and client identity:** needs stable certificates (step 3); then decide whether the reserved
+   readiness-probe identity (section 10 of the earlier part) is wanted, since it touches the same client-identity model.
+5. **DoH external admin exposure and DoQ/QUIC limits:** exposure tests from outside the trusted networks and network-path limits, once
+   identity and certificates are settled.
+6. **Multi-director / multi-backend HA (including management failover):** needs a second director and backend in TEST; run last among the
+   functional blockers because it multiplies every earlier case.
+7. **B8 DEV isolation:** a deliberate separation exercise against the existing DEV deployment, done with no development changes in flight.
+8. **Production security assessment:** last, against a frozen candidate, covering the TEST-only CVE acceptances (CVE-2026-91094 expires
+   15 January 2027 and must be resolved by a fixed package, not extended) and an independent review of the management and hop trust model.
+
+Each step ends with the regression baseline rerun and a documented live record; none is closed by automated tests alone.
