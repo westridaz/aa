@@ -97,7 +97,59 @@ certificate with a receiver, and (architecture only) a future per-host Unbound C
 
 ## 9. Qualification evidence
 
-RESULTS_PLACEHOLDER
+### 9.1 What was qualified
+
+| Item | Value |
+|---|---|
+| Tested implementation commit | `4e1e103dc532cf7d03c0186f30ba18b4bf8acaec` (C1 code, tests, docs). Pushed together with `1fd674a7e11a51bd5f50ed0b92d8b2f04b3102fe`, which changes only `release/AGENT_COMMIT` (the build refuses an image unless the stamp's `agent/` tree equals the built tree) |
+| CI | run `49804774258`: **8/8 jobs success** (backend tests, frontend build, agent tests, agent build amd64, arm64, arm, browser e2e, real AdGuard Home integration) |
+| Image build | run `49804774358`: success |
+| Release security | run `49804774108`: **4/4 jobs success**; **FIXABLE 0, RELEASE BLOCKERS 0, ACCEPTED FOR TEST ONLY 49** (unchanged: no acceptance added, CVE-2026-91094 and CVE-2026-119586 still expire 2027-01-15) |
+| C0 workflow (distribution evidence) | run `49804774324`: 16/16 jobs success |
+| Manager image | `ghcr.io/westridaz/aa@sha256:28df6d474033c9f5a1bcc3ceaebdaa2820c1c2f3dd0e0e872054cec67357ffda` |
+| Agent version | `0.6.0-rc1-dev.f25320a8b9a7` |
+| Agent source commit (`release/AGENT_COMMIT`) | `4e1e103dc532cf7d03c0186f30ba18b4bf8acaec` |
+| Agent source-tree hash | `f25320a8b9a7770decb524329bc519ce133601e3` (`git rev-parse HEAD:agent`) |
+| Toolchain | go1.26.12, 5 modules (unchanged set) |
+| Agent SHA-256, linux/amd64 | `69890bd717d3c5214ea63dc10defff0e3f2219b4bf91aa02432116695b38f79d` |
+| Agent SHA-256, linux/arm64 | `f2cfef1fe355bc70180a7095f80e3ec0912a510f85f49b9ae8f641f1ae90810f` |
+| Agent SHA-256, linux/arm | `58508b1a4690cd76146c6221d26e221b0d9ecc1c96a66b608e13a53407310283` |
+| `aa/main` | unchanged at `7f965a56673b7b967e66d7383a2ede9c54f8d722` |
+
+Superseded: the R6.2.7 candidate (image `fae884a8...`, agent `0.6.0-rc1-dev.1f8bd9f2f2f7`) remains the live-accepted TEST release; C1 does not
+replace it until the operator upgrades.
+
+### 9.2 Reconciled counts
+
+| Suite | R6.2.7 baseline | C1 | Change |
+|---|---|---|---|
+| Backend | 1,217 | **1,243** (0 skipped) | +26 (`tests/test_c1_unbound.py`) |
+| Go (PASS events, 0 FAIL) | 710 | **736** | +26 PASS events (new tests in `internal/unbounddisc` and `internal/server/unbound_test.go`, subtests included; the `TestMTLSPolicy` assertion is a changed test, not a new one); 2 skips |
+| Frontend unit | 55 | **63** | +8 (`utils/unbound.test.js`) |
+| Browser e2e | 68 | **72** | +4 (`e2e/unbound.e2e.mjs`) |
+| Acceptance self-test | 31 | 31 | unchanged |
+| **Total** | **2,081** | **2,145** | **+64**, nothing removed |
+
+The local sandbox could not complete `internal/dnsprobe` (QUIC tests run for tens of minutes there); every other Go package passed locally
+(445 top-level PASS, 0 FAIL) and the whole suite, including `dnsprobe`, with `-race`, passed in CI. That package is untouched by C1.
+
+### 9.3 Distribution evidence from the C0 workflow (new `distro` section)
+
+Ubuntu 26.04.1 LTS (resolute), amd64, in a container. Package set that a plain install of `unbound` pulls: `unbound`, **`unbound-anchor`**,
+**`libunbound8`** (all `1.24.2-1ubuntu2.4`) and `dns-root-data 2025080400build1` (a Recommends). `unbound-host` is a separate, uninstalled
+package; discovery treats its absence as normal. The package ships `/etc/unbound/unbound.conf` with includes `remote-control.conf` and
+`root-auto-trust-anchor-file.conf` (`auto-trust-anchor-file: /var/lib/unbound/root.key`); `/usr/share/dns/root.key`, `root.ds` and
+`root.hints` come from `dns-root-data`; `/var/lib/unbound/root.key` is created at install and owned by `unbound` (not by a package). The
+unit is `/usr/lib/systemd/system/unbound.service`, enabled after install (it was inactive in the container because the harness suppresses
+service start). `unbound-checkconf` accepts the shipped configuration. The operator's TEST-DNS lists fewer packages (`unbound` and
+`dns-root-data` only); the discovery code reads the package list it finds and assumes no particular set. The manager's support-matrix
+entry for 26.04 is deliberately left conservative in code (`reference_host`); promoting it needs a code change and belongs to C2.
+Ubuntu 22.04 and 24.04 and Debian 12 and 13 containers (with and without systemd) also ran, plus the two Ubuntu runner VMs.
+
+Still **not verified** and open before C2 installation qualification: Ubuntu 22.04 real-root DNSSEC; a local signed-zone DNSSEC harness;
+Debian installation behaviour with a real systemd (containers boot systemd, but CI containers are not a real host); ARM and armhf;
+reboot persistence; reliable certificate reload on Ubuntu 24.04. They are not reported as passed.
+
 
 ## 10. Screenshots (synthetic)
 

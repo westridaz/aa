@@ -37,6 +37,8 @@ export NPM=10.0.10.115
 # qualification, expiring 2027-01-15, and is NOT approved for production (docs/release/finding-register.json).
 # Superseded images: R6.1 177330493c25..., R6.1.1 5e01a5ac36ef..., R6.2 f1d93dfcf187..., R6.2.1 1b7e453f30d2..., R6.2.2 fe769ea1e002...,
 # R6.2.4 4181ae6ccf5c... R6.2.3 f8ed1d7d8eaec14b4f1e7f4537d34123bfa608b81c36f5a3264c670870986d1c.
+# R6.3 C1 CANDIDATE (read-only Unbound discovery; CI-qualified, NOT live-accepted; tested commit 4e1e103dc532cf7d03c0186f30ba18b4bf8acaec, image 28df6d47..., agent 0.6.0-rc1-dev.f25320a8b9a7, amd64 69890bd7..., arm64 f2cfef1f..., arm 58508b1a...).
+# The R6.2.7 pins below remain the last LIVE-ACCEPTED release; see docs/design/encrypted-dns-r63-c1.md for the C1 values.
 export AA_IMAGE=ghcr.io/westridaz/aa@sha256:fae884a89d6f3b570402a0b088ef8b67be5000ae33cfacff614f14c9e90ef2d5
 export AA_AGENT_VERSION=0.6.0-rc1-dev.1f8bd9f2f2f7
 export AA_COMMIT=a1e9041e5f0a6a743885fe01d0d7480f0436d5b5
