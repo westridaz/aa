@@ -666,6 +666,7 @@ for (const theme of ['light', 'dark']) {
         await tab(page, 'LAB', 'backends')
         const hc = page.getByTestId(`hc-${Z.LAB}`)
         await hc.waitFor()
+        await hc.getByTestId('hc-row-LAB-DNS-1').waitFor()   // the section renders before its data arrives
         const rows = hc.locator('tbody tr')
         assert.equal(await rows.count(), 4, 'only this zone\'s backends')
         const txt = (n) => hc.getByTestId(`hc-row-${n}`).innerText()
