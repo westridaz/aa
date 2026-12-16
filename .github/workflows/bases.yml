@@ -34,3 +34,13 @@ jobs:
             echo "sqlite3 executable: $(command -v sqlite3 || echo none)"
             dpkg -L libsqlite3-0 | grep -E "\.so" | head
             apt-get update -qq >/dev/null 2>&1 && apt-cache policy passwd libsqlite3-0 | grep -E "^[a-z]|Candidate|Installed" || echo "apt index not reachable"'
+      - name: candidate official python bases for the shadow-utils fix (R6.2.7)
+        run: |
+          set -uo pipefail
+          # Official tags on Debian 13 (trixie); the fix is passwd/login.defs >= 1:4.17.5-0+deb13u1.
+          for img in python:3.14-slim python:3.14-slim-trixie python:3.14.2-slim python:3.14.3-slim python:3.14-slim-bookworm python:3.15-rc-slim python:3-slim python:slim python:3.13-slim; do
+            if ! docker pull -q "$img" >/dev/null 2>&1; then echo "CAND $img not available"; continue; fi
+            d="$(docker image inspect "$img" --format '{{index .RepoDigests 0}}')"
+            info="$(docker run --rm "$img" sh -c 'echo "py=$(python -V 2>&1) debian=$(cat /etc/debian_version) passwd=$(dpkg-query -W -f="\${Version}" passwd 2>/dev/null) login.defs=$(dpkg-query -W -f="\${Version}" login.defs 2>/dev/null) sqlite=$(dpkg-query -W -f="\${Version}" libsqlite3-0 2>/dev/null)"')"
+            echo "CAND $img $d $info"
+          done
