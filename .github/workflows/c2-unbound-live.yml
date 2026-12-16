@@ -117,3 +117,4 @@ jobs:
         with: { name: live-test-binary, path: "${{ runner.temp }}/bin" }
       - run: chmod +x "$RUNNER_TEMP/bin/live.test"
       - run: bash docs/design/live-test/c2/qemu-vm.sh "${{ matrix.name }}" "${{ matrix.url }}" "$RUNNER_TEMP/bin/live.test" "$PWD"
+# (harness registered by this push)
