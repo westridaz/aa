@@ -25,3 +25,12 @@ jobs:
           echo "PY $(docker run --rm python:3.14-slim python -V)  debian $(docker run --rm python:3.14-slim cat /etc/debian_version)"
           echo "GO $(docker run --rm golang:1.26-alpine go version)"
           echo "NODE $(docker run --rm node:22-alpine node -v)"
+      - name: packages in the python base (R6.2.7)
+        run: |
+          set -euo pipefail
+          docker run --rm python:3.14-slim sh -c '
+            echo "os: $(. /etc/os-release; echo $PRETTY_NAME)"
+            dpkg-query -W -f="PKG \${Package} \${Version}\n" passwd login login.defs libsqlite3-0 util-linux mount perl-base 2>/dev/null || true
+            echo "sqlite3 executable: $(command -v sqlite3 || echo none)"
+            dpkg -L libsqlite3-0 | grep -E "\.so" | head
+            apt-get update -qq >/dev/null 2>&1 && apt-cache policy passwd libsqlite3-0 | grep -E "^[a-z]|Candidate|Installed" || echo "apt index not reachable"'
