@@ -137,7 +137,7 @@ func TestGenuinePortConflictsAreRefusedWithAnActionableError(t *testing.T) {
 				t.Fatal("the fingerprint must change when the port holder changes")
 			}
 			for _, c := range fake.Calls {
-				if c.Name == "systemctl" || c.Name == "docker" {
+				if (c.Name == "systemctl" || c.Name == "docker") && !strings.Contains(c.Joined(), "is-active") && !strings.Contains(c.Joined(), "inspect") {
 					t.Fatalf("a conflict must change nothing, but ran %s", c.Joined())
 				}
 			}
@@ -374,5 +374,50 @@ func TestInstallDirectoryBecomesPrivate(t *testing.T) {
 	r.securePermissions()
 	if fi, _ := os.Stat(dir); fi.Mode().Perm() != 0o700 {
 		t.Fatalf("mode %v", fi.Mode().Perm())
+	}
+}
+
+func TestContainerBridgesAreNotBindAddresses(t *testing.T) {
+	for name, want := range map[string]bool{"docker0": true, "br-1a2b3c": true, "veth9f": true, "virbr0": true, "cni0": true, "eth0": false, "ens160": false,
+		"bond0": false, "bond0.100": false, "wg0": false, "lo": false, "enp3s0": false, "brd0": false} {
+		if got := containerBridge(name); got != want {
+			t.Errorf("%s: %v want %v", name, got, want)
+		}
+	}
+	// the IPv6 table lists the interface too: a container bridge's address is dropped, a physical one kept
+	got := parseIfInet6("2a02a469614a10010000000000000200 02 40 00 80 eth0\n2a02a469614a10020000000000000001 05 40 00 80 docker0\n")
+	if len(got) != 1 || got[0].String() != "2a02:a469:614a:1001::200" {
+		t.Fatalf("%v", got)
+	}
+}
+
+func TestConflictStopsAnUnconfiguredInstanceButNeverAConfiguredOne(t *testing.T) {
+	dir := t.TempDir()
+	for _, configured := range []bool{false, true} {
+		fake := &execx.Fake{}
+		fake.Handler = func(name string, args []string) execx.Result {
+			if name == "ss" {
+				return execx.Result{Stdout: "udp UNCONN 0 0 0.0.0.0:53 0.0.0.0:* users:((\"dnsmasq\",pid=812,fd=4))\n"}
+			}
+			return execx.Result{}
+		}
+		r := quietRole(fake)
+		r.BareDir = dir
+		r.HostAddrs = addrs(t, stockHost...)
+		yaml := filepath.Join(dir, "AdGuardHome.yaml")
+		_ = os.Remove(yaml)
+		if configured {
+			_ = os.WriteFile(yaml, []byte("http:\n  address: 127.0.0.1:3000\n"), 0o600)
+		}
+		if r.Host.HasSystemd() { // only where systemd exists; the logic is the same, the check is the host's
+			r.closeUnconfiguredSetup(context.Background(), standalone())
+			stopped := false
+			for _, c := range fake.Calls {
+				stopped = stopped || c.Joined() == "systemctl stop AdGuardHome"
+			}
+			if stopped == configured {
+				t.Fatalf("configured=%v stopped=%v", configured, stopped)
+			}
+		}
 	}
 }

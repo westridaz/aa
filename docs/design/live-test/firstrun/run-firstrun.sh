@@ -10,7 +10,7 @@ echo "== host: $(. /etc/os-release; echo "$PRETTY_NAME") $(uname -m), kernel $(u
 echo "== systemd-resolved: $(systemctl is-active systemd-resolved) resolv.conf -> $(readlink -f /etc/resolv.conf)"
 ss -H -lntup | grep -E ':53 ' || true
 rc=0; : > /tmp/firstrun-summary.txt
-tests="TestFirstRunBesideTheStubOnAStockHost TestFirstRunRecoversTheHostLeftInTheSetupState TestFirstRunRefusesARealPortConflictAndRecovers TestFirstRunBindsTheIPVSVIPsHeldOnLoopback"
+tests="TestFirstRunBesideTheStubOnAStockHost TestFirstRunWithoutTheStubKeepsTheWildcard TestFirstRunRecoversTheHostLeftInTheSetupState TestFirstRunRefusesARealPortConflictAndRecovers TestFirstRunBindsTheIPVSVIPsHeldOnLoopback"
 for agh in "$@"; do
   ver=$("$agh" --version | sed 's/.*version //')
   for t in $tests; do

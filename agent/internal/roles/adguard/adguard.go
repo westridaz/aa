@@ -332,6 +332,9 @@ func (r *Role) Converge(ctx context.Context, spec any, hash string, report roles
 		plan, err := r.planDNSBinds(ctx, s)
 		if err != nil {
 			// Held, not retried every 30 seconds: the fingerprint includes who holds the DNS port, so it is tried again as soon as that changes.
+			if r.closeUnconfiguredSetup(ctx, s) {
+				err = fmt.Errorf("%w. The unconfigured AdGuard Home was stopped so its login-free setup page is not left open", err)
+			}
 			return roles.Outcome{}, roles.Deterministic(roles.ClassRejected, "dns_port", err)
 		}
 		if plan.Explicit {
@@ -361,6 +364,33 @@ func (r *Role) Converge(ctx context.Context, spec any, hash string, report roles
 type firstRunError struct{ msg string }
 
 func (e *firstRunError) Error() string { return e.msg }
+
+// closeUnconfiguredSetup stops an instance that is running but was never configured (the upstream installer starts it at once, so its setup page
+// is already open), and says whether it did. A configured instance is never touched.
+func (r *Role) closeUnconfiguredSetup(ctx context.Context, s *Spec) bool {
+	if s.InstallMethod == "docker" {
+		yamlPath, err := r.confVolumeYAML(ctx)
+		if err != nil {
+			return false
+		}
+		if _, err := os.Stat(yamlPath); err == nil {
+			return false
+		}
+		if _, _, err := r.Host.R.Run(ctx, "docker", "inspect", "-f", "{{.State.Running}}", ContainerName); err != nil {
+			return false
+		}
+		_, _, err = r.Host.R.Run(ctx, "docker", "stop", ContainerName)
+		return err == nil
+	}
+	if _, err := os.Stat(filepath.Join(r.BareDir, "AdGuardHome.yaml")); err == nil || !r.Host.HasSystemd() {
+		return false
+	}
+	if _, _, err := r.Host.R.Run(ctx, "systemctl", "is-active", "--quiet", UnitName); err != nil {
+		return false
+	}
+	_, _, err := r.Host.R.Run(ctx, "systemctl", "stop", UnitName)
+	return err == nil
+}
 
 // closeSetup stops an unconfigured instance, so its login-free setup page is not left open between attempts.
 func (r *Role) closeSetup(ctx context.Context, s *Spec) {

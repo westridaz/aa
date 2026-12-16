@@ -182,7 +182,7 @@ func systemAddrs() ([]netip.Addr, error) {
 	}
 	var out []netip.Addr
 	for _, i := range ifaces {
-		if i.Flags&net.FlagUp == 0 {
+		if i.Flags&net.FlagUp == 0 || containerBridge(i.Name) {
 			continue
 		}
 		addrs, err := i.Addrs()
@@ -201,7 +201,7 @@ func systemAddrs() ([]netip.Addr, error) {
 		out = append(out, parseIfInet6(string(raw))...)
 	} else {
 		for _, i := range ifaces {
-			if i.Flags&net.FlagUp == 0 {
+			if i.Flags&net.FlagUp == 0 || containerBridge(i.Name) {
 				continue
 			}
 			addrs, _ := i.Addrs()
@@ -224,7 +224,7 @@ func parseIfInet6(text string) []netip.Addr {
 	var out []netip.Addr
 	for _, line := range strings.Split(text, "\n") {
 		f := strings.Fields(line)
-		if len(f) != 6 || len(f[0]) != 32 {
+		if len(f) != 6 || len(f[0]) != 32 || containerBridge(f[5]) {
 			continue
 		}
 		raw, err := hex.DecodeString(f[0])
@@ -243,4 +243,15 @@ func parseIfInet6(text string) []netip.Addr {
 		out = append(out, ip)
 	}
 	return out
+}
+
+// containerBridge is an interface of a container or VM runtime (docker0, br-xxxx, veth, virbr0, cni0, flannel, calico...). Their addresses appear
+// when the runtime starts, which can be after AdGuard Home at boot, and nobody queries a DNS backend on them, so an explicit bind list leaves them out.
+func containerBridge(name string) bool {
+	for _, p := range []string{"docker", "br-", "veth", "virbr", "cni", "flannel", "cali", "cilium", "kube", "lxcbr", "lxdbr", "podman"} {
+		if strings.HasPrefix(name, p) {
+			return true
+		}
+	}
+	return false
 }

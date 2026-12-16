@@ -9,7 +9,7 @@ package adguard
 // TEST-UNBOUND with "listen udp 0.0.0.0:53: bind: address already in use". They need root, systemd and AGH_BIN (the pinned binary), change the host
 // (service, /opt/AdGuardHome, loopback addresses) and must NEVER run anywhere but on a throwaway runner VM or guest. One test per process, on a cleaned host.
 //
-//	FIRSTRUN_EXPECT_STUB=1  the host must have the systemd-resolved stub on 127.0.0.53:53 (stock Ubuntu); 0: it must not (stock Debian)
+//	FIRSTRUN_EXPECT_STUB=1  the host must have the systemd-resolved stub on 127.0.0.53:53 (stock Ubuntu); 0: it must not; any: either (Debian cloud images vary)
 //	FIRSTRUN_STATE          directory for the reboot test
 
 import (
@@ -83,7 +83,7 @@ func cleanHost(t *testing.T) {
 rm -rf /opt/AdGuardHome /etc/systemd/system/AdGuardHome.service /etc/systemd/system/AdGuardHome.service.d /etc/systemd/system/multi-user.target.wants/AdGuardHome.service
 systemctl daemon-reload
 ip addr del 10.99.99.53/32 dev lo 2>/dev/null; ip addr del fd99:99::53/128 dev lo 2>/dev/null
-pkill -f firstrun-blocker 2>/dev/null; true`)
+pkill -f "[f]irstrun-blocker" 2>/dev/null; true`)
 	time.Sleep(time.Second)
 }
 
@@ -286,7 +286,7 @@ func hostIPv4(t *testing.T) string {
 func TestFirstRunBesideTheStubOnAStockHost(t *testing.T) {
 	bin := requireHost(t)
 	cleanHost(t)
-	if expectStub() != stubPresent() {
+	if os.Getenv("FIRSTRUN_EXPECT_STUB") != "any" && expectStub() != stubPresent() {
 		t.Fatalf("host precondition: expected stub=%v but the systemd-resolved stub present=%v (ss: %s)", expectStub(), stubPresent(), sh(t, "ss -H -lntup | grep ':53 '"))
 	}
 	before := hostSnapshot(t)
@@ -325,11 +325,16 @@ func TestFirstRunBesideTheStubOnAStockHost(t *testing.T) {
 	if fi, err := os.Stat("/opt/AdGuardHome"); err != nil || fi.Mode().Perm() != 0o700 {
 		t.Fatalf("/opt/AdGuardHome must be 0700, got %v %v", fi, err)
 	}
-	if out := sh(t, "journalctl -u AdGuardHome --no-pager | grep -c 'permcheck: warning'"); out != "0" {
-		t.Logf("permcheck warnings in the journal before the first chmod take effect: %s", out)
+	warnings := func() string {
+		return sh(t, "journalctl -u AdGuardHome --no-pager | grep 'permcheck: warning' | wc -l")
 	}
-	if out := sh(t, "systemctl restart AdGuardHome; sleep 6; journalctl -u AdGuardHome --no-pager --since '-20s' | grep -c 'permcheck: warning'"); out != "0" {
-		t.Fatalf("AdGuard Home still warns about permissions after a restart: %s", out)
+	n0 := warnings()
+	t.Logf("permission warnings so far (the upstream installer starts AdGuard Home at 0755 before the agent can tighten it): %s; lines: %s", n0,
+		sh(t, "journalctl -u AdGuardHome --no-pager | grep 'permcheck: warning' | cut -c1-200"))
+	sh(t, "systemctl restart AdGuardHome; sleep 6")
+	if n1 := warnings(); n1 != n0 {
+		t.Fatalf("a start after the agent tightened /opt/AdGuardHome must not warn again: %s -> %s: %s", n0, n1,
+			sh(t, "journalctl -u AdGuardHome --no-pager | grep 'permcheck: warning' | tail -2 | cut -c1-200"))
 	}
 	pid = mainPID(t)
 	// retry safety: repeated reconciles must not restart, reconfigure or re-run the wizard
@@ -364,7 +369,7 @@ func TestFirstRunRecoversTheHostLeftInTheSetupState(t *testing.T) {
 	if stubPresent() {
 		// the old request, byte for byte what the previous agent sent: it must still fail on a real AdGuard Home here
 		resp, err := http.Post("http://127.0.0.1:3000/control/install/configure", "application/json",
-			strings.NewReader(`{"web":{"ip":"127.0.0.1","port":3000},"dns":{"ip":"0.0.0.0","port":53},"username":"admin","password":"`+livePassword+`"}`))
+			strings.NewReader(`{"web":{"ip":"0.0.0.0","port":3000},"dns":{"ip":"0.0.0.0","port":53},"username":"admin","password":"`+livePassword+`"}`))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -408,7 +413,7 @@ time.sleep(3600)
 PY
 nohup python3 /tmp/firstrun-blocker.py >/dev/null 2>&1 &
 sleep 2`, ip, ip))
-	t.Cleanup(func() { sh(t, "pkill -f firstrun-blocker") })
+	t.Cleanup(func() { sh(t, `pkill -f "[f]irstrun-blocker"`) })
 	if !strings.Contains(sh(t, "ss -H -lntup | grep ':53 '"), ip+":53") {
 		t.Fatal("the blocker is not listening")
 	}
@@ -416,6 +421,9 @@ sleep 2`, ip, ip))
 	_, err := r.Converge(context.Background(), liveSpec(), "h", report(t))
 	if err == nil {
 		t.Fatal("a genuine conflict must be refused")
+	}
+	if _, held := roles.AsDeterministic(err); !held {
+		t.Fatal("a conflict must be a held failure")
 	}
 	t.Logf("refused: %v", err)
 	for _, want := range []string{"port 53", ip, "python3", "already in use", "not changed"} {
@@ -428,7 +436,7 @@ sleep 2`, ip, ip))
 	}
 	mustHaveNoOpenSetupPage(t)
 	hostSnapshot(t).mustEqual(t, before, "during the refused attempt")
-	sh(t, "pkill -f firstrun-blocker; sleep 2")
+	sh(t, `pkill -f "[f]irstrun-blocker"; sleep 2`)
 	if _, err := r.Converge(context.Background(), liveSpec(), "h", report(t)); err != nil {
 		t.Fatalf("after the conflict is gone the same attempt must succeed: %v", err)
 	}
@@ -559,4 +567,26 @@ func parseAnswer(msg []byte) (dnsAnswer, error) {
 		return dnsAnswer{}, fmt.Errorf("not a DNS response (%d bytes)", len(msg))
 	}
 	return dnsAnswer{Rcode: int(msg[3] & 0x0f), Answers: int(binary.BigEndian.Uint16(msg[6:]))}, nil
+}
+
+// A host WITHOUT the resolver stub is unchanged by this work: the wildcard stays a wildcard. Real evidence needs a real host without the stub, so the
+// test stops systemd-resolved on the disposable host (and starts it again): never run it anywhere else.
+func TestFirstRunWithoutTheStubKeepsTheWildcard(t *testing.T) {
+	bin := requireHost(t)
+	cleanHost(t)
+	t.Cleanup(func() { sh(t, "systemctl start systemd-resolved 2>/dev/null; true") })
+	sh(t, "systemctl stop systemd-resolved.socket systemd-resolved 2>/dev/null; sleep 2") // a host that has no resolver service is already stub-free
+	if stubPresent() {
+		t.Fatal("the stub is still there")
+	}
+	installPinned(t, bin)
+	if _, err := liveRole().Converge(context.Background(), liveSpec(), "h", report(t)); err != nil {
+		t.Fatalf("%v\n%s", err, sh(t, "journalctl -u AdGuardHome --no-pager -n 30"))
+	}
+	if b := configuredBinds(t).DNSBindHosts; len(b) != 1 || b[0] != "0.0.0.0" {
+		t.Fatalf("without the stub the wildcard must be kept, got %v", b)
+	}
+	mustAnswer(t, "127.0.0.1")
+	mustAnswer(t, hostIPv4(t))
+	t.Logf("wildcard kept and answering on 127.0.0.1 and %s; AdGuard Home sockets: %v", hostIPv4(t), aghSockets())
 }
