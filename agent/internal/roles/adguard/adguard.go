@@ -45,6 +45,7 @@ type Spec struct {
 	WebBind       string   `json:"web_bind"`
 	WebPort       int      `json:"web_port"`
 	DNSBind       []string `json:"dns_bind"`
+	explicitBinds bool     // set by Converge when DNSBind was derived from a wildcard because of the resolver stub
 	DNSPort       int      `json:"dns_port"`
 	AdminUsername string   `json:"admin_username"`
 	AdminPassword string   `json:"admin_password"`
@@ -111,6 +112,10 @@ type Role struct {
 	WizardBase string
 	// Fetch downloads a URL (the native installer); tests replace it.
 	Fetch func(ctx context.Context, url string) ([]byte, error)
+	// HostAddrs lists the addresses assigned to this host (nil: the kernel's); tests replace it.
+	HostAddrs func() ([]netip.Addr, error)
+	// DropInDir is where the unit's ordering drop-in goes (a native install with explicit binds).
+	DropInDir string
 }
 
 // New builds a role with production defaults.
@@ -129,6 +134,7 @@ func New(h services.Host) *Role {
 			},
 		},
 		BareDir:     "/opt/AdGuardHome",
+		DropInDir:   "/etc/systemd/system/" + UnitName + ".service.d",
 		WaitTimeout: 90 * time.Second,
 		Sleep:       time.Sleep,
 		WizardBase:  WizardBase,
@@ -320,10 +326,49 @@ func (r *Role) Status(ctx context.Context, spec any, c roles.Common) (any, error
 // Converge brings the host to the spec.
 func (r *Role) Converge(ctx context.Context, spec any, hash string, report roles.Reporter) (roles.Outcome, error) {
 	s := spec.(*Spec)
-	if s.InstallMethod == "docker" {
-		return r.convergeDocker(ctx, s, hash, report)
+	if s.Enabled && !(s.InstallMethod == "docker" && s.Network == "bridge") {
+		// Bridge mode lets Docker do the binding. Everywhere else AdGuard Home binds itself, so a resolver stub on the DNS port
+		// (every stock Ubuntu Server) must be planned around before the first-run wizard is asked to bind anything.
+		plan, err := r.planDNSBinds(ctx, s)
+		if err != nil {
+			// Held, not retried every 30 seconds: the fingerprint includes who holds the DNS port, so it is tried again as soon as that changes.
+			return roles.Outcome{}, roles.Deterministic(roles.ClassRejected, "dns_port", err)
+		}
+		if plan.Explicit {
+			report("configuring", plan.Note)
+			c := *s
+			c.DNSBind, c.explicitBinds = plan.Binds, true
+			s = &c
+		}
 	}
-	return r.convergeBare(ctx, s, hash, report)
+	var out roles.Outcome
+	var err error
+	if s.InstallMethod == "docker" {
+		out, err = r.convergeDocker(ctx, s, hash, report)
+	} else {
+		out, err = r.convergeBare(ctx, s, hash, report)
+	}
+	var fe *firstRunError
+	if errors.As(err, &fe) {
+		// The first-run setup page answers on every address with no login. A failed attempt must not leave it open until the next one.
+		r.closeSetup(ctx, s)
+		err = roles.Deterministic(roles.ClassRejected, "first_run", fmt.Errorf("%w. The setup page was closed (AdGuard Home stopped) until the inputs change or you retry", err))
+	}
+	return out, err
+}
+
+// firstRunError marks a failure of the first-run wizard of an instance that is still unconfigured.
+type firstRunError struct{ msg string }
+
+func (e *firstRunError) Error() string { return e.msg }
+
+// closeSetup stops an unconfigured instance, so its login-free setup page is not left open between attempts.
+func (r *Role) closeSetup(ctx context.Context, s *Spec) {
+	if s.InstallMethod == "docker" {
+		_, _, _ = r.Host.R.Run(ctx, "docker", "stop", ContainerName)
+		return
+	}
+	_, _, _ = r.Host.R.Run(ctx, "systemctl", "stop", UnitName)
 }
 
 // ---------------------------------------------------------------- docker ----
@@ -642,6 +687,12 @@ func (r *Role) convergeBare(ctx context.Context, s *Spec, hash string, report ro
 		_, _, err := r.Host.R.Run(ctx, "systemctl", "stop", UnitName)
 		return roles.Outcome{Enabled: false}, err
 	}
+	r.securePermissions()
+	if s.explicitBinds {
+		if err := r.ensureNetworkOrdering(ctx); err != nil {
+			return roles.Outcome{}, err
+		}
+	}
 	yamlPath := filepath.Join(r.BareDir, "AdGuardHome.yaml")
 	if _, err := os.Stat(yamlPath); err != nil {
 		if err := r.bareFirstRun(ctx, s, report); err != nil {
@@ -684,6 +735,37 @@ func (r *Role) convergeBare(ctx context.Context, s *Spec, hash string, report ro
 			_, _, e := r.Host.R.Run(ctx, "systemctl", "start", UnitName)
 			return e
 		})
+}
+
+// networkOrdering is the unit drop-in for explicit binds: an address that is bound by number must already be assigned when AdGuard Home
+// starts at boot, so the service waits for the network to be configured (systemd-networkd or NetworkManager "online").
+const networkOrdering = `# Written by adguard-admin: AdGuard Home binds to this host's addresses by number, so it starts after the network is configured.
+[Unit]
+Wants=network-online.target
+After=network-online.target
+`
+
+func (r *Role) ensureNetworkOrdering(ctx context.Context) error {
+	path := filepath.Join(r.DropInDir, "10-adguard-admin-network.conf")
+	if have, err := os.ReadFile(path); err == nil && string(have) == networkOrdering {
+		return nil
+	}
+	if err := os.MkdirAll(r.DropInDir, 0o755); err != nil {
+		return fmt.Errorf("create %s: %w", r.DropInDir, err)
+	}
+	if err := os.WriteFile(path, []byte(networkOrdering), 0o644); err != nil {
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	_, _, err := r.Host.R.Run(ctx, "systemctl", "daemon-reload")
+	return err
+}
+
+// securePermissions makes the native install directory private. The upstream installer creates it 0755 and AdGuard Home (which runs as
+// root here) warns "found unexpected permissions ... want=0700" on every start; it holds the password hash and the API settings.
+func (r *Role) securePermissions() {
+	if fi, err := os.Stat(r.BareDir); err == nil && fi.IsDir() && fi.Mode().Perm()&0o077 != 0 {
+		_ = os.Chmod(r.BareDir, 0o700)
+	}
 }
 
 // bareFirstRun starts a freshly installed service and runs its wizard. The
@@ -923,7 +1005,11 @@ func (r *Role) wizardOrVerify(ctx context.Context, s *Spec, setupBase, finalBase
 	if status == 200 {
 		st, body, err := r.do(ctx, http.MethodPost, setupBase+"/control/install/configure", nil, configure)
 		if err == nil && st >= 400 {
-			return "", fmt.Errorf("first-run configuration rejected: HTTP %d %s", st, strings.TrimSpace(string(body)))
+			msg := fmt.Sprintf("first-run configuration rejected: HTTP %d %s", st, strings.TrimSpace(string(body)))
+			if strings.Contains(string(body), "address already in use") {
+				msg += " (another program holds the DNS port; `ss -lntup | grep ':53 '` shows which. systemd-resolved alone is handled automatically)"
+			}
+			return "", &firstRunError{msg: msg}
 		}
 		// The server restarts onto its configured address; give it a moment.
 		r.Sleep(3 * time.Second)

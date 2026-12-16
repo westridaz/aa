@@ -1,0 +1,77 @@
+name: R6.3 C2 first-run AdGuard Home provisioning (real AdGuard Home, stock systemd hosts)
+
+# Run by hand (workflow_dispatch) or by a push that changes this file. Everything happens on disposable runner VMs and QEMU guests: a REAL pinned AdGuard
+# Home release is installed as a real systemd service and taken from its unconfigured first-run state to a working resolver by the agent's own code,
+# on hosts with the stock systemd-resolved stub (Ubuntu) and without it (Debian). The tests are behind the `aghfirstrun` build tag. Nothing touches a TEST
+# or production host and nothing is published. Only the QEMU jobs reboot.
+on:
+  workflow_dispatch:
+    inputs:
+      jobs:
+        description: "which jobs to run: all, native or qemu"
+        default: all
+  push:
+    branches: ["testing/**"]
+    paths: [".github/workflows/firstrun-live.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: agent/GO_VERSION
+          cache-dependency-path: agent/go.sum
+      - name: compile the first-run tests (static, no cgo)
+        working-directory: agent
+        run: CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -tags aghfirstrun -o "$RUNNER_TEMP/firstrun.test" ./internal/roles/adguard
+      - uses: actions/upload-artifact@v4
+        with: { name: firstrun-test-binary, path: "${{ runner.temp }}/firstrun.test", retention-days: 3 }
+
+  native:
+    name: "${{ matrix.os }} (runner VM, real systemd, stock resolver stub)"
+    if: ${{ github.event_name == 'push' || inputs.jobs == 'all' || inputs.jobs == 'native' }}
+    needs: build
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: firstrun-test-binary, path: "${{ runner.temp }}/bin" }
+      - run: bash .github/scripts/fetch_adguardhome.sh
+      - name: first-run provisioning tests (real AdGuard Home, current and legacy)
+        timeout-minutes: 45
+        run: |
+          chmod +x "$RUNNER_TEMP/bin/firstrun.test"
+          sudo bash docs/design/live-test/firstrun/run-firstrun.sh "$RUNNER_TEMP/bin/firstrun.test" 1 "$AGH_BIN_CURRENT" "$AGH_BIN_LEGACY"
+
+  qemu:
+    name: "${{ matrix.name }} (QEMU guest, own kernel and systemd, real reboot)"
+    if: ${{ github.event_name == 'push' || inputs.jobs == 'all' || inputs.jobs == 'qemu' }}
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: ubuntu-26.04, stub: 1, url: "https://cloud-images.ubuntu.com/resolute/current/resolute-server-cloudimg-amd64.img" }
+          - { name: ubuntu-24.04, stub: 1, url: "https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img" }
+          - { name: ubuntu-22.04, stub: 1, url: "https://cloud-images.ubuntu.com/jammy/current/jammy-server-cloudimg-amd64.img" }
+          - { name: debian-13, stub: 0, url: "https://cloud.debian.org/images/cloud/trixie/latest/debian-13-genericcloud-amd64.qcow2" }
+          - { name: debian-12, stub: 0, url: "https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-genericcloud-amd64.qcow2" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: firstrun-test-binary, path: "${{ runner.temp }}/bin" }
+      - run: bash .github/scripts/fetch_adguardhome.sh
+      - run: chmod +x "$RUNNER_TEMP/bin/firstrun.test"
+      - run: bash docs/design/live-test/firstrun/qemu-firstrun.sh "${{ matrix.name }}" "${{ matrix.url }}" "$RUNNER_TEMP/bin/firstrun.test" "$PWD" "${{ matrix.stub }}" "$AGH_BIN_CURRENT" "$AGH_BIN_LEGACY"

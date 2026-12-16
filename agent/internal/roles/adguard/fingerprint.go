@@ -2,12 +2,14 @@ package adguard
 
 import (
 	"adguard-admin/agent/internal/aghyaml"
+	"adguard-admin/agent/internal/roles/unbound"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -42,6 +44,8 @@ func (r *Role) Fingerprint(ctx context.Context, spec any) string {
 	} else {
 		put("yaml", "unreadable")
 	}
+	// Who else holds the DNS port: a held failure caused by a port conflict is tried again once that changes.
+	put("dnsport", r.dnsPortHolders(ctx, s))
 	if s.TLS != nil {
 		if fi, err := os.Stat(filepath.Join(s.TLS.StoreDir, "live", "fullchain.pem")); err == nil {
 			put("cert", fmt.Sprintf("%d/%d", fi.Size(), fi.ModTime().UnixNano()))
@@ -58,4 +62,20 @@ func readPolicy(raw []byte) (string, error) {
 	}
 	return fmt.Sprintf("schema=%d setting=%s on=%v port_https=%d admin=%s proxies=%v",
 		p.SchemaVersion, p.Setting, p.AllowUnencryptedDoH, p.PortHTTPS, p.HTTPAddress, p.TrustedProxies), nil
+}
+
+// dnsPortHolders is a stable summary of the other programs listening on the DNS port.
+func (r *Role) dnsPortHolders(ctx context.Context, s *Spec) string {
+	out, _, err := r.Host.R.Run(ctx, "ss", "-H", "-lntup")
+	if err != nil {
+		return ""
+	}
+	var seen []string
+	for _, l := range unbound.ParseSS(out) {
+		if l.Port == s.DNSPort && !strings.HasPrefix(l.Process, "AdGuardHome") {
+			seen = append(seen, l.Process+" "+l.Addr)
+		}
+	}
+	sort.Strings(seen)
+	return strings.Join(seen, ",")
 }
