@@ -16,6 +16,9 @@ export NPM=10.0.10.115
 # The acceptance script refuses to record a PASS unless AA_IMAGE is an immutable digest, and every result is
 # stored with the fingerprints of these candidate values and of the topology below: change either and the
 # old results are stale.
+# R6.2.6 TEST release candidate: secure management transport (HTTPS on IP literals, management/hop CAs, mutual-TLS hop, redirect) and
+# the certificate-role readiness fix. Tested head 713199910d4f40dbdc6b250cff7b9d79834397cd; CI 49683839610, image run 49683839580,
+# release-security run 49683839935. NEW AGENT (agent tree 971c77dafd5e): update manager and agents. NO live evidence yet.
 # R6.2.5 TEST release candidate (PARTIAL: stuck-upgrade fix, Details navigation, light theme, query-log health-check filter; the secure
 # management transport is NOT implemented). Tested head d76c40ed0d3eb32da3a74abde1bd42eb52d0a8d4; CI 49674729277, image run 49674729255,
 # release-security run 49674729221. The AGENT is UNCHANGED from R6.2.4 (0.6.0-rc1-dev.e1d66fefe51d): update the manager only.
@@ -29,12 +32,12 @@ export NPM=10.0.10.115
 # qualification, expiring 2027-01-15, and is NOT approved for production (docs/release/finding-register.json).
 # Superseded images: R6.1 177330493c25..., R6.1.1 5e01a5ac36ef..., R6.2 f1d93dfcf187..., R6.2.1 1b7e453f30d2..., R6.2.2 fe769ea1e002...,
 # R6.2.4 4181ae6ccf5c... R6.2.3 f8ed1d7d8eaec14b4f1e7f4537d34123bfa608b81c36f5a3264c670870986d1c.
-export AA_IMAGE=ghcr.io/westridaz/aa@sha256:3a0b6dc63730e12ff920f7b92548f6b9fc11681eafebbbfc706b6c7db805c631
-export AA_AGENT_VERSION=0.6.0-rc1-dev.e1d66fefe51d
-export AA_COMMIT=0d5026f74188d7b28c8cac417ebec1b0f9e5353e
-export AA_AGENT_SHA256_AMD64=b7b1f8cf9630368476cf0f26f06e183fed2b67b246a8d4eabf8147a538ddf96a
-export AA_AGENT_SHA256_ARM64=529bea76612227de014009bbb2e6a29f60b7a5241708ead9cda5ce16cad047ae
-export AA_AGENT_SHA256_ARM=f97344865d22e05d03603a0c3c30261ba9446ef90f9b0092936382d40996026e
+export AA_IMAGE=ghcr.io/westridaz/aa@sha256:67996dff62ee25015137be64254eafa2b115fe1a0c4decb1a15d3b73aa5df7db
+export AA_AGENT_VERSION=0.6.0-rc1-dev.971c77dafd5e
+export AA_COMMIT=a5a3a5a84b25652dfe73ffa3f273254e1bc3942e
+export AA_AGENT_SHA256_AMD64=14e70be40695b296b25ce0e153409c8e750f55d67775ec576143c082eda1eb55
+export AA_AGENT_SHA256_ARM64=b77172e52c151254eb87ab2d537a70b1d4bf7f12af218cdb3b91c0c826511484
+export AA_AGENT_SHA256_ARM=9ac91247858e307820cb21c726f0cea965ca36ee480646df86f2605a0cc97f1b
 
 # The tested topology: fill these for the test environment before running the acceptance script. A run with a
 # variable unset makes the checks that need it UNVERIFIED. The values are part of the topology fingerprint.
