@@ -44,3 +44,26 @@ jobs:
             info="$(docker run --rm "$img" sh -c 'echo "py=$(python -V 2>&1) debian=$(cat /etc/debian_version) passwd=$(dpkg-query -W -f="\${Version}" passwd 2>/dev/null) login.defs=$(dpkg-query -W -f="\${Version}" login.defs 2>/dev/null) sqlite=$(dpkg-query -W -f="\${Version}" libsqlite3-0 2>/dev/null)"')"
             echo "CAND $img $d $info"
           done
+      - name: shadow-utils fix, dependency set and checksums (R6.2.7)
+        run: |
+          set -uo pipefail
+          docker run --rm python:3.14-slim@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e sh -c '
+            set -u
+            echo "--- sources"; cat /etc/apt/sources.list.d/* /etc/apt/sources.list 2>/dev/null | grep -vE "^\s*$"
+            dpkg --add-architecture arm64; dpkg --add-architecture armhf
+            apt-get update -qq 2>&1 | tail -3
+            V="1:4.17.5-0+deb13u1"
+            echo "--- policy"; apt-cache policy passwd login.defs | grep -E "^[a-z]|\*\*\*|Candidate|Version table|deb13u1|http"
+            echo "--- simulated install (amd64)"; apt-get -s install --no-install-recommends "passwd=$V" "login.defs=$V" 2>&1 | grep -E "^(Inst|Remv|Conf|E:|The following|[0-9]+ upgraded)"
+            for a in amd64 arm64 armhf; do
+              echo "--- $a"; apt-cache show "passwd:$a=$V" 2>/dev/null | grep -E "^(Package|Version|Architecture|Filename|Size|SHA256|Depends|Pre-Depends):"
+            done
+            echo "--- login.defs"; apt-cache show "login.defs=$V" | grep -E "^(Package|Version|Architecture|Filename|Size|SHA256|Depends):"
+            echo "--- apt-get download test"; cd /tmp && apt-get download "passwd=$V" "login.defs=$V" 2>&1 | tail -3; sha256sum *.deb'
+      - name: snapshot reachability (R6.2.7)
+        run: |
+          set -uo pipefail
+          for u in https://snapshot.debian.org/archive/debian-security/ https://snapshot.debian.org/archive/debian/ ; do
+            echo "$u -> $(curl -sS -o /dev/null -w '%{http_code}' --max-time 30 "$u" 2>&1)"
+          done
+          curl -sS --max-time 30 "https://snapshot.debian.org/mr/package/shadow/" | head -c 1500; echo
