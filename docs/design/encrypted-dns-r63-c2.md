@@ -1,6 +1,6 @@
 # R6.3 C2: automated native Unbound installation on fresh agent-managed hosts
 
-Status: implemented and **qualified in CI and on disposable real hosts (sections 8 to 10)**; revised on 16 December 2026 after the port-53 review (section 3, 15). The first candidate (head `844495271a57`, agent `0.6.0-rc1-dev.0cdaa3a3c2d3`, image `sha256:2c85f00b...`) is **superseded** and must not be used for live acceptance. **Not accepted live.** It awaits the operator's
+Status: implemented and **qualified in CI and on disposable real hosts (sections 8 to 10)**; revised on 16 December 2026 after the port-53 review (section 3, 15). **The second candidate (agent `0.6.0-rc1-dev.0cdaa3a3c2d3`, image `sha256:9feb4305...`) is ALSO superseded** by the third candidate of section 16 (fresh-host AdGuard Home provisioning beside the systemd-resolved stub); use only the section 16 artifacts. The first candidate (head `844495271a57`, agent `0.6.0-rc1-dev.0cdaa3a3c2d3`, image `sha256:2c85f00b...`) is **superseded** and must not be used for live acceptance. **Not accepted live.** It awaits the operator's
 fresh-host acceptance (section 13). Authorized scope: C2 only. C3 (adoption), C4 (editing), C5 (upstream integration), C6 (DoT certificates),
 C7 (update lifecycle) and C8 do not exist. Nothing is merged, deployed or activated. The ten formal production release blockers stay open, the
 49 TEST-only acceptances are unchanged (CVE-2026-91094 and CVE-2026-119586 still expire 2027-01-15), no acceptance was added, and `aa/main`
@@ -215,3 +215,58 @@ coexist with an active stub; hosts with such an AdGuard Home have the stub disab
 `49804774358` both log `ghcr.io/westridaz/aa@sha256:28df6d474033c9f5a1bcc3ceaebdaa2820c1c2f3dd0e0e872054cec67357ffda` with agent
 `0.6.0-rc1-dev.f25320a8b9a7`, commit `4e1e103dc532cf7d03c0186f30ba18b4bf8acaec`. This equals `encrypted-dns-r63-c1.md` and `env.sh`. The discrepancy was a transcription
 error in section 12 of this document (`...6d473033...` instead of `...6d474033...`), now corrected; `env.sh` was never wrong and is unchanged.
+
+
+## 16. Fresh-host AdGuard Home provisioning beside the systemd-resolved stub (live finding of 16 December 2026)
+
+### 16.1 The finding and how it is recorded
+
+Operator-measured (supplied by the operator, **not independently captured by us**) on TEST-UNBOUND: a fresh, fully updated Ubuntu Server 26.04.1 LTS amd64 VM (IPv4 10.0.1.200/24, IPv6 2a02:a469:614a:1001::200/64, isolated UNBOUND-TEST zone, no load balancer, agent `0.6.0-rc1-dev.0cdaa3a3c2d3`, AdGuard Home v1.0.2, Unbound disabled). Agent install and enrollment succeeded; AdGuard Home installed and started, but first-run configuration failed repeatedly with `first-run configuration rejected: HTTP 400 listen udp 0.0.0.0:53: bind: address already in use`. AdGuard Home stayed on the port-3000 setup page. systemd-resolved was active on 127.0.0.53:53 and 127.0.0.54:53, `/etc/resolv.conf` pointed at the stub, no Unbound packages were installed. C2 live acceptance therefore stays PENDING and the second candidate must not be used.
+
+### 16.2 Relation to blocker B5
+
+B5 ("fresh port-3000 provisioning") was fixed for the web wizard port in R0, but its live check (`r1-acceptance.sh fresh3000`) had never been executed on a stock host. This finding is a different defect in the same area (the **DNS bind** on :53, not the web port) and it was only visible on a stock host with the resolver stub. B5 therefore **stays open**, and its acceptance criteria are widened to a fresh host with the stock resolver stub. The number of formal production release blockers is unchanged (ten); no new blocker identifier was invented.
+
+### 16.3 Root cause
+
+The manager sends the standalone AdGuard spec `dns_bind ["0.0.0.0"]`, `dns_port 53` (IPVS backends also `0.0.0.0:53`). The agent's first-run wizard body asked AdGuard Home to bind `0.0.0.0:53`. Linux refuses a wildcard bind while another socket holds 127.0.0.53:53 or 127.0.0.54:53. Earlier tests passed because they used a pre-configured AdGuard Home on a different port or on a host without the stub. Reproduced against the real pinned AdGuard Home on real systemd hosts (exact operator error, HTTP 400, same text).
+
+### 16.4 Bind policy (`agent/internal/roles/adguard/binds.go`)
+
+- Nothing foreign on the DNS port: the spec is unchanged and the wildcard stays. Existing hosts are unaffected.
+- Only loopback aliases (127.x other than 127.0.0.1, that is the resolver stub) in the way: AdGuard Home gets an explicit list: the host's stable IPv4 addresses (including VIPs held on `lo`), 127.0.0.1, stable global IPv6 addresses (not temporary, deprecated, tentative or DAD-failed; including VIPs on `lo`) and ::1. Container and VM bridge interfaces (docker, br-, veth, virbr, cni, flannel, cali, cilium, kube, lxcbr, lxdbr, podman) are excluded. Because AdGuard Home's `0.0.0.0` is dual stack, the explicit list always includes IPv6.
+- A foreign wildcard listener, or a foreign listener on an address AdGuard Home would use (including 127.0.0.1 and ::1): a genuine conflict. The agent refuses with an actionable error naming the program and the address, leaves AdGuard Home unchanged, and records a held failure (`ClassRejected`, `dns_port`). The fingerprint includes the port holders, so it retries when the holder changes.
+- `ss` failing or empty: behaviour unchanged.
+- systemd-resolved and `/etc/resolv.conf` are never touched (asserted by tests and by the real hosts).
+- IPVS: the VIP addresses held on `lo` are part of the list. A not-yet-assigned VIP makes real AdGuard Home exit ("cannot assign requested address"). A drop-in (`/etc/systemd/system/AdGuardHome.service.d/10-adguard-admin-network.conf`, written only when binds are explicit, one `daemon-reload`) sets `Wants/After=network-online.target`, `Restart=always`, `RestartSec=5`; the 30 s converge loop re-plans the list, so a late VIP heals.
+
+### 16.5 Setup page and `/opt/AdGuardHome` review
+
+The AdGuard Home setup wizard listens on `0.0.0.0:3000`, unauthenticated, from the first start; the upstream installer starts the service immediately. Mitigations now: a failed first run stops AdGuard Home (the setup page is closed) and records a held failure; a port conflict stops an **unconfigured** running instance, never a configured one. Residual: a window of seconds during installation that the upstream installer makes unavoidable (version-specific flags such as `--web-addr` exist in v1.0.2 but not in v0.107, so they are not used). Provision on an isolated network, as in the TEST-UNBOUND zone. The `permcheck` warning for `/opt/AdGuardHome` (0755, wants 0700) is produced once by the upstream installer's first start, before the agent can tighten it; the agent now chmods the directory to 0700 at the start of every converge, and live tests show no new warning after a restart.
+
+### 16.6 Evidence (independently captured, disposable real hosts)
+
+Workflow `c2-unbound-live.yml`, jobs `firstrun-native` and `firstrun-qemu` (real pinned AdGuard Home, current v1.0.2 and legacy v0.107.73, as a real systemd service, six tests each): stock stub host first run, recovery of a host left on the setup page (exact old request reproduced, then recovery without reinstall), real port conflict refused and recovered, IPVS VIPs on `lo`, a late VIP, and a host without the stub (wildcard kept). IPv4 and IPv6 UDP and TCP answers, resolved and resolv.conf unchanged. QEMU guests (Ubuntu 26.04.1, 24.04, 22.04; Debian 13, 12) were rebooted and AdGuard Home answered UDP and TCP after the reboot. Run `49921237084`: all 7 jobs green. Limits: IPVS evidence is a host-local VIP on `lo` (no real director or DR packet path); the real TEST-UNBOUND host was not accessible, recovery was proved on an equivalent state on disposable hosts.
+
+Full run `49924742284` on the final agent tree: attempt 1 had three failures that are **not code regressions**: (a) the ubuntu:24.04 container tier hit an Ubuntu security mirror 404 for python3.12 `0.19` (the installer correctly refused to upgrade other packages); (b) on the ubuntu-22.04 runner the no-stub first-run test saw an unexplained `dns-resolver` listener on 127.0.0.100:53 (the planner correctly chose explicit binds, the test expected the wildcard); (c) the same runner's Unbound test saw `other_listeners_unchanged` fail. Attempt 2 of the same run: **all 20 jobs succeeded**. The 127.0.0.100 listener is an open runner observation; the no-stub test assumes no other loopback-alias listener and is therefore fragile on that runner image (test-only; not changed, to keep the agent tree).
+
+### 16.7 Qualified candidate (third)
+
+- Impl commit `9ca0b3b80be16891218bd7a338ea8cbe7082c46e`; stamp commit `e9f5a948531c551af3bb94d742c1dc71bd41a86f`; qualified head `da7f19576c2caae70507505b13fe82d0b7fb36f3`.
+- Agent `0.6.0-rc1-dev.5cd90573562e` (agent tree `5cd90573562eb06407d41425695ea0d8124a3418`, go1.26.12). SHA-256: amd64 `79170c7f3afb785f01e3ee4c7590346765c39898d510e3e115be3783f886c6f5`, arm `17c42b65b1074d1870bcac3fb4899f21f3e579afe9e23dd7e29e4ce0b20c39c8`, arm64 `a07fd265047eed4580bfbc6a8425367b6f471b852ea4aca48ad511b5bce92990`.
+- Manager image `ghcr.io/westridaz/aa@sha256:da9ee665d9e2e58e8d538dae5668159c5dd3389df87ca9c21e5e1a629e15dedd`. CI `49927233957` (8 of 8 jobs), image `49927233763`, release-security `49927233774`: FIXABLE 0, UNREVIEWED 0, RELEASE BLOCKERS 0, ACCEPTED FOR TEST ONLY 49 (CVE-2026-91094 and CVE-2026-119586 still expire 2027-01-15; nothing accepted, extended or broadened).
+- Release-security on the earlier head `e9f5a948` (run `49923690646`) **failed** on a newly published npm advisory: `vite` 8.3.0 to 8.3.6, GHSA-p4f5-76q4-ffq7 (critical, dev-server remote code execution; build tool only). It was **fixed, not accepted**: lockfile and `package.json` move to `vite` 8.3.8 (rolldown and postcss bumped transitively). Nothing under `agent/` changed, so the agent version is unchanged. `npm audit` reports 0 vulnerabilities; frontend unit 66/66 and browser e2e 79/79 pass on the bumped toolchain.
+- Counts: 2,262 = 2,241 + 21 (Backend 1,284; Go 802 PASS events, +21 new; Frontend unit 66; browser e2e 79; acceptance self-test 31). Real-host first-run tests are additional (build tag `aghfirstrun`) and not in this count.
+- Modified historical tests: none. The new test fake (answering `systemctl is-active` with an error, temporary `BareDir`) lives in the new `binds_test.go`.
+- Superseded: candidates one and two (section header). Release-blocker list, 49 acceptances, `env.sh` (still on C1 pins), `aa/main` (`7f965a56673b7b967e66d7383a2ede9c54f8d722`) unchanged.
+
+### 16.8 Recovering TEST-UNBOUND without reinstalling the VM
+
+1. Update the agent to `0.6.0-rc1-dev.5cd90573562e` through the manager's agent update path (verify the SHA-256 for amd64 above), and run the third-candidate manager image.
+2. Press retry on the AdGuard Home role (or wait for the fingerprint change). AdGuard Home, left on the port-3000 setup page, is reconfigured; no VM reinstall.
+3. Expected end state: AdGuard Home bound to `10.0.1.200, 127.0.0.1, 2a02:a469:614a:1001::200, ::1` on port 53 (check `ss -lntup | grep ':53 '`); systemd-resolved still active on 127.0.0.53/54; `/etc/resolv.conf` unchanged; Unbound still disabled; `dig @10.0.1.200` and `dig @2a02:a469:614a:1001::200` answer over UDP and TCP.
+4. Rollback: re-install the previous agent. AdGuard Home keeps its configuration.
+
+### 16.9 Revised fresh-host acceptance additions (section 13)
+
+Before enabling Unbound: verify the explicit binds above, UDP and TCP on IPv4 and IPv6, host DNS continuity (`resolvectl query`), loopback management access, no `permcheck` warning after a restart, reboot persistence (AdGuard Home answers after reboot), a retry that changes nothing, and that port 3000 is closed after provisioning. IPVS backends: the VIP stays in the bind list. A genuine conflict (any non-resolved program on :53) must show the actionable error and a stopped, unconfigured AdGuard Home.
