@@ -190,7 +190,7 @@ def test_older_agent_never_receives_a_spec_or_a_route(client, admin_headers, ses
 # ------------------------------------------------------------------ ready is the agent's word
 @pytest.mark.parametrize("status,phase", [
     (agent_status("installing", "unpacked"), "installing"),
-    (agent_status("error", "started", "installed but not verified: no outbound DNS"), "not_verified"),
+    (agent_status("error", "started", "Unbound is installed and running on loopback but not verified yet: no outbound DNS"), "not_verified"),
     (agent_status("error", None, "installation failed and was rolled back", retry={"blocked": True}), "failed"),
     (agent_status("error", None, "dpkg lock busy"), "retrying"),
     (agent_status("ready", "started"), "installing"),     # 'ready' without the agent's own ready phase is not ready

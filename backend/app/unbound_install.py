@@ -243,7 +243,7 @@ def phase_of(agent_status: dict | None) -> tuple[str, str | None]:
     if state == "installing":
         return "installing", msg
     if state == "error":
-        if msg and "installed but not verified" in msg:
+        if msg and "not verified" in msg:
             return "not_verified", msg
         if (agent_status.get("retry") or {}).get("blocked"):
             return "failed", msg

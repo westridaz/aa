@@ -55,3 +55,41 @@ test('only discovery can ever be offered in this release', () => {
   assert.deepEqual(allowedActions({ discover: true, adopt: true, install: true, apply: true, restart: true }), { discover: true, adopt: false, install: false, apply: false, restart: false })
   assert.deepEqual(allowedActions(null), { discover: false, adopt: false, install: false, apply: false, restart: false })
 })
+
+// ---- R6.3 C2 ------------------------------------------------------------------------------------------------------
+import { installPhase, installSteps, installFacts, INSTALL_PHASE, INSTALL_HELP, MANAGED_LABEL } from './unbound.js'
+
+test('only the agent proof makes an installation ready, and every other phase says what is missing', () => {
+  assert.equal(installPhase('ready')[0], 'Ready')
+  for (const p of Object.keys(INSTALL_PHASE)) if (p !== 'ready') assert.notEqual(INSTALL_PHASE[p][0], 'Ready', p)
+  assert.equal(installPhase('nonsense')[0], 'Not requested', 'an unknown phase is never shown as ready')
+  for (const p of ['awaiting_approval', 'approval_stale', 'installing', 'not_verified', 'failed', 'ready']) assert.ok(INSTALL_HELP[p], p)
+  assert.equal(MANAGED_LABEL[0], 'Managed by AdGuard Admin')
+})
+
+test('install steps follow the agent record and never run ahead of it', () => {
+  const none = installSteps(null, 'awaiting_approval')
+  assert.ok(none.every((s) => s.state === 'waiting'), 'nothing is in progress before the operator approves')
+  const mid = installSteps({ phase: 'unpacked' }, 'installing')
+  assert.deepEqual(mid.map((s) => s.state), ['done', 'done', 'done', 'current', 'waiting', 'waiting'])
+  const failed = installSteps({ phase: 'unpacked' }, 'failed')
+  assert.equal(failed[3].state, 'failed')
+  assert.ok(installSteps({ phase: 'started' }, 'ready').every((s) => s.state === 'done'))
+})
+
+test('the six facts are separate and a missing check is never a pass', () => {
+  assert.ok(installFacts(null).every((f) => f.status === 'not_checked'))
+  const rep = { checks: [
+    { id: 'package_installed', group: 'package', status: 'passed' },
+    { id: 'config_valid', group: 'config', status: 'passed' },
+    { id: 'process_running', group: 'process', status: 'passed' },
+    { id: 'sockets_expected', group: 'sockets', status: 'passed' },
+    { id: 'other_listeners_unchanged', group: 'sockets', status: 'failed', advisory: true },
+    { id: 'resolution', group: 'resolution', status: 'failed', detail: 'no outbound DNS' },
+    { id: 'dnssec_valid', group: 'dnssec', status: 'not_checked' },
+  ] }
+  const by = Object.fromEntries(installFacts(rep).map((f) => [f.key, f]))
+  assert.equal(by.package.status, 'pass'); assert.equal(by.sockets.status, 'pass', 'an advisory check does not decide a fact')
+  assert.equal(by.resolution.status, 'fail'); assert.equal(by.resolution.detail, 'no outbound DNS')
+  assert.equal(by.dnssec.status, 'not_checked')
+})

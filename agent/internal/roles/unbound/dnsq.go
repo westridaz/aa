@@ -63,6 +63,9 @@ func parseReply(id uint16, p []byte) (Reply, error) {
 	return Reply{RCode: int(fl & 0xf), AD: fl&0x0020 != 0, TC: fl&0x0200 != 0, Answers: int(binary.BigEndian.Uint16(p[6:]))}, nil
 }
 
+// QueryTimeout bounds one query. A cold resolver chasing a deliberately broken name can take most of it.
+var QueryTimeout = 20 * time.Second
+
 // RealQuery talks to a resolver over the network.
 func RealQuery(ctx context.Context, network, addr, name string, cd bool) (Reply, error) {
 	id := uint16(time.Now().UnixNano()) ^ 0x5a5a
@@ -76,7 +79,7 @@ func RealQuery(ctx context.Context, network, addr, name string, cd bool) (Reply,
 		return Reply{}, err
 	}
 	defer c.Close()
-	_ = c.SetDeadline(time.Now().Add(12 * time.Second))
+	_ = c.SetDeadline(time.Now().Add(QueryTimeout))
 	if network == "tcp" {
 		m := binary.BigEndian.AppendUint16(nil, uint16(len(q)))
 		if _, err := c.Write(append(m, q...)); err != nil {

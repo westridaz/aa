@@ -201,7 +201,14 @@ func (in *Installer) Install(ctx context.Context, spec *Spec) (*Record, error) {
 	// download (idempotent; also computes the closure when the record has none)
 	if len(rec.Closure) == 0 {
 		in.say("installing", "refreshing package lists")
-		if _, err := in.run(ctx, "apt-get", "-o", "DPkg::Lock::Timeout=120", "-q", "update"); err != nil {
+		var uerr error
+		for attempt := 0; attempt < 3; attempt++ { // a mirror that is mid-sync fails one update and serves the next
+			if _, uerr = in.run(ctx, "apt-get", "-o", "DPkg::Lock::Timeout=120", "-q", "update"); uerr == nil {
+				break
+			}
+			in.Env.sleep(10 * time.Second)
+		}
+		if err := uerr; err != nil {
 			return in.cleanFail(rec, fmt.Errorf("package lists could not be refreshed: %w", err))
 		}
 		sim, err := in.run(ctx, "apt-get", append([]string{"-s", "-o", "DPkg::Lock::Timeout=120", "install", "--no-install-recommends"}, Packages...)...)
@@ -340,16 +347,27 @@ func (in *Installer) Install(ctx context.Context, spec *Spec) (*Record, error) {
 		}
 		if !in.waitActive(ctx) {
 			why := "unbound.service did not become active"
-			if out, _, _ := e.Run.Run(ctx, "journalctl", "-u", "unbound", "-n", "12", "--no-pager", "-o", "cat"); len(out) > 0 {
+			out, _, _ := e.Run.Run(ctx, "journalctl", "-u", "unbound", "-n", "12", "--no-pager", "-o", "cat")
+			if len(out) == 0 { // no journal (a container, say): the unit's own status still names the failure
+				out, _, _ = e.Run.Run(ctx, "systemctl", "status", "unbound", "--no-pager", "-l")
+			}
+			if len(out) > 0 {
 				why += ": " + strings.Join(strings.Fields(string(out)), " ")
-				if len(why) > 700 {
-					why = why[:700]
+				if len(why) > 900 {
+					why = why[:900]
 				}
 			}
 			return fail(errors.New(why))
 		}
 		in.say("verifying", "checking sockets, trust anchor and resolution")
 		rep := e.Verify(ctx, spec, rec, true)
+		// A cold resolver needs a moment to resolve from the root (and a slow or filtered network needs longer): when ONLY the
+		// network checks are failing, look again a few times before reporting "not verified". Anything else is judged at once.
+		for attempt := 0; attempt < DNSWarmupAttempts && rep.Unsafe == "" && !rep.Ready && onlyDNSFailing(rep); attempt++ {
+			in.say("verifying", "waiting for the first resolutions to complete")
+			e.sleep(DNSWarmupPause)
+			rep = e.Verify(ctx, spec, rec, true)
+		}
 		if rep.Unsafe != "" {
 			return fail(errors.New("unsafe listener: " + rep.Unsafe))
 		}
@@ -428,4 +446,25 @@ func (in *Installer) rollback(ctx context.Context, rec *Record, cause error) err
 	rec.Phase, rec.Failure = PhaseRolledBack, cause.Error()
 	_ = rec.Save(in.StateDir)
 	return roles.Deterministic(roles.ClassRejected, "unbound_install", fmt.Errorf("installation failed and was rolled back, the host is as it was: %v", cause))
+}
+
+// DNSWarmupAttempts and DNSWarmupPause bound how long the first verification waits for a cold resolver before it reports "installed,
+// not verified" (the role then keeps retrying on its own schedule).
+const (
+	DNSWarmupAttempts = 3
+	DNSWarmupPause    = 10 * time.Second
+)
+
+func onlyDNSFailing(r Report) bool {
+	failed := 0
+	for _, c := range r.Checks {
+		if c.Status != Failed || c.Advisory {
+			continue
+		}
+		failed++
+		if c.ID != "resolution" && c.ID != "dnssec_valid" && c.ID != "dnssec_bogus" {
+			return false
+		}
+	}
+	return failed > 0
 }

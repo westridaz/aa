@@ -37,7 +37,8 @@ async function load() {
 function openForm() {
   form.value = { name: '', zone_id: null, role_adguard: true, role_dnsdist: false, method: 'docker',
                  connect_address: '', agent_port: 8443, prune: !!syncActivity.status?.settings?.default_prune, auto_update: false,
-                 expose_web_ui: false, vrrp_priority: 100, lb_mode: 'dnsdist', admin_password: '' }
+                 expose_web_ui: false, vrrp_priority: 100, lb_mode: 'dnsdist', admin_password: '',
+                 unbound: false, ub_threads: '', ub_port: '', ub_msg: '', ub_rrset: '', ub_ipv6: 'auto' }
   error.value = ''
   result.value = null
   showForm.value = true
@@ -57,6 +58,10 @@ async function create() {
   if (f.role_adguard && f.admin_password) {
     if (f.admin_password.length < 8) { error.value = t('The AdGuard password needs at least 8 characters.'); return }
     payload.admin_password = f.admin_password
+  }
+  if (f.unbound && f.role_adguard && !f.role_dnsdist) {
+    const n = (v) => (v === '' || v == null ? null : Number(v))
+    payload.unbound = { enabled: true, threads: n(f.ub_threads), port: n(f.ub_port), msg_cache_mib: n(f.ub_msg), rrset_cache_mib: n(f.ub_rrset), ipv6: f.ub_ipv6 }
   }
   if (f.connect_address && f.connect_address.trim()) payload.connect_address = f.connect_address.trim()
   if (f.agent_port) payload.agent_port = Number(f.agent_port)
@@ -122,6 +127,7 @@ onMounted(() => {
                 <span v-if="rolesOf(tok).includes('dnsdist') && tok.lb_mode" class="badge" :class="'mode-' + tok.lb_mode" :title="t('Load balancer mode')">{{ tok.lb_mode }}</span>
                 <span v-if="rolesOf(tok).includes('adguard')" class="badge global" :title="t('AdGuard install method')">{{ tok.method === 'docker' ? 'Docker' : t('Bare-metal') }}</span>
                 <span v-if="tok.auto_update" class="badge synced" :title="t('Auto-update enabled')">{{ t('auto-update') }}</span>
+                <span v-if="tok.unbound && tok.unbound.enabled" class="badge global" :title="t('Unbound will be offered for installation once the host has enrolled')">Unbound</span>
               </div>
             </td>
             <td class="mono">{{ tok.connect_address || t('auto') }}<span class="muted">:{{ tok.agent_port || 8443 }}</span></td>
@@ -243,6 +249,21 @@ onMounted(() => {
         <div class="form-row checkbox-row">
           <input type="checkbox" id="expose-ui" v-model="form.expose_web_ui" />
           <label for="expose-ui" style="margin:0">{{ t("Expose AdGuard's web UI on the LAN") }}</label>
+        </div>
+        <div class="form-row" v-if="!form.role_dnsdist" data-testid="prov-unbound">
+          <div class="checkbox-row">
+            <input type="checkbox" id="ub-on" v-model="form.unbound" data-testid="prov-unbound-on" />
+            <label for="ub-on" style="margin:0">{{ t('Also install a local Unbound resolver (optional)') }}</label>
+          </div>
+          <div class="hint">{{ t('Off by default. Installs the distribution Unbound packages on loopback only (port 5335) after the host has enrolled. Nothing is installed until you approve the exact plan on the server\'s Resolver page. Never on a load balancer, and an existing Unbound is refused.') }}</div>
+          <div class="form-grid" v-if="form.unbound" style="margin-top:8px">
+            <div class="form-row"><label>{{ t('Worker threads') }}</label><input v-model="form.ub_threads" type="number" min="1" max="16" placeholder="2" data-testid="prov-ub-threads" /></div>
+            <div class="form-row"><label>{{ t('Port') }}</label><input v-model="form.ub_port" type="number" min="1024" max="65535" placeholder="5335" /></div>
+            <div class="form-row"><label>{{ t('Message cache (MiB)') }}</label><input v-model="form.ub_msg" type="number" min="8" :placeholder="t('from the host\'s memory')" /></div>
+            <div class="form-row"><label>{{ t('RRset cache (MiB)') }}</label><input v-model="form.ub_rrset" type="number" min="8" :placeholder="t('from the host\'s memory')" /></div>
+            <div class="form-row"><label>{{ t('IPv6 on ::1') }}</label>
+              <select v-model="form.ub_ipv6"><option value="auto">{{ t('Automatic') }}</option><option value="on">{{ t('On') }}</option><option value="off">{{ t('Off') }}</option></select></div>
+          </div>
         </div>
         <div class="hint">
           {{ t("Off keeps AdGuard's own admin UI on loopback; the agent still lets you open it from here over mutual TLS. Upgrades are driven through the agent, whatever the install method.") }}

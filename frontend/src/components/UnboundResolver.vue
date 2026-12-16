@@ -1,14 +1,22 @@
 <script setup>
-// R6.3 C1: the Resolver (Unbound) tab. Read-only: it shows what discovery observed on the host. Nothing here adopts, installs,
-// configures, restarts or applies anything, and an existing installation is never presented as managed.
+// R6.3 C1/C2: the Resolver (Unbound) tab. Discovery is read-only and an existing installation is never presented as managed.
+// C2 adds the approval-gated installation on a fresh host (UnboundInstall); only an installation made and proven by AdGuard Admin
+// is shown as managed. The page is split into sections so it stays short: Overview, Configuration and DNSSEC & TLS.
 import { ref, computed, onMounted } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import UnboundInstall from './UnboundInstall.vue'
 import api from '../api'
 import { fmtDateTime } from '../format'
 import { useAuth } from '../stores/auth'
 import { t } from '../i18n'
-import { stateLabel, checkRows, checkTone, supportLabel, mib, shortHash, SEVERITY_TONE, CHECK_LABEL } from '../utils/unbound'
+import { stateLabel, MANAGED_LABEL, checkRows, checkTone, supportLabel, mib, shortHash, SEVERITY_TONE, CHECK_LABEL } from '../utils/unbound'
 
 const props = defineProps({ serverId: { type: [Number, String], required: true } })
+const route = useRoute()
+const router = useRouter()
+const SUBS = [['overview', 'Overview'], ['configuration', 'Configuration'], ['dnssec', 'DNSSEC & TLS']]
+const sub = computed(() => (SUBS.some(([k]) => k === route.query.section) ? route.query.section : 'overview'))
+function pickSub(k) { router.replace({ query: { ...route.query, section: k } }) }
 const auth = useAuth()
 const data = ref(null)
 const error = ref('')
@@ -28,15 +36,17 @@ const o = computed(() => data.value?.observation || null)
 const latest = computed(() => data.value?.latest || null)
 const meta = computed(() => data.value?.observation_meta || null)
 const state = computed(() => data.value?.config?.state || 'unknown')
+const managed = computed(() => state.value === 'managed' || !!data.value?.config?.managed)
 const staleBanner = computed(() => latest.value && latest.value.ok === false)
 
-const stateView = computed(() => { const s = stateLabel(state.value); return [t(s[0]), s[1]] })
+const stateView = computed(() => { const s = managed.value ? MANAGED_LABEL : stateLabel(state.value); return [t(s[0]), s[1]] })
 const STATE_HELP = {
   discovered_unmanaged: 'Unbound is installed and running as the operator set it up. It is shown as found; nothing has been adopted or changed.',
   not_installed: 'No Unbound binary, unit or configuration was found on this host.',
   existing_unsupported: 'An Unbound exists, but not in a form this release can manage later (not a distribution package, no systemd, or an operating system outside the support matrix).',
   unreachable: 'The agent on this host could not be reached, so nothing new was observed.',
   unknown: 'This host has not been observed, or the agent could not provide an observation.',
+  managed: 'AdGuard Admin installed this Unbound and the agent proved it ready. Changing its settings afterwards is not available in this release.',
 }
 
 const checks = computed(() => (o.value ? checkRows(o.value.checks).map((c) => ({ ...c, label: t(c.label), text: t(c.text) })) : []))
@@ -73,7 +83,10 @@ const short = shortHash
     </div>
 
     <p class="hint" data-testid="ub-state-help">{{ t(STATE_HELP[state] || STATE_HELP.unknown) }}</p>
-    <div class="ub-alert info" data-testid="ub-readonly">
+    <div v-if="managed" class="ub-alert info" data-testid="ub-managed">
+      <strong>{{ t('Managed installation.') }}</strong> {{ t('Discovery below is read-only. Settings, certificates and upstreams cannot be changed from here in this release.') }}
+    </div>
+    <div v-else class="ub-alert info" data-testid="ub-readonly">
       <strong>{{ t('Read-only.') }}</strong> {{ t('Discovery looks at the host and changes nothing: no package, configuration, certificate, service, resolver or AdGuard Home setting is touched, and nothing is adopted or managed. Adoption and configuration are not available in this release.') }}
     </div>
 
@@ -85,9 +98,16 @@ const short = shortHash
       <span v-if="meta"> {{ t('Showing the last successful observation from {time}.', { time: fmtDateTime(meta.observed_at) }) }}</span>
     </div>
 
+    <nav class="seg ub-sections" role="tablist" :aria-label="t('Resolver sections')">
+      <button v-for="[k, label] in SUBS" :key="k" type="button" role="tab" class="seg-btn" :class="{ on: sub === k }" :aria-selected="sub === k"
+              :data-testid="`ub-sec-${k}`" @click="pickSub(k)">{{ t(label) }}</button>
+    </nav>
+
+    <UnboundInstall v-if="sub === 'overview' && data?.agent_managed" :server-id="serverId" :discovery-state="state" @changed="load" />
+
     <template v-if="o">
       <!-- six separate statements: one passing says nothing about the others -->
-      <div class="ub-card">
+      <div class="ub-card" v-if="sub === 'overview'">
         <h3>{{ t('What was verified') }}</h3>
         <p class="hint">{{ t('Each statement stands alone: one passing does not establish the others.') }}</p>
         <ul class="ub-checks" data-testid="ub-checks">
@@ -98,7 +118,7 @@ const short = shortHash
         </ul>
       </div>
 
-      <div class="ub-grid">
+      <div class="ub-grid" v-if="sub === 'configuration'">
         <div class="ub-card">
           <h3>{{ t('Host and package') }}</h3>
           <dl>
@@ -131,7 +151,7 @@ const short = shortHash
         </div>
       </div>
 
-      <div class="ub-card">
+      <div class="ub-card" v-if="sub === 'configuration'">
         <h3>{{ t('Listening sockets') }}</h3>
         <div class="table-wrap">
           <table class="ub-table" data-testid="ub-listeners">
@@ -151,8 +171,8 @@ const short = shortHash
         <p class="hint" v-if="o.settings.so_reuseport === 'yes' && o.settings.threads > 1">{{ t('Several sockets per address are expected: {n} worker threads with reuseport.', { n: o.settings.threads }) }}</p>
       </div>
 
-      <div class="ub-grid">
-        <div class="ub-card">
+      <div class="ub-grid" v-if="sub === 'configuration' || sub === 'dnssec'">
+        <div class="ub-card" v-if="sub === 'configuration'">
           <h3>{{ t('Resolver settings (as found)') }}</h3>
           <dl data-testid="ub-settings">
             <dt>{{ t('Plain DNS ports') }}</dt><dd>{{ (o.settings.plain_ports || []).join(', ') || '—' }}</dd>
@@ -169,7 +189,7 @@ const short = shortHash
           <p class="hint">{{ t('These are the values found on the host. They are not compared with any default.') }}</p>
         </div>
 
-        <div class="ub-card">
+        <div class="ub-card" v-if="sub === 'dnssec'">
           <h3>{{ t('DNSSEC') }}</h3>
           <dl data-testid="ub-dnssec">
             <dt>{{ t('Validator module') }}</dt><dd>{{ o.settings.dnssec.validator_module === 'present' ? t('Loaded') : o.settings.dnssec.validator_module === 'absent' ? t('Not loaded') : t('Unknown') }}</dd>
@@ -183,7 +203,7 @@ const short = shortHash
         </div>
       </div>
 
-      <div class="ub-card" v-if="cert" data-testid="ub-cert">
+      <div class="ub-card" v-if="cert && sub === 'dnssec'" data-testid="ub-cert">
         <h3>{{ t('TLS certificate (public metadata)') }}</h3>
         <dl>
           <dt>{{ t('Subject') }}</dt><dd class="mono">{{ cert.subject || '—' }}</dd>
@@ -217,16 +237,17 @@ const short = shortHash
         <p class="hint">{{ t('A passed probe shows that the agent could verify the certificate chain and the address against the system roots and the issuer found next to the certificate. It does not show that AdGuard Home trusts that issuer.') }}</p>
       </div>
 
-      <div class="ub-card" data-testid="ub-boundaries">
+      <div class="ub-card" v-if="sub === 'overview'" data-testid="ub-boundaries">
         <h3>{{ t('Ownership boundaries') }}</h3>
         <ul class="ub-plain">
-          <li>{{ t('Everything on this page belongs to the operator. Nothing is managed by AdGuard Admin.') }}</li>
+          <li v-if="managed">{{ t('This Unbound was installed by AdGuard Admin. Its agent-owned file is /etc/unbound/unbound.conf.d/90-adguard-admin.conf; nothing else on this host was changed.') }}</li>
+          <li v-else>{{ t('Everything on this page belongs to the operator. Nothing is managed by AdGuard Admin.') }}</li>
           <li>{{ t('System resolver') }}: /etc/resolv.conf {{ o.system.resolv_conf === 'symlink' ? t('is a symlink to {target}', { target: o.system.resolv_conf_target }) : o.system.resolv_conf === 'file' ? t('is a regular file') : t('is missing') }}; systemd-resolved {{ o.system.systemd_resolved || '—' }}.</li>
           <li v-if="o.system.policy_rc_d.exists">{{ t('A policy-rc.d file exists and would be preserved by any later installation step.') }}</li>
         </ul>
       </div>
 
-      <div class="ub-card" data-testid="ub-conflicts">
+      <div class="ub-card" v-if="sub === 'overview'" data-testid="ub-conflicts">
         <h3>{{ t('Detected conflicts and notes') }}</h3>
         <ul class="ub-plain" v-if="o.conflicts.length">
           <li v-for="c in o.conflicts" :key="c.code + c.detail"><span :class="['pill', sevOrder[c.severity] || 'neutral']">{{ t(SEV[c.severity] || 'Note') }}</span> {{ c.detail }}</li>
@@ -234,7 +255,7 @@ const short = shortHash
         <p class="muted" v-else>{{ t('None found.') }}</p>
       </div>
 
-      <div class="ub-card">
+      <div class="ub-card" v-if="sub === 'configuration'">
         <h3>{{ t('Observed and desired configuration') }}</h3>
         <div class="ub-two">
           <div><strong>{{ t('Observed (from the host)') }}</strong><div class="hint">{{ t('Discovery hash') }}: <span class="mono" data-testid="ub-hash">{{ short(o.discovery_hash) }}</span></div></div>
@@ -243,7 +264,7 @@ const short = shortHash
         <p class="hint">{{ t('A later release will show here the exact change an adoption would make, bound to the discovery hash, and will refuse it if the host has changed since.') }}</p>
       </div>
 
-      <div class="ub-card">
+      <div class="ub-card" v-if="sub === 'configuration'">
         <h3>{{ t('Configuration files') }}</h3>
         <button class="btn btn-sm" type="button" :aria-expanded="showFiles" @click="showFiles = !showFiles">{{ showFiles ? t('Hide files') : t('Show {n} files', { n: o.config.files.length }) }}</button>
         <div class="table-wrap" v-if="showFiles">
@@ -268,6 +289,7 @@ const short = shortHash
 
 <style scoped>
 .ub { display: flex; flex-direction: column; gap: 12px; }
+.ub-sections { align-self: flex-start; max-width: 100%; overflow-x: auto; }
 .ub-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
 .ub-head h2 { font-size: 18px; margin-bottom: 6px; }
 .ub-state { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }

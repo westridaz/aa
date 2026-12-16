@@ -69,12 +69,13 @@ const retryText = (r) => {
     <div v-if="retryMsg" class="alert alert-success" role="status" style="margin:8px 16px" data-testid="op-retry-msg">{{ retryMsg }}</div>
     <div v-if="retryErr" class="alert alert-error" role="alert" style="margin:8px 16px" data-testid="op-retry-error">{{ retryErr }}</div>
     <ul class="ops-list">
-      <li v-for="o in ops" :key="`${o.type}-${o.zone_id}-${o.protocol}-${o.agent || ''}`" class="op" :data-testid="`op-${o.type}-${o.protocol || o.agent}`">
+      <li v-for="o in ops" :key="`${o.type}-${o.zone_id}-${o.protocol}-${o.agent || ''}-${o.server_id || ''}`" class="op" :data-testid="`op-${o.type}-${o.protocol || o.agent || o.server}`">
         <div class="op-head">
           <strong v-if="o.zone">{{ o.zone }} · {{ proto(o.protocol) }}</strong>
+          <strong v-else-if="o.type === 'unbound_install'">{{ t('Server {name}', { name: o.server }) }}</strong>
           <strong v-else>{{ t('Agent {name}', { name: o.agent }) }}</strong>
           <span class="muted">{{ t(TYPE_LABEL[o.type] || o.type) }}</span>
-          <span class="badge" :class="opState(stale ? 'unknown' : o.state).cls" :data-testid="`op-state-${o.protocol || o.agent}`"><span class="dot"></span>{{ t(opState(stale ? 'unknown' : o.state).label) }}</span>
+          <span class="badge" :class="opState(stale ? 'unknown' : o.state).cls" :data-testid="`op-state-${o.protocol || o.agent || o.server}`"><span class="dot"></span>{{ t(opState(stale ? 'unknown' : o.state).label) }}</span>
         </div>
         <div v-if="o.hostname" class="mono muted">{{ o.hostname }}:{{ o.port }}</div>
         <div v-if="progressText(o.progress)" class="op-progress" data-testid="op-progress">
@@ -84,7 +85,7 @@ const retryText = (r) => {
           <span>{{ t('{done} of {total} stages complete — {percent}%', progressText(o.progress)) }}</span>
         </div>
         <div v-if="o.progress?.current" class="muted">{{ t('Current stage') }}: {{ t(STAGE_LABEL[o.progress.current] || o.progress.current) }}</div>
-        <div v-if="o.reason" class="op-reason" data-testid="op-reason"><strong v-if="['blocked', 'failed'].includes(o.state)">{{ t('Why it is blocked') }}: </strong>{{ o.reason }}</div>
+        <div v-if="o.reason" class="op-reason" data-testid="op-reason"><strong v-if="['blocked', 'failed'].includes(o.state)">{{ t('Why it is blocked') }}: </strong><strong v-else-if="o.type === 'unbound_install'">{{ t('Status') }}: </strong>{{ o.reason }}</div>
         <div v-if="o.affected?.length" class="muted">{{ t('Affected') }}: {{ o.affected.join(', ') }}</div>
         <div v-if="retryText(o.retry)" class="muted" data-testid="op-retry">{{ retryText(o.retry) }}</div>
         <div v-if="o.type === 'agent_upgrade'" class="muted op-obs" data-testid="op-upgrade-evidence">
@@ -102,8 +103,8 @@ const retryText = (r) => {
         <div v-if="o.withdrawal && o.withdrawal.state" class="muted" data-testid="op-withdrawal">{{ t('Withdrawal') }}: {{ o.withdrawal.state === 'in_progress' ? t('in progress') : o.withdrawal.state === 'blocked' ? t('blocked') : o.withdrawal.state }}</div>
         <div class="op-actions">
           <button v-if="o.retry?.held && o.zone_id && canRetry" class="btn btn-sm btn-primary" :disabled="!!retrying" :data-testid="`op-retry-${o.protocol}`" @click="retryOp(o)">{{ t('Retry now') }}</button>
-        <router-link v-if="target(o)" class="btn btn-sm" :to="target(o)" :data-testid="`op-link-${o.protocol || o.agent}`">{{ t('Details') }}</router-link>
-        <span v-else class="muted" :data-testid="`op-nolink-${o.protocol || o.agent}`">{{ t('No details page for this operation') }}</span>
+        <router-link v-if="target(o)" class="btn btn-sm" :to="target(o)" :data-testid="`op-link-${o.protocol || o.agent || o.server}`">{{ t('Details') }}</router-link>
+        <span v-else class="muted" :data-testid="`op-nolink-${o.protocol || o.agent || o.server}`">{{ t('No details page for this operation') }}</span>
         </div>
       </li>
     </ul>

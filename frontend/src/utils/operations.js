@@ -7,6 +7,8 @@ export const STAGE_LABEL = {
   activation: 'Operator authorization', certificates: 'Certificate validation', backends: 'Backend listeners applied',
   readiness: 'Backend readiness', directors: 'Director activation and eligibility',
   prepared: 'Previous binary saved', installed: 'New binary installed', confirmed: 'Runtime verified',
+  requested: 'Installation requested', approved: 'Plan approved', downloaded: 'Packages downloaded', unpacked: 'Packages unpacked',
+  configured: 'Configured and checked', started: 'Started on loopback', verified: 'Verified',
 }
 
 // state -> badge class (existing palette) and label. The label is also the text: colour is never the only cue.
@@ -29,7 +31,7 @@ export function opState(state) {
 }
 
 export const TYPE_LABEL = {
-  provisioning: 'Provisioning', withdrawal: 'Withdrawal', agent_upgrade: 'Agent upgrade',
+  provisioning: 'Provisioning', withdrawal: 'Withdrawal', agent_upgrade: 'Agent upgrade', unbound_install: 'Unbound installation',
 }
 
 // "3 of 5 stages complete — 60%". A withdrawal has no stage count and says so.
