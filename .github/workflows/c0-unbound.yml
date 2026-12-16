@@ -1,6 +1,6 @@
 name: R6.3 C0 Unbound technical verification
 
-# R6.3 C0 (document-only checkpoint): real Unbound packages and daemons in DISPOSABLE environments (runner VMs and throwaway
+# R6.3 C0 (document-only checkpoint, no product code): real Unbound packages and daemons in DISPOSABLE environments (runner VMs and throwaway
 # containers). Nothing here touches a TEST or production host and nothing is published. Run by hand; results go to the job
 # logs and are summarised in docs/design/encrypted-dns-r63-c0-findings.md.
 on:
