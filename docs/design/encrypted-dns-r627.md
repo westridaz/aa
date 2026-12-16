@@ -253,7 +253,7 @@ would take a serving gateway out of service. This is a pre-existing readiness po
 
 ## 12. Qualification (TEST candidate, 16 December 2026)
 
-**R6.2.7 is qualified as a TEST release candidate. This is CI and release-security qualification of the implementation only: there is no R6.2.7 live evidence yet, nothing is deployed, and all ten formal production release blockers stay open.**
+**R6.2.7 is qualified as a TEST release candidate by CI and release-security (sections 12.1 to 12.3). The operator has since deployed it to the isolated TEST environment and confirmed the live acceptance outcome in section 14.1 (operator-confirmed, not independently captured). All ten formal production release blockers stay open.**
 
 ### 12.1 What was qualified
 
@@ -304,7 +304,7 @@ Historical tests modified are disclosed in section 6; none was weakened.
 * **Readiness semantics (section 10.1):** a successful transport response from the 5 s DoH probe is not proof of successful DNS resolution (any well-formed DNS answer counts). Unchanged policy.
 * **Multi-director automatic upgrade (section 11):** a peer director's unconfirmed `prepared`/`installed` record blocks the other director's automatic upgrade, superseded or not; two directors in that state need the forced update. Part of the HA acceptance requirements.
 * The image is not byte-reproducible; the shadow-utils step needs the Debian security mirror; only the amd64 checksum branch has run in CI (section 9.1).
-* No live R6.2.7 evidence. No claim of live qualification is made from CI, mocked or synthetic tests.
+* Live evidence is **operator-confirmed only** (section 14.1): no terminal output, screenshot or log was captured or supplied, and none is reproduced or invented here. No claim of live qualification is made from CI, mocked or synthetic tests.
 * Ten formal production blockers open: B2 rollback/reboot; B5 fresh port-3000 provisioning; B8 DEV isolation; dual-stack encrypted interoperability; DoH external admin exposure; client identity; certificate renewal/generation race; multi-director/multi-backend HA; DoQ/QUIC limits; production security assessment.
 
 ## 13. Exact manager upgrade instructions (TEST only)
@@ -349,6 +349,41 @@ Record each line as PASS, FAIL or not run, with the captured command output or s
 
 Not covered by this checklist and still open: established-connection revocation, restart persistence of the whole fleet, certificate renewal lifecycle, multi-director and multi-backend failover, withdrawal and rollback, the production security assessment.
 
+### 14.1 Live acceptance outcome (operator-confirmed, 16 December 2026)
+
+At 12:23 CET on 2026-12-16 the operator reported that R6.2.7 was deployed to the isolated TEST environment and that twelve items were checked successfully. **Evidence class: Operator-confirmed.** These are the operator's statements; no terminal output, screenshot, log or browser capture was provided to this repository, and none is recorded or invented here. The qualified artifacts are unchanged: manager `sha256:fae884a8…`, agent `0.6.0-rc1-dev.1f8bd9f2f2f7` (commit `a1e9041e…`), tested head `0ebc107`; the regression baseline stays 2,081; the security register (49 TEST-only acceptances, CVE-2026-91094 and CVE-2026-119586 both expiring 2027-01-15) is unchanged.
+
+| # | Operator-confirmed item | Checklist lines it covers | Result |
+|---|---|---|---|
+| 1 | Manager updated and healthy | A1 | Confirmed |
+| 2 | Both TEST agents updated | A3 (updated; the exact version and commit strings were not separately reported) | Confirmed |
+| 3 | Overview has no stuck upgrade operation | A2 (no stuck operation) | Confirmed |
+| 4 | Query Log uses the full available width | C12 (width only) | Confirmed |
+| 5 | Dedicated health-check client provisioned | B5, B6 (provisioned) | Confirmed |
+| 6 | Native query-log exclusion verified | B7 (query log) | Confirmed |
+| 7 | Native statistics exclusion verified | B7 (statistics) | Confirmed |
+| 8 | Independent exclusion switches tested | B8 | Confirmed |
+| 9 | Restart persistence verified | B9 | Confirmed (which restart, AdGuard Home or agent or both, was not stated) |
+| 10 | IPv4 and IPv6 DNS, DoT, DoH and DoQ verified | D14 (transports) | Confirmed |
+| 11 | HTTPS management and redirects verified | D15 (HTTPS management, redirects) | Confirmed |
+| 12 | CLEAN servers remain unchanged | not a line of the checklist above (added by the operator) | Confirmed |
+
+**Checklist cases not covered by this confirmation: UNVERIFIED** (nothing is assumed from the twelve items):
+
+* A2: that the old operation is shown as *superseded* with both versions and the rollback information (only "no stuck operation" was confirmed).
+* A3: the exact agent version string and commit on each host.
+* A4: multi-director automatic-upgrade behaviour (open HA requirement; the TEST zone has one director).
+* B6: that operator-created persistent clients on the backends were unchanged.
+* B7: that ordinary clients (localhost and external) stay visible and counted while probes are excluded.
+* B10: the access-list refusal states (`blocked_by_allowlist`/`blocked_by_denylist`) and the gateway readiness behaviour (section 10.1).
+* B11: the 5 s probe interval in the agent status.
+* C12: no truncation of timestamps/server/client, full-value tooltips, horizontal scroll confined to the table.
+* C13: column resize and saved widths, Reset, Live next to Refresh, filter grouping, state kept on live refresh, light and dark themes, phone-sized window.
+* D14: DoH administration paths still returning 404.
+* D15: denial from an untrusted source.
+
+Outcome: the core R6.2.7 behaviour (upgrade reconciliation, dedicated health-check client with independent native exclusions, restart persistence, Query Log width, DNS continuity, management transport, clean servers untouched) is operator-confirmed live on the TEST environment. This does not close any of the ten production blockers, the readiness-semantics limitation (section 10.1) or the multi-director upgrade limitation (section 11), and is not production qualification. The remaining gaps from R6.2.6 and B2 are planned in `docs/design/encrypted-dns-next-acceptance-plan.md` (plan only; nothing implemented or run).
+
 ## 15. Status
 
-Qualified as a TEST candidate (section 12). Next: wait for the operator's live acceptance results. No merge, deployment or production activation; `aa/main` stays at `7f965a56673b7b967e66d7383a2ede9c54f8d722`.
+Qualified as a TEST candidate (section 12); live acceptance operator-confirmed on the isolated TEST environment (section 14.1; unverified cases listed there). Next: the acceptance plan for the outstanding R6.2.6 management-transport gaps and B2 (`encrypted-dns-next-acceptance-plan.md`), not started. No merge, deployment or production activation; `aa/main` stays at `7f965a56673b7b967e66d7383a2ede9c54f8d722`.

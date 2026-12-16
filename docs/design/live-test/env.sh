@@ -16,9 +16,10 @@ export NPM=10.0.10.115
 # The acceptance script refuses to record a PASS unless AA_IMAGE is an immutable digest, and every result is
 # stored with the fingerprints of these candidate values and of the topology below: change either and the
 # old results are stale.
-# R6.2.7 TEST release candidate (CI-qualified 2026-12-16, encrypted-dns-r627.md section 12; NO live evidence yet): internal health-check identity, upgrade
+# R6.2.7 TEST release candidate (CI-qualified 2026-12-16, encrypted-dns-r627.md section 12; live: operator-confirmed only, see below): internal health-check identity, upgrade
 # reconciliation, Query Log layout, temporary shadow-utils fix, TEST-only SQLite acceptance (expires 2027-01-15). Tested head 0ebc10780e3cbe5fa05d128ca307ec4bf4b0c96a;
 # CI 49779619059, image run 49779618736, release-security run 49779618756. NEW AGENT (agent tree 1f8bd9f2f2f7): update manager and agents.
+# Live: operator-confirmed on isolated TEST 2026-12-16 (encrypted-dns-r627.md section 14.1; not independently captured; unverified cases listed there). Pins unchanged.
 # Supersedes the R6.2.6 manager image 67996dff... and agent 0.6.0-rc1-dev.971c77dafd5e (rollback target).
 # R6.2.6 TEST release candidate (focused live acceptance 2026-12-16 recorded in encrypted-dns-r626.md section 11; pins unchanged): secure management transport (HTTPS on IP literals, management/hop CAs, mutual-TLS hop, redirect) and
 # the certificate-role readiness fix. Tested head 713199910d4f40dbdc6b250cff7b9d79834397cd; CI 49683839610, image run 49683839580,
