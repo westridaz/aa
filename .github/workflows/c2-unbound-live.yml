@@ -63,6 +63,7 @@ jobs:
           grep -E '127\.0\.0\.53(%lo)?:53 .*systemd-resolve' "$RUNNER_TEMP/port53.before" >/dev/null || { echo "::error::the systemd-resolved stub is not on 127.0.0.53:53, so this run would not prove the coexistence"; exit 1; }
           systemctl is-active systemd-resolved; readlink -f /etc/resolv.conf; sha256sum /etc/resolv.conf | tee "$RUNNER_TEMP/resolv.before"
       - name: live installation tests
+        timeout-minutes: 40
         run: sudo bash docs/design/live-test/c2/run-live.sh "$RUNNER_TEMP/bin/live.test" "$PWD/docs/design/live-test/c2/signed-zones.sh"
       - name: AdGuard Home must have answered every query and never restarted
         if: always()
