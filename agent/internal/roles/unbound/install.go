@@ -345,6 +345,12 @@ func (in *Installer) Install(ctx context.Context, spec *Spec) (*Record, error) {
 			rec.ResolvconfUnitDisabled = true
 			_ = rec.Save(in.StateDir)
 		}
+		// The package's own post-install script starts the service only when systemd is fully up and no policy-rc.d forbids it. The
+		// loopback-only configuration is in place by now, so starting it here, deliberately, is safe; the check below judges the result.
+		if out, _, _ := e.Run.Run(ctx, "systemctl", "is-active", "unbound"); strings.TrimSpace(string(out)) != "active" {
+			in.say("starting", "starting Unbound on loopback")
+			_, _ = in.run(ctx, "systemctl", "start", "unbound")
+		}
 		if !in.waitActive(ctx) {
 			why := "unbound.service did not become active"
 			out, _, _ := e.Run.Run(ctx, "journalctl", "-u", "unbound", "-n", "12", "--no-pager", "-o", "cat")

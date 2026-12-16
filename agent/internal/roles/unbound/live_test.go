@@ -507,7 +507,15 @@ func TestLiveAfterReboot(t *testing.T) {
 	if len(rec.RebootVerified) == 0 || rec.RebootVerified[len(rec.RebootVerified)-1].BootID == oldBoot {
 		t.Fatalf("no reboot proof recorded: %+v (old boot %s)", rec.RebootVerified, oldBoot)
 	}
-	rep := env.Verify(context.Background(), spec, rec, true)
+	// a resolver that has just booted has a cold cache and the network may still be settling: give the network checks some time, as
+	// the role does (it re-verifies on its own schedule). Everything else must already be right.
+	var rep Report
+	for i := 0; i < 8; i++ {
+		if rep = env.Verify(context.Background(), spec, rec, true); rep.Ready {
+			break
+		}
+		time.Sleep(15 * time.Second)
+	}
 	if !rep.Ready {
 		t.Fatalf("%+v", rep)
 	}

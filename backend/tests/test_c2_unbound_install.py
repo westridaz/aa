@@ -13,7 +13,7 @@ from sqlmodel import select
 
 from app import unbound_install as ui
 from app.agent_client import AgentError
-from app.models import ProvisioningToken, Server, UnboundConfig
+from app.models import Server, UnboundConfig
 from tests.test_hosts import make_agent, make_lb, make_server
 
 GOLDEN_DEFAULT_HASH = "dbef1691e51b7c9d252e78784a2da60626c35dfcb7bf201de71034194f12ca58"   # the agent's PlanHash for the defaults
@@ -294,3 +294,18 @@ def test_discovery_of_our_own_installation_stays_managed(session, host):
     session.commit()
     unbound._record(session, host, ok=True, state="discovered_unmanaged", reason="x", actor="t", payload={"discovery_hash": "h"})
     assert session.exec(select(UnboundConfig)).one().state == "managed"
+
+
+# ------------------------------------------------------------------ upgrade path: databases created before C2
+def test_columns_are_added_to_a_database_from_before_c2(tmp_path, monkeypatch):
+    from sqlalchemy import create_engine, inspect, text
+    from app import database
+    eng = create_engine(f"sqlite:///{tmp_path}/old.db")
+    with eng.begin() as c:
+        c.execute(text("CREATE TABLE provisioningtoken (id INTEGER PRIMARY KEY, token TEXT)"))
+        c.execute(text("CREATE TABLE unboundconfig (id INTEGER PRIMARY KEY, server_id INTEGER)"))
+    monkeypatch.setattr(database, "engine", eng)
+    database._ensure_columns()
+    insp = inspect(eng)
+    assert "unbound" in {c["name"] for c in insp.get_columns("provisioningtoken")}
+    assert "install" in {c["name"] for c in insp.get_columns("unboundconfig")}

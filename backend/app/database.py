@@ -63,9 +63,6 @@ _ADDED_COLUMNS = {
         "totp_recovery": "JSON",
         "totp_last_step": "INTEGER DEFAULT 0",
     },
-    "provisioningtoken": {
-        "unbound": "JSON",
-    },
     "unboundconfig": {
         "install": "JSON",
     },
@@ -137,6 +134,7 @@ _ADDED_COLUMNS = {
     "upstream": {"zone_ids": "TEXT DEFAULT '[]'", "kind": "TEXT DEFAULT 'upstream'"},
     "forwardzone": {"zone_ids": "TEXT DEFAULT '[]'"},
     "provisioningtoken": {
+        "unbound": "JSON",
         "config_fetched_at": "TIMESTAMP",
         "key_fetched_at": "TIMESTAMP",
         "auto_update": "BOOLEAN DEFAULT 0",
