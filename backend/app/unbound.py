@@ -381,7 +381,8 @@ def _record(session: Session, server: Server, *, ok: bool, state: str, reason: s
                              payload=payload, discovery_hash=(payload or {}).get("discovery_hash") or None, error=(error or "")[:300] or None)
     session.add(row)
     cfg = _ensure_config(session, server.id)
-    cfg.state = state
+    # A host this manager installed Unbound on stays "managed" when a later discovery sees that same installation.
+    cfg.state = "managed" if (cfg.managed and state == "discovered_unmanaged") else state
     cfg.updated_at = utcnow()
     if ok and payload:
         cfg.observed_hash = payload.get("discovery_hash") or None

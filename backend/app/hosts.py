@@ -1080,7 +1080,19 @@ async def reconcile_agent(agent_id: int) -> AgentOutcome | None:
         return None
     outcome = await _run_agent_plan(plan)
     await asyncio.to_thread(_record_agent, outcome)
+    await _drive_unbound(agent_id)
     return outcome
+
+
+async def _drive_unbound(agent_id: int) -> None:
+    """R6.3 C2: one step of an Unbound installation the operator asked for and approved. A no-op for every other host."""
+    from . import unbound_install
+
+    try:
+        with Session(engine) as session:
+            await unbound_install.drive_agent(session, agent_id)
+    except Exception:  # noqa: BLE001 - never lets this break a reconcile
+        logger.exception("unbound install step for agent %s failed", agent_id)
 
 
 def _plan_in_session(fn, *args):

@@ -5,12 +5,15 @@ only POST is `discover`, which asks the agent to look and records what it saw.
 """
 from __future__ import annotations
 
+from typing import Optional
+
 from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel
 from sqlmodel import select
 
-from .. import audit, unbound
+from .. import audit, unbound, unbound_install
 from ..capabilities import agent_capabilities
-from ..deps import CurrentUser, SessionDep, cap_dep
+from ..deps import CurrentUser, RequireAdmin, SessionDep, cap_dep
 from ..models import Agent, Server, UnboundObservation
 
 RequireCap = cap_dep("servers")
@@ -42,7 +45,10 @@ def _view(session, server: Server) -> dict:
     return {
         "server_id": server.id,
         "agent_managed": server.agent_id is not None,
-        "mode": "read_only",
+        # C2: installation is a separate, approval-gated flow (GET .../install); this flag stays the C1 meaning (no adoption or apply).
+        "install_flow": {"available": unbound_install.refusal(session, server) is None and not (cfg.managed if cfg else False),
+                         "refusal": unbound_install.refusal(session, server)},
+        "mode": "managed" if (cfg and cfg.managed) else "read_only",
         # What the interface may offer. Everything beyond discovery is a later checkpoint and is false here, not hidden.
         "actions": {"discover": server.agent_id is not None, "adopt": False, "install": False, "apply": False, "restart": False},
         "config": {"state": cfg.state if cfg else "unknown", "managed": cfg.managed if cfg else False, "desired": cfg.desired if cfg else None,
@@ -91,3 +97,76 @@ async def discover(server_id: int, user: RequireCap, session: SessionDep, reques
     audit.record(user.username, "unbound.discover", server.name, f"state={row.state} ok={row.ok} reason={row.reason} hash={(row.discovery_hash or '')[:12]}", request)
     session.expire_all()
     return _view(session, _server(session, server_id))
+
+
+# --------------------------------------------------------------------------- #
+# R6.3 C2: installation on a fresh host (default off; every change needs an administrator and an approval bound to a plan hash)
+# --------------------------------------------------------------------------- #
+class InstallRequest(BaseModel):
+    threads: Optional[int] = None
+    msg_cache_mib: Optional[int] = None
+    rrset_cache_mib: Optional[int] = None
+    ipv6: Optional[str] = None
+    port: Optional[int] = None
+
+
+class ApproveRequest(BaseModel):
+    plan_hash: str
+
+
+def _fail(exc: unbound_install.Invalid) -> HTTPException:
+    return HTTPException(status_code=409, detail=str(exc))
+
+
+@router.get("/install")
+def install_read(server_id: int, _: CurrentUser, session: SessionDep):
+    return unbound_install.view(session, _server(session, server_id))
+
+
+@router.put("/install")
+async def install_request(server_id: int, body: InstallRequest, user: RequireAdmin, session: SessionDep, request: Request):
+    server = _server(session, server_id)
+    try:
+        settings = unbound_install.validate_intent(body.model_dump())
+        unbound_install.request_install(session, server, settings, user.username)
+    except unbound_install.Invalid as exc:
+        raise _fail(exc)
+    audit.record(user.username, "unbound.install.request", server.name, f"settings={settings}", request)
+    await unbound_install.drive_server(session, server)  # learns the host's memory so the plan can be shown
+    session.expire_all()
+    return unbound_install.view(session, _server(session, server_id))
+
+
+@router.post("/install/approve")
+async def install_approve(server_id: int, body: ApproveRequest, user: RequireAdmin, session: SessionDep, request: Request):
+    server = _server(session, server_id)
+    try:
+        unbound_install.approve(session, server, body.plan_hash, user.username)
+    except unbound_install.Invalid as exc:
+        raise _fail(exc)
+    audit.record(user.username, "unbound.install.approve", server.name, f"plan={body.plan_hash[:12]}", request)
+    await unbound_install.drive_server(session, server)
+    session.expire_all()
+    return unbound_install.view(session, _server(session, server_id))
+
+
+@router.delete("/install")
+def install_cancel(server_id: int, user: RequireAdmin, session: SessionDep, request: Request):
+    server = _server(session, server_id)
+    try:
+        unbound_install.cancel_intent(session, server)
+    except unbound_install.Invalid as exc:
+        raise _fail(exc)
+    audit.record(user.username, "unbound.install.cancel", server.name, "", request)
+    return unbound_install.view(session, server)
+
+
+@router.post("/install/retry")
+async def install_retry(server_id: int, user: RequireAdmin, session: SessionDep, request: Request):
+    server = _server(session, server_id)
+    try:
+        out = await unbound_install.retry(session, server)
+    except unbound_install.Invalid as exc:
+        raise _fail(exc)
+    audit.record(user.username, "unbound.install.retry", server.name, "", request)
+    return out

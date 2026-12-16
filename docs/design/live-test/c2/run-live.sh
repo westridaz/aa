@@ -4,7 +4,8 @@
 set -uo pipefail
 bin=$1; export C2_SIGNED_ZONES=$2
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -q >/dev/null 2>&1; apt-get install -y --no-install-recommends python3 iproute2 ca-certificates >/dev/null 2>&1
+apt-get update -q >/dev/null 2>&1; apt-get -y -q -o Dpkg::Options::=--force-confold upgrade >/dev/null 2>&1  # start from an up-to-date host: the installer refuses to upgrade other packages
+apt-get install -y --no-install-recommends python3 iproute2 ca-certificates >/dev/null 2>&1
 tests="TestLiveFreshInstallReadyAndQuiet TestLivePolicyRCdIsPreservedAndNothingStartsEarly TestLiveExistingInstallationIsRefusedUntouched TestLivePortConflictIsRefusedBeforeAnyChange TestLivePackageManagerLockIsWaitedFor TestLiveInterruptedInstallationResumes TestLiveInvalidConfigurationIsRejectedAndRolledBack TestLiveFailedStartIsRolledBack TestLiveLocalSignedZoneDNSSEC"
 rc=0; : > /tmp/c2-live-summary.txt
 echo "== host: $(. /etc/os-release; echo "$PRETTY_NAME") $(uname -m), kernel $(uname -r), init $(ps -p 1 -o comm= 2>/dev/null), systemd $(systemctl --version 2>/dev/null | head -1)"

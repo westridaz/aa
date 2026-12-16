@@ -289,13 +289,16 @@ def test_stored_payload_holds_no_secret_shapes(client, admin_headers, session, h
 
 # ------------------------------------------------------------------ nothing here can change anything
 def test_no_route_can_change_unbound_configuration(client, admin_headers, host):
-    allowed = {("GET", ""), ("GET", "/preview"), ("GET", "/observations"), ("POST", "/discover")}
+    # R6.3 C2 (modified historical assertion): the approval-gated installation flow adds these routes. None of them can adopt,
+    # edit or apply configuration of an existing Unbound; the C1 routes themselves are unchanged.
+    allowed = {("GET", ""), ("GET", "/preview"), ("GET", "/observations"), ("POST", "/discover"),
+               ("GET", "/install"), ("PUT", "/install"), ("DELETE", "/install"), ("POST", "/install/approve"), ("POST", "/install/retry")}
     from app.main import app
     routes = {(m, r.path.removeprefix("/api/servers/{server_id}/unbound")) for r in app.routes if getattr(r, "path", "").startswith("/api/servers/{server_id}/unbound") for m in r.methods}
     assert routes == allowed
     for method in ("put", "patch", "delete"):
         assert getattr(client, method)(url(host), headers=admin_headers).status_code == 405
-    for tail in ("/adopt", "/install", "/apply", "/restart", "/enable", "/config"):
+    for tail in ("/adopt", "/apply", "/restart", "/enable", "/config"):
         assert client.post(url(host, tail), headers=admin_headers).status_code in (404, 405)
     assert FakeAgent.calls == []
 

@@ -504,6 +504,17 @@ class CatalogService(BaseModel):
 # These fields are interpolated into a bash script that runs as root on the
 # target host and into the URL the reconcile loop later connects to, so they are
 # validated here rather than only quoted at render time.
+class UnboundInstallIntent(BaseModel):
+    """R6.3 C2: ask for a native Unbound on the new host. Off unless enabled, and never an approval: the operator approves the
+    plan (with the host's real memory) after the host has enrolled."""
+    enabled: bool = False
+    threads: Optional[int] = None
+    msg_cache_mib: Optional[int] = None
+    rrset_cache_mib: Optional[int] = None
+    ipv6: Optional[str] = None
+    port: Optional[int] = None
+
+
 class ProvisionRequest(BaseModel):
     name: str
     zone_id: Optional[int] = None
@@ -527,6 +538,8 @@ class ProvisionRequest(BaseModel):
     auto_update: Optional[bool] = None
     # Login for AdGuard's own web UI on a new host. None means "generate one".
     admin_password: Optional[str] = None
+    # Optional native Unbound installation (R6.3 C2). Default off.
+    unbound: Optional[UnboundInstallIntent] = None
 
     @field_validator("name")
     @classmethod
@@ -581,6 +594,7 @@ class ProvisionTokenRead(BaseModel):
     vrrp_priority: int
     expose_web_ui: bool
     lb_mode: LbMode = LbMode.dnsdist
+    unbound: Optional[dict] = None
     status: ProvisionStatus
     token: str
     command: str

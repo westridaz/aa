@@ -338,8 +338,20 @@ func (e Env) verifyDNS(ctx context.Context, r *Report, spec *Spec, v6 bool) {
 	}
 	r.add("dnssec_valid", "dnssec", derr, "answer authenticated (AD) for "+spec.Verify.Signed)
 	// a deliberately broken name must fail validation, and must resolve when validation is disabled (so it is not just an outage)
-	bad, err1 := q(ctx, "udp", addrs[0], spec.Verify.Bogus, false)
-	cd, err2 := q(ctx, "udp", addrs[0], spec.Verify.Bogus, true)
+	// A deliberately broken name makes Unbound try every authoritative server before it gives up, which can outlast one client
+	// timeout; the answer is then cached, so a repeat is quick. Only a timeout is retried, never a wrong answer.
+	retry := func(cd bool) (Reply, error) {
+		var rp Reply
+		var err error
+		for i := 0; i < 3; i++ {
+			if rp, err = q(ctx, "udp", addrs[0], spec.Verify.Bogus, cd); err == nil || ctx.Err() != nil {
+				break
+			}
+		}
+		return rp, err
+	}
+	bad, err1 := retry(false)
+	cd, err2 := retry(true)
 	var berr error
 	switch {
 	case err1 != nil:

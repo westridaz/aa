@@ -33,6 +33,7 @@ from sqlmodel import select
 from ..certs import AGENT_MTLS_MARKER
 from ..config import settings
 from ..deps import cap_dep, SessionDep
+from .. import unbound_install
 from ..hosts import adguard_url_via_agent, agent_url, reconcile_agent, reconcile_load_balancer
 from ..models import (
     Agent,
@@ -72,7 +73,7 @@ def _to_read(t: ProvisioningToken) -> ProvisionTokenRead:
         id=t.id, name=t.name, zone_id=t.zone_id, roles=list(t.roles or ["adguard"]),
         method=t.method, auto_update=t.auto_update, connect_address=t.connect_address,
         agent_port=t.agent_port, vrrp_priority=t.vrrp_priority, expose_web_ui=t.expose_web_ui,
-        lb_mode=t.lb_mode or LbMode.dnsdist,
+        lb_mode=t.lb_mode or LbMode.dnsdist, unbound=t.unbound,
         status=t.status, token=t.token, command=_command(t.token), created_at=t.created_at,
         expires_at=t.expires_at, completed_at=t.completed_at, server_id=t.server_id,
         agent_id=t.agent_id, load_balancer_id=t.load_balancer_id,
@@ -112,8 +113,21 @@ def create_token(payload: ProvisionRequest, _: RequireCap, session: SessionDep):
 
         validate_zone_mode(session, session.get(Zone, payload.zone_id), payload.lb_mode)
 
+    unbound_intent = None
+    if payload.unbound is not None and payload.unbound.enabled:
+        # Optional, default off. Only for a DNS host that runs AdGuard through an agent, and never on a load balancer.
+        if AgentRole.dnsdist.value in roles:
+            raise HTTPException(status_code=400, detail=unbound_install.REFUSAL_TEXT["load_balancer"])
+        if AgentRole.adguard.value not in roles:
+            raise HTTPException(status_code=400, detail="Unbound can only be installed on a DNS host that also runs AdGuard Home")
+        try:
+            unbound_intent = {"enabled": True, "settings": unbound_install.validate_intent(payload.unbound.model_dump(exclude={"enabled"}))}
+        except unbound_install.Invalid as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
     t = ProvisioningToken(
         token=generate_token(),
+        unbound=unbound_intent,
         name=payload.name,
         zone_id=payload.zone_id,
         method=payload.method,
@@ -265,6 +279,13 @@ async def enroll(token: str, payload: EnrollRequest, session: SessionDep):
         )
         session.add(lb)
     session.commit()
+
+    if t.unbound and t.unbound.get("enabled") and server is not None and lb is None:
+        # The intent only: no approval is implied. The operator approves the concrete plan once the host has reported its memory.
+        try:
+            unbound_install.request_install(session, server, t.unbound.get("settings"), "provisioning")
+        except unbound_install.Invalid as exc:
+            logger.warning("unbound intent of token %s was not recorded: %s", t.id, exc)
 
     t.status = ProvisionStatus.completed
     t.completed_at = datetime.now(timezone.utc)

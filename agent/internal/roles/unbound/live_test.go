@@ -70,9 +70,7 @@ func clean(t *testing.T) {
 	t.Helper()
 	sh(t, `systemctl stop unbound 2>/dev/null || true; systemctl stop nsd 2>/dev/null || true; pkill -x nsd 2>/dev/null || true
 dpkg --purge unbound unbound-anchor unbound-host libunbound8 2>/dev/null || true
-rm -f /etc/unbound/unbound.conf.d/90-adguard-admin.conf /etc/unbound/unbound.conf.d/60-c2-test-zones.conf
-rmdir /etc/unbound/unbound.conf.d /etc/unbound 2>/dev/null || true
-rm -rf /var/lib/unbound`)
+rm -rf /etc/unbound /var/lib/unbound /run/unbound*`)
 }
 
 func liveRole(t *testing.T, stateDir string, hook func(string, []string)) (*Role, Env) {

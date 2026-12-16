@@ -63,6 +63,12 @@ _ADDED_COLUMNS = {
         "totp_recovery": "JSON",
         "totp_last_step": "INTEGER DEFAULT 0",
     },
+    "provisioningtoken": {
+        "unbound": "JSON",
+    },
+    "unboundconfig": {
+        "install": "JSON",
+    },
     "server": {
         "tls_cert": "TEXT",
         "manage_upstreams": "BOOLEAN DEFAULT 0",

@@ -460,6 +460,8 @@ class ProvisioningToken(SQLModel, table=True):
     vrrp_priority: int = 100
     expose_web_ui: bool = False
     lb_mode: LbMode = Field(default=LbMode.dnsdist)
+    # R6.3 C2: optional native Unbound installation intent ({"enabled": true, "settings": {...}}); null = off (the default).
+    unbound: Optional[dict] = Field(default=None, sa_type=JSON)
 
     status: ProvisionStatus = Field(default=ProvisionStatus.pending)
     created_at: datetime = Field(default_factory=utcnow)
@@ -564,6 +566,9 @@ class UnboundConfig(SQLModel, table=True):
     # The discovery hash of the latest successful observation: what a later approval would be bound to.
     observed_hash: Optional[str] = None
     last_observed_at: Optional[datetime] = None
+    # R6.3 C2: the operator's installation intent, the approval bound to a plan hash, and what the agent last reported
+    # (see app.unbound_install). Null means "never asked for an installation": the default.
+    install: Optional[dict] = Field(default=None, sa_type=JSON)
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
 

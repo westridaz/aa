@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from sqlmodel import Session, select
 
 from . import agent_bin, encrypted, upgrade_check
-from .models import Agent, EncryptedZoneConfig, LoadBalancer, Server, SyncStatus, Zone
+from .models import Agent, EncryptedZoneConfig, LoadBalancer, Server, SyncStatus, UnboundConfig, Zone
 
 STATES = ("waiting", "applying", "verifying", "provisioning", "blocked", "retrying", "degraded", "failed",
           "rolling_back", "withdrawing", "complete", "unknown")
@@ -229,12 +229,55 @@ def upgrade_operations(session: Session, now: datetime | None = None) -> list[di
     return ops
 
 
+_UNBOUND_STAGES = ["requested", "approved", "downloaded", "unpacked", "configured", "started", "verified"]
+_UNBOUND_AGENT_STAGE = {"planned": 2, "downloaded": 3, "unpacked": 4, "deps_configured": 5, "started": 6, "ready": 7}
+_UNBOUND_STATE = {"awaiting_capability": "blocked", "refused": "blocked", "awaiting_approval": "waiting", "approval_stale": "waiting",
+                  "installing": "provisioning", "not_verified": "verifying", "retrying": "retrying", "failed": "failed", "ready": "complete"}
+_UNBOUND_TEXT = {"awaiting_approval": "waiting for the operator to approve the installation plan",
+                 "approval_stale": "the host changed since the plan was approved; approve the new plan",
+                 "awaiting_capability": "the agent is too old to install Unbound; update the agent first",
+                 "not_verified": "Unbound is installed and running safely, but resolution or DNSSEC is not proven yet"}
+
+
+def unbound_operations(session: Session) -> list[dict]:
+    """Unbound installations the operator asked for (R6.3 C2), from the manager's record of what the agent itself reported."""
+    ops = []
+    for cfg in session.exec(select(UnboundConfig)).all():
+        inst = cfg.install or {}
+        if not inst.get("intent"):
+            continue
+        server = session.get(Server, cfg.server_id)
+        if server is None:
+            continue
+        phase = inst.get("phase") or "awaiting_approval"
+        state = _UNBOUND_STATE.get(phase, "provisioning")
+        done = 1
+        if inst.get("approval"):
+            done = 2
+        rec = (inst.get("agent") or {}).get("install") or {}
+        done = max(done, _UNBOUND_AGENT_STAGE.get(rec.get("phase"), 0))
+        if phase == "ready":
+            done = len(_UNBOUND_STAGES)
+        reason = inst.get("reason") or _UNBOUND_TEXT.get(phase)
+        active = phase != "ready"
+        ops.append({"type": "unbound_install", "zone": None, "zone_id": server.zone_id, "protocol": None, "hostname": None, "port": None,
+                    "server": server.name, "server_id": server.id, "state": state, "phase": phase, "reason": reason, "active": active,
+                    "last_observation": {"collected_at": inst.get("checked_at"), "observed_at": inst.get("checked_at"), "verified_at": rec.get("ready_at")},
+                    "progress": {"done": done, "total": len(_UNBOUND_STAGES), "percent": round(100 * done / len(_UNBOUND_STAGES)),
+                                 "completed": _UNBOUND_STAGES[:done], "current": _UNBOUND_STAGES[min(done, len(_UNBOUND_STAGES) - 1)],
+                                 "stages": _UNBOUND_STAGES},
+                    "failures": [], "affected": [server.name], "retry": _retry_summary([]),
+                    "link": f"/servers/{server.id}?tab=resolver"})
+    return ops
+
+
 def active_operations(session: Session, now: datetime | None = None) -> dict:
     now = now or encrypted._now()
     grants = encrypted.active_grants(session)
     ops = []
     for z in session.exec(select(Zone).order_by(Zone.name)).all():
         ops.extend(o for o in zone_operations(session, z, now, grants) if o["active"])
+    ops.extend(o for o in unbound_operations(session) if o["active"])
     all_upgrades = upgrade_operations(session, now)
     ops.extend(o for o in all_upgrades if o.get("active", True))
     history = [o for o in all_upgrades if not o.get("active", True)]

@@ -339,7 +339,14 @@ func (in *Installer) Install(ctx context.Context, spec *Spec) (*Record, error) {
 			_ = rec.Save(in.StateDir)
 		}
 		if !in.waitActive(ctx) {
-			return fail(errors.New("unbound.service did not become active"))
+			why := "unbound.service did not become active"
+			if out, _, _ := e.Run.Run(ctx, "journalctl", "-u", "unbound", "-n", "12", "--no-pager", "-o", "cat"); len(out) > 0 {
+				why += ": " + strings.Join(strings.Fields(string(out)), " ")
+				if len(why) > 700 {
+					why = why[:700]
+				}
+			}
+			return fail(errors.New(why))
 		}
 		in.say("verifying", "checking sockets, trust anchor and resolution")
 		rep := e.Verify(ctx, spec, rec, true)
