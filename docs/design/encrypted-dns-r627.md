@@ -166,9 +166,9 @@ findings that are not caused by R6.2.7 code (the vulnerability database moved af
 | Finding | Package | Installed | Fix | State |
 |---|---|---|---|---|
 | CVE-2026-150246 (shadow-utils) | `passwd`, `login.defs` | 1:4.17.4-2 | 1:4.17.5-0+deb13u1 | remediated in this checkpoint (§9.1), verified by the next run |
-| CVE-2026-119586 (SQLite shell `.recover`) | `libsqlite3-0` | 3.46.1-7+deb13u2 | none in Debian | **open**: evidence in §9.2, acceptance NOT requested here, see `encrypted-dns-r627-sqlite-proposal.md` |
+| CVE-2026-119586 (SQLite shell `.recover`) | `libsqlite3-0` | 3.46.1-7+deb13u2 | none in Debian | accepted by the operator 2026-12-16 for isolated TEST qualification only (expires 2027-01-15), see §9.2 and `encrypted-dns-r627-sqlite-proposal.md` |
 
-No register entry was added or changed. The 48 existing TEST-only acceptances, including CVE-2026-91094 (dpkg), which expires on
+One register entry was added, for CVE-2026-119586, only after the operator's explicit approval; no existing entry was changed. The 48 earlier TEST-only acceptances, including CVE-2026-91094 (dpkg), which expires on
 **2027-01-15** and is neither extended nor broadened, are untouched.
 
 ### 9.1 Temporary targeted remediation: shadow-utils
@@ -201,6 +201,7 @@ No register entry was added or changed. The 48 existing TEST-only acceptances, i
 * **Honest limitations:** the image is **not claimed to be byte-reproducible** (base layers, timestamps and the dpkg database
   are not controlled). The `.deb` bytes are fixed, but the build needs the Debian security mirror, and Debian removes
   superseded versions from it eventually, when this step fails closed and must be refreshed or removed.
+* **Qualification scope:** the qualification in §12 applies to the actual hardened runtime image, the default `RUNTIME_BASE=runtime-prepared` Debian image that contains this step. The alternative `runtime-raw` target (the shell-less hardened base) does **not** include the remediation and does **not** inherit this qualification: it would need its own base-image check and release-security run.
 * **Temporary:** when an official python base digest ships `passwd`/`login.defs` >= `SHADOW_FIXED`, bump the digest and delete the step;
   the release-security check "installed passwd/login.defs >= fixed version" stays.
 * **Verification** is in the release-security run for the commit that carries it: installed versions read from the built image's dpkg database,

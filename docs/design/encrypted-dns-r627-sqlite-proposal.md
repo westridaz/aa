@@ -1,6 +1,10 @@
-# PROPOSAL (not applied): TEST-only register entry for CVE-2026-119586
+# ACCEPTED FOR ISOLATED TEST QUALIFICATION ONLY: register entry for CVE-2026-119586
 
-Status: **proposal for the operator's decision. Nothing in `docs/release/finding-register.json` has been changed.** Evidence: `encrypted-dns-r627.md` §9.2.
+Status: **accepted by the operator on 2026-12-16 for isolated TEST qualification only; production and release use are explicitly excluded.** The entry is applied as exactly one new object in `docs/release/finding-register.json` (49 entries now; the 48 earlier entries are unchanged, including CVE-2026-91094 with its `expires` of 2027-01-15). The applied entry differs from the example below in that it carries the machine-readable `"expires": "2027-01-15"` field the register checker enforces (the example only described the date in prose) and a `reassess_when` field with the five triggers. The scanner output is not filtered: the finding is still reported and shown as accepted for TEST only. The expiry is never extended automatically.
+
+The original proposal text follows.
+
+Original status: **proposal for the operator's decision.** Evidence: `encrypted-dns-r627.md` §9.2.
 
 ## Assessment
 
