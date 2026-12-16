@@ -28,10 +28,21 @@ import (
 // Capability is listed in the agent's /v1/info once this code is present.
 const Capability = "admin-access.v1"
 
+// CapabilityV2 is listed once this build can serve managed HTTPS identities, require client certificates on the
+// internal hop and redirect HTTP to HTTPS (R6.2.6). The manager never sends those features to an agent without it.
+const CapabilityV2 = "admin-access.v2"
+
 const (
-	KindDirect   = "direct" // backend address -> loopback AdGuard Home
-	KindVIP      = "vip"    // director VIP address -> the selected backend's direct listener
-	MaxListeners = 8
+	KindDirect = "direct" // backend address -> loopback AdGuard Home
+	KindVIP    = "vip"    // director VIP address -> the selected backend's direct listener
+	// KindRedirect answers every request with a redirect to the https listener it names. It never forwards anything.
+	KindRedirect = "redirect"
+
+	// Certificate sources of an https listener.
+	CertLegacy     = ""           // the spec's cert_file/key_file (the agent's encrypted-DNS certificate generation)
+	CertManagement = "management" // the managed server identity (management CA, IP and DNS names the manager authorized)
+	CertHop        = "hop"        // the hop-server identity; clients must present a hop-client identity (mutual TLS)
+	MaxListeners   = 8
 )
 
 // ReservedPorts are never usable for administration: DNS, DoT/DoQ, DoH, the AdGuard Home installer and default
@@ -55,6 +66,19 @@ type Listener struct {
 	// UpstreamSource pins the local address a vip listener dials the backend from, so the backend can trust that one
 	// address (the director's own) and nothing else. Only for vip listeners; same family as the upstream.
 	UpstreamSource string `json:"upstream_source,omitempty"`
+
+	// R6.2.6. Cert chooses the identity an https listener presents (see CertLegacy, CertManagement, CertHop).
+	Cert string `json:"cert,omitempty"`
+	// HopClients are the only client identities (aa-mgmt-hop://zone/<zone>/director/<agent>) a CertHop listener accepts.
+	// A valid certificate of the hop CA that is not in this list opens nothing.
+	HopClients []string `json:"hop_clients,omitempty"`
+	// UpstreamMTLS makes a vip listener reach the backend over mutual TLS only: the backend must present
+	// UpstreamIdentity under the hop CA, and this host presents its hop-client identity. There is no http fallback.
+	UpstreamMTLS     bool   `json:"upstream_mtls,omitempty"`
+	UpstreamIdentity string `json:"upstream_identity,omitempty"` // aa-mgmt-hop://backend/<agent id>
+	// RedirectTo is, for a redirect listener, the NAME of the https listener of this spec that requests are sent to. The
+	// destination is built from that listener's own address and port, never from the request.
+	RedirectTo string `json:"redirect_to,omitempty"`
 }
 
 // Spec is the desired state. Disabled means no listener at all.
@@ -114,8 +138,8 @@ func (s *Spec) Validate(extraReserved ...int) error {
 			return fmt.Errorf("listeners: duplicate name %q", l.Name)
 		}
 		names[l.Name] = true
-		if l.Kind != KindDirect && l.Kind != KindVIP {
-			return fmt.Errorf("%s: kind must be %q or %q", l.Name, KindDirect, KindVIP)
+		if l.Kind != KindDirect && l.Kind != KindVIP && l.Kind != KindRedirect {
+			return fmt.Errorf("%s: kind must be %q, %q or %q", l.Name, KindDirect, KindVIP, KindRedirect)
 		}
 		ip, err := netip.ParseAddr(l.Bind)
 		if err != nil || ip.Zone() != "" {
@@ -138,8 +162,8 @@ func (s *Spec) Validate(extraReserved ...int) error {
 		if l.Scheme != "http" && l.Scheme != "https" {
 			return fmt.Errorf("%s: scheme must be http or https", l.Name)
 		}
-		if l.Scheme == "https" && (s.CertFile == "" || s.KeyFile == "") {
-			return fmt.Errorf("%s: https needs cert_file and key_file (the managed certificate)", l.Name)
+		if err := validateTLS(s, l); err != nil {
+			return err
 		}
 		if len(l.Trusted) == 0 {
 			return fmt.Errorf("%s: trusted networks are required: administration is never open to everyone", l.Name)
@@ -153,6 +177,12 @@ func (s *Spec) Validate(extraReserved ...int) error {
 				return fmt.Errorf("%s: trusted %q would allow every address; list the actual management networks", l.Name, c)
 			}
 		}
+		if l.Kind == KindRedirect {
+			if err := validateRedirect(s, l, ip); err != nil {
+				return err
+			}
+			continue
+		}
 		if err := validateUpstream(l, ip); err != nil {
 			return err
 		}
@@ -160,7 +190,66 @@ func (s *Spec) Validate(extraReserved ...int) error {
 	return nil
 }
 
+func validateTLS(s *Spec, l *Listener) error {
+	switch l.Cert {
+	case CertLegacy:
+		if l.Scheme == "https" && (s.CertFile == "" || s.KeyFile == "") {
+			return fmt.Errorf("%s: https needs cert_file and key_file (the managed certificate)", l.Name)
+		}
+	case CertManagement:
+		if l.Scheme != "https" || l.Kind == KindRedirect {
+			return fmt.Errorf("%s: cert %q is for an https administration listener", l.Name, l.Cert)
+		}
+	case CertHop:
+		if l.Scheme != "https" || l.Kind != KindDirect {
+			return fmt.Errorf("%s: cert %q is for the https hop listener of a backend", l.Name, l.Cert)
+		}
+		if len(l.HopClients) == 0 {
+			return fmt.Errorf("%s: a hop listener needs hop_clients: the director identities allowed to use it", l.Name)
+		}
+	default:
+		return fmt.Errorf("%s: cert must be empty, %q or %q", l.Name, CertManagement, CertHop)
+	}
+	if l.Cert != CertHop && len(l.HopClients) > 0 {
+		return fmt.Errorf("%s: hop_clients only applies to a hop listener", l.Name)
+	}
+	for _, id := range l.HopClients {
+		if !strings.HasPrefix(id, "aa-mgmt-hop://zone/") || strings.ContainsAny(id, " \t\r\n") {
+			return fmt.Errorf("%s: hop_clients entry %q is not a director identity (aa-mgmt-hop://zone/<zone>/director/<agent>)", l.Name, id)
+		}
+	}
+	return nil
+}
+
+func validateRedirect(s *Spec, l *Listener, bind netip.Addr) error {
+	if l.Scheme != "http" {
+		return fmt.Errorf("%s: a redirect listener is plain http by definition (it only answers with a redirect)", l.Name)
+	}
+	if l.Upstream != "" || l.UpstreamScheme != "" || l.UpstreamTLSName != "" || l.UpstreamSource != "" || l.UpstreamMTLS || l.Cert != "" {
+		return fmt.Errorf("%s: a redirect listener forwards nothing and has no upstream or certificate", l.Name)
+	}
+	var tgt *Listener
+	for i := range s.Listeners {
+		if s.Listeners[i].Name == l.RedirectTo {
+			tgt = &s.Listeners[i]
+		}
+	}
+	if tgt == nil {
+		return fmt.Errorf("%s: redirect_to must name an https listener of this specification", l.Name)
+	}
+	if tgt.Scheme != "https" || tgt.Kind == KindRedirect || tgt.Cert == CertHop {
+		return fmt.Errorf("%s: redirect_to %q is not an https administration listener", l.Name, l.RedirectTo)
+	}
+	if tgt.Bind != l.Bind {
+		return fmt.Errorf("%s: the redirect listener and its https target must use the same address (%s vs %s)", l.Name, l.Bind, tgt.Bind)
+	}
+	return nil
+}
+
 func validateUpstream(l *Listener, bind netip.Addr) error {
+	if l.RedirectTo != "" {
+		return fmt.Errorf("%s: redirect_to only applies to a redirect listener", l.Name)
+	}
 	host, port, err := net.SplitHostPort(l.Upstream)
 	if err != nil {
 		return fmt.Errorf("%s: upstream must be host:port", l.Name)
@@ -194,6 +283,22 @@ func validateUpstream(l *Listener, bind netip.Addr) error {
 		if err != nil || src.IsUnspecified() || src.IsLoopback() || src.Is4() != up.Is4() {
 			return fmt.Errorf("%s: upstream_source must be an explicit unicast address of the upstream's family", l.Name)
 		}
+	}
+	if l.UpstreamMTLS {
+		if l.Kind != KindVIP {
+			return fmt.Errorf("%s: upstream_mtls only applies to a vip listener", l.Name)
+		}
+		if l.UpstreamScheme != "https" {
+			return fmt.Errorf("%s: upstream_mtls needs upstream_scheme https (there is no plaintext fallback)", l.Name)
+		}
+		if n, err := netip.ParseAddr(l.UpstreamTLSName); err != nil || n != up {
+			return fmt.Errorf("%s: with upstream_mtls the verified name must be the backend's own IP address (%s)", l.Name, host)
+		}
+		if !strings.HasPrefix(l.UpstreamIdentity, "aa-mgmt-hop://backend/") {
+			return fmt.Errorf("%s: upstream_identity must be the backend's hop identity (aa-mgmt-hop://backend/<agent>)", l.Name)
+		}
+	} else if l.UpstreamIdentity != "" {
+		return fmt.Errorf("%s: upstream_identity only applies with upstream_mtls", l.Name)
 	}
 	switch l.UpstreamScheme {
 	case "", "http":

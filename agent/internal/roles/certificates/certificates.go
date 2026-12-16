@@ -325,10 +325,18 @@ func (r *Role) Status(_ context.Context, _ any, _ roles.Common) (any, error) {
 	r.mu.Lock()
 	y, pub := r.y, r.pub
 	r.mu.Unlock()
-	body := map[string]any{"available": Available}
+	// Three different facts, never conflated (R6.2.6): "available" is what this BUILD contains (a compile-time flag, false in
+	// every production build); "authorized" is what the operator has activated at run time (the activation store); "ready" is
+	// whether the role is actually holding a usable certificate right now. A production build whose role runs through
+	// activation reports available=false, authorized=true, ready=true.
+	authorized := activation.Any()
+	body := map[string]any{"available": Available, "authorized": authorized, "ready": false}
 	if y != nil {
-		body["certificate"] = y.Report()
+		rep := y.Report()
+		body["certificate"] = rep
 		body["publication"] = pub
+		body["ready"] = (Available || authorized) &&
+			(rep.State == certstore.StateOK || rep.State == certstore.StateWarning || rep.State == certstore.StateCritical)
 	}
 	return body, nil
 }

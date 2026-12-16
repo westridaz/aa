@@ -22,6 +22,7 @@ import (
 	"adguard-admin/agent/internal/dohgw"
 	"adguard-admin/agent/internal/enroll"
 	"adguard-admin/agent/internal/execx"
+	"adguard-admin/agent/internal/mgmtcert"
 	"adguard-admin/agent/internal/pki"
 	"adguard-admin/agent/internal/roles"
 	"adguard-admin/agent/internal/roles/adguard"
@@ -204,6 +205,9 @@ func serve(d config.Dirs, logger *log.Logger) error {
 	certs := certificates.New(d, logger) // locked: refuses an enabled spec until its activation is approved
 	certs.Ctx = ctx
 	defer certs.Stop()
+	mgmtCerts := mgmtcert.NewStore(d)
+	adminSrv := adminaccess.New(logger)
+	adminSrv.Certs = mgmtCerts
 	mgr := roles.NewManager(d, logger,
 		adguard.New(host),
 		dnsdist.New(host, d, cfg.DnsdistAPIKey, cfg.DnsdistConsoleKey),
@@ -212,7 +216,7 @@ func serve(d config.Dirs, logger *log.Logger) error {
 		dohGW, // locked: refuses an enabled spec until its activation is approved
 		certs,
 		activ,
-		aaccess.New(adminaccess.New(logger), d.Certs(), agentPort(cfg.Listen)),
+		aaccess.New(adminSrv, d.Certs(), agentPort(cfg.Listen)),
 	)
 	// The DoH gateway does not attempt activation while AdGuard Home's DoH policy is known to have
 	// failed: it could only fail too, and recreating it every 30 seconds helps nobody. It resumes by
@@ -234,7 +238,7 @@ func serve(d config.Dirs, logger *log.Logger) error {
 	}
 	mgr.Start(ctx)
 	srv := &server.Server{
-		Dirs: d, Cfg: cfg, Host: host, Manager: mgr, Holder: holder, Logger: logger,
+		Dirs: d, Cfg: cfg, Host: host, Manager: mgr, Holder: holder, Logger: logger, MgmtCerts: mgmtCerts,
 		Updater: &selfupdate.Updater{Version: server.Version, Logger: logger, StateDir: d.State,
 			Required: func() []string { return keepalived.ActiveRequires(keepalived.ConfPath) }},
 	}

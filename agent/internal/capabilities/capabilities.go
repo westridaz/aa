@@ -35,9 +35,13 @@ const (
 	// AdminAccessV1 is the managed AdGuard Home administration forwarder (R6.2.4). It is off until a specification
 	// enables it, so it is listed as effective (like the activation-gated kinds) rather than in `supported`.
 	AdminAccessV1 = "admin-access.v1"
+
+	// AdminAccessV2 adds managed HTTPS identities (management CA, IP SANs), mutual TLS on the director-to-backend hop and the
+	// optional HTTP-to-HTTPS redirect listener (R6.2.6). The manager sends none of those to an agent that does not list it.
+	AdminAccessV2 = "admin-access.v2"
 )
 
-func init() { RegisterDynamic(func() []string { return []string{AdminAccessV1} }) }
+func init() { RegisterDynamic(func() []string { return []string{AdminAccessV1, AdminAccessV2} }) }
 
 // supported is what this build can apply. A capability is added here in the
 // same change that implements it, never earlier.

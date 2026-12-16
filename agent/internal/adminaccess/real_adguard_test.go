@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"adguard-admin/agent/internal/aghreal"
+	"adguard-admin/agent/internal/mgmtcert"
 )
 
 func realCases() []struct {
@@ -108,6 +109,80 @@ func TestRealAdGuardThroughTheForwarder(t *testing.T) {
 			}
 			if r, err := noRedirect().Get(base + "/login.html"); err != nil || r.StatusCode != 200 {
 				t.Fatalf("not recovered after the AdGuard Home restart: %v %v", r, err)
+			}
+		})
+	}
+}
+
+// R6.2.6: the same real AdGuard Home behind certificate-validated HTTPS on an IP literal, the managed redirect, and the
+// authenticated (mutual TLS) director-to-backend hop. AdGuard Home's own login gate must still decide, untouched.
+func TestRealAdGuardOverHTTPSRedirectAndTheAuthenticatedHop(t *testing.T) {
+	for _, c := range realCases() {
+		t.Run(c.name, func(t *testing.T) {
+			ag := aghreal.New(t, aghreal.Binary(t, c.env), c.schema, "")
+			ag.BringUp(true)
+			up := fmt.Sprintf("127.0.0.1:%d", ag.WebPort)
+			pk := newPKI(t)
+
+			// direct HTTPS with an IP SAN, plus the redirect
+			st := newStore(t)
+			provisionOK(t, st, mgmtcert.Server, pk.browser, []string{"127.0.0.1"}, nil)
+			s := secureServer(st)
+			defer s.Close()
+			hp, rp := aghreal.FreePort(t), aghreal.FreePort(t)
+			if err := s.Apply(&Spec{Enabled: true, Listeners: []Listener{
+				mgmtListener("lan", "127.0.0.1", hp, up, "127.0.0.0/8"),
+				{Name: "lan-redirect", Kind: KindRedirect, Bind: "127.0.0.1", Port: rp, Scheme: "http", Trusted: []string{"127.0.0.0/8"}, RedirectTo: "lan"},
+			}}); err != nil {
+				t.Fatal(err)
+			}
+			cl := httpsClient(pk.browser.Pool)
+			code, body, err := get(t, hostURL("https", "127.0.0.1", hp, "/login.html"), cl)
+			if err != nil || code != 200 || !strings.HasPrefix(strings.ToLower(body), "<!doctype html>") {
+				t.Fatalf("the real login page over certificate-validated HTTPS: %d %v", code, err)
+			}
+			r, err := cl.Get(hostURL("https", "127.0.0.1", hp, "/control/status"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.Body.Close()
+			if r.StatusCode == 200 {
+				t.Fatal("AdGuard Home's own authentication must still refuse an unauthenticated API call")
+			}
+			resp, err := noRedirect().Get(hostURL("http", "127.0.0.1", rp, "/login.html"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode != 308 || resp.Header.Get("Location") != hostURL("https", "127.0.0.1", hp, "/login.html") {
+				t.Fatalf("redirect: %d %q", resp.StatusCode, resp.Header.Get("Location"))
+			}
+
+			// the authenticated hop in front of the same real process
+			dirSt, backSt := newStore(t), newStore(t)
+			provisionOK(t, backSt, mgmtcert.HopServer, pk.hop, []string{"127.0.0.1"}, []string{backIdent})
+			provisionOK(t, dirSt, mgmtcert.HopClient, pk.hop, nil, []string{dirIdent})
+			provisionOK(t, dirSt, mgmtcert.Server, pk.browser, []string{"127.0.0.1"}, nil)
+			back, dir := secureServer(backSt), secureServer(dirSt)
+			defer back.Close()
+			defer dir.Close()
+			hop, vip := aghreal.FreePort(t), aghreal.FreePort(t)
+			if err := back.Apply(&Spec{Enabled: true, Listeners: []Listener{{Name: "hop", Kind: KindDirect, Bind: "127.0.0.1", Port: hop, Scheme: "https", Cert: CertHop,
+				HopClients: []string{dirIdent}, Trusted: []string{"127.0.0.0/8"}, Upstream: up}}}); err != nil {
+				t.Fatal(err)
+			}
+			if err := dir.Apply(&Spec{Enabled: true, Listeners: []Listener{{Name: "vip", Kind: KindVIP, Bind: "127.0.0.1", Port: vip, Scheme: "https", Cert: CertManagement,
+				Trusted: []string{"127.0.0.0/8"}, Upstream: fmt.Sprintf("127.0.0.1:%d", hop), UpstreamScheme: "https", UpstreamTLSName: "127.0.0.1",
+				UpstreamMTLS: true, UpstreamIdentity: backIdent}}}); err != nil {
+				t.Fatal(err)
+			}
+			code, body, err = get(t, hostURL("https", "127.0.0.1", vip, "/login.html"), cl)
+			if err != nil || code != 200 || !strings.HasPrefix(strings.ToLower(body), "<!doctype html>") {
+				t.Fatalf("the real login page through the authenticated hop: %d %v", code, err)
+			}
+			// the hop itself is not reachable without a director certificate
+			if _, _, err := get(t, hostURL("https", "127.0.0.1", hop, "/login.html"), httpsClient(pk.hop.Pool)); err == nil {
+				t.Fatal("the backend hop must demand a client certificate")
 			}
 		})
 	}

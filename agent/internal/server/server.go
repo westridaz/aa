@@ -22,6 +22,7 @@ import (
 
 	"adguard-admin/agent/internal/capabilities"
 	"adguard-admin/agent/internal/config"
+	"adguard-admin/agent/internal/mgmtcert"
 	"adguard-admin/agent/internal/pki"
 	"adguard-admin/agent/internal/roles"
 	"adguard-admin/agent/internal/roles/adguard"
@@ -49,6 +50,8 @@ type Server struct {
 	Logger  *log.Logger
 	// Updater swaps the binary on POST /v1/self-update; nil builds a default.
 	Updater *selfupdate.Updater
+	// MgmtCerts holds the management identities (R6.2.6); nil on a build without them.
+	MgmtCerts *mgmtcert.Store
 
 	renewMu    sync.Mutex
 	pendingKey *ecdsa.PrivateKey
@@ -90,6 +93,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /v1/admin-access", s.putRole("admin_access"))
 	mux.HandleFunc("GET /v1/admin-access", s.getRole("admin_access"))
 	mux.HandleFunc("POST /v1/admin-access/retry", s.retryRole("admin_access"))
+	mux.HandleFunc("POST /v1/admin-access/csr", s.mgmtCSR)
+	mux.HandleFunc("PUT /v1/admin-access/certs/{purpose}", s.mgmtCertPut)
+	mux.HandleFunc("DELETE /v1/admin-access/certs/{purpose}", s.mgmtCertDelete)
 	mux.HandleFunc("POST /v1/services/{name}/restart", s.restart)
 	mux.HandleFunc("GET /v1/logs", s.logs)
 	mux.HandleFunc("POST /v1/cert/renew", s.certRenew)
@@ -583,4 +589,67 @@ func (s *Server) selfUpdateRollback(w http.ResponseWriter, r *http.Request) {
 	if s.Updater != nil {
 		s.Updater.ScheduleRestart()
 	}
+}
+
+// mgmtCSR creates a key for one management purpose on THIS host and returns a request carrying only its public key. The
+// manager signs it with the names it has authorized for this agent; nothing in the request decides them.
+func (s *Server) mgmtCSR(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Purpose string `json:"purpose"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&body); err != nil || !mgmtcert.Valid(body.Purpose) {
+		writeErr(w, 400, errors.New("purpose must be server, hop-server or hop-client"))
+		return
+	}
+	if s.MgmtCerts == nil {
+		writeErr(w, 501, errors.New("this agent build has no management identities"))
+		return
+	}
+	csr, err := s.MgmtCerts.CSR(mgmtcert.Purpose(body.Purpose))
+	if err != nil {
+		writeErr(w, 500, err)
+		return
+	}
+	writeJSON(w, 200, map[string]string{"csr_pem": string(csr)})
+}
+
+// mgmtCertPut installs a management certificate if it chains to the trust anchor sent with it, suits the purpose and matches
+// the key created for it. A certificate that fails any check changes nothing.
+func (s *Server) mgmtCertPut(w http.ResponseWriter, r *http.Request) {
+	p := r.PathValue("purpose")
+	var body struct {
+		CertPEM string `json:"cert_pem"`
+		CAPEM   string `json:"ca_pem"`
+	}
+	if !mgmtcert.Valid(p) {
+		writeErr(w, 404, errors.New("unknown purpose"))
+		return
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
+		writeErr(w, 400, err)
+		return
+	}
+	if s.MgmtCerts == nil {
+		writeErr(w, 501, errors.New("this agent build has no management identities"))
+		return
+	}
+	info, err := s.MgmtCerts.Install(mgmtcert.Purpose(p), []byte(body.CertPEM), []byte(body.CAPEM))
+	if err != nil {
+		writeErr(w, 422, err)
+		return
+	}
+	writeJSON(w, 200, info)
+}
+
+func (s *Server) mgmtCertDelete(w http.ResponseWriter, r *http.Request) {
+	p := r.PathValue("purpose")
+	if !mgmtcert.Valid(p) || s.MgmtCerts == nil {
+		writeErr(w, 404, errors.New("unknown purpose"))
+		return
+	}
+	if err := s.MgmtCerts.Remove(mgmtcert.Purpose(p)); err != nil {
+		writeErr(w, 500, err)
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"removed": true})
 }

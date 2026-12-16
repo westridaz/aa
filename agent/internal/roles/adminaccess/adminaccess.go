@@ -13,6 +13,7 @@ import (
 
 	"adguard-admin/agent/internal/adminaccess"
 	"adguard-admin/agent/internal/certstore"
+	"adguard-admin/agent/internal/mgmtcert"
 	"adguard-admin/agent/internal/roles"
 )
 
@@ -74,8 +75,10 @@ type statusBody struct {
 	Available bool                         `json:"available"`
 	Enabled   bool                         `json:"enabled"`
 	Listeners []adminaccess.ListenerStatus `json:"listeners"`
-	Message   string                       `json:"message,omitempty"`
-	Retry     *roles.RetryInfo             `json:"retry,omitempty"`
+	// Identities are the management certificates this host holds (names, expiry, fingerprints; never keys or paths).
+	Identities []mgmtcert.Info  `json:"identities,omitempty"`
+	Message    string           `json:"message,omitempty"`
+	Retry      *roles.RetryInfo `json:"retry,omitempty"`
 }
 
 // Status reports what is really listening, not what was asked for.
@@ -83,6 +86,13 @@ func (r *Role) Status(ctx context.Context, spec any, c roles.Common) (any, error
 	b := statusBody{Available: true, Retry: c.Retry}
 	if s, ok := spec.(*adminaccess.Spec); ok && s != nil {
 		b.Enabled = s.Enabled
+	}
+	if r.Server.Certs != nil {
+		for _, p := range mgmtcert.Purposes {
+			if in := r.Server.Certs.Info(p); in.State != "none" {
+				b.Identities = append(b.Identities, in)
+			}
+		}
 	}
 	b.Listeners = r.Server.Status(ctx)
 	if b.Listeners == nil {

@@ -432,14 +432,16 @@ func firstLine(err error, stderr []byte) string {
 
 // statusBody is what the role reports.
 type statusBody struct {
-	Available bool     `json:"available"`
-	Unit      string   `json:"unit"`
-	Active    bool     `json:"active"`
-	Ready     bool     `json:"ready"`
-	State     string   `json:"state,omitempty"`
-	Reasons   []string `json:"reasons,omitempty"`
-	Listening []string `json:"listening,omitempty"`
-	CertState string   `json:"certificate,omitempty"`
+	Available bool `json:"available"`
+	// Authorized is the run-time activation of the "doh" protocol, separate from the compile-time Available flag.
+	Authorized bool     `json:"authorized"`
+	Unit       string   `json:"unit"`
+	Active     bool     `json:"active"`
+	Ready      bool     `json:"ready"`
+	State      string   `json:"state,omitempty"`
+	Reasons    []string `json:"reasons,omitempty"`
+	Listening  []string `json:"listening,omitempty"`
+	CertState  string   `json:"certificate,omitempty"`
 	// Message is the last converge's error, Retry the held failure (R6.2.2).
 	Message string           `json:"message,omitempty"`
 	Retry   *roles.RetryInfo `json:"retry,omitempty"`
@@ -470,7 +472,7 @@ func (r *Role) Fingerprint(ctx context.Context, spec any) string {
 
 // Status renders the role's status body.
 func (r *Role) Status(ctx context.Context, _ any, c roles.Common) (any, error) {
-	b := statusBody{Available: Available, Unit: UnitName, Active: r.active(ctx), Retry: c.Retry}
+	b := statusBody{Available: Available, Authorized: activation.Authorized("doh"), Unit: UnitName, Active: r.active(ctx), Retry: c.Retry}
 	if c.State == "error" {
 		b.Message = c.Message
 	}

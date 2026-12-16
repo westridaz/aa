@@ -23,6 +23,7 @@ import (
 
 	"adguard-admin/agent/internal/config"
 	"adguard-admin/agent/internal/execx"
+	"adguard-admin/agent/internal/mgmtcert"
 	"adguard-admin/agent/internal/pki"
 	"adguard-admin/agent/internal/pki/testpki"
 	"adguard-admin/agent/internal/roles"
@@ -77,7 +78,7 @@ func newFixture(t *testing.T, handler func(name string, args []string) execx.Res
 	ib.SysctlPath = filepath.Join(root, "sysctl.conf")
 	ib.ProcRoot = filepath.Join(root, "proc")
 	mgr := roles.NewManager(dirs, log.New(io.Discard, "", 0), ag, dd, keepalived.NewWithDirs(host, dirs), ib)
-	s := &Server{Dirs: dirs, Cfg: cfg, Host: host, Manager: mgr, Holder: holder, Logger: log.New(io.Discard, "", 0)}
+	s := &Server{Dirs: dirs, Cfg: cfg, Host: host, Manager: mgr, Holder: holder, Logger: log.New(io.Discard, "", 0), MgmtCerts: mgmtcert.NewStore(dirs)}
 	pool := x509.NewCertPool()
 	pool.AppendCertsFromPEM(ca.PEM)
 	// Not httptest.StartTLS: it would install its own certificate and bypass
@@ -166,8 +167,9 @@ func TestMTLSPolicy(t *testing.T) {
 	caps, _ := info["capabilities"].([]any)
 	// R6.2.4: the management forwarder (admin-access.v1) is effective in every build, but disabled until a spec
 	// enables it; the encrypted kinds are still not listed. (Modified historical assertion.)
-	if len(caps) != 2 || caps[0] != "admin-access.v1" || caps[1] != "ipvs.services.v1" {
-		t.Fatalf("capabilities = %v, want [admin-access.v1 ipvs.services.v1]", info["capabilities"])
+	// R6.2.6 (modified historical assertion): admin-access.v2 (managed HTTPS identities, mutual-TLS hop, redirect) is listed too.
+	if len(caps) != 3 || caps[0] != "admin-access.v1" || caps[1] != "admin-access.v2" || caps[2] != "ipvs.services.v1" {
+		t.Fatalf("capabilities = %v, want [admin-access.v1 admin-access.v2 ipvs.services.v1]", info["capabilities"])
 	}
 }
 
