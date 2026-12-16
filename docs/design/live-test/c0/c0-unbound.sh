@@ -22,11 +22,14 @@ tools() {
 listeners() { ss -H -lntup 2>/dev/null | sort; }
 etc_snapshot() { { find /etc -xdev -type f -not -path '/etc/unbound/*' -exec sha256sum {} + 2>/dev/null; find /etc -xdev -type l -not -path '/etc/unbound/*' -printf '%p -> %l\n' 2>/dev/null; } | sort -k2; }
 purge_unbound() {
-  [ "$SYSTEMD" = 1 ] && systemctl stop unbound >/dev/null 2>&1
+  [ "$SYSTEMD" = 1 ] && { systemctl stop unbound unbound-resolvconf >/dev/null 2>&1; systemctl reset-failed unbound >/dev/null 2>&1; }
   pkill -x unbound >/dev/null 2>&1
-  apt-get purge -y --auto-remove unbound unbound-anchor libunbound8 libunbound2 unbound-host dns-root-data >/dev/null 2>&1
-  rm -rf /etc/unbound /var/lib/unbound
-  rm -f /usr/sbin/policy-rc.d
+  local l; l=$(dpkg-query -W -f='${Package} ${Status}\n' 'unbound*' 'libunbound*' dns-root-data 2>/dev/null | awk '$NF!="not-installed" && $NF!="config-files-removed"{print $1}' | tr '\n' ' ')
+  [ -n "$l" ] && apt-get purge -y --auto-remove $l >/dev/null 2>&1
+  dpkg --purge $(dpkg -l 'unbound*' 'libunbound*' 2>/dev/null | awk '/^(rc|iU|iF|iH)/{print $2}') >/dev/null 2>&1
+  rm -rf /etc/unbound /var/lib/unbound /usr/sbin/policy-rc.d
+  [ "$SYSTEMD" = 1 ] && systemctl daemon-reload >/dev/null 2>&1
+  echo "purged; remaining unbound packages: $(dpkg -l 'unbound*' 'libunbound*' 2>/dev/null | awk '/^[a-z][a-z] /{print $2}' | tr '\n' ' ')" >> $W/purge.log
 }
 unbound_pkgs() { dpkg-query -W -f='${Package} ${Version} ${Status}\n' 'unbound*' 'libunbound*' dns-root-data 2>/dev/null | grep ' installed'; }
 
@@ -72,14 +75,15 @@ approach() {
   echo "-- install log (tail)"; tail -n 25 "$d/apt.log" | cut -c1-200
   echo "-- unbound listeners seen DURING and AFTER the install (unique, time prefix removed)"; sed 's/^[0-9.]* //' "$d/sampler" | sort | uniq -c
   echo "-- port 53 ever bound by unbound? $(grep -cE ':53 ' "$d/sampler") samples"
-  echo "-- processes"; pgrep -a unbound
-  [ "$SYSTEMD" = 1 ] && { echo "-- unit"; systemctl is-enabled unbound 2>&1; systemctl is-active unbound 2>&1; }
+  echo "-- processes"; pgrep -x -a unbound
+  [ "$SYSTEMD" = 1 ] && { echo "-- unit"; systemctl is-enabled unbound 2>&1; systemctl is-active unbound 2>&1; systemctl status unbound --no-pager 2>&1 | head -14 | cut -c1-200; journalctl -u unbound --no-pager -n 12 2>&1 | cut -c1-220; }
+  echo "-- clean before this approach? $(tail -1 $W/purge.log)"
   echo "-- listeners diff (before/after)"; diff "$d/ls.before" "$d/ls.after" | cut -c1-200
   echo "-- /etc changes outside /etc/unbound (hash diff)"; diff "$d/etc.before" "$d/etc.after" | cut -c1-170 | head -40
   echo "-- /etc/resolv.conf before/after"; diff "$d/resolv.before" "$d/resolv.after" && echo "unchanged"
   echo "-- policy-rc.d: before=$pol_before after=$(sha256sum /usr/sbin/policy-rc.d 2>/dev/null | cut -c1-64)"; cat /tmp/c0/policy-rc.d.log /tmp/c0/existing-policy.log 2>/dev/null | sort | uniq -c | head
   echo "-- /etc/unbound tree"; (cd /etc/unbound 2>/dev/null && find . -type f -o -type l | sort | head -30)
-  echo "-- checkconf"; unbound-checkconf 2>&1 | head -5
+  echo "-- checkconf"; unbound-checkconf 2>&1 | head -5; echo "-- root.key: $(ls -l /var/lib/unbound/root.key 2>&1)"; echo "-- packages: $(unbound_pkgs | awk '{print $1"="$2}' | tr '\n' ' ')"
   rm -f /tmp/c0/policy-rc.d.log
 }
 s_install() {

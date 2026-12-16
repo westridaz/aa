@@ -62,12 +62,18 @@ class Stub:   # a bootstrap resolver that answers every A query with 127.0.0.1 (
                 pass
 
 
+STATE = {}
+
+
 def dot_server(cert, key, p):
-    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.load_cert_chain(cert, key)
-    ls = socket.socket(); ls.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); ls.bind(("127.0.0.1", p)); ls.listen(8)
+    """One listener for the whole run; the certificate is switched by set_cert() (closing a listening socket does not wake accept())."""
+    set_cert(cert, key)
+    if "ls" in STATE:
+        return
+    ls = socket.socket(); ls.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); ls.bind(("127.0.0.1", p)); ls.listen(8); STATE["ls"] = ls
     def conn(c):
         try:
-            c = ctx.wrap_socket(c, server_side=True)
+            c = STATE["ctx"].wrap_socket(c, server_side=True)
             while True:
                 h = c.recv(2)
                 if len(h) < 2:
@@ -87,6 +93,10 @@ def dot_server(cert, key, p):
             threading.Thread(target=conn, args=(c,), daemon=True).start()
     threading.Thread(target=loop, daemon=True).start()
     return ls
+
+
+def set_cert(cert, key):
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.load_cert_chain(cert, key); STATE["ctx"] = ctx
 
 
 class Agh:
@@ -119,7 +129,6 @@ class Agh:
 
 def main():
     mkpki()
-    ver = subprocess.run(["bash", "-c", "true"]).returncode
     print(f"##### phase={a.phase}  system trust store has the test CA: {os.path.exists('/usr/local/share/ca-certificates/c0.crt')}")
     for env, schema in (("AGH_BIN_CURRENT", 35), ("AGH_BIN_LEGACY", 33)):
         b = os.environ.get(env)
@@ -142,9 +151,9 @@ def main():
         agh.api("/control/dns_config", {"upstream_dns": [up], "bootstrap_dns": [f"127.0.0.1:{agh.dns}"]})
         show("CIRCULAR: bootstrap = AdGuard Home's own DNS port, whose upstream is the DoT hostname", agh.test([up], [f"127.0.0.1:{agh.dns}"]))
         # a certificate for another name on the same endpoint
-        good.close(); bad = dot_server(f"{PKI}/wrongname.pem", f"{PKI}/wrongname.key", 8535)
+        set_cert(f"{PKI}/wrongname.pem", f"{PKI}/wrongname.key")
         show("certificate for the WRONG name (valid chain), bootstrap ok", agh.test([up], [f"127.0.0.1:{stub.port}"]))
-        bad.close(); dot_server(f"{PKI}/good.pem", f"{PKI}/good.key", 8535)
+        set_cert(f"{PKI}/good.pem", f"{PKI}/good.key")
         # /etc/hosts: only informational; the runner is disposable, the entry is removed afterwards
         try:
             with open("/etc/hosts", "a") as fh:
