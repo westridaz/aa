@@ -579,6 +579,7 @@ func TestFirstRunWithoutTheStubKeepsTheWildcard(t *testing.T) {
 		if !wasActive {
 			return
 		}
+		cleanHost(t) // AdGuard Home holds port 53 on the wildcard here and the stub cannot come back beside it
 		sh(t, "systemctl start systemd-resolved")
 		for i := 0; i < 30 && !stubPresent(); i++ {
 			time.Sleep(time.Second)
