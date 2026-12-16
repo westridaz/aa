@@ -105,9 +105,17 @@ s_locks() {
 }
 install_quiet() {   # a clean, never-started package install for the experiments that follow
   purge_unbound; printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d; chmod 755 /usr/sbin/policy-rc.d
-  apt-get install -y --no-install-recommends unbound >/dev/null 2>&1; rm -f /usr/sbin/policy-rc.d
-  pkill -x unbound 2>/dev/null; return 0
+  # C0 finding: the root trust anchor needs unbound-anchor (+ dns-root-data); --no-install-recommends alone leaves no root.key
+  apt-get install -y --no-install-recommends unbound unbound-anchor dns-root-data >/dev/null 2>&1 || apt-get install -y --no-install-recommends unbound >/dev/null 2>&1
+  rm -f /usr/sbin/policy-rc.d
+  pkill -x unbound 2>/dev/null
+  # scratch daemons run from a copy so the packaged AppArmor profile (path-attached, Ubuntu) does not confine /tmp configs;
+  # the confinement itself is probed separately in the apparmor section
+  cp -f /usr/sbin/unbound /usr/local/sbin/unbound-c0 2>/dev/null
+  [ -s /var/lib/unbound/root.key ] || { [ -x /usr/sbin/unbound-anchor ] && su -s /bin/sh unbound -c 'unbound-anchor -a /var/lib/unbound/root.key' >/dev/null 2>&1; true; }
+  return 0
 }
+unbound() { if [ -x /usr/local/sbin/unbound-c0 ] && [ "$1" = -c ]; then /usr/local/sbin/unbound-c0 "$@"; else command unbound "$@"; fi; }
 s_pkgfiles() {
   install_quiet
   say "packages"; unbound_pkgs; unbound -V 2>&1 | head -8
@@ -230,12 +238,19 @@ s_reload() {
   say "restart (stop + start) applies listener changes"; stopd $D; startd $D; ss -H -lnup | grep unbound; ctl $D get_option port; ctl $D get_option interface
   stopd $D
 }
+s_apparmor() {
+  install_quiet; say "AppArmor profile state for the packaged binary"; aa-status 2>&1 | grep -iE 'unbound|profiles are loaded' | head; ls -l /etc/apparmor.d/usr.sbin.unbound /etc/apparmor.d/local/usr.sbin.unbound 2>&1; grep -vE '^\s*#|^\s*$' /etc/apparmor.d/usr.sbin.unbound 2>/dev/null | head -60
+  D=$W/aa; rm -rf $D; mkdir -p $D; printf 'server:\n    chroot: ""\n    username: ""\n    port: 5491\n    interface: 127.0.0.1\n    pidfile: "%s/u.pid"\n' $D > $D/u.conf
+  say "packaged binary reading a config from a scratch path"; command unbound -c $D/u.conf 2>&1 | head -3; sleep 1; pkill -f "$D/u.conf"
+  say "config under /etc/unbound/"; mkdir -p /etc/unbound/aa-probe; cp $D/u.conf /etc/unbound/aa-probe/u.conf; command unbound -c /etc/unbound/aa-probe/u.conf 2>&1 | head -3; sleep 1; pkill -f aa-probe/u.conf; rm -rf /etc/unbound/aa-probe
+  dmesg 2>/dev/null | grep -i 'apparmor.*unbound' | tail -5
+}
 s_dnssec() {
   install_quiet; D=$W/dnssec; rm -rf $D; mkdir -p $D; cd $D
   for z in example.test bogus.test; do
     printf '$ORIGIN %s.\n$TTL 300\n@ IN SOA ns.%s. hostmaster.%s. 1 3600 600 86400 300\n@ IN NS ns.%s.\nns IN A 127.0.0.1\nwww IN A 192.0.2.10\n' $z $z $z $z > $z.zone
     ksk=$(ldns-keygen -a ECDSAP256SHA256 -k $z 2>/dev/null); zsk=$(ldns-keygen -a ECDSAP256SHA256 $z 2>/dev/null)
-    ldns-signzone -n $z.zone $ksk $zsk > /dev/null 2>$z.sign.err; echo "signzone $z rc=$? files: $(ls | tr '\n' ' ')"
+    ldns-signzone $z.zone $ksk $zsk > /dev/null 2>$z.sign.err; echo "signzone $z rc=$? files: $(ls | tr '\n' ' ')"
     cp $ksk.key $z.ksk.key
   done
   sed -i 's/192\.0\.2\.10/192.0.2.66/' bogus.test.zone.signed
@@ -285,6 +300,8 @@ EOF
   say "config validity (checkconf)"; unbound-checkconf auth.conf; echo "auth rc=$?"; unbound-checkconf res.conf; echo "res rc=$?"
   unbound -c auth.conf; unbound -c res.conf; sleep 2
   say "process readiness"; ss -H -lnup | grep unbound
+  say "diagnostics: authoritative side directly, signed zone head, logs"; head -12 example.test.zone.signed | cut -c1-120; head -3 example.test.sign.err 2>/dev/null
+  dig @127.0.0.1 -p 5471 www.example.test A +dnssec +time=3 +tries=1 2>&1 | grep -E 'status:|flags:|^www'; tail -5 auth.log 2>/dev/null
   say "recursive resolution + DNSSEC (flags: ad = authenticated data)"
   for q in "www.example.test" "www.bogus.test" "nonexistent.example.test"; do echo "== $q"; dig @127.0.0.1 -p 5472 $q A +dnssec +time=3 +tries=1 2>&1 | grep -E 'status:|flags:|^www|^nonex|EDE|Extended' ; done
   echo "== www.bogus.test with checking disabled (+cd): resolution without validation"; dig @127.0.0.1 -p 5472 www.bogus.test A +cd +time=3 +tries=1 2>&1 | grep -E 'status:|flags:|^www'
@@ -399,7 +416,7 @@ s_systemd() {
 
 tools
 want env && emit env s_env && cat "$OUT/env.txt"
-for s in install locks pkgfiles dups stage reload dnssec internet_dnssec dot rollback systemd; do
+for s in install locks pkgfiles dups stage reload dnssec internet_dnssec dot rollback apparmor systemd; do
   if want $s; then emit $s s_$s; echo; echo "=================== SECTION $s"; cat "$OUT/$s.txt"; fi
 done
 echo "=================== DONE"
