@@ -17,7 +17,7 @@ rm -f "$root/agent/internal/roles/keepalived/zz_manager_spec_decode_test.go" "$r
 # manager, and the REAL manager code judges it. Catches a status shape the manager misreads (the R6.2.5 live finding).
 status="$(mktemp -d)"
 (cd "$root/agent" && AGENT_STATUS_EXPORT="$status" go test -count=1 -v -run 'TestAnActivatedRoleInAProductionBuildIsReadyNotAbsent|TestWithoutAuthorizationTheRoleStaysClosedAndNeverReady|TestAnExpiredCertificateIsNeverReadyEvenWhenAuthorized' ./internal/roles/certificates/)
-(cd "$root/backend" && AGENT_STATUS_EXPORT="$status" python -m pytest -q -p no:warnings tests/test_r626_status_shapes.py)
+(cd "$root/backend" && AGENT_STATUS_EXPORT="$status" python -m pytest -q -p no:warnings tests/boundary_agent_status.py)
 rm -rf "$status"
 # R6.2.6: certificates issued by the REAL manager issuer (a separate Python process) are requested by, installed in and served
 # by the REAL agent: HTTPS on IPv4/IPv6 literals, the mutual-TLS hop with URI identities, key usages and lifetimes.

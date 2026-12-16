@@ -5,12 +5,12 @@ unconfirmed. These tests use the status JSON that the real agent role produces w
 
 * `tests/agent_status/certificates-authorized-r625-agent.json` is a committed capture from the R6.2.5 agent code (the shape
   the live TEST-DNS agent is still running), so the stuck upgrade is reproduced against what the agent really sends;
-* when AGENT_STATUS_EXPORT points at a directory (the CI boundary job does), the JSON the CURRENT agent code exports is checked as well.
+* the JSON the CURRENT agent code exports is checked by `tests/boundary_agent_status.py`, run by the CI boundary job only
+  (it needs the Go agent's output, so it is not collected by the default run, which must contain no skipped test).
 """
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 
 import pytest
@@ -21,13 +21,8 @@ from tests.test_r625_upgrade import shipped  # noqa: F401
 
 HERE = Path(__file__).parent
 LIVE_SHAPE = json.loads((HERE / "agent_status" / "certificates-authorized-r625-agent.json").read_text())
-EXPORT = os.environ.get("AGENT_STATUS_EXPORT")
 
 
-def exported(name):
-    if not EXPORT:
-        pytest.skip("AGENT_STATUS_EXPORT not set (the CI boundary job sets it)")
-    return json.loads((Path(EXPORT) / f"{name}.json").read_text())
 
 
 def test_the_captured_live_shape_is_what_the_bug_looked_like():
@@ -72,17 +67,3 @@ def test_a_new_agent_that_says_not_ready_overrides_a_held_certificate():
 
 
 # ------------------------------------------------------------------ the current agent code (CI boundary job)
-def test_the_current_agent_reports_an_activated_production_role_as_ready():
-    st = exported("certificates-authorized")
-    assert st["available"] is False and st["authorized"] is True and st["ready"] is True
-    assert upgrade_check.role_ready("certificates", st) == (True, None)
-
-
-def test_the_current_agent_reports_a_locked_role_as_not_ready():
-    st = exported("certificates-locked")
-    assert upgrade_check.role_ready("certificates", st)[0] is False
-
-
-def test_the_current_agent_reports_an_expired_certificate_as_not_ready():
-    st = exported("certificates-expired")
-    assert st["ready"] is False and upgrade_check.role_ready("certificates", st)[0] is False
