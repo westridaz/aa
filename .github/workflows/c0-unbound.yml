@@ -5,6 +5,9 @@ name: R6.3 C0 Unbound technical verification
 # logs and are summarised in docs/design/encrypted-dns-r63-c0-findings.md.
 on:
   workflow_dispatch:
+  push:
+    branches: ["testing/**"]
+    paths: [".github/workflows/c0-unbound.yml"]
 
 permissions:
   contents: read
