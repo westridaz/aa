@@ -10,11 +10,12 @@ echo "== host: $(. /etc/os-release; echo "$PRETTY_NAME") $(uname -m), kernel $(u
 echo "== systemd-resolved: $(systemctl is-active systemd-resolved) resolv.conf -> $(readlink -f /etc/resolv.conf)"
 ss -H -lntup | grep -E ':53 ' || true
 rc=0; : > /tmp/firstrun-summary.txt
-tests="TestFirstRunBesideTheStubOnAStockHost TestFirstRunWithoutTheStubKeepsTheWildcard TestFirstRunRecoversTheHostLeftInTheSetupState TestFirstRunRefusesARealPortConflictAndRecovers TestFirstRunBindsTheIPVSVIPsHeldOnLoopback"
+tests="TestFirstRunBesideTheStubOnAStockHost TestFirstRunRecoversTheHostLeftInTheSetupState TestFirstRunRefusesARealPortConflictAndRecovers TestFirstRunBindsTheIPVSVIPsHeldOnLoopback TestFirstRunWithoutTheStubKeepsTheWildcard"
 for agh in "$@"; do
   ver=$("$agh" --version | sed 's/.*version //')
   for t in $tests; do
     echo "=================== $t (AdGuard Home $ver)"
+    systemctl is-active --quiet systemd-resolved && for i in $(seq 1 20); do ss -H -lntup | grep -q "127.0.0.53.*systemd-resolve" && break; sleep 1; done
     if AGH_BIN=$agh timeout -k 30 900 "$bin" -test.v -test.run "^$t\$" -test.timeout 14m; then echo "PASS $t $ver" >> /tmp/firstrun-summary.txt; else echo "FAIL $t $ver"  >> /tmp/firstrun-summary.txt; rc=1; fi
   done
 done

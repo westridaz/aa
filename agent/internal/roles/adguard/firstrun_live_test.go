@@ -574,7 +574,19 @@ func parseAnswer(msg []byte) (dnsAnswer, error) {
 func TestFirstRunWithoutTheStubKeepsTheWildcard(t *testing.T) {
 	bin := requireHost(t)
 	cleanHost(t)
-	t.Cleanup(func() { sh(t, "systemctl start systemd-resolved 2>/dev/null; true") })
+	wasActive := sh(t, "systemctl is-active systemd-resolved") == "active"
+	t.Cleanup(func() { // leave the host as found: the next test expects the stock stub
+		if !wasActive {
+			return
+		}
+		sh(t, "systemctl start systemd-resolved")
+		for i := 0; i < 30 && !stubPresent(); i++ {
+			time.Sleep(time.Second)
+		}
+		if !stubPresent() {
+			t.Errorf("systemd-resolved did not bring its stub back")
+		}
+	})
 	sh(t, "systemctl stop systemd-resolved.socket systemd-resolved 2>/dev/null; sleep 2") // a host that has no resolver service is already stub-free
 	if stubPresent() {
 		t.Fatal("the stub is still there")
