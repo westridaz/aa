@@ -1,0 +1,67 @@
+name: R6.3 C0 Unbound technical verification
+
+# R6.3 C0 (document-only checkpoint): real Unbound packages and daemons in DISPOSABLE environments (runner VMs and throwaway
+# containers). Nothing here touches a TEST or production host and nothing is published. Run by hand; results go to the job
+# logs and are summarised in docs/design/encrypted-dns-r63-c0-findings.md.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    name: ${{ matrix.os }} (runner VM, real systemd)
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo env C0_OUT="$PWD/c0-out" bash docs/design/live-test/c0/c0-unbound.sh
+
+  container:
+    name: ${{ matrix.image }} (container, no init)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:12", "debian:13"]
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker run --rm -v "$PWD:/w" -e C0_OUT=/tmp/c0-out ${{ matrix.image }} bash /w/docs/design/live-test/c0/c0-unbound.sh
+
+  systemd-container:
+    name: ${{ matrix.image }} (privileged container with systemd as PID 1)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:12", "debian:13"]
+    steps:
+      - uses: actions/checkout@v4
+      - name: build and boot an image with systemd
+        run: |
+          docker build -t c0sd - <<EOF
+          FROM ${{ matrix.image }}
+          RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends systemd systemd-sysv dbus iproute2 ca-certificates && rm -rf /var/lib/apt/lists/*
+          EOF
+          docker run -d --name c0 --privileged --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup:rw --tmpfs /run --tmpfs /run/lock -v "$PWD:/w" c0sd /lib/systemd/systemd
+          for i in $(seq 1 30); do docker exec c0 systemctl is-system-running 2>/dev/null | grep -qE 'running|degraded' && break; sleep 2; done
+          docker exec c0 systemctl is-system-running || true
+      - run: docker exec -e C0_OUT=/tmp/c0-out c0 bash /w/docs/design/live-test/c0/c0-unbound.sh
+
+  adguard-dot:
+    name: AdGuard Home DoT upstream by hostname (real binaries)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash .github/scripts/fetch_adguardhome.sh
+      - name: phase 1, test CA NOT trusted
+        run: python3 docs/design/live-test/c0/c0-adguard-dot.py --pki "$RUNNER_TEMP/pki" --phase untrusted
+      - name: phase 2, test CA in the disposable system trust store (emulates a publicly trusted certificate)
+        run: |
+          sudo cp "$RUNNER_TEMP/pki/ca.pem" /usr/local/share/ca-certificates/c0.crt && sudo update-ca-certificates >/dev/null
+          sudo --preserve-env=AGH_BIN_CURRENT,AGH_BIN_LEGACY python3 docs/design/live-test/c0/c0-adguard-dot.py --pki "$RUNNER_TEMP/pki" --phase trusted
