@@ -486,7 +486,7 @@ func TestAProbeThatTimesOutOnceIsAskedAgainButADeadResolverIsRolledBack(t *testi
 		t.Fatalf("one timeout must not undo a good change: %v %+v", err, res)
 	}
 	h2 := newHarness(t)
-	h2.timeouts = 8 // the 2 cloudflare probes in each of the 4 rounds of the change; the restored resolver then answers
+	h2.timeouts = 14 // the 2 cloudflare probes in each of the 7 rounds of the change; the restored resolver then answers
 	res, err = h2.env.Apply(context.Background(), h2.approve(t, h2.fragReq(map[string]string{"msg-cache-size": "64m"})))
 	if err != nil || !res.RolledBack {
 		t.Fatalf("a resolver that stops answering must be rolled back: %v %+v", err, res)

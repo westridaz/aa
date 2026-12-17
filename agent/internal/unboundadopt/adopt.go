@@ -297,10 +297,10 @@ func (e Env) verify(ctx context.Context, b before, want map[string]string, ignor
 			problems = append(problems, fmt.Sprintf("%s is %q, not %q", k, got, v))
 		}
 	}
-	// A cold cache after a reload can make one probe time out on a busy host. A probe that did not answer is asked again (three times, after a
+	// A cold cache after a reload can make one probe time out on a busy host. A probe that did not answer is asked again (up to six times, after a
 	// pause); a changed rcode or a lost AD bit is a real difference and is never retried.
 	bad := worse(b.Probes, e.probes(ctx, after.Listeners))
-	for try := 0; try < 3 && len(bad) > 0 && onlyNoAnswer(bad); try++ {
+	for try := 0; try < 6 && len(bad) > 0 && onlyNoAnswer(bad); try++ {
 		e.sleep(2 * e.poll())
 		bad = worse(b.Probes, e.probesWithin(ctx, after.Listeners, 10*time.Second)) // a cold cache on a slow host: wait longer, not just again
 	}
