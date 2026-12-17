@@ -91,7 +91,7 @@ def snap():
         "resolved_pid": hx("systemctl show -p MainPID --value systemd-resolved"),
         "resolved_since": hx("systemctl show -p ActiveEnterTimestampMonotonic --value systemd-resolved"),
         "dpkg_log": hx("wc -c < /var/log/dpkg.log"),
-        "apt_history": hx("wc -c < /var/log/apt/history.log"),
+        "apt_history": hx("wc -c < /var/log/apt/history.log 2>/dev/null || echo 0"),  # a fresh Debian cloud image may not have the file before the first apt run
         "fragment": hx("sha256sum /etc/unbound/unbound.conf.d/90-adguard-admin.conf | cut -d' ' -f1"),
         "resolv": hx("sha256sum /etc/resolv.conf | cut -d' ' -f1"),
         "pkg_ops": hx("ps -eo args | grep -E '(^| )(apt|apt-get|dpkg)( |$)' | grep -v grep | wc -l"),
