@@ -59,17 +59,15 @@ export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
 dpkg --purge unbound unbound-anchor unbound-host libunbound8 2>/dev/null || true
 rm -rf /etc/unbound /var/lib/unbound /run/unbound* /var/lib/c3-state
 apt-get update -q >/dev/null 2>&1 || true
-apt-get install -y -q -o DPkg::Lock::Timeout=300 --no-install-recommends unbound openssl ca-certificates >/dev/null
+apt-get install -y -q -o DPkg::Lock::Timeout=300 --no-install-recommends unbound unbound-anchor dns-root-data openssl ca-certificates >/dev/null
 systemctl stop unbound || true`)
 	if err := os.WriteFile("/etc/unbound/unbound.conf.d/10-operator.conf", []byte(opConf), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	sh(t, `cd /etc/unbound && openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout dot.key -out dot.pem -subj /CN=operator-dot -days 30 -addext "subjectAltName=IP:127.0.0.1" 2>/dev/null
 chown root:unbound dot.key && chmod 0640 dot.key && chmod 0644 dot.pem
-# the package creates the root trust anchor when the service starts (its ExecStartPre helper); do that before anything validates
-/usr/lib/unbound/package-helper root_trust_anchor_update >/dev/null 2>&1 || true
-[ -s /var/lib/unbound/root.key ] || unbound-anchor -a /var/lib/unbound/root.key >/dev/null 2>&1 || true
-chown -R unbound:unbound /var/lib/unbound 2>/dev/null || true
+# the root trust anchor a package install leaves: the operator's Unbound maintains /var/lib/unbound/root.key (seeded from dns-root-data)
+mkdir -p /var/lib/unbound && cp /usr/share/dns/root.key /var/lib/unbound/root.key && chown -R unbound:unbound /var/lib/unbound
 unbound-checkconf >/dev/null && systemctl enable unbound >/dev/null 2>&1; systemctl restart unbound; sleep 2; systemctl is-active unbound`)
 }
 
