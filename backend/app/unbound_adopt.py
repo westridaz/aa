@@ -13,6 +13,7 @@ host is refused as stale.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from typing import Any
@@ -30,7 +31,10 @@ logger = logging.getLogger("adguard_admin.unbound_adopt")
 
 CAP_ADOPT = "resolver.unbound.adopt.v1"
 LEVELS = ("observe", "fragment")
-ACTION_TIMEOUT = 120.0  # a preview stages and validates; an apply watches the instance for a verification window
+ACTION_TIMEOUT = 120.0  # a preview stages and validates
+APPLY_TIMEOUT = 300.0   # an apply watches the instance for a verification window; a slow host can take minutes (found live, QEMU)
+OUTCOME_WAIT = 300.0    # after a timeout the agent may still be working: how long the manager asks it what happened
+OUTCOME_POLL = 5.0
 MAX_OPTIONS = 12
 _NAME = re.compile(r"^[a-z][a-z0-9-]{0,39}$")
 _VALUE = re.compile(r"^[A-Za-z0-9._+-]{1,40}$")  # no space, quote, comment mark or line break: a value can never become a second line
@@ -137,6 +141,7 @@ class Status(_M):
     state: str = Field(max_length=30)
     level: str = Field(default="", max_length=20)
     reasons: list[str] = Field(default_factory=list, max_length=10)
+    record: Record | None = None
 
 
 def _parse(model: type[BaseModel], raw: Any) -> dict:
@@ -247,6 +252,29 @@ async def preview(session: Session, server: Server, level: str, options: dict | 
     return view(session, server)
 
 
+async def _outcome(url: str, expect: set[str], preview_hash: str | None = None) -> dict | None:
+    """The agent did not answer in time (or the connection dropped). It may still be working or may have finished, so the manager does not
+    guess: it asks the agent's status until the agent says what the outcome was, and returns it in the shape of a result, or None."""
+    waited = 0.0
+    while True:
+        try:
+            async with AgentClient(url, timeout=15.0) as client:
+                st = _parse(Status, await client.unbound_adopt("status"))
+            rec = st.get("record")
+            if rec and st["state"] in expect and (preview_hash is None or rec["preview_hash"] == preview_hash):
+                problems = []
+                if st["state"] == "rolled_back":
+                    problems = ["The agent undid the change after its own verification failed; the host is as it was."]
+                return {"state": st["state"], "changed": st["state"] in ("observed_only", "adopted_fragment"), "rolled_back": st["state"] == "rolled_back",
+                        "problems": problems, "backup": rec["backup"], "record": rec}
+        except (AgentError, Invalid):
+            pass
+        if waited >= OUTCOME_WAIT:
+            return None
+        await asyncio.sleep(OUTCOME_POLL)
+        waited += OUTCOME_POLL
+
+
 async def apply(session: Session, server: Server, preview_hash: str, actor: str) -> dict:
     """Adopt, for exactly the stored preview. The approval is this call: it names the preview hash and nothing else."""
     agent = _agent(session, server)
@@ -266,18 +294,26 @@ async def apply(session: Session, server: Server, preview_hash: str, actor: str)
     url = agent.url
     session.commit()
     try:
-        async with AgentClient(url, timeout=ACTION_TIMEOUT) as client:
+        async with AgentClient(url, timeout=APPLY_TIMEOUT) as client:
             raw = await client.unbound_adopt("apply", body)
     except AgentError as exc:
-        if exc.status_code == 409:
+        raw = None
+        if exc.status_code is None:
+            raw = await _outcome(url, {"observed_only", "adopted_fragment"}, pv["preview_hash"])
+            if raw is None:
+                _note(adoption, "apply", "unknown", actor, _detail(exc))
+                _save(session, cfg, adoption)
+                raise Invalid("The agent did not answer and its outcome could not be confirmed. Nothing is assumed: check the status on this page, and make a new preview before trying again.")
+        elif exc.status_code == 409:
             adoption["preview"] = {**stored, "stale": True}
             adoption.pop("approval", None)
             _note(adoption, "apply", "stale", actor, "the host changed since the preview")
             _save(session, cfg, adoption)
             raise Stale("The host changed since the preview. Nothing was changed; make a new preview.")
-        _note(adoption, "apply", "refused", actor, _detail(exc))
-        _save(session, cfg, adoption)
-        raise Invalid(f"The agent refused: {_detail(exc)}")
+        if raw is None:
+            _note(adoption, "apply", "refused", actor, _detail(exc))
+            _save(session, cfg, adoption)
+            raise Invalid(f"The agent refused: {_detail(exc)}")
     res = _parse(Result, raw)
     adoption["result"] = {**res, "at": utcnow().isoformat()}
     adoption["record"] = res["record"]
@@ -308,12 +344,16 @@ async def action(session: Session, server: Server, name: str, actor: str, *, rem
     url = agent.url
     session.commit()
     try:
-        async with AgentClient(url, timeout=ACTION_TIMEOUT) as client:
+        async with AgentClient(url, timeout=APPLY_TIMEOUT) as client:
             raw = await client.unbound_adopt(name, {"remove_fragment": remove_fragment} if name == "release" else {})
     except AgentError as exc:
-        _note(adoption, name, "refused", actor, _detail(exc))
-        _save(session, cfg, adoption)
-        raise Invalid(f"The agent refused: {_detail(exc)}")
+        raw = await _outcome(url, {"rolled_back" if name == "rollback" else "released"}) if exc.status_code is None else None
+        if raw is None:
+            _note(adoption, name, "unknown" if exc.status_code is None else "refused", actor, _detail(exc))
+            _save(session, cfg, adoption)
+            if exc.status_code is None:
+                raise Invalid("The agent did not answer and its outcome could not be confirmed. Nothing is assumed: check the status on this page.")
+            raise Invalid(f"The agent refused: {_detail(exc)}")
     res = _parse(Result, raw)
     adoption["result"] = {**res, "at": utcnow().isoformat()}
     adoption["record"] = res["record"]

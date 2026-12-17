@@ -36,10 +36,14 @@ class Wire:
     status = None
     fail: dict = {}
     apply_state = None
+    apply_timeout = False
+    applied_silently = False
+    silent_state = "adopted_fragment"
 
     @staticmethod
     def reset():
         Wire.calls, Wire.status, Wire.fail, Wire.apply_state = [], golden("status"), {}, None
+        Wire.apply_timeout, Wire.applied_silently, Wire.silent_state = False, False, "adopted_fragment"
 
     @staticmethod
     def route(req: httpx.Request) -> httpx.Response:
@@ -56,9 +60,18 @@ class Wire:
         if key == "GET /v1/resolver/unbound":
             return httpx.Response(200, json=sample())
         if key == "GET /v1/unbound/adopt":
+            if Wire.applied_silently:   # the apply finished on the host while the manager's request had already given up
+                st = golden("status")
+                st["state"] = Wire.silent_state
+                st["record"]["state"] = Wire.silent_state
+                return httpx.Response(200, json=st)
             return httpx.Response(200, json=Wire.status)
         if key == "POST /v1/unbound/adopt/preview":
             return httpx.Response(200, json=golden("preview_conflict" if "prefetch" in (body or {}).get("options", {}) else "preview"))
+        if key == "POST /v1/unbound/adopt/apply" and Wire.apply_timeout:
+            Wire.apply_timeout = False
+            Wire.applied_silently = True
+            raise httpx.ReadTimeout("the agent is still working")
         if key == "POST /v1/unbound/adopt/apply":
             assert set(body) == {"level", "options", "override", "observed_hash", "preview_hash", "approved_by"}, body
             res = golden("apply_result")
@@ -82,6 +95,7 @@ class WireClient(AgentClient):
 
 @pytest.fixture(autouse=True)
 def wire(monkeypatch):
+    monkeypatch.setattr(unbound_adopt, "OUTCOME_WAIT", 0.0)
     for mod in (unbound, unbound_adopt):
         monkeypatch.setattr(mod, "AgentClient", WireClient)
     Wire.reset()
@@ -351,6 +365,7 @@ def test_an_unreachable_agent_changes_nothing(client, admin_headers, session, ho
     discovered(client, admin_headers, host)
     v = preview(client, admin_headers, host).json()
     Wire.fail["POST /v1/unbound/adopt/apply"] = (0, "")
+    Wire.status = {"state": "none", "level": "", "reasons": []}   # the agent answers a status, and nothing is adopted: the apply never happened
     r = client.post(url(host, "/apply"), json={"preview_hash": v["preview"]["response"]["preview_hash"]}, headers=admin_headers)
     assert r.status_code == 409 and cfg_of(session).state == "discovered_unmanaged"
 
@@ -464,3 +479,26 @@ def test_the_client_has_no_route_to_restart_or_edit(client):
     assert "restart" not in src and "reload" not in src and "PUT" not in src
     with pytest.raises(ValueError):
         asyncio.run(WireClient("http://x").unbound_adopt("restart"))
+
+
+# ------------------------------------------------------------------ found by the real-agent harness: a slow host outlasts the manager's request
+def test_a_timeout_during_apply_is_reconciled_with_what_the_agent_says_happened(client, admin_headers, host, session):
+    discovered(client, admin_headers, host)
+    pv = preview(client, admin_headers, host).json()["preview"]["response"]
+    Wire.apply_timeout = True
+    r = client.post(url(host, "/apply"), json={"preview_hash": pv["preview_hash"]}, headers=admin_headers)
+    assert r.status_code == 200, r.text
+    assert r.json()["state"] == "adopted_fragment"
+    assert cfg_of(session).state == "adopted_fragment" and cfg_of(session).managed is False
+    assert not any(m == "POST" and p.endswith("/apply") and False for m, p in agent_calls())
+
+
+def test_a_timeout_whose_outcome_cannot_be_confirmed_claims_nothing(client, admin_headers, host, session):
+    discovered(client, admin_headers, host)
+    pv = preview(client, admin_headers, host).json()["preview"]["response"]
+    Wire.fail["POST /v1/unbound/adopt/apply"] = (0, "unreachable")
+    Wire.fail["GET /v1/unbound/adopt"] = (0, "unreachable")
+    r = client.post(url(host, "/apply"), json={"preview_hash": pv["preview_hash"]}, headers=admin_headers)
+    assert r.status_code == 409 and "outcome could not be confirmed" in r.text
+    assert cfg_of(session).state == "discovered_unmanaged"
+    assert cfg_of(session).adoption["history"][-1]["result"] == "unknown"
