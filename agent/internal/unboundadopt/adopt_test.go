@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -38,13 +37,12 @@ type harness struct {
 	state          string
 	env            Env
 	pid            int
-	faultPID       bool       // a reload that restarts the service
-	reloadingShows int        // how many `systemctl show` answers say "reloading" after a reload (-1: forever)
-	qmu            sync.Mutex // the probes run concurrently
-	coldStart      int        // that many probe queries time out before the first reload (a resolver that has just started)
-	timeouts       int        // that many probe queries time out after a reload, then answer (-1: always)
-	touchOnReload  string     // a file a reload (wrongly) rewrites
-	badAnswer      bool       // a signed name stops validating after the fragment
+	faultPID       bool   // a reload that restarts the service
+	reloadingShows int    // how many `systemctl show` answers say "reloading" after a reload (-1: forever)
+	coldStart      int    // that many probe queries time out before the first reload (a resolver that has just started)
+	timeouts       int    // that many probe queries time out after a reload, then answer (-1: always)
+	touchOnReload  string // a file a reload (wrongly) rewrites
+	badAnswer      bool   // a signed name stops validating after the fragment
 	reloads        int
 	lb             bool
 	fake           *execx.Fake
@@ -201,8 +199,6 @@ func (h *harness) discover(context.Context) unbounddisc.Observation {
 }
 
 func (h *harness) query(_ context.Context, _, _ string, name string, _ bool) (unbound.Reply, error) {
-	h.qmu.Lock()
-	defer h.qmu.Unlock()
 	if name == "dnssec-failed.org" {
 		return unbound.Reply{RCode: 2}, nil
 	}

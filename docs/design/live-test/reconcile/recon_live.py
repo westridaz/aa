@@ -528,7 +528,9 @@ def adopt():
 
     # --- rollback to the operator's own state
     r = apost(h, "rollback")
-    ok(r.status_code == 200 and r.json()["state"] == "discovered_unmanaged", f"rollback: {r.status_code}")
+    rj = r.json() if r.status_code == 200 else {}
+    ok(r.status_code == 200 and rj.get("state") == "discovered_unmanaged",
+       f"rollback: http {r.status_code}, state {rj.get('state')}, problems {(rj.get('result') or {}).get('problems') or r.text[:300]}")
     ok(not hx(f"test -e {FRAG} && echo yes || true"), "the fragment is gone")
     ok(asnap() == before, "after rollback the host is exactly the operator's (PID, files, certificate, listeners)")
     ok(hx("unbound-checkconf -o msg-cache-size /etc/unbound/unbound.conf") != "67108864", "the fragment's value is no longer in force")

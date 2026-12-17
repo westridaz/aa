@@ -11,7 +11,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"adguard-admin/agent/internal/unbounddisc"
@@ -114,29 +113,37 @@ func (e Env) probes(ctx context.Context, ls []unbounddisc.Listener) []probe {
 }
 
 func (e Env) probesWithin(ctx context.Context, ls []unbounddisc.Listener, each time.Duration) []probe {
-	// The probes are independent, so they run together: a slow or cold resolver costs one timeout in total, not one per probe (a host whose
-	// DNS was slow once made a verification last minutes). The order of the result is the order of the listeners and names.
+	// One after another, deliberately: on a cold, single-threaded resolver the first answer warms the cache for the next, whereas a burst of
+	// concurrent validations made a slow host time out on every probe (seen live on an emulated guest).
 	var out []probe
 	for _, l := range ls {
 		if l.Role != "plain" || (l.Proto != "udp" && l.Proto != "tcp") {
 			continue
 		}
 		for _, n := range probeNames {
-			out = append(out, probe{Net: l.Proto, Addr: probeAddr(l), Name: n})
+			p := probe{Net: l.Proto, Addr: probeAddr(l), Name: n}
+			e.ask(ctx, &p, each)
+			out = append(out, p)
 		}
 	}
-	var wg sync.WaitGroup
+	return out
+}
+
+func (e Env) ask(ctx context.Context, p *probe, each time.Duration) {
+	qctx, cancel := context.WithTimeout(ctx, each)
+	defer cancel()
+	r, err := e.query()(qctx, p.Net, p.Addr, p.Name, false)
+	p.RCode, p.AD, p.OK = r.RCode, r.AD, err == nil
+}
+
+// reprobe asks again only the probes that did not answer.
+func (e Env) reprobe(ctx context.Context, ps []probe, each time.Duration) []probe {
+	out := append([]probe(nil), ps...)
 	for i := range out {
-		wg.Add(1)
-		go func(p *probe) {
-			defer wg.Done()
-			qctx, cancel := context.WithTimeout(ctx, each)
-			defer cancel()
-			r, err := e.query()(qctx, p.Net, p.Addr, p.Name, false)
-			p.RCode, p.AD, p.OK = r.RCode, r.AD, err == nil
-		}(&out[i])
+		if !out[i].OK {
+			e.ask(ctx, &out[i], each)
+		}
 	}
-	wg.Wait()
 	return out
 }
 
@@ -154,7 +161,7 @@ func (e Env) patientProbes(ctx context.Context, ls []unbounddisc.Listener) []pro
 			break
 		}
 		e.sleep(2 * e.poll())
-		ps = e.probesWithin(ctx, ls, 10*time.Second)
+		ps = e.reprobe(ctx, ps, 10*time.Second)
 	}
 	return ps
 }
@@ -299,10 +306,13 @@ func (e Env) verify(ctx context.Context, b before, want map[string]string, ignor
 	}
 	// A cold cache after a reload can make one probe time out on a busy host. A probe that did not answer is asked again (up to six times, after a
 	// pause); a changed rcode or a lost AD bit is a real difference and is never retried.
-	bad := worse(b.Probes, e.probes(ctx, after.Listeners))
-	for try := 0; try < 6 && len(bad) > 0 && onlyNoAnswer(bad); try++ {
+	probes := e.probes(ctx, after.Listeners)
+	bad := worse(b.Probes, probes)
+	start := time.Now()
+	for try := 0; try < 6 && len(bad) > 0 && onlyNoAnswer(bad) && time.Since(start) < 90*time.Second; try++ {
 		e.sleep(2 * e.poll())
-		bad = worse(b.Probes, e.probesWithin(ctx, after.Listeners, 10*time.Second)) // a cold cache on a slow host: wait longer, not just again
+		probes = e.reprobe(ctx, probes, 10*time.Second) // a cold cache on a slow host: wait longer, and ask only what did not answer
+		bad = worse(b.Probes, probes)
 	}
 	problems = append(problems, bad...)
 	return problems
