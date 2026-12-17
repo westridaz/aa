@@ -11,7 +11,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 from sqlmodel import select
 
-from .. import audit, unbound, unbound_adopt, unbound_install
+from .. import audit, unbound, unbound_adopt, unbound_config, unbound_install
 from ..capabilities import agent_capabilities
 from ..deps import CurrentUser, RequireAdmin, SessionDep, cap_dep
 from ..models import Agent, Server, UnboundObservation
@@ -242,3 +242,73 @@ async def adopt_release(server_id: int, body: AdoptReleaseRequest, user: Require
         raise _adopt_fail(exc)
     audit.record(user.username, "unbound.adopt.release", server.name, f"remove_fragment={body.remove_fragment} state={out['state']}", request)
     return out
+
+
+# --------------------------------------------------------------------------- #
+# R6.3 C4: the managed configuration. Administrators only. The page edits a fixed catalog of options on an agent-owned file; every change is
+# previewed, approved against the preview hash, the configuration revision and the host fingerprint, run by the agent, and WATCHED with GET
+# requests until it has an outcome. Nothing here restarts Unbound, edits an operator file or touches a listener, certificate or upstream.
+# --------------------------------------------------------------------------- #
+class ConfigPreviewRequest(BaseModel):
+    kind: str = "apply"
+    set: dict[str, str] = {}
+    unset: list[str] = []
+    override: dict[str, bool] = {}
+    expand: list[str] = []
+
+
+class ConfigApplyRequest(BaseModel):
+    preview_hash: str
+
+
+def _config_fail(exc: unbound_config.Invalid) -> HTTPException:
+    return HTTPException(status_code=409, detail=str(exc))
+
+
+@router.get("/config")
+def config_read(server_id: int, _: CurrentUser, session: SessionDep):
+    return unbound_config.view(session, _server(session, server_id))
+
+
+@router.post("/config/refresh")
+async def config_refresh(server_id: int, user: RequireAdmin, session: SessionDep):
+    try:
+        return await unbound_config.refresh(session, _server(session, server_id))
+    except unbound_config.Invalid as exc:
+        raise _config_fail(exc)
+
+
+@router.post("/config/preview")
+async def config_preview(server_id: int, body: ConfigPreviewRequest, user: RequireAdmin, session: SessionDep, request: Request):
+    server = _server(session, server_id)
+    try:
+        req = unbound_config.validate_request(body.kind, body.set, body.unset, body.override, body.expand)
+        out = await unbound_config.preview(session, server, req, user.username)
+    except unbound_config.Invalid as exc:
+        raise _config_fail(exc)
+    audit.record(user.username, "unbound.config.preview", server.name, f"kind={req['kind']} options={sorted([*req['set'], *req['unset']])}", request)
+    return out
+
+
+@router.post("/config/apply", status_code=202)
+async def config_apply(server_id: int, body: ConfigApplyRequest, user: RequireAdmin, session: SessionDep, request: Request):
+    """202: the change is STARTED, not done. Read `open_operation` (or GET .../config/operations/{id}) for its outcome."""
+    server = _server(session, server_id)
+    try:
+        out = await unbound_config.apply(session, server, body.preview_hash, user.username)
+    except unbound_config.Invalid as exc:
+        audit.record(user.username, "unbound.config.refused", server.name, str(exc)[:200], request)
+        raise _config_fail(exc)
+    op = (out.get("operations") or [{}])[0]
+    audit.record(user.username, "unbound.config.apply", server.name, f"preview={body.preview_hash[:12]} operation={op.get('id')}", request)
+    return out
+
+
+@router.get("/config/operations/{op_id}")
+async def config_operation(server_id: int, op_id: str, _: CurrentUser, session: SessionDep):
+    """Reconciliation by reading: the manager asks the agent what it recorded for this operation and keeps the answer. Never a second mutation."""
+    server = _server(session, server_id)
+    try:
+        return await unbound_config.reconcile_op(session, server, op_id)
+    except unbound_config.Invalid as exc:
+        raise HTTPException(status_code=404, detail=str(exc))

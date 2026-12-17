@@ -1,0 +1,44 @@
+{
+  "id": "00000001-c4c4-4000-8000-000000000000",
+  "kind": "apply",
+  "request": {
+    "operation_id": "00000001-c4c4-4000-8000-000000000000",
+    "set": {
+      "msg-cache-size": "96m"
+    },
+    "unset": null,
+    "override": null,
+    "expand": null,
+    "ack_operator_change": false,
+    "base_revision": 0,
+    "observed_hash": "471e444c010bf013aab4cf6e159e3dc8158828ce3dd26959cd857e68012fc892",
+    "preview_hash": "a48a5308c37de79355bda2bff7e5560f92c27221dee69af4f8069b4986e12930",
+    "approved_by": "admin",
+    "kind": ""
+  },
+  "target": "adopted",
+  "phase": "done",
+  "approval": "approved",
+  "application": "reloaded",
+  "verification": "passed",
+  "outcome": "committed",
+  "base_revision": 0,
+  "new_revision": 1,
+  "before_sha256": "115e65e9292692c5b4b25df248b5d25de6fa9ffa6becf55ef0943e4ac79c4553",
+  "after_sha256": "407118194e875a2c25c6e2156553c1ae345440b151861842ba7cbbb6bf089d90",
+  "changes": [
+    "msg-cache-size"
+  ],
+  "backup": {
+    "id": "20261217T030000Z-cfg-00000001",
+    "path": "/var/lib/adguard-admin/unbound/adopt-backups/20261217T030000Z-cfg-00000001/manifest.json",
+    "sha256": "ARCHIVE-SHA256",
+    "files": 6,
+    "bytes": 225,
+    "created": "2026-12-17T03:00:00Z"
+  },
+  "problems": [],
+  "notes": [],
+  "started": "2026-12-17T03:00:00Z",
+  "updated": "2026-12-17T03:00:00Z"
+}

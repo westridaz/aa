@@ -66,6 +66,7 @@ _ADDED_COLUMNS = {
     "unboundconfig": {
         "install": "JSON",
         "adoption": "JSON",
+        "config": "JSON",
     },
     "server": {
         "tls_cert": "TEXT",

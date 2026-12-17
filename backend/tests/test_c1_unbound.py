@@ -295,7 +295,11 @@ def test_no_route_can_change_unbound_configuration(client, admin_headers, host):
                ("GET", "/install"), ("PUT", "/install"), ("DELETE", "/install"), ("POST", "/install/approve"), ("POST", "/install/retry"),
                # R6.3 C3 (modified historical assertion): the explicit, previewed, hash-bound adoption of an existing Unbound. No route edits
                # a file, restarts Unbound or accepts a path or command; see tests/test_c3_unbound_adopt.py.
-               ("GET", "/adopt"), ("POST", "/adopt/preview"), ("POST", "/adopt/apply"), ("POST", "/adopt/rollback"), ("POST", "/adopt/release")}
+               ("GET", "/adopt"), ("POST", "/adopt/preview"), ("POST", "/adopt/apply"), ("POST", "/adopt/rollback"), ("POST", "/adopt/release"),
+               # R6.3 C4 (modified historical assertion): the managed configuration. Previewed, approved against a hash and revision, run by the
+               # agent and watched with GET requests; no route restarts Unbound, edits an operator file or accepts a path or command. See
+               # tests/test_c4_unbound_config.py.
+               ("GET", "/config"), ("POST", "/config/refresh"), ("POST", "/config/preview"), ("POST", "/config/apply"), ("GET", "/config/operations/{op_id}")}
     from app.main import app
     routes = {(m, r.path.removeprefix("/api/servers/{server_id}/unbound")) for r in app.routes if getattr(r, "path", "").startswith("/api/servers/{server_id}/unbound") for m in r.methods}
     assert routes == allowed

@@ -572,6 +572,9 @@ class UnboundConfig(SQLModel, table=True):
     # R6.3 C3: the adoption of an EXISTING Unbound (see app.unbound_adopt): the last preview, the approval bound to it, what the
     # agent last reported. Null means "never previewed": the default. Mutually exclusive with `install`.
     adoption: Optional[dict] = Field(default=None, sa_type=JSON)
+    # R6.3 C4: the managed configuration of an Unbound this manager manages (see app.unbound_config): the last document the agent gave, the
+    # last preview, the approval bound to it and the operation records (approval, application, verification, outcome kept apart).
+    config: Optional[dict] = Field(default=None, sa_type=JSON)
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
 

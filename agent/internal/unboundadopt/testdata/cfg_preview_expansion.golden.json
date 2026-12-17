@@ -1,0 +1,48 @@
+{
+  "kind": "apply",
+  "target": "adopted",
+  "target_path": "/etc/unbound/unbound.conf.d/zz-adguard-admin-adopted.conf",
+  "base_revision": 0,
+  "observed_hash": "471e444c010bf013aab4cf6e159e3dc8158828ce3dd26959cd857e68012fc892",
+  "operator_hash": "505cf5434b99912eb8ba08f8e7d8a12c3ad2e19bcd1eb0da50a7558bec802416",
+  "preview_hash": "77e58ce5d6e2168e2461785f675d55440a24b94c9da633c69f587b06a43ec62e",
+  "refusals": [
+    "cache-max-ttl: adding it extends what AdGuard Admin owns in this adopted Unbound; approve the ownership expansion for this option"
+  ],
+  "warnings": [],
+  "notes": [],
+  "options": [
+    {
+      "name": "cache-max-ttl",
+      "label": "Highest cache lifetime (seconds)",
+      "group": "performance",
+      "action": "add",
+      "requested": "3600",
+      "in_file": "",
+      "effective": "86400",
+      "after": "",
+      "source": "default",
+      "expansion": true
+    }
+  ],
+  "before": "# Managed by AdGuard Admin (adoption of an existing Unbound).\n# Operator files are not changed. Delete this file, or release the adoption, to stop managing these options.\nserver:\n    hide-version: yes\n    msg-cache-size: 64m\n",
+  "after": "",
+  "before_sha256": "115e65e9292692c5b4b25df248b5d25de6fa9ffa6becf55ef0943e4ac79c4553",
+  "after_sha256": "",
+  "expansion": [
+    "cache-max-ttl"
+  ],
+  "operator_changed": false,
+  "needs_restart": false,
+  "will_reload": true,
+  "untouched": [
+    {
+      "path": "/etc/unbound/unbound.conf",
+      "sha256": "6b108f808f89adc29ff5a251dd4e87c60a0248e31f6d1b41c94e7aa6fc80ca84"
+    },
+    {
+      "path": "/etc/unbound/unbound.conf.d/10-operator.conf",
+      "sha256": "c76df9f50f3ff23d554f0209ded5eea373c023cecb9c9e64d0ac22ad979493a0"
+    }
+  ]
+}

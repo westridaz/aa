@@ -8,6 +8,7 @@ down".
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any, Optional
 
 import httpx
@@ -89,6 +90,23 @@ class AgentClient:
         if action not in ("preview", "apply", "rollback", "release"):
             raise ValueError(f"unknown adoption action {action!r}")
         return await self._request("POST", f"/v1/unbound/adopt/{action}", json=body or {})
+
+    async def unbound_config(self, action: str, body: dict | None = None, op_id: str | None = None) -> dict:
+        """The managed configuration of an Unbound this agent owns (R6.3 C4): document | preview | apply | operations | operation.
+
+        `apply` answers 202 with the operation record: the START of a change, never its result. Everything else that reads is a GET, and the
+        manager settles an unclear outcome only with GETs, never by sending an apply again."""
+        if action == "document":
+            return await self._request("GET", "/v1/unbound/config")
+        if action == "operations":
+            return await self._request("GET", "/v1/unbound/config/operations")
+        if action == "operation":
+            if not op_id or not re.fullmatch(r"[a-f0-9][a-f0-9-]{7,63}", op_id):
+                raise ValueError("bad operation id")
+            return await self._request("GET", f"/v1/unbound/config/operations/{op_id}")
+        if action not in ("preview", "apply"):
+            raise ValueError(f"unknown configuration action {action!r}")
+        return await self._request("POST", f"/v1/unbound/config/{action}", json=body or {})
 
     # ---- roles ----------------------------------------------------------- #
     # The agent routes roles with hyphens (/v1/ipvs-backend) while its role names use underscores (ipvs_backend, which is

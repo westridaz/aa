@@ -1,0 +1,450 @@
+{
+  "target": "adopted",
+  "target_path": "/etc/unbound/unbound.conf.d/zz-adguard-admin-adopted.conf",
+  "writable": true,
+  "why": "",
+  "revision": 1,
+  "file_sha256": "407118194e875a2c25c6e2156553c1ae345440b151861842ba7cbbb6bf089d90",
+  "operator_hash": "505cf5434b99912eb8ba08f8e7d8a12c3ad2e19bcd1eb0da50a7558bec802416",
+  "observed_hash": "c9c7032daa6e37c0d8e37dd0738c8417e923faff354c05dbee81a362dc937b55",
+  "in_sync": true,
+  "reasons": [],
+  "options": [
+    {
+      "name": "msg-cache-size",
+      "label": "Message cache size",
+      "group": "performance",
+      "kind": "size",
+      "constraint": "1m to 64g",
+      "reload": "reload",
+      "help": "Memory for cached answers.",
+      "effective": "100663296",
+      "runtime": "100663296",
+      "desired": "96m",
+      "source": "agent_managed",
+      "where": "/etc/unbound/unbound.conf.d/zz-adguard-admin-adopted.conf:5",
+      "editable": true,
+      "in_sync": true,
+      "divergent": false,
+      "managed": true
+    },
+    {
+      "name": "rrset-cache-size",
+      "label": "RRset cache size",
+      "group": "performance",
+      "kind": "size",
+      "constraint": "1m to 64g",
+      "reload": "reload",
+      "help": "Memory for cached record sets.",
+      "effective": "4194304",
+      "runtime": "4194304",
+      "desired": "",
+      "source": "default",
+      "editable": true,
+      "in_sync": true,
+      "divergent": false,
+      "managed": false
+    },
+    {
+      "name": "prefetch",
+      "label": "Refresh popular answers before they expire",
+      "group": "performance",
+      "kind": "yesno",
+      "constraint": "yes or no",
+      "reload": "reload",
+      "help": "",
+      "effective": "no",
+      "runtime": "no",
+      "desired": "",
+      "source": "operator_defined",
+      "where": "/etc/unbound/unbound.conf.d/10-operator.conf:5",
+      "editable": true,
+      "in_sync": true,
+      "divergent": false,
+      "managed": false
+    },
+    {
+      "name": "prefetch-key",
+      "label": "Refresh DNSSEC keys before they expire",
+      "group": "performance",
+      "kind": "yesno",
+      "constraint": "yes or no",
+      "reload": "reload",
+      "help": "",
+      "effective": "no",
+      "runtime": "no",
+      "desired": "",
+      "source": "default",
+      "editable": true,
+      "in_sync": true,
+      "divergent": false,
+      "managed": false
+    },
+    {
+      "name": "cache-min-ttl",
+      "label": "Lowest cache lifetime (seconds)",
+      "group": "performance",
+      "kind": "int",
+      "constraint": "0 to 86400",
+      "reload": "reload",
+      "help": "",
+      "effective": "0",
+      "runtime": "0",
+      "desired": "",
+      "source": "default",
+      "editable": true,
+      "in_sync": true,
+      "divergent": false,
+      "managed": false
+    },
+    {
+      "name": "cache-max-ttl",
+      "label": "Highest cache lifetime (seconds)",
+      "group": "performance",
+      "kind": "int",
+      "constraint": "0 to 604800",
+      "reload": "reload",
+      "help": "",
+      "effective": "86400",
+      "runtime": "86400",
+      "desired": "",
+      "source": "default",
+      "editable": true,
+      "in_sync": true,
+      "divergent": false,
+      "managed": false
+    },
+    {
+      "name": "serve-expired",
+      "label": "Answer from an expired cache entry while it is refreshed",
+      "group": "performance",
+      "kind": "yesno",
+      "constraint": "yes or no",
+      "reload": "reload",
+      "help": "",
+      "effective": "no",
+      "runtime": "no",
+      "desired": "",
+      "source": "default",
+      "editable": true,
+      "in_sync": true,
+      "divergent": false,
+      "managed": false
+    },
+    {
+      "name": "qname-minimisation",
+      "label": "Send only the labels each server needs",
+      "group": "behaviour",
+      "kind": "yesno",
+      "constraint": "yes or no",
+      "reload": "reload",
+      "help": "",
+      "effective": "yes",
+      "runtime": "yes",
+      "desired": "",
+      "source": "default",
+      "editable": true,
+      "in_sync": true,
+      "divergent": false,
+      "managed": false
+    },
+    {
+      "name": "harden-below-nxdomain",
+      "label": "Treat names below a non-existent name as non-existent",
+      "group": "behaviour",
+      "kind": "yesno",
+      "constraint": "yes or no",
+      "reload": "reload",
+      "help": "",
+      "effective": "no",
+      "runtime": "no",
+      "desired": "",
+      "source": "default",
+      "editable": true,
+      "in_sync": true,
+      "divergent": false,
+      "managed": false
+    },
+    {
+      "name": "harden-glue",
+      "label": "Refuse glue that is out of the zone",
+      "group": "security",
+      "kind": "yesno",
+      "constraint": "yes or no",
+      "reload": "reload",
+      "help": "",
+      "effective": "yes",
+      "runtime": "yes",
+      "desired": "",
+      "source": "default",
+      "editable": true,
+      "in_sync": true,
+      "divergent": false,
+      "managed": false
+    },
+    {
+      "name": "harden-dnssec-stripped",
+      "label": "Treat missing DNSSEC data as bogus",
+      "group": "security",
+      "kind": "yesno",
+      "constraint": "yes (no is refused: it weakens DNSSEC validation)",
+      "reload": "reload",
+      "help": "",
+      "refuse": {
+        "no": "turning this off weakens DNSSEC validation; nothing in this release weakens validation"
+      },
+      "effective": "yes",
+      "runtime": "yes",
+      "desired": "",
+      "source": "default",
+      "editable": true,
+      "in_sync": true,
+      "divergent": false,
+      "managed": false
+    },
+    {
+      "name": "hide-identity",
+      "label": "Do not answer id.server",
+      "group": "security",
+      "kind": "yesno",
+      "constraint": "yes or no",
+      "reload": "reload",
+      "help": "",
+      "flag": {
+        "no": "answering id.server reveals the name of this resolver to its clients"
+      },
+      "effective": "no",
+      "runtime": "no",
+      "desired": "",
+      "source": "default",
+      "editable": true,
+      "in_sync": true,
+      "divergent": false,
+      "managed": false
+    },
+    {
+      "name": "hide-version",
+      "label": "Do not answer version.server",
+      "group": "security",
+      "kind": "yesno",
+      "constraint": "yes or no",
+      "reload": "reload",
+      "help": "",
+      "flag": {
+        "no": "answering version.server reveals the Unbound version to its clients"
+      },
+      "effective": "yes",
+      "runtime": "yes",
+      "desired": "yes",
+      "source": "agent_managed",
+      "where": "/etc/unbound/unbound.conf.d/zz-adguard-admin-adopted.conf:4",
+      "editable": true,
+      "in_sync": true,
+      "divergent": false,
+      "managed": true
+    },
+    {
+      "name": "verbosity",
+      "label": "Log verbosity (0 to 5)",
+      "group": "logging",
+      "kind": "int",
+      "constraint": "0 to 5",
+      "reload": "reload",
+      "help": "",
+      "effective": "1",
+      "runtime": "1",
+      "desired": "",
+      "source": "default",
+      "editable": true,
+      "in_sync": true,
+      "divergent": false,
+      "managed": false
+    },
+    {
+      "name": "log-queries",
+      "label": "Log every query",
+      "group": "logging",
+      "kind": "yesno",
+      "constraint": "yes or no",
+      "reload": "reload",
+      "help": "",
+      "flag": {
+        "yes": "every client query will be written to the system log (a privacy change)"
+      },
+      "effective": "no",
+      "runtime": "no",
+      "desired": "",
+      "source": "default",
+      "editable": true,
+      "in_sync": true,
+      "divergent": false,
+      "managed": false
+    },
+    {
+      "name": "log-replies",
+      "label": "Log every reply",
+      "group": "logging",
+      "kind": "yesno",
+      "constraint": "yes or no",
+      "reload": "reload",
+      "help": "",
+      "flag": {
+        "yes": "every reply will be written to the system log (a privacy change)"
+      },
+      "effective": "no",
+      "runtime": "no",
+      "desired": "",
+      "source": "default",
+      "editable": true,
+      "in_sync": true,
+      "divergent": false,
+      "managed": false
+    },
+    {
+      "name": "log-servfail",
+      "label": "Log the reason for a SERVFAIL",
+      "group": "logging",
+      "kind": "yesno",
+      "constraint": "yes or no",
+      "reload": "reload",
+      "help": "",
+      "effective": "no",
+      "runtime": "no",
+      "desired": "",
+      "source": "default",
+      "editable": true,
+      "in_sync": true,
+      "divergent": false,
+      "managed": false
+    }
+  ],
+  "read_only": [
+    {
+      "name": "port",
+      "reason": "a port change moves listeners and needs a restart (not available in this release)"
+    },
+    {
+      "name": "interface",
+      "reason": "listeners are loopback-only and are never changed here"
+    },
+    {
+      "name": "tls-port",
+      "reason": "DNS over TLS is managed in a later release"
+    },
+    {
+      "name": "tls-service-pem",
+      "reason": "certificates are managed in a later release"
+    },
+    {
+      "name": "tls-service-key",
+      "reason": "certificates are managed in a later release"
+    },
+    {
+      "name": "access-control",
+      "reason": "an access rule can lock the operator out"
+    },
+    {
+      "name": "num-threads",
+      "reason": "a thread change needs a restart"
+    },
+    {
+      "name": "so-reuseport",
+      "reason": "needs a restart"
+    },
+    {
+      "name": "do-ip4",
+      "reason": "changes the listeners"
+    },
+    {
+      "name": "do-ip6",
+      "reason": "changes the listeners"
+    },
+    {
+      "name": "do-udp",
+      "reason": "changes the listeners"
+    },
+    {
+      "name": "do-tcp",
+      "reason": "changes the listeners"
+    },
+    {
+      "name": "auto-trust-anchor-file",
+      "reason": "the DNSSEC trust anchor is never edited here"
+    },
+    {
+      "name": "trust-anchor-file",
+      "reason": "the DNSSEC trust anchor is never edited here"
+    },
+    {
+      "name": "root-hints",
+      "reason": "never edited here"
+    },
+    {
+      "name": "val-permissive-mode",
+      "reason": "it would weaken DNSSEC validation"
+    },
+    {
+      "name": "chroot",
+      "reason": "needs a restart"
+    },
+    {
+      "name": "username",
+      "reason": "needs a restart"
+    }
+  ],
+  "notes": [],
+  "operations": [
+    {
+      "id": "00000001-c4c4-4000-8000-000000000000",
+      "kind": "apply",
+      "request": {
+        "operation_id": "00000001-c4c4-4000-8000-000000000000",
+        "set": {
+          "msg-cache-size": "96m"
+        },
+        "unset": null,
+        "override": null,
+        "expand": null,
+        "ack_operator_change": false,
+        "base_revision": 0,
+        "observed_hash": "471e444c010bf013aab4cf6e159e3dc8158828ce3dd26959cd857e68012fc892",
+        "preview_hash": "a48a5308c37de79355bda2bff7e5560f92c27221dee69af4f8069b4986e12930",
+        "approved_by": "admin",
+        "kind": ""
+      },
+      "target": "adopted",
+      "phase": "done",
+      "approval": "approved",
+      "application": "reloaded",
+      "verification": "passed",
+      "outcome": "committed",
+      "base_revision": 0,
+      "new_revision": 1,
+      "before_sha256": "115e65e9292692c5b4b25df248b5d25de6fa9ffa6becf55ef0943e4ac79c4553",
+      "after_sha256": "407118194e875a2c25c6e2156553c1ae345440b151861842ba7cbbb6bf089d90",
+      "changes": [
+        "msg-cache-size"
+      ],
+      "backup": {
+        "id": "20261217T030000Z-cfg-00000001",
+        "path": "/var/lib/adguard-admin/unbound/adopt-backups/20261217T030000Z-cfg-00000001/manifest.json",
+        "sha256": "ARCHIVE-SHA256",
+        "files": 6,
+        "bytes": 225,
+        "created": "2026-12-17T03:00:00Z"
+      },
+      "problems": [],
+      "notes": [],
+      "started": "2026-12-17T03:00:00Z",
+      "updated": "2026-12-17T03:00:00Z"
+    }
+  ],
+  "history": [
+    {
+      "at": "2026-12-17T03:00:00Z",
+      "action": "apply",
+      "result": "ok",
+      "detail": "revision 1: msg-cache-size"
+    }
+  ]
+}

@@ -2,6 +2,7 @@ package unboundadopt
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -953,5 +954,43 @@ func TestTheCatalogCoversTheFiveOptionsC3CouldNotReport(t *testing.T) {
 	}
 	if len(groups) != 4 {
 		t.Fatalf("groups %v", groups)
+	}
+}
+
+// The manager reads these exact documents (backend/tests/test_c4_unbound_config.py loads them), so the two sides share one contract.
+func TestCfgContractGoldens(t *testing.T) {
+	c := newCH(t)
+	c.adopted(t, map[string]string{"msg-cache-size": "64m", "hide-version": "yes"})
+	expansion, _ := c.env.CfgPreviewOf(bg, CfgRequest{Set: map[string]string{"cache-max-ttl": "3600"}})
+	req := c.approveCfg(t, CfgRequest{Set: map[string]string{"msg-cache-size": "96m"}})
+	pv, _ := c.env.CfgPreviewOf(bg, CfgRequest{Set: map[string]string{"msg-cache-size": "96m"}})
+	op, err := c.env.CfgApply(bg, req)
+	if err != nil || op.Outcome != OutCommitted {
+		t.Fatalf("%v %+v", err, op)
+	}
+	doc := c.env.Config(bg)
+	norm := func(v any) string {
+		b, _ := json.MarshalIndent(v, "", "  ")
+		out := strings.ReplaceAll(string(b), c.state, "/var/lib/adguard-admin/unbound")
+		if op.Backup.SHA256 != "" {
+			out = strings.ReplaceAll(out, op.Backup.SHA256, "ARCHIVE-SHA256")
+		}
+		return out + "\n"
+	}
+	for name, v := range map[string]any{"cfg_preview.golden.json": pv, "cfg_preview_expansion.golden.json": expansion, "cfg_operation.golden.json": op, "cfg_document.golden.json": doc} {
+		path := filepath.Join("testdata", name)
+		if os.Getenv("UPDATE_GOLDEN") == "1" {
+			if err := os.WriteFile(path, []byte(norm(v)), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		want, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(want) != norm(v) {
+			t.Fatalf("%s differs from the contract document; if the change is intended, regenerate with UPDATE_GOLDEN=1 and update the manager side", name)
+		}
 	}
 }

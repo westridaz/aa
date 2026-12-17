@@ -1,0 +1,44 @@
+{
+  "kind": "apply",
+  "target": "adopted",
+  "target_path": "/etc/unbound/unbound.conf.d/zz-adguard-admin-adopted.conf",
+  "base_revision": 0,
+  "observed_hash": "471e444c010bf013aab4cf6e159e3dc8158828ce3dd26959cd857e68012fc892",
+  "operator_hash": "505cf5434b99912eb8ba08f8e7d8a12c3ad2e19bcd1eb0da50a7558bec802416",
+  "preview_hash": "a48a5308c37de79355bda2bff7e5560f92c27221dee69af4f8069b4986e12930",
+  "refusals": [],
+  "warnings": [],
+  "notes": [],
+  "options": [
+    {
+      "name": "msg-cache-size",
+      "label": "Message cache size",
+      "group": "performance",
+      "action": "set",
+      "requested": "96m",
+      "in_file": "64m",
+      "effective": "67108864",
+      "after": "100663296",
+      "source": "agent_managed",
+      "expansion": false
+    }
+  ],
+  "before": "# Managed by AdGuard Admin (adoption of an existing Unbound).\n# Operator files are not changed. Delete this file, or release the adoption, to stop managing these options.\nserver:\n    hide-version: yes\n    msg-cache-size: 64m\n",
+  "after": "# Managed by AdGuard Admin (adoption of an existing Unbound).\n# Operator files are not changed. Delete this file, or release the adoption, to stop managing these options.\nserver:\n    hide-version: yes\n    msg-cache-size: 96m\n",
+  "before_sha256": "115e65e9292692c5b4b25df248b5d25de6fa9ffa6becf55ef0943e4ac79c4553",
+  "after_sha256": "407118194e875a2c25c6e2156553c1ae345440b151861842ba7cbbb6bf089d90",
+  "expansion": [],
+  "operator_changed": false,
+  "needs_restart": false,
+  "will_reload": true,
+  "untouched": [
+    {
+      "path": "/etc/unbound/unbound.conf",
+      "sha256": "6b108f808f89adc29ff5a251dd4e87c60a0248e31f6d1b41c94e7aa6fc80ca84"
+    },
+    {
+      "path": "/etc/unbound/unbound.conf.d/10-operator.conf",
+      "sha256": "c76df9f50f3ff23d554f0209ded5eea373c023cecb9c9e64d0ac22ad979493a0"
+    }
+  ]
+}
