@@ -1,0 +1,79 @@
+name: R6.3 C3 live adoption of an existing Unbound (real Unbound, real systemd, disposable hosts)
+
+# Run by hand (workflow_dispatch) or on a change to this file. Everything happens on disposable runner VMs and QEMU guests; nothing
+# touches a TEST or production host and nothing is published. The tests are behind the `unboundlive` build tag so the normal suite,
+# which forbids skipped tests, never collects them. "native" is a runner VM (real kernel and systemd); "qemu" is a guest with its own
+# kernel and systemd that is REALLY rebooted; "reconcile" drives the real manager code against the real agent binary and a real
+# operator-installed Unbound.
+on:
+  workflow_dispatch:
+    inputs:
+      jobs:
+        description: "which jobs to run: all, native, qemu or reconcile"
+        default: all
+  push:
+    branches: ["testing/**"]
+    paths: [".github/workflows/c3-unbound-adopt-live.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: agent/GO_VERSION
+          cache-dependency-path: agent/go.sum
+      - name: compile the live tests and the agent (static, no cgo)
+        working-directory: agent
+        run: |
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -tags unboundlive -o "$RUNNER_TEMP/adopt.test" ./internal/unboundadopt
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$RUNNER_TEMP/adguard-admin-agent" ./cmd/adguard-admin-agent
+          go version
+      - uses: actions/upload-artifact@v4
+        with: { name: adopt-test-binary, path: "${{ runner.temp }}/adopt.test", retention-days: 3 }
+      - uses: actions/upload-artifact@v4
+        with: { name: adopt-agent-binary, path: "${{ runner.temp }}/adguard-admin-agent", retention-days: 3 }
+
+  native:
+    name: "${{ matrix.os }} (runner VM, real systemd)"
+    if: ${{ github.event_name == 'push' || inputs.jobs == 'all' || inputs.jobs == 'native' }}
+    needs: build
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: adopt-test-binary, path: "${{ runner.temp }}/bin" }
+      - run: chmod +x "$RUNNER_TEMP/bin/adopt.test"
+      - name: live adoption tests
+        run: sudo bash docs/design/live-test/c3/run-live.sh "$RUNNER_TEMP/bin/adopt.test"
+
+  qemu:
+    name: "${{ matrix.name }} (QEMU guest with its own kernel and systemd, real reboot)"
+    if: ${{ github.event_name == 'push' || inputs.jobs == 'all' || inputs.jobs == 'qemu' }}
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: ubuntu-26.04, url: "https://cloud-images.ubuntu.com/resolute/current/resolute-server-cloudimg-amd64.img" }
+          - { name: ubuntu-24.04, url: "https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img" }
+          - { name: ubuntu-22.04, url: "https://cloud-images.ubuntu.com/jammy/current/jammy-server-cloudimg-amd64.img" }
+          - { name: debian-13, url: "https://cloud.debian.org/images/cloud/trixie/latest/debian-13-genericcloud-amd64.qcow2" }
+          - { name: debian-12, url: "https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-genericcloud-amd64.qcow2" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: adopt-test-binary, path: "${{ runner.temp }}/bin" }
+      - run: chmod +x "$RUNNER_TEMP/bin/adopt.test"
+      - run: bash docs/design/live-test/c3/qemu-vm.sh "${{ matrix.name }}" "${{ matrix.url }}" "$RUNNER_TEMP/bin/adopt.test" "$PWD"

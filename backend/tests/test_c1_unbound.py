@@ -292,13 +292,16 @@ def test_no_route_can_change_unbound_configuration(client, admin_headers, host):
     # R6.3 C2 (modified historical assertion): the approval-gated installation flow adds these routes. None of them can adopt,
     # edit or apply configuration of an existing Unbound; the C1 routes themselves are unchanged.
     allowed = {("GET", ""), ("GET", "/preview"), ("GET", "/observations"), ("POST", "/discover"),
-               ("GET", "/install"), ("PUT", "/install"), ("DELETE", "/install"), ("POST", "/install/approve"), ("POST", "/install/retry")}
+               ("GET", "/install"), ("PUT", "/install"), ("DELETE", "/install"), ("POST", "/install/approve"), ("POST", "/install/retry"),
+               # R6.3 C3 (modified historical assertion): the explicit, previewed, hash-bound adoption of an existing Unbound. No route edits
+               # a file, restarts Unbound or accepts a path or command; see tests/test_c3_unbound_adopt.py.
+               ("GET", "/adopt"), ("POST", "/adopt/preview"), ("POST", "/adopt/apply"), ("POST", "/adopt/rollback"), ("POST", "/adopt/release")}
     from app.main import app
     routes = {(m, r.path.removeprefix("/api/servers/{server_id}/unbound")) for r in app.routes if getattr(r, "path", "").startswith("/api/servers/{server_id}/unbound") for m in r.methods}
     assert routes == allowed
     for method in ("put", "patch", "delete"):
         assert getattr(client, method)(url(host), headers=admin_headers).status_code == 405
-    for tail in ("/adopt", "/apply", "/restart", "/enable", "/config"):
+    for tail in ("/apply", "/restart", "/enable", "/config"):
         assert client.post(url(host, tail), headers=admin_headers).status_code in (404, 405)
     assert FakeAgent.calls == []
 

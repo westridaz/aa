@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -37,6 +38,7 @@ import (
 	"adguard-admin/agent/internal/selfupdate"
 	"adguard-admin/agent/internal/server"
 	"adguard-admin/agent/internal/services"
+	"adguard-admin/agent/internal/unboundadopt"
 )
 
 func usage() {
@@ -243,6 +245,8 @@ func serve(d config.Dirs, logger *log.Logger) error {
 	mgr.Start(ctx)
 	srv := &server.Server{
 		Dirs: d, Cfg: cfg, Host: host, Manager: mgr, Holder: holder, Logger: logger, MgmtCerts: mgmtCerts,
+		UnboundAdopt: &unboundadopt.Env{R: host.R, StateDir: filepath.Join(d.State, "unbound"), Arch: runtime.GOARCH,
+			IsLoadBalancer: func() bool { return isLoadBalancer(mgr) }},
 		Updater: &selfupdate.Updater{Version: server.Version, Logger: logger, StateDir: d.State,
 			Required: func() []string { return keepalived.ActiveRequires(keepalived.ConfPath) }},
 	}

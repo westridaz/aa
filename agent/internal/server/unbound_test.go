@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"adguard-admin/agent/internal/execx"
+	"adguard-admin/agent/internal/unboundadopt"
 	"adguard-admin/agent/internal/unbounddisc"
 )
 
@@ -111,4 +112,110 @@ func TestRealDiscoveryThroughTheHostRunnerIssuesOnlyAllowListedCommands(t *testi
 			}
 		}
 	}
+}
+
+// ---- adoption of an existing Unbound (R6.3 C3) ---------------------------------------------------------------------------- //
+
+func adoptEnv(t *testing.T, f *fixture) {
+	f.server.UnboundAdopt = &unboundadopt.Env{Root: t.TempDir(), R: f.fake, StateDir: t.TempDir(),
+		Discover: func(context.Context) unbounddisc.Observation {
+			return unbounddisc.Observation{State: unbounddisc.StateNotInstalled, StateReason: "no unbound", DiscoveryHash: "h1"}
+		}}
+}
+
+func post(t *testing.T, f *fixture, path, body string) (int, map[string]any) {
+	t.Helper()
+	r, err := f.good(t).Post(f.srv.URL+path, "application/json", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Body.Close()
+	var out map[string]any
+	_ = json.NewDecoder(r.Body).Decode(&out)
+	return r.StatusCode, out
+}
+
+func TestAdoptRoutesAreExplicitAndForTheManagerOnly(t *testing.T) {
+	f := newFixture(t, nil)
+	adoptEnv(t, f)
+	for _, p := range []string{"/v1/unbound/adopt/preview", "/v1/unbound/adopt/apply", "/v1/unbound/adopt/rollback", "/v1/unbound/adopt/release"} {
+		if anon, err := (&http.Client{}).Post(f.srv.URL+p, "application/json", strings.NewReader("{}")); err == nil && anon.StatusCode == 200 {
+			t.Fatalf("%s answered an anonymous client", p)
+		}
+		if c, _ := post(t, f, p+"?path=/etc/shadow", "{}"); c != http.StatusBadRequest {
+			t.Fatalf("%s accepted a query string: %d", p, c)
+		}
+		if c, _ := post(t, f, p, `{"command":"id"}`); c != http.StatusBadRequest {
+			t.Fatalf("%s accepted an unknown field: %d", p, c)
+		}
+		// nothing but POST exists on an action
+		req, _ := http.NewRequest(http.MethodPut, f.srv.URL+p, strings.NewReader("{}"))
+		r, err := f.good(t).Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Body.Close()
+		if r.StatusCode != http.StatusMethodNotAllowed && r.StatusCode != http.StatusNotFound {
+			t.Fatalf("PUT %s answered %d", p, r.StatusCode)
+		}
+	}
+	r, err := f.good(t).Get(f.srv.URL + "/v1/unbound/adopt?x=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Body.Close()
+	if r.StatusCode != http.StatusBadRequest {
+		t.Fatalf("status accepted a query string: %d", r.StatusCode)
+	}
+}
+
+func TestAdoptPreviewRefusesAnUnsuitableHostAndApplyNeedsAnApproval(t *testing.T) {
+	f := newFixture(t, nil)
+	adoptEnv(t, f)
+	c, out := post(t, f, "/v1/unbound/adopt/preview", `{"level":"observe"}`)
+	if c != 200 || out["refusals"] == nil || len(out["refusals"].([]any)) == 0 {
+		t.Fatalf("%d %v", c, out)
+	}
+	if c, _ := post(t, f, "/v1/unbound/adopt/apply", `{"level":"observe"}`); c != http.StatusUnprocessableEntity {
+		t.Fatalf("apply without an approval: %d", c)
+	}
+	if c, _ := post(t, f, "/v1/unbound/adopt/apply", `{"level":"observe","observed_hash":"old","preview_hash":"x","approved_by":"a"}`); c != http.StatusConflict {
+		t.Fatalf("apply against a changed host: %d", c)
+	}
+	if c, _ := post(t, f, "/v1/unbound/adopt/release", `{}`); c != http.StatusUnprocessableEntity {
+		t.Fatalf("release of nothing: %d", c)
+	}
+	r, err := f.good(t).Get(f.srv.URL + "/v1/unbound/adopt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Body.Close()
+	var st map[string]any
+	if err := json.NewDecoder(r.Body).Decode(&st); err != nil || st["state"] != "none" {
+		t.Fatalf("%v %v", err, st)
+	}
+}
+
+func TestAdoptActionsShareTheOneAtATimeLockWithDiscovery(t *testing.T) {
+	f := newFixture(t, nil)
+	adoptEnv(t, f)
+	started, release := make(chan struct{}), make(chan struct{})
+	f.server.UnboundDiscovery = func(context.Context) unbounddisc.Observation {
+		close(started)
+		<-release
+		return unbounddisc.Observation{}
+	}
+	done := make(chan struct{})
+	go func() {
+		if r, err := f.good(t).Get(f.srv.URL + "/v1/resolver/unbound"); err == nil {
+			r.Body.Close()
+		}
+		close(done)
+	}()
+	<-started
+	if c, _ := post(t, f, "/v1/unbound/adopt/preview", `{"level":"observe"}`); c != http.StatusTooManyRequests {
+		t.Fatalf("an action ran beside a discovery: %d", c)
+	}
+	close(release)
+	<-done
 }

@@ -14,6 +14,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -31,6 +32,7 @@ import (
 	"adguard-admin/agent/internal/selfupdate"
 	"adguard-admin/agent/internal/services"
 	"adguard-admin/agent/internal/sysinfo"
+	"adguard-admin/agent/internal/unboundadopt"
 	"adguard-admin/agent/internal/unbounddisc"
 )
 
@@ -55,6 +57,8 @@ type Server struct {
 	MgmtCerts *mgmtcert.Store
 	// UnboundDiscovery observes an existing Unbound (R6.3 C1, read-only); nil runs the real discovery. Tests replace it.
 	UnboundDiscovery func(context.Context) unbounddisc.Observation
+	// UnboundAdopt is the adoption of an existing Unbound (R6.3 C3); nil builds the real one from Host and Dirs. Tests replace it.
+	UnboundAdopt *unboundadopt.Env
 
 	unboundMu sync.Mutex
 
@@ -68,6 +72,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/info", s.info)
 	mux.HandleFunc("GET /v1/health", s.health)
 	mux.HandleFunc("GET /v1/resolver/unbound", s.unboundDiscovery)
+	mux.HandleFunc("GET /v1/unbound/adopt", s.adoptStatus)
+	mux.HandleFunc("POST /v1/unbound/adopt/preview", s.adoptAction("preview"))
+	mux.HandleFunc("POST /v1/unbound/adopt/apply", s.adoptAction("apply"))
+	mux.HandleFunc("POST /v1/unbound/adopt/rollback", s.adoptAction("rollback"))
+	mux.HandleFunc("POST /v1/unbound/adopt/release", s.adoptAction("release"))
 	mux.HandleFunc("PUT /v1/adguard", s.putRole("adguard"))
 	mux.HandleFunc("GET /v1/adguard", s.getRole("adguard"))
 	mux.HandleFunc("POST /v1/adguard/update", s.adguardUpdate)
@@ -683,4 +692,69 @@ func (s *Server) unboundDiscovery(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, 200, run(r.Context()))
+}
+
+// adoptEnv is the adoption environment of this agent.
+func (s *Server) adoptEnv() unboundadopt.Env {
+	if s.UnboundAdopt != nil {
+		return *s.UnboundAdopt
+	}
+	return unboundadopt.Env{R: s.Host.R, StateDir: filepath.Join(s.Dirs.State, "unbound"), Arch: runtime.GOARCH}
+}
+
+// adoptStatus reports the adoption record and cheap drift checks. It takes no input and repairs nothing.
+func (s *Server) adoptStatus(w http.ResponseWriter, r *http.Request) {
+	if r.URL.RawQuery != "" {
+		writeErr(w, http.StatusBadRequest, errors.New("this endpoint takes no parameters"))
+		return
+	}
+	writeJSON(w, 200, s.adoptEnv().Status(r.Context()))
+}
+
+// adoptAction runs one explicit adoption action. Every action is a request of its own: nothing here is reached from convergence, the
+// request names no path or command, and one action runs at a time on the host (shared with discovery and the managed role).
+func (s *Server) adoptAction(action string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.RawQuery != "" {
+			writeErr(w, http.StatusBadRequest, errors.New("this endpoint takes no parameters"))
+			return
+		}
+		if !s.unboundMu.TryLock() {
+			writeErr(w, http.StatusTooManyRequests, errors.New("another Unbound action is already running"))
+			return
+		}
+		defer s.unboundMu.Unlock()
+		var req unboundadopt.Request
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&req); err != nil {
+			writeErr(w, http.StatusBadRequest, fmt.Errorf("bad request: %w", err))
+			return
+		}
+		env := s.adoptEnv()
+		var (
+			out any
+			err error
+		)
+		switch action {
+		case "preview":
+			out, err = env.Preview(r.Context(), req)
+		case "apply":
+			out, err = env.Apply(r.Context(), req)
+		case "rollback":
+			out, err = env.Rollback(r.Context(), req)
+		case "release":
+			out, err = env.Release(r.Context(), req)
+		}
+		switch {
+		case errors.Is(err, unboundadopt.ErrStale):
+			writeErr(w, http.StatusConflict, err)
+		case errors.Is(err, unboundadopt.ErrRefused):
+			writeErr(w, http.StatusUnprocessableEntity, err)
+		case err != nil:
+			writeErr(w, http.StatusInternalServerError, err)
+		default:
+			writeJSON(w, 200, out)
+		}
+	}
 }

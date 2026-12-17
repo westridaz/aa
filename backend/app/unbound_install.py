@@ -174,6 +174,8 @@ def request_install(session: Session, server: Server, settings: dict | None, act
     cfg = _ensure(session, server.id)
     if cfg.managed:
         raise Invalid("Unbound is already installed and managed on this server; changing its settings is a later release.")
+    if cfg.state in ("observed_only", "adopted_fragment"):
+        raise Invalid("An existing Unbound is adopted on this server; release the adoption before asking for an installation.")
     inst = dict(cfg.install or {})
     inst["intent"] = {"enabled": True, "settings": dict(settings or {}), "requested_by": actor, "requested_at": utcnow().isoformat()}
     inst.pop("approval", None)

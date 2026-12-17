@@ -1,17 +1,19 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { stateLabel, STATE_LABEL, RESERVED_STATES, checkRows, checkTone, CHECKS, supportLabel, mib, shortHash, nonLoopback, allowedActions } from './unbound.js'
+import { stateLabel, STATE_LABEL, RESERVED_STATES, checkRows, checkTone, CHECKS, supportLabel, mib, shortHash, nonLoopback, allowedActions, adoptStatus, adoptRequest, canApprove, optionStatus, ADOPT_OPTIONS } from './unbound.js'
 
 test('an existing installation is shown as discovered and unmanaged, never as managed', () => {
   assert.deepEqual(stateLabel('discovered_unmanaged'), ['Discovered — unmanaged', 'neutral'])
   for (const [label] of Object.values(STATE_LABEL)) assert.ok(!/managed$/i.test(label) || /unmanaged/i.test(label), label)
-  for (const s of RESERVED_STATES) assert.equal(stateLabel(s)[0], 'Not observed yet', 'a state reserved for later is not a C1 outcome')
+  // R6.3 C3 (modified historical assertion): only `managed` stays reserved; an adopted installation has its own labels and is never "managed"
+  for (const s of RESERVED_STATES) assert.equal(stateLabel(s)[0], 'Not observed yet', 'discovery never produces a managed state')
 })
 
 test('the five observable states have distinct labels', () => {
   const labels = Object.keys(STATE_LABEL).map((k) => STATE_LABEL[k][0])
   assert.equal(new Set(labels).size, labels.length)
-  assert.deepEqual(Object.keys(STATE_LABEL).sort(), ['discovered_unmanaged', 'existing_unsupported', 'not_installed', 'unknown', 'unreachable'])
+  // R6.3 C3 (modified historical assertion): the two adoption states are labelled too
+  assert.deepEqual(Object.keys(STATE_LABEL).sort(), ['adopted_fragment', 'discovered_unmanaged', 'existing_unsupported', 'not_installed', 'observed_only', 'unknown', 'unreachable'])
 })
 
 test('the six verification statements are kept apart and a missing one is not a pass', () => {
@@ -102,4 +104,35 @@ test('every phase the manager can report has a label and a help text, and the ne
   }
   assert.equal(installPhase('unavailable')[1], 'warn')
   assert.equal(installPhase('blocked')[1], 'bad')
+})
+
+test('C3: an adopted installation is never labelled as managed by AdGuard Admin', () => {
+  for (const s of ['observed_only', 'adopted_fragment']) assert.ok(!/managed by/i.test(stateLabel(s)[0]), stateLabel(s)[0])
+  assert.deepEqual(adoptStatus('drifted'), ['Drifted', 'warn'])
+  assert.deepEqual(adoptStatus('nonsense'), ['Not checked', 'neutral'])
+})
+
+test('C3: the adoption request carries only what the operator picked and approved', () => {
+  assert.deepEqual(adoptRequest('observe', { verbosity: '2' }, {}), { level: 'observe', options: {}, override: {} })
+  assert.deepEqual(adoptRequest('fragment', { 'msg-cache-size': ' 64m ', verbosity: '', 'hide-version': 'yes' }, { 'msg-cache-size': true, verbosity: true }),
+    { level: 'fragment', options: { 'msg-cache-size': '64m', 'hide-version': 'yes' }, override: { 'msg-cache-size': true } })
+  assert.deepEqual(adoptRequest('fragment', null, null), { level: 'fragment', options: {}, override: {} })
+})
+
+test('C3: only options that take effect on a reload are offered', () => {
+  const names = ADOPT_OPTIONS.map((o) => o[0])
+  for (const forbidden of ['interface', 'port', 'num-threads', 'tls-service-pem', 'tls-service-key', 'access-control', 'forward-addr', 'control-enable']) assert.ok(!names.includes(forbidden), forbidden)
+  assert.equal(new Set(names).size, names.length)
+})
+
+test('C3: a preview with a refusal, an outdated preview or an adopted host cannot be approved', () => {
+  const ok = { preview: { response: { refusals: [] }, stale: false }, preview_outdated: false, approval: null, adopted: false }
+  assert.equal(canApprove(ok), true)
+  assert.equal(canApprove({ ...ok, preview: { response: { refusals: ['x'] } } }), false)
+  assert.equal(canApprove({ ...ok, preview: { response: { refusals: [] }, stale: true } }), false)
+  assert.equal(canApprove({ ...ok, preview_outdated: true }), false)
+  assert.equal(canApprove({ ...ok, adopted: true }), false)
+  assert.equal(canApprove({ ...ok, approval: { by: 'a' } }), false)
+  assert.equal(canApprove(null), false)
+  assert.deepEqual(optionStatus('conflict'), ['Conflicts with the operator', 'bad'])
 })

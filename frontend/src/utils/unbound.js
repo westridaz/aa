@@ -9,6 +9,9 @@ export const STATE_LABEL = {
   existing_unsupported: ['Existing — unsupported installation', 'warn'],
   unreachable: ['Unreachable', 'bad'],
   unknown: ['Not observed yet', 'warn'],
+  // R6.3 C3: an existing installation the operator adopted. Still the operator's Unbound, never "managed by AdGuard Admin".
+  observed_only: ['Adopted — observed only', 'neutral'],
+  adopted_fragment: ['Adopted — one fragment file', 'ok'],
 }
 
 // R6.3 C2: only an Unbound that AdGuard Admin installed itself and the agent proved ready is shown this way; a discovered one never is.
@@ -18,8 +21,8 @@ export function stateLabel(state) {
   return STATE_LABEL[state] || STATE_LABEL.unknown
 }
 
-// The two states that exist only for later checkpoints. The interface never shows them as an outcome in C1.
-export const RESERVED_STATES = ['adopted_fragment', 'managed']
+// The state shown through MANAGED_LABEL (only after an installation AdGuard Admin made and proved), never through discovery.
+export const RESERVED_STATES = ['managed']
 
 export const CHECKS = [
   ['config_valid', 'Configuration valid'],
@@ -149,4 +152,66 @@ export const INSTALL_HELP = {
   blocked: 'The agent refuses this specification by policy and changed nothing on the host. Read the reason.',
   unavailable: 'The agent cannot be reached. The last facts it reported stay visible with their time; nothing is assumed about the host until it answers.',
   ready: 'Unbound was installed by AdGuard Admin and every check passed.',
+}
+
+
+// ---- R6.3 C3: adoption of an existing Unbound -----------------------------------------------------------------------------
+// What the agent last said about an adopted host. Drift and a changed host are reported, never repaired.
+export const ADOPT_STATUS = {
+  observed_only: ['Observed only', 'neutral'],
+  adopted_fragment: ['In sync', 'ok'],
+  drifted: ['Drifted', 'warn'],
+  host_changed: ['Operator files changed', 'warn'],
+  unavailable: ['Unavailable', 'bad'],
+}
+export function adoptStatus(status) {
+  return ADOPT_STATUS[status] || ['Not checked', 'neutral']
+}
+
+// An option the operator may ask for. Every one takes effect on a reload; none needs a restart (the agent refuses the rest).
+export const ADOPT_OPTIONS = [
+  ['msg-cache-size', 'Message cache size', 'size', '64m'],
+  ['rrset-cache-size', 'RRset cache size', 'size', '128m'],
+  ['prefetch', 'Refresh popular answers before they expire', 'yesno', 'yes'],
+  ['prefetch-key', 'Refresh DNSSEC keys before they expire', 'yesno', 'yes'],
+  ['qname-minimisation', 'Send only the labels each server needs', 'yesno', 'yes'],
+  ['harden-glue', 'Refuse glue that is out of the zone', 'yesno', 'yes'],
+  ['harden-dnssec-stripped', 'Treat missing DNSSEC data as bogus', 'yesno', 'yes'],
+  ['hide-identity', 'Do not answer id.server', 'yesno', 'yes'],
+  ['hide-version', 'Do not answer version.server', 'yesno', 'yes'],
+  ['cache-min-ttl', 'Lowest cache lifetime (seconds)', 'int', '0'],
+  ['cache-max-ttl', 'Highest cache lifetime (seconds)', 'int', '86400'],
+  ['verbosity', 'Log verbosity (0 to 5)', 'int', '1'],
+]
+
+// status of one requested option in a preview -> [label, tone]
+export const OPTION_STATUS = {
+  new: ['Will be written', 'ok'],
+  same: ['Already so, not written', 'neutral'],
+  override: ['Replaces the operator value', 'warn'],
+  conflict: ['Conflicts with the operator', 'bad'],
+  refused: ['Refused', 'bad'],
+}
+export function optionStatus(status) {
+  return OPTION_STATUS[status] || ['Unknown', 'neutral']
+}
+
+// The request the form sends: only checked options with a value, and an override only for an option the operator allowed to be replaced.
+export function adoptRequest(level, picked, override) {
+  if (level !== 'fragment') return { level: 'observe', options: {}, override: {} }
+  const options = {}
+  const ov = {}
+  for (const [name, v] of Object.entries(picked || {})) {
+    if (v && String(v).trim()) {
+      options[name] = String(v).trim()
+      if (override && override[name]) ov[name] = true
+    }
+  }
+  return { level: 'fragment', options, override: ov }
+}
+
+// May the operator approve this preview? Only a preview without refusals, that the host still matches, and that nothing has approved yet.
+export function canApprove(view) {
+  const r = view && view.preview && view.preview.response
+  return !!r && r.refusals.length === 0 && !view.preview.stale && !view.preview_outdated && !view.approval && !view.adopted
 }

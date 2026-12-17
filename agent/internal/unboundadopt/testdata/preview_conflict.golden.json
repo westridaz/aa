@@ -1,0 +1,63 @@
+{
+  "level": "fragment",
+  "state": "discovered_unmanaged",
+  "observed_hash": "5aff75c306c6c238d6e112b0b078b37ab0e94900a8f63159370b7b2b27cb980a",
+  "operator_hash": "505cf5434b99912eb8ba08f8e7d8a12c3ad2e19bcd1eb0da50a7558bec802416",
+  "preview_hash": "9f834de6491f6254de3bd0ffdde8b41303da5c1677c09bfcf12fd2f9b09b23c0",
+  "refusals": [
+    "prefetch: the operator sets prefetch to no in /etc/unbound/unbound.conf.d/10-operator.conf:5; that file is not changed, so approve the override or remove the option"
+  ],
+  "options": [
+    {
+      "name": "prefetch",
+      "requested": "yes",
+      "current": "no",
+      "status": "conflict",
+      "where": "/etc/unbound/unbound.conf.d/10-operator.conf:5",
+      "reason": "the operator sets prefetch to no in /etc/unbound/unbound.conf.d/10-operator.conf:5; that file is not changed, so approve the override or remove the option"
+    }
+  ],
+  "fragment": "",
+  "fragment_path": "/etc/unbound/unbound.conf.d/zz-adguard-admin-adopted.conf",
+  "fragment_sha256": "",
+  "duplicates": [
+    {
+      "option": "interface",
+      "kind": "accumulates",
+      "where": [
+        "/etc/unbound/unbound.conf.d/10-operator.conf:2 = 127.0.0.1",
+        "/etc/unbound/unbound.conf.d/10-operator.conf:3 = ::1"
+      ]
+    }
+  ],
+  "untouched": [
+    {
+      "path": "/etc/unbound/unbound.conf",
+      "sha256": "6b108f808f89adc29ff5a251dd4e87c60a0248e31f6d1b41c94e7aa6fc80ca84"
+    },
+    {
+      "path": "/etc/unbound/unbound.conf.d/10-operator.conf",
+      "sha256": "c76df9f50f3ff23d554f0209ded5eea373c023cecb9c9e64d0ac22ad979493a0"
+    }
+  ],
+  "included_by": [
+    "/etc/unbound/unbound.conf"
+  ],
+  "needs_restart": false,
+  "will_reload": true,
+  "allowed_options": [
+    "cache-max-ttl",
+    "cache-min-ttl",
+    "harden-dnssec-stripped",
+    "harden-glue",
+    "hide-identity",
+    "hide-version",
+    "msg-cache-size",
+    "prefetch",
+    "prefetch-key",
+    "qname-minimisation",
+    "rrset-cache-size",
+    "verbosity"
+  ],
+  "notes": []
+}

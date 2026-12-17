@@ -31,7 +31,8 @@ MIN_INTERVAL_SECONDS = 3.0
 
 # The states the manager can show. The last two are reserved for later checkpoints; no code path in C1 produces them.
 STATES = ("not_installed", "discovered_unmanaged", "existing_unsupported", "unreachable", "unknown")
-RESERVED_STATES = ("adopted_fragment", "managed")
+RESERVED_STATES = ("observed_only", "adopted_fragment", "managed")
+ADOPTED_STATES = ("observed_only", "adopted_fragment")
 
 # --------------------------------------------------------------------------- #
 # Support matrix: tested support is kept apart from planned or unverified support
@@ -382,7 +383,13 @@ def _record(session: Session, server: Server, *, ok: bool, state: str, reason: s
     session.add(row)
     cfg = _ensure_config(session, server.id)
     # A host this manager installed Unbound on stays "managed" when a later discovery sees that same installation.
-    cfg.state = "managed" if (cfg.managed and state == "discovered_unmanaged") else state
+    # An adopted installation (C3) stays "observed_only" / "adopted_fragment" when a later discovery sees that same installation.
+    if cfg.managed and state == "discovered_unmanaged":
+        cfg.state = "managed"
+    elif cfg.state in ADOPTED_STATES and state == "discovered_unmanaged":
+        pass
+    else:
+        cfg.state = state
     cfg.updated_at = utcnow()
     if ok and payload:
         cfg.observed_hash = payload.get("discovery_hash") or None

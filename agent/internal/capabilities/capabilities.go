@@ -52,11 +52,16 @@ const (
 	// it acts only on a spec that carries the operator's approval of an exact plan, so it is listed as effective like the other gated
 	// roles; the manager sends it nothing unless the operator approved.
 	ResolverUnboundInstallV1 = "resolver.unbound.install.v1"
+
+	// ResolverUnboundAdoptV1 is the adoption of an EXISTING, operator-managed Unbound (R6.3 C3): explicit preview, apply, rollback and
+	// release actions under /v1/unbound/adopt. Nothing converges and nothing acts without an approval bound to a fresh preview, so the
+	// code is always present and the capability is always listed; the manager offers nothing the operator did not approve.
+	ResolverUnboundAdoptV1 = "resolver.unbound.adopt.v1"
 )
 
 func init() {
 	RegisterDynamic(func() []string {
-		return []string{AdminAccessV1, AdminAccessV2, DoHProbeIdentityV1, ResolverUnboundDiscoveryV1, ResolverUnboundInstallV1}
+		return []string{AdminAccessV1, AdminAccessV2, DoHProbeIdentityV1, ResolverUnboundDiscoveryV1, ResolverUnboundInstallV1, ResolverUnboundAdoptV1}
 	})
 }
 
@@ -84,7 +89,7 @@ func Has(name string) bool { return supported[name] }
 // whether an upgrade is needed; it is NOT what makes a spec acceptable (that is
 // Effective) and it never activates anything (R6.3).
 func Artifact() []string {
-	out := []string{IPVSServicesV1, IPVSDoTProbeV1, IPVSDoHV1, IPVSDoQV1, AdminAccessV1, ResolverUnboundDiscoveryV1, ResolverUnboundInstallV1}
+	out := []string{IPVSServicesV1, IPVSDoTProbeV1, IPVSDoHV1, IPVSDoQV1, AdminAccessV1, ResolverUnboundDiscoveryV1, ResolverUnboundInstallV1, ResolverUnboundAdoptV1}
 	sort.Strings(out)
 	return out
 }

@@ -569,6 +569,9 @@ class UnboundConfig(SQLModel, table=True):
     # R6.3 C2: the operator's installation intent, the approval bound to a plan hash, and what the agent last reported
     # (see app.unbound_install). Null means "never asked for an installation": the default.
     install: Optional[dict] = Field(default=None, sa_type=JSON)
+    # R6.3 C3: the adoption of an EXISTING Unbound (see app.unbound_adopt): the last preview, the approval bound to it, what the
+    # agent last reported. Null means "never previewed": the default. Mutually exclusive with `install`.
+    adoption: Optional[dict] = Field(default=None, sa_type=JSON)
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
 

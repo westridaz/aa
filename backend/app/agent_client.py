@@ -82,6 +82,14 @@ class AgentClient:
         """The read-only observation of an existing Unbound (R6.3 C1). It takes no parameters; nothing here can select a path or a command."""
         return await self._request("GET", "/v1/resolver/unbound")
 
+    async def unbound_adopt(self, action: str, body: dict | None = None) -> dict:
+        """An explicit action on an existing Unbound (R6.3 C3): status | preview | apply | rollback | release. Never reached by convergence."""
+        if action == "status":
+            return await self._request("GET", "/v1/unbound/adopt")
+        if action not in ("preview", "apply", "rollback", "release"):
+            raise ValueError(f"unknown adoption action {action!r}")
+        return await self._request("POST", f"/v1/unbound/adopt/{action}", json=body or {})
+
     # ---- roles ----------------------------------------------------------- #
     # The agent routes roles with hyphens (/v1/ipvs-backend) while its role names use underscores (ipvs_backend, which is
     # what /v1/info lists). Both spellings are accepted here, so a role name taken from /v1/info can be used as it is.

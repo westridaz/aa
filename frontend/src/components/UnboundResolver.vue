@@ -5,6 +5,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import UnboundInstall from './UnboundInstall.vue'
+import UnboundAdopt from './UnboundAdopt.vue'
 import api from '../api'
 import { fmtDateTime } from '../format'
 import { useAuth } from '../stores/auth'
@@ -93,7 +94,7 @@ const short = shortHash
       <strong>{{ t('Managed installation.') }}</strong> {{ t('Discovery below is read-only. Settings, certificates and upstreams cannot be changed from here in this release.') }}
     </div>
     <div v-else class="ub-alert info" data-testid="ub-readonly">
-      <strong>{{ t('Read-only.') }}</strong> {{ t('Discovery looks at the host and changes nothing: no package, configuration, certificate, service, resolver or AdGuard Home setting is touched, and nothing is adopted or managed. Adoption and configuration are not available in this release.') }}
+      <strong>{{ t('Read-only.') }}</strong> {{ t('Discovery looks at the host and changes nothing: no package, configuration, certificate, service, resolver or AdGuard Home setting is touched, and nothing is adopted or managed. Adopting an existing Unbound is optional and separate (below); configuration editing is not available in this release.') }}
     </div>
 
     <div v-if="data && data.capability.status === 'not_listed'" class="ub-alert warn" data-testid="ub-capability">
@@ -110,6 +111,8 @@ const short = shortHash
     </nav>
 
     <UnboundInstall v-if="sub === 'overview' && data?.agent_managed" :server-id="serverId" :discovery-state="state" @changed="load" @phase="instPhase = $event" />
+
+    <UnboundAdopt v-if="sub === 'overview' && data?.agent_managed" :server-id="serverId" @changed="load" />
 
     <template v-if="o">
       <!-- six separate statements: one passing says nothing about the others -->

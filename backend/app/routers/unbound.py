@@ -11,7 +11,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 from sqlmodel import select
 
-from .. import audit, unbound, unbound_install
+from .. import audit, unbound, unbound_adopt, unbound_install
 from ..capabilities import agent_capabilities
 from ..deps import CurrentUser, RequireAdmin, SessionDep, cap_dep
 from ..models import Agent, Server, UnboundObservation
@@ -50,7 +50,7 @@ def _view(session, server: Server) -> dict:
                          "refusal": unbound_install.refusal(session, server)},
         "mode": "managed" if (cfg and cfg.managed) else "read_only",
         # What the interface may offer. Everything beyond discovery is a later checkpoint and is false here, not hidden.
-        "actions": {"discover": server.agent_id is not None, "adopt": False, "install": False, "apply": False, "restart": False},
+        "actions": {"discover": server.agent_id is not None, "adopt": unbound_adopt.refusal(session, server) is None and not (cfg.managed if cfg else False), "install": False, "apply": False, "restart": False},
         "config": {"state": cfg.state if cfg else "unknown", "managed": cfg.managed if cfg else False, "desired": cfg.desired if cfg else None,
                    "desired_hash": cfg.desired_hash if cfg else None, "observed_hash": cfg.observed_hash if cfg else None,
                    "last_observed_at": cfg.last_observed_at if cfg else None},
@@ -169,4 +169,76 @@ async def install_retry(server_id: int, user: RequireAdmin, session: SessionDep,
     except unbound_install.Invalid as exc:
         raise _fail(exc)
     audit.record(user.username, "unbound.install.retry", server.name, "", request)
+    return out
+
+
+# --------------------------------------------------------------------------- #
+# R6.3 C3: adoption of an EXISTING Unbound (observe, or one fragment file). Administrators only; every change is previewed, bound to a hash
+# and audited. Nothing here restarts Unbound, edits an operator file, replaces a certificate or changes a listener.
+# --------------------------------------------------------------------------- #
+class AdoptPreviewRequest(BaseModel):
+    level: str
+    options: dict[str, str] = {}
+    override: dict[str, bool] = {}
+
+
+class AdoptApplyRequest(BaseModel):
+    preview_hash: str
+
+
+class AdoptReleaseRequest(BaseModel):
+    remove_fragment: bool = False
+
+
+def _adopt_fail(exc: unbound_adopt.Invalid) -> HTTPException:
+    return HTTPException(status_code=409, detail=str(exc))
+
+
+@router.get("/adopt")
+def adopt_read(server_id: int, _: CurrentUser, session: SessionDep):
+    return unbound_adopt.view(session, _server(session, server_id))
+
+
+@router.post("/adopt/preview")
+async def adopt_preview(server_id: int, body: AdoptPreviewRequest, user: RequireAdmin, session: SessionDep, request: Request):
+    server = _server(session, server_id)
+    try:
+        out = await unbound_adopt.preview(session, server, body.level, body.options, body.override, user.username)
+    except unbound_adopt.Invalid as exc:
+        raise _adopt_fail(exc)
+    audit.record(user.username, "unbound.adopt.preview", server.name, f"level={body.level} options={sorted(body.options)}", request)
+    return out
+
+
+@router.post("/adopt/apply")
+async def adopt_apply(server_id: int, body: AdoptApplyRequest, user: RequireAdmin, session: SessionDep, request: Request):
+    server = _server(session, server_id)
+    try:
+        out = await unbound_adopt.apply(session, server, body.preview_hash, user.username)
+    except unbound_adopt.Invalid as exc:
+        audit.record(user.username, "unbound.adopt.refused", server.name, str(exc)[:200], request)
+        raise _adopt_fail(exc)
+    audit.record(user.username, "unbound.adopt.apply", server.name, f"preview={body.preview_hash[:12]} state={out['state']}", request)
+    return out
+
+
+@router.post("/adopt/rollback")
+async def adopt_rollback(server_id: int, user: RequireAdmin, session: SessionDep, request: Request):
+    server = _server(session, server_id)
+    try:
+        out = await unbound_adopt.action(session, server, "rollback", user.username)
+    except unbound_adopt.Invalid as exc:
+        raise _adopt_fail(exc)
+    audit.record(user.username, "unbound.adopt.rollback", server.name, f"state={out['state']}", request)
+    return out
+
+
+@router.post("/adopt/release")
+async def adopt_release(server_id: int, body: AdoptReleaseRequest, user: RequireAdmin, session: SessionDep, request: Request):
+    server = _server(session, server_id)
+    try:
+        out = await unbound_adopt.action(session, server, "release", user.username, remove_fragment=body.remove_fragment)
+    except unbound_adopt.Invalid as exc:
+        raise _adopt_fail(exc)
+    audit.record(user.username, "unbound.adopt.release", server.name, f"remove_fragment={body.remove_fragment} state={out['state']}", request)
     return out

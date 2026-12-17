@@ -1086,11 +1086,12 @@ async def reconcile_agent(agent_id: int) -> AgentOutcome | None:
 
 async def _drive_unbound(agent_id: int) -> None:
     """R6.3 C2: one step of an Unbound installation the operator asked for and approved. A no-op for every other host."""
-    from . import unbound_install
+    from . import unbound_adopt, unbound_install
 
     try:
         with Session(engine) as session:
             await unbound_install.drive_agent(session, agent_id)
+            await unbound_adopt.poll_agent(session, agent_id)  # C3: read-only status of an adopted host; reports drift, never repairs
     except Exception:  # noqa: BLE001 - never lets this break a reconcile
         logger.exception("unbound install step for agent %s failed", agent_id)
 

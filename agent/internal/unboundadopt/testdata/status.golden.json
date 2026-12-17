@@ -1,0 +1,42 @@
+{
+  "state": "adopted_fragment",
+  "level": "fragment",
+  "record": {
+    "schema": 1,
+    "state": "adopted_fragment",
+    "level": "fragment",
+    "adopted_at": "2026-12-17T03:00:00Z",
+    "approved_by": "admin",
+    "observed_hash": "5aff75c306c6c238d6e112b0b078b37ab0e94900a8f63159370b7b2b27cb980a",
+    "operator_hash": "505cf5434b99912eb8ba08f8e7d8a12c3ad2e19bcd1eb0da50a7558bec802416",
+    "preview_hash": "40a4a273e589685d352b22a696b6a01c9e15fd0e6683c0bca592c8694317ae6b",
+    "fragment_sha256": "115e65e9292692c5b4b25df248b5d25de6fa9ffa6becf55ef0943e4ac79c4553",
+    "options": {
+      "hide-version": "yes",
+      "msg-cache-size": "64m"
+    },
+    "last_known_good": {
+      "exists": false,
+      "sha256": ""
+    },
+    "backup": {
+      "id": "20261217T030000Z-5aff75c3",
+      "path": "/var/lib/adguard-admin/unbound/adopt-backups/20261217T030000Z-5aff75c3/backup.tar.gz",
+      "sha256": "ARCHIVE-SHA256",
+      "files": 8,
+      "bytes": 238,
+      "created": "2026-12-17T03:00:00Z"
+    },
+    "history": [
+      {
+        "at": "2026-12-17T03:00:00Z",
+        "action": "adopt",
+        "result": "ok",
+        "detail": "fragment written, reloaded and verified"
+      }
+    ]
+  },
+  "reasons": [],
+  "fragment_sha256": "115e65e9292692c5b4b25df248b5d25de6fa9ffa6becf55ef0943e4ac79c4553",
+  "operator_hash": "505cf5434b99912eb8ba08f8e7d8a12c3ad2e19bcd1eb0da50a7558bec802416"
+}
