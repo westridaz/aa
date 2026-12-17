@@ -140,6 +140,25 @@ func (e Env) probesWithin(ctx context.Context, ls []unbounddisc.Listener, each t
 	return out
 }
 
+// patientProbes is for the "before" picture: a resolver that has just been started needs a moment to fetch its first answers, and a probe that
+// failed only because of that would silently remove it from every later comparison. Probes that did not answer are asked twice more, with
+// a longer timeout; a host that really cannot reach the internet pays about twenty seconds and then has nothing to compare, as before.
+func (e Env) patientProbes(ctx context.Context, ls []unbounddisc.Listener) []probe {
+	ps := e.probes(ctx, ls)
+	for try := 0; try < 2; try++ {
+		bad := false
+		for _, p := range ps {
+			bad = bad || !p.OK
+		}
+		if !bad {
+			break
+		}
+		e.sleep(2 * e.poll())
+		ps = e.probesWithin(ctx, ls, 10*time.Second)
+	}
+	return ps
+}
+
 // worse lists the probes that were good before and are not now.
 func worse(before, after []probe) []string {
 	idx := map[string]probe{}
@@ -233,7 +252,7 @@ type before struct {
 }
 
 func (e Env) capture(ctx context.Context, obs unbounddisc.Observation) before {
-	return before{Obs: obs, Svc: e.service(ctx), Probes: e.probes(ctx, obs.Listeners)}
+	return before{Obs: obs, Svc: e.service(ctx), Probes: e.patientProbes(ctx, obs.Listeners)}
 }
 
 // verify watches the instance for the window, then compares everything that must not have changed. `want` is the options that must

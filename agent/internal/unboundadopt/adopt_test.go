@@ -41,6 +41,7 @@ type harness struct {
 	faultPID       bool       // a reload that restarts the service
 	reloadingShows int        // how many `systemctl show` answers say "reloading" after a reload (-1: forever)
 	qmu            sync.Mutex // the probes run concurrently
+	coldStart      int        // that many probe queries time out before the first reload (a resolver that has just started)
 	timeouts       int        // that many probe queries time out after a reload, then answer (-1: always)
 	touchOnReload  string     // a file a reload (wrongly) rewrites
 	badAnswer      bool       // a signed name stops validating after the fragment
@@ -204,6 +205,10 @@ func (h *harness) query(_ context.Context, _, _ string, name string, _ bool) (un
 	defer h.qmu.Unlock()
 	if name == "dnssec-failed.org" {
 		return unbound.Reply{RCode: 2}, nil
+	}
+	if h.coldStart > 0 && h.reloads == 0 {
+		h.coldStart--
+		return unbound.Reply{}, errors.New("i/o timeout")
 	}
 	if h.timeouts != 0 && h.reloads > 0 {
 		if h.timeouts > 0 {
@@ -745,5 +750,16 @@ func TestTheDaemonsOwnStateIsNotAnOperatorFile(t *testing.T) {
 	res, err := h.env.Apply(context.Background(), h.approve(t, h.fragReq(map[string]string{"msg-cache-size": "64m"})))
 	if err != nil || res.State != StateFragment || res.RolledBack {
 		t.Fatalf("%v %+v", err, res)
+	}
+}
+
+// A resolver that has only just started can miss its first probes; if those were then dropped from the comparison, a later regression would go unseen.
+func TestAColdResolverIsNotDroppedFromTheBeforePicture(t *testing.T) {
+	h := newHarness(t)
+	h.coldStart = 2
+	h.badAnswer = true
+	res, err := h.env.Apply(context.Background(), h.approve(t, h.fragReq(map[string]string{"msg-cache-size": "64m"})))
+	if err != nil || !res.RolledBack {
+		t.Fatalf("a degraded answer after the change must be caught even when the resolver was cold before it: %v %+v", err, res)
 	}
 }
