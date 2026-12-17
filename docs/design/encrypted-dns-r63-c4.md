@@ -104,7 +104,7 @@ Record every "before" value first (PID and ActiveEnterTimestamp of unbound, `ss 
 | Frontend unit | 80 | 86 | +6 |
 | Browser e2e (full run, fresh database) | 95 | 110 | +15 |
 | Acceptance self-tests | 31 | 31 | 0 |
-| **Total** | **2,398** | **2,490** | **+92** |
+| **Total** (after the two live-run fixes of section 13: Go 879, total 2,492, +94) | **2,398** | **2,490** at first count | **+92** |
 
 The Go live test `TestLiveConfigEveryCatalogOptionIsReloadClassOnARealUnbound` and the harness phases are not in these counts (they need a real Unbound and run only in the live workflows). Failures during development, disclosed: the first full browser run had 3 failing historical assertions (B, G of the adoption file and the unmanaged-host test); all three assert text or locations that moved with the new tab layout and were updated, not removed (the final run is 110 of 110, no retries). The Go count baseline was re-measured at the commit before C4 with the same script (704 on the non-dnsprobe packages, 741 now, +37).
 
@@ -115,3 +115,19 @@ The first live run of the new C4 phases on the managed target (workflow run `501
 Second live finding (same kind): after about fifteen configuration changes the adoption record's `history` list passed the 20 entries the manager accepts, so the next C3 release was rejected by the manager ("record, history", HTTP 409). Fix in the agent: the record keeps only the newest 20 entries (`TestHistoryIsBoundedToTheNewestEntries`). The agent identity moved a second time (the candidate `0.6.0-rc1-dev.ccac968562c3`, head `2fda97d7`/`e1b11060`, is withdrawn too). Go tests: +2 in total since the baseline of section 12 (879 events).
 
 Live evidence on emulated guests (disclosed, see the final report): the check "the known-bad DNSSEC name must still fail" sometimes gets no answer inside the verification window on the slowest QEMU guests; the engine then rolls back and says so, which is the intended behaviour, but those runs are not green. Operation waits in the harness were raised from 300 to 900 seconds for the same guests.
+
+## 14. Final candidate and live evidence (honest status)
+
+Candidate head `627f3dd925a9caab17a60b0e3370fe7d70942285` (stamp commit; implementation commit `9c3b4d4…` is its parent, see `release/AGENT_COMMIT`), agent `0.6.0-rc1-dev.e870fd8c84ab`. CI `50149558017` 8/8; image `50149558148` success; release-security success (FIXABLE 0, UNREVIEWED 0, BLOCKERS 0, 49 TEST-only; earlier same-tree run reported the same). Image digest and per-arch agent checksums are in the image job logs of that run and in the agent manifest; they are not repeated here because they were not re-extracted after the last rebuild.
+
+| Workflow run on that head | Result |
+|---|---|
+| C2 live (install scenario, includes `cfg-managed`): `50151127214` | **27 of 27 jobs green**, including the managed-target configuration lifecycle with a real reboot on Ubuntu 22.04/24.04/26.04 and Debian 12/13 guests |
+| C3 live (adopt scenario, includes `cfg-adopted`): `50151121937` | 11 of 15 green at the time of writing; 3 QEMU reconcile jobs red |
+| C3 reconcile re-run with diagnostics, run `50160890300` (harness-only commit `eb0b75ad`, same agent) | runner VMs Ubuntu 22.04 and 24.04 green; Ubuntu 26.04 QEMU green; Ubuntu 24.04, Debian 12, Debian 13 and Ubuntu 22.04 QEMU red |
+
+Causes of the red jobs, with evidence: (a) Ubuntu 24.04, Debian 13 (and in other runs Debian 12/Ubuntu 22.04) QEMU: the final C3 "release with removal" after the real reboot was rolled back by its own verification with `dnssec-failed.org ... no answer after the change` (history tail printed by the harness); (b) Debian 12 once: the C3 fragment apply exceeded the manager's request wait on the emulated guest (`409 ... outcome could not be confirmed`), so the C4 phase that follows started on an unadopted host. Both are the "known-bad DNSSEC name" probe or the apply taking too long on emulated guests; the engine behaved safely (file restored, state reported, nothing claimed). It is NOT proven that this is only guest slowness, and these runs are not green. Earlier, the original C3 qualification (run `50056638505`, before C4) passed all five QEMU guests, so C4's longer discovery list may add time; this is an open question for the operator review, not a concluded fact.
+
+What is established by green jobs: real manager, real agent over mTLS and real Unbound passed the managed lifecycle (12 changes, no-op and refusals, stale rejection, explicit rollback, reload without restart, continuous DNS probing with zero wrong answers, reboot persistence) on all guests of the C2 workflow; the adopted lifecycle on both runner VMs and on Ubuntu 26.04 (QEMU) in this last run, and on Ubuntu 24.04/Debian 12 earlier. Not established: green on all five QEMU guests in the adopt scenario in a single run.
+
+Disclosed findings fixed during live runs: harness refresh before first read; harness operator-file leftover; harness missing apt history on Debian; harness waits; agent: background installation check yielding to a configuration change; agent: adoption record history cap. Retries: the C3 and C2 workflows were each dispatched five and four times on successive heads; earlier heads are withdrawn.
