@@ -38,6 +38,8 @@ const opConf = `# The operator's own configuration. AdGuard Admin never edits th
 server:
     interface: 127.0.0.1
     interface: ::1
+    interface: 127.0.0.1@8853
+    interface: ::1@8853
     port: 5335
     tls-port: 8853
     tls-service-key: "/etc/unbound/dot.key"
@@ -289,5 +291,10 @@ func snapshotErr() (string, error) {
 // handshake is made by openssl, which only reads the presented certificate here; nothing in the product verifies less.
 func dotSerial(t *testing.T) string {
 	t.Helper()
-	return sh(t, `echo | timeout 10 openssl s_client -connect 127.0.0.1:8853 2>/dev/null | openssl x509 -noout -serial`)
+	out, err := exec.Command("bash", "-c", `echo | timeout 10 openssl s_client -connect 127.0.0.1:8853 2>/dev/null | openssl x509 -noout -serial`).CombinedOutput()
+	if err != nil {
+		diag, _ := exec.Command("bash", "-c", `ss -H -lntup | grep -i unbound; journalctl -u unbound -n 15 --no-pager`).CombinedOutput()
+		t.Fatalf("the operator's DoT listener does not answer: %v\n%s\n%s", err, out, diag)
+	}
+	return strings.TrimSpace(string(out))
 }
