@@ -42,6 +42,7 @@ type harness struct {
 	pid            int
 	faultPID       bool // a reload that restarts the service
 	reloadingShows int  // how many `systemctl show` answers say "reloading" after a reload (-1: forever)
+	timeouts       int  // that many probe queries time out after a reload, then answer (-1: always)
 	badAnswer      bool // a signed name stops validating after the fragment
 	reloads        int
 	lb             bool
@@ -198,6 +199,12 @@ func (h *harness) discover(context.Context) unbounddisc.Observation {
 func (h *harness) query(_ context.Context, _, _ string, name string, _ bool) (unbound.Reply, error) {
 	if name == "dnssec-failed.org" {
 		return unbound.Reply{RCode: 2}, nil
+	}
+	if h.timeouts != 0 && h.reloads > 0 {
+		if h.timeouts > 0 {
+			h.timeouts--
+		}
+		return unbound.Reply{}, errors.New("i/o timeout")
 	}
 	if h.badAnswer && strings.Contains(h.read(FragmentPath), "server:") {
 		return unbound.Reply{RCode: 2}, nil
@@ -467,6 +474,21 @@ func TestATransientReloadingStateIsNotAChangeButAStuckOneIs(t *testing.T) {
 	res, err = h2.env.Apply(context.Background(), h2.approve(t, h2.fragReq(map[string]string{"msg-cache-size": "64m"})))
 	if err != nil || !res.RolledBack {
 		t.Fatalf("a service that stays in reloading must be rolled back: %v %+v", err, res)
+	}
+}
+
+func TestAProbeThatTimesOutOnceIsAskedAgainButADeadResolverIsRolledBack(t *testing.T) {
+	h := newHarness(t)
+	h.timeouts = 1
+	res, err := h.env.Apply(context.Background(), h.approve(t, h.fragReq(map[string]string{"msg-cache-size": "64m"})))
+	if err != nil || res.RolledBack || res.State != StateFragment {
+		t.Fatalf("one timeout must not undo a good change: %v %+v", err, res)
+	}
+	h2 := newHarness(t)
+	h2.timeouts = 6 // the 2 cloudflare probes in each of the 3 rounds of the change; the restored resolver then answers
+	res, err = h2.env.Apply(context.Background(), h2.approve(t, h2.fragReq(map[string]string{"msg-cache-size": "64m"})))
+	if err != nil || !res.RolledBack {
+		t.Fatalf("a resolver that stops answering must be rolled back: %v %+v", err, res)
 	}
 }
 

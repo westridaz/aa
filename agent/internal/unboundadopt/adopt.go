@@ -149,6 +149,15 @@ func worse(before, after []probe) []string {
 	return bad
 }
 
+func onlyNoAnswer(bad []string) bool {
+	for _, b := range bad {
+		if !strings.HasSuffix(b, "no answer after the change") {
+			return false
+		}
+	}
+	return true
+}
+
 type svcFacts struct {
 	Active, PID, Enter string
 }
@@ -253,7 +262,14 @@ func (e Env) verify(ctx context.Context, b before, want map[string]string, ignor
 			problems = append(problems, fmt.Sprintf("%s is %q, not %q", k, got, v))
 		}
 	}
-	problems = append(problems, worse(b.Probes, e.probes(ctx, after.Listeners))...)
+	// A cold cache after a reload can make one probe time out on a busy host. A probe that did not answer is asked again (twice, after a
+	// pause); a changed rcode or a lost AD bit is a real difference and is never retried.
+	bad := worse(b.Probes, e.probes(ctx, after.Listeners))
+	for try := 0; try < 2 && len(bad) > 0 && onlyNoAnswer(bad); try++ {
+		e.sleep(e.poll())
+		bad = worse(b.Probes, e.probes(ctx, after.Listeners))
+	}
+	problems = append(problems, bad...)
 	return problems
 }
 
