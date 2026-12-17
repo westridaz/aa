@@ -6,16 +6,17 @@ import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import UnboundInstall from './UnboundInstall.vue'
 import UnboundAdopt from './UnboundAdopt.vue'
+import UnboundConfig from './UnboundConfig.vue'
 import api from '../api'
 import { fmtDateTime } from '../format'
 import { useAuth } from '../stores/auth'
 import { t } from '../i18n'
-import { stateLabel, MANAGED_LABEL, installPhase, checkRows, checkTone, supportLabel, mib, shortHash, SEVERITY_TONE, CHECK_LABEL, stateHelp, ownershipLines } from '../utils/unbound'
+import { stateLabel, MANAGED_LABEL, installPhase, checkRows, checkTone, supportLabel, mib, shortHash, SEVERITY_TONE, CHECK_LABEL, stateHelp, ownershipLines, headerFacts, syncFact, ownershipFact, opOpen } from '../utils/unbound'
 
 const props = defineProps({ serverId: { type: [Number, String], required: true } })
 const route = useRoute()
 const router = useRouter()
-const SUBS = [['overview', 'Overview'], ['configuration', 'Configuration'], ['dnssec', 'DNSSEC & TLS']]
+const SUBS = [['overview', 'Overview'], ['configuration', 'Configuration'], ['dnssec', 'DNSSEC & TLS'], ['management', 'Management']]
 const sub = computed(() => (SUBS.some(([k]) => k === route.query.section) ? route.query.section : 'overview'))
 function pickSub(k) { router.replace({ query: { ...route.query, section: k } }) }
 const auth = useAuth()
@@ -41,6 +42,15 @@ const instPhase = ref('off')
 // what the adoption panel last reported (status, level, outcome); null until it has answered
 const adopt = ref(null)
 const managed = computed(() => state.value === 'managed' || !!data.value?.config?.managed)
+// the managed configuration, as the Configuration tab last reported it (null until it has answered, and for a host that is not managed)
+const cfgView = ref(null)
+const facts = computed(() => {
+  const cv = cfgView.value
+  return headerFacts({
+    service: o.value ? o.value.service.active_state : '', ownership: ownershipFact(state.value, managed.value),
+    sync: syncFact(cv?.status, opOpen(cv?.open_operation)), agent: data.value?.capability?.status, observedAt: meta.value?.observed_at,
+  }).map((f) => ({ ...f, label: t(f.label), text: t(f.text) }))
+})
 const staleBanner = computed(() => latest.value && latest.value.ok === false)
 
 // While an installation is under way the header says so, instead of repeating what discovery saw before it started.
@@ -57,7 +67,7 @@ const STATE_HELP = {
   existing_unsupported: 'An Unbound exists, but not in a form this release can manage later (not a distribution package, no systemd, or an operating system outside the support matrix).',
   unreachable: 'The agent on this host could not be reached, so nothing new was observed.',
   unknown: 'This host has not been observed, or the agent could not provide an observation.',
-  managed: 'AdGuard Admin installed this Unbound and the agent proved it ready. Changing its settings afterwards is not available in this release.',
+  managed: 'AdGuard Admin installed this Unbound and the agent proved it ready. Its configuration can be changed from the Configuration tab: every change is previewed, approved and verified.',
 }
 
 const ownership = computed(() => ownershipLines(state.value, adopt.value))
@@ -94,15 +104,19 @@ const short = shortHash
       </button>
     </div>
 
+    <ul class="ub-facts" data-testid="ub-facts" :aria-label="t('Resolver status')">
+      <li v-for="f in facts" :key="f.key" :data-testid="`ub-fact-${f.key}`"><span class="hint">{{ f.label }}</span> <span :class="['pill', f.tone]">{{ f.text }}</span></li>
+    </ul>
+
     <p class="hint" data-testid="ub-state-help">{{ t(stateHelp(state, adopt) || STATE_HELP[state] || STATE_HELP.unknown) }}</p>
     <div v-if="managed" class="ub-alert info" data-testid="ub-managed">
-      <strong>{{ t('Managed installation.') }}</strong> {{ t('Discovery below is read-only. Settings, certificates and upstreams cannot be changed from here in this release.') }}
+      <strong>{{ t('Managed installation.') }}</strong> {{ t('Discovery below is read-only. Settings can be changed from the Configuration tab. Certificates, listeners and upstreams cannot be changed from here.') }}
     </div>
     <div v-else-if="['observed_only', 'adopted_fragment'].includes(state)" class="ub-alert info" data-testid="ub-adopted-note">
       <strong>{{ t('Adopted.') }}</strong> {{ t('Discovery below is still read-only: it looks at the host and changes nothing. What AdGuard Admin may change is limited to what the Adopted Unbound panel shows.') }}
     </div>
     <div v-else class="ub-alert info" data-testid="ub-readonly">
-      <strong>{{ t('Read-only.') }}</strong> {{ t('Discovery looks at the host and changes nothing: no package, configuration, certificate, service, resolver or AdGuard Home setting is touched, and nothing is adopted or managed. Adopting an existing Unbound is optional and separate (below); configuration editing is not available in this release.') }}
+      <strong>{{ t('Read-only.') }}</strong> {{ t('Discovery looks at the host and changes nothing: no package, configuration, certificate, service, resolver or AdGuard Home setting is touched, and nothing is adopted or managed. Adopting an existing Unbound is optional and separate (Management tab); until then its configuration is read-only.') }}
     </div>
 
     <div v-if="data && data.capability.status === 'not_listed'" class="ub-alert warn" data-testid="ub-capability">
@@ -118,9 +132,20 @@ const short = shortHash
               :data-testid="`ub-sec-${k}`" @click="pickSub(k)">{{ t(label) }}</button>
     </nav>
 
-    <UnboundInstall v-if="sub === 'overview' && data?.agent_managed" :server-id="serverId" :discovery-state="state" @changed="load" @phase="instPhase = $event" />
+    <!-- installation and adoption stay mounted (they report the header's phase) but are shown in Management, where a finished installation is history -->
+    <div v-show="sub === 'management'" v-if="data?.agent_managed" data-testid="ub-management">
+      <UnboundInstall :server-id="serverId" :discovery-state="state" @changed="load" @phase="instPhase = $event" />
+      <UnboundAdopt :server-id="serverId" :settings="o ? o.settings : null" @changed="load" @view="adopt = $event" />
+      <UnboundConfig v-if="sub === 'management'" :server-id="serverId" part="history" />
+    </div>
+    <div v-if="sub === 'management' && data && !data.agent_managed" class="ub-alert info" data-testid="ub-mgmt-none">{{ t('This server is not managed by an agent, so nothing can be installed, adopted or changed from here.') }}</div>
 
-    <UnboundAdopt v-if="sub === 'overview' && data?.agent_managed" :server-id="serverId" :settings="o ? o.settings : null" @changed="load" @view="adopt = $event" />
+    <div v-if="sub === 'overview' && data?.agent_managed && !managed && !['observed_only', 'adopted_fragment'].includes(state)" class="ub-alert info" data-testid="ub-mgmt-pointer">
+      {{ t('To install a new Unbound, or to adopt an existing one, open the Management tab.') }}
+      <button class="btn btn-sm" type="button" data-testid="ub-open-management" @click="pickSub('management')">{{ t('Open Management') }}</button>
+    </div>
+
+    <UnboundConfig v-if="sub === 'configuration' && data?.agent_managed" :server-id="serverId" part="editor" @view="cfgView = $event" />
 
     <template v-if="o">
       <!-- six separate statements: one passing says nothing about the others -->
@@ -274,12 +299,11 @@ const short = shortHash
       </div>
 
       <div class="ub-card" v-if="sub === 'configuration'">
-        <h3>{{ t('Observed and desired configuration') }}</h3>
+        <h3>{{ t('Observed configuration') }}</h3>
         <div class="ub-two">
           <div><strong>{{ t('Observed (from the host)') }}</strong><div class="hint">{{ t('Discovery hash') }}: <span class="mono" data-testid="ub-hash">{{ short(o.discovery_hash) }}</span></div></div>
-          <div><strong>{{ t('Desired (set by the operator)') }}</strong><div class="hint" data-testid="ub-desired">{{ data.config.desired ? '' : t('Nothing is set. Configuration cannot be set in this release.') }}</div></div>
+          <div><strong>{{ t('Managed by AdGuard Admin') }}</strong><div class="hint" data-testid="ub-desired">{{ managed || state === 'adopted_fragment' ? t('See the editor above for the managed values and their revision.') : t('Nothing is managed. This Unbound is read-only until it is installed or adopted by AdGuard Admin.') }}</div></div>
         </div>
-        <p class="hint">{{ t('A later release will show here the exact change an adoption would make, bound to the discovery hash, and will refuse it if the host has changed since.') }}</p>
       </div>
 
       <div class="ub-card" v-if="sub === 'configuration'">
@@ -307,6 +331,8 @@ const short = shortHash
 
 <style scoped>
 .ub { display: flex; flex-direction: column; gap: 12px; }
+.ub-facts { list-style: none; margin: 0; padding: 0; display: flex; gap: 8px 18px; flex-wrap: wrap; font-size: 13px; }
+.ub-facts li { display: flex; gap: 6px; align-items: center; }
 .ub-sections { align-self: flex-start; max-width: 100%; overflow-x: auto; }
 .ub-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
 .ub-head h2 { font-size: 18px; margin-bottom: 6px; }

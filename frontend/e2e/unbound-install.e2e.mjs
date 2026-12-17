@@ -42,7 +42,8 @@ async function shot(page, name) {
   await page.evaluate(() => { const b = document.createElement('div'); b.textContent = 'SYNTHETIC FIXTURE: not a real host'; b.style.cssText = 'position:absolute;top:0;left:0;right:0;z-index:99999;background:#7a1f1f;color:#fff;font:600 12px sans-serif;text-align:center;padding:3px'; document.body.appendChild(b) })
   await page.screenshot({ path: path.join(SHOTS, `${name}.png`), fullPage: true })
 }
-const url = (id) => `/servers/${id}?tab=resolver`
+// R6.3 C4 (modified historical test): installation and adoption now live in the Management section
+const url = (id) => `/servers/${id}?tab=resolver&section=management`
 
 before(async () => {
   assert.ok(PASSWORD, 'E2E_PASSWORD is required')

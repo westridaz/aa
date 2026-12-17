@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { stateLabel, STATE_LABEL, RESERVED_STATES, checkRows, checkTone, CHECKS, supportLabel, mib, shortHash, nonLoopback, allowedActions, adoptStatus, adoptRequest, canApprove, optionStatus, ADOPT_OPTIONS, lastOutcome, stateHelp, ownershipLines, releaseLabel, effectiveValue, optionSource, installGuidance, FRAGMENT_PATH } from './unbound.js'
+import { stateLabel, STATE_LABEL, RESERVED_STATES, checkRows, checkTone, CHECKS, supportLabel, mib, shortHash, nonLoopback, allowedActions, adoptStatus, adoptRequest, canApprove, optionStatus, ADOPT_OPTIONS, lastOutcome, stateHelp, ownershipLines, releaseLabel, effectiveValue, optionSource, installGuidance, FRAGMENT_PATH, cfgByGroup, cfgRequest, cfgSource, opFacts, opOutcome, opOpen, opSummary, headerFacts, syncFact, ownershipFact, CFG_GROUPS } from './unbound.js'
 
 test('an existing installation is shown as discovered and unmanaged, never as managed', () => {
   assert.deepEqual(stateLabel('discovered_unmanaged'), ['Discovered — unmanaged', 'neutral'])
@@ -250,4 +250,58 @@ test('no-op, conflict and stale protection are unchanged: approval needs a clean
   assert.equal(canApprove({ ...ok, preview_outdated: true }), false)
   assert.deepEqual(adoptRequest('fragment', { prefetch: 'yes' }, { prefetch: true }), { level: 'fragment', options: { prefetch: 'yes' }, override: { prefetch: true } })
   assert.deepEqual(adoptRequest('observe', { prefetch: 'yes' }, {}), { level: 'observe', options: {}, override: {} })
+})
+
+// ---- R6.3 C4 ----
+test('options are grouped in page order and an empty group is not invented', () => {
+  const g = cfgByGroup([{ name: 'a', group: 'logging' }, { name: 'b', group: 'performance' }, { name: 'c', group: 'performance' }])
+  assert.deepEqual(g.map((x) => [x.id, x.options.length]), [['performance', 2], ['logging', 1]])
+  assert.equal(CFG_GROUPS.length, 4)
+  assert.deepEqual(cfgByGroup(null), [])
+})
+
+test('a request carries only what was chosen: values, removals, and the overrides and expansions ticked for options being set', () => {
+  const r = cfgRequest({ 'msg-cache-size': ' 96m ', prefetch: 'yes', 'hide-version': null, empty: '  ' }, { prefetch: true, 'hide-version': true, other: true }, { prefetch: true, 'msg-cache-size': false })
+  assert.deepEqual(r, { kind: 'apply', set: { 'msg-cache-size': '96m', prefetch: 'yes' }, unset: ['hide-version'], override: { prefetch: true }, expand: ['prefetch'] })
+  assert.deepEqual(cfgRequest({}, {}, {}).set, {})
+})
+
+test('sources are never presented as a default unless the agent established it', () => {
+  assert.equal(cfgSource('default')[0], 'Unbound default')
+  assert.deepEqual(cfgSource('something else'), ['Source not established', 'warn'])
+  assert.equal(cfgSource(undefined)[1], 'warn')
+})
+
+test('approval, application and verification are separate facts and the outcome is not derived from them', () => {
+  const op = { approval: 'approved', application: 'restored', verification: 'failed', outcome: 'rolled_back' }
+  assert.deepEqual(opFacts(op).map((f) => [f.key, f.text, f.tone]), [['approval', 'Approved', 'ok'], ['application', 'Previous file restored', 'warn'], ['verification', 'Did not verify', 'bad']])
+  assert.deepEqual(opOutcome(op), ['Rolled back', 'warn'])
+  assert.equal(opOpen({ outcome: '' }), true)
+  assert.equal(opOpen(op), false)
+  assert.deepEqual(opFacts(null), [])
+  // an accepted-but-unfinished change is "in progress", never a success
+  assert.deepEqual(opOutcome({ outcome: '' }), ['In progress', 'warn'])
+  assert.match(opSummary({ outcome: '' }), /nothing is assumed/)
+  assert.match(opSummary({ outcome: 'committed', new_revision: 3 }), /Revision 3 .*without a restart.*running process/)
+  for (const o of ['refused', 'stale', 'not_started', 'abandoned']) assert.match(opSummary({ outcome: o }), /Nothing was written/)
+})
+
+test('the header states five separate facts and one good one does not make the others good', () => {
+  const f = headerFacts({ service: 'active', ownership: ['Operator-owned', 'neutral'], sync: null, agent: 'not_listed', observedAt: '2026-12-17T10:00:00Z', now: Date.parse('2026-12-17T10:30:00Z') })
+  assert.deepEqual(f.map((x) => [x.key, x.tone]), [['health', 'ok'], ['ownership', 'neutral'], ['sync', 'neutral'], ['agent', 'warn'], ['observed', 'neutral']])
+  assert.equal(f[2].text, 'Not compared')
+  assert.equal(f[4].text, '30 min ago')
+  assert.equal(headerFacts({ service: 'failed' })[0].tone, 'bad')
+  assert.equal(headerFacts({ observedAt: '2026-12-10T10:00:00Z', now: Date.parse('2026-12-17T10:00:00Z') })[4].tone, 'warn')
+  assert.equal(headerFacts({})[4].text, 'Not observed yet')
+})
+
+test('sync is only claimed when the agent compared the runtime, and a change in progress is never "in sync"', () => {
+  assert.deepEqual(syncFact({ state: 'in_sync' }, false), ['In sync with the host', 'ok'])
+  assert.deepEqual(syncFact({ state: 'in_sync' }, true), ['Change in progress', 'warn'])
+  assert.equal(syncFact({ state: 'needs_attention' }, false)[1], 'warn')
+  assert.equal(syncFact(null, false), null)
+  assert.deepEqual(ownershipFact('adopted_fragment', false), ['Adopted: one fragment', 'ok'])
+  assert.deepEqual(ownershipFact('discovered_unmanaged', false), ['Operator-owned', 'neutral'])
+  assert.equal(ownershipFact('managed', true)[0], 'Managed by AdGuard Admin')
 })

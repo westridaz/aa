@@ -310,3 +310,120 @@ export function installGuidance(state) {
   if (state === 'not_installed' || state === 'unknown') return 'offer'
   return 'unavailable_unobserved'
 }
+
+// ---- R6.3 C4: the managed configuration --------------------------------------------------------------------------------------- //
+export const CFG_GROUPS = [
+  ['performance', 'Performance and cache'],
+  ['behaviour', 'Resolver behaviour'],
+  ['security', 'DNS security and privacy'],
+  ['logging', 'Logging'],
+]
+
+export const CFG_SOURCE = {
+  agent_managed: ['Set by AdGuard Admin', 'ok'],
+  operator_defined: ['Set in your files', 'neutral'],
+  distribution: ['Package default file', 'neutral'],
+  default: ['Unbound default', 'neutral'],
+  unknown: ['Source not established', 'warn'],
+}
+export function cfgSource(source) { return CFG_SOURCE[source] || CFG_SOURCE.unknown }
+
+export const CFG_TARGET = {
+  managed: 'Managed installation: the whole AdGuard Admin file may be edited.',
+  adopted: 'Adopted Unbound: only the adopted fragment may be edited. Adding an option to it extends what AdGuard Admin owns.',
+}
+
+// An option's groups, in page order, with the options of each; nothing is invented for a group the agent did not list.
+export function cfgByGroup(options) {
+  return CFG_GROUPS.map(([id, label]) => ({ id, label, options: (options || []).filter((o) => o.group === id) })).filter((g) => g.options.length)
+}
+
+// What the pending edits become: {set, unset, override, expand}. `edits[name]` is a value to set, or null to remove the option from the
+// agent-owned file. Overrides and ownership expansions are only what the operator ticked, and only for options that are being set.
+export function cfgRequest(edits, override, expand) {
+  const set = {}
+  const unset = []
+  for (const [k, v] of Object.entries(edits || {})) {
+    if (v === null) unset.push(k)
+    else if (String(v).trim() !== '') set[k] = String(v).trim()
+  }
+  const pick = (m) => Object.keys(m || {}).filter((k) => m[k] && k in set).sort()
+  return { kind: 'apply', set, unset: unset.sort(), override: Object.fromEntries(pick(override).map((k) => [k, true])), expand: pick(expand) }
+}
+
+export function cfgHasEdits(edits) { return Object.keys(edits || {}).length > 0 }
+
+// The four facts of an operation are separate on purpose: approving is not applying, applying is not verifying, and none of them is the outcome.
+export const OP_FACTS = [
+  ['approval', 'Approval', { approved: ['Approved', 'ok'] }],
+  ['application', 'Application', { pending: ['Not applied yet', 'neutral'], written: ['File written', 'warn'], reloaded: ['Reloaded', 'warn'], restored: ['Previous file restored', 'warn'], failed: ['Failed', 'bad'] }],
+  ['verification', 'Verification', { pending: ['Not verified yet', 'neutral'], passed: ['Runtime matches', 'ok'], failed: ['Did not verify', 'bad'], not_run: ['Not run', 'neutral'] }],
+]
+export const OP_OUTCOME = {
+  '': ['In progress', 'warn'],
+  committed: ['Applied and verified', 'ok'],
+  rolled_back: ['Rolled back', 'warn'],
+  refused: ['Refused, nothing changed', 'neutral'],
+  stale: ['Stale, nothing changed', 'neutral'],
+  not_started: ['Never started, nothing changed', 'neutral'],
+  abandoned: ['Interrupted before any change', 'neutral'],
+  failed: ['Failed: needs attention', 'bad'],
+}
+export function opFacts(op) {
+  if (!op) return []
+  return OP_FACTS.map(([key, label, map]) => {
+    const [text, tone] = map[op[key]] || [op[key] || 'Unknown', 'neutral']
+    return { key, label, text, tone }
+  })
+}
+export function opOutcome(op) { return OP_OUTCOME[op?.outcome || ''] || ['Unknown', 'warn'] }
+export function opOpen(op) { return !!op && !op.outcome }
+
+// What an operator reads after a change: plain words for each outcome, never "success" before the runtime was compared.
+export function opSummary(op) {
+  if (!op) return ''
+  switch (op.outcome) {
+    case 'committed': return `Revision ${op.new_revision} was written, Unbound reloaded without a restart, and the running process reports the approved values.`
+    case 'rolled_back': return 'The change did not verify, so the previous file was restored. The resolver is as it was before.'
+    case 'refused': return 'The agent refused the change. Nothing was written.'
+    case 'stale': return 'The host changed after the preview. Nothing was written; preview again.'
+    case 'not_started': return 'The agent has no record of this change, so it never began. Nothing was written.'
+    case 'abandoned': return 'The agent stopped before it changed anything. Nothing was written.'
+    case 'failed': return 'The change could not be completed or undone safely. Check the problems below before doing anything else.'
+    default: return 'The agent has the change and is working on it. This page reads its progress; nothing is assumed.'
+  }
+}
+
+// Persistent header facts: each is a separate statement with its own tone; nothing is "healthy" because something else is.
+export function headerFacts({ service, ownership, sync, agent, observedAt, now }) {
+  const age = (() => {
+    if (!observedAt) return ['Not observed yet', 'neutral']
+    const s = Math.max(0, Math.round(((now || Date.now()) - new Date(observedAt).getTime()) / 1000))
+    const text = s < 90 ? 'just now' : s < 5400 ? `${Math.round(s / 60)} min ago` : s < 129600 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} d ago`
+    return [text, s > 86400 ? 'warn' : 'neutral']
+  })()
+  return [
+    { key: 'health', label: 'Service', text: service === 'active' ? 'Running' : service ? `Not running (${service})` : 'Unknown', tone: service === 'active' ? 'ok' : service ? 'bad' : 'neutral' },
+    { key: 'ownership', label: 'Ownership', text: ownership?.[0] || 'Operator-owned', tone: ownership?.[1] || 'neutral' },
+    { key: 'sync', label: 'Configuration', text: sync?.[0] || 'Not compared', tone: sync?.[1] || 'neutral' },
+    { key: 'agent', label: 'Agent', text: agent === 'listed' ? 'Available' : agent === 'not_listed' ? 'Needs an update' : 'Unknown', tone: agent === 'listed' ? 'ok' : agent === 'not_listed' ? 'warn' : 'neutral' },
+    { key: 'observed', label: 'Observed', text: age[0], tone: age[1] },
+  ]
+}
+
+export function syncFact(status, open) {
+  if (open) return ['Change in progress', 'warn']
+  switch (status?.state) {
+    case 'in_sync': return ['In sync with the host', 'ok']
+    case 'needs_attention': return ['Needs attention', 'warn']
+    case 'unavailable': return ['Agent could not be asked', 'warn']
+    default: return null
+  }
+}
+
+export function ownershipFact(state, managed) {
+  if (managed || state === 'managed') return ['Managed by AdGuard Admin', 'ok']
+  if (state === 'adopted_fragment') return ['Adopted: one fragment', 'ok']
+  if (state === 'observed_only') return ['Adopted: observe only', 'neutral']
+  return ['Operator-owned', 'neutral']
+}

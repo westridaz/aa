@@ -1,6 +1,6 @@
 # R6.3 consolidated roadmap (recorded 17 December 2026)
 
-Status of this document: **requirements only, except C3**. Nothing below C3 is authorized or started. Each item is implemented only within a checkpoint the operator authorizes separately, and none of it changes the ten formal production release blockers (all stay open), the finding register, the 49 TEST-only acceptances or the two 2027-01-15 expiries.
+Status of this document: **requirements only, except C3 and C4**. Nothing below C3 is authorized or started. Each item is implemented only within a checkpoint the operator authorizes separately, and none of it changes the ten formal production release blockers (all stay open), the finding register, the 49 TEST-only acceptances or the two 2027-01-15 expiries.
 
 ## 1. Where the checkpoints stand
 
@@ -10,7 +10,7 @@ Status of this document: **requirements only, except C3**. Nothing below C3 is a
 | C1 | Read-only discovery of an existing Unbound | Closed, live-accepted on TEST-DNS (16 Dec 2026) |
 | C2 | Automated native installation on fresh hosts | Closed, live-accepted on TEST-UNBOUND (17 Dec 2026; `encrypted-dns-r63-c2.md` section 18) |
 | C3 | Adoption of an existing Unbound (observe, or one fragment file) | Implemented and qualified in CI; live acceptance on TEST-DNS pending (`encrypted-dns-r63-c3.md`) |
-| C4 | Configuration editing | Not started |
+| C4 | Managed Unbound configuration lifecycle | Implemented; disposable-host qualification in progress; operator review pending (`encrypted-dns-r63-c4.md`) |
 | C5 | Upstream integration (AdGuard Home to Unbound) | Not started |
 | C6 | DoT certificates for the local encrypted upstream | Not started |
 | C7 | Update lifecycle | Not started |

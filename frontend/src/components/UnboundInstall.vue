@@ -111,6 +111,9 @@ const STEP_TEXT = { done: 'Done', current: 'In progress', failed: 'Stopped', wai
       <div v-if="reason && phase !== 'ready'" :class="['ui-alert', phase === 'failed' ? 'bad' : 'warn']" data-testid="ui-reason">{{ reason }}</div>
       <div v-if="d.plan_error" class="ui-alert bad" data-testid="ui-plan-error">{{ d.plan_error }}</div>
 
+      <!-- a finished installation is history: its plan, progress and verification stay available but collapsed -->
+      <component :is="phase === 'ready' ? 'details' : 'div'" class="ui-hist" data-testid="ui-history" :data-collapsed="phase === 'ready' ? 'yes' : 'no'">
+        <summary v-if="phase === 'ready'" class="ui-hist-sum" data-testid="ui-history-toggle">{{ t('Installation history: plan, progress and what was verified') }}</summary>
       <div v-if="plan" class="ui-card" data-testid="ui-plan">
         <h3>{{ t('Plan') }}</h3>
         <dl>
@@ -150,6 +153,8 @@ const STEP_TEXT = { done: 'Done', current: 'In progress', failed: 'Stopped', wai
         </ul>
         <p class="hint" v-if="d.agent.report.checked_at">{{ t('Last checked by the agent {time}', { time: fmtDateTime(d.agent.report.checked_at) }) }}</p>
       </div>
+
+      </component>
 
       <div class="ui-actions" v-if="isAdmin">
         <button v-if="phase === 'awaiting_approval' && plan" class="btn btn-primary" :disabled="busy || d.platform?.managed_install_supported === false" data-testid="ui-approve" @click="approve">{{ t('Approve and install') }}</button>
@@ -192,4 +197,6 @@ dd { margin: 0; overflow-wrap: anywhere; }
 .pill.warn { background: var(--amber-bg, var(--hover)); color: var(--amber-text, var(--text-muted)); }
 .pill.neutral { background: var(--hover); color: var(--text); border: 1px solid var(--border); }
 @media (max-width: 720px) { dl { grid-template-columns: 1fr; gap: 0; } dt { margin-top: 6px; } }
+.ui-hist { display: flex; flex-direction: column; gap: 10px; }
+.ui-hist-sum { cursor: pointer; font-size: 13.5px; padding: 4px 0; }
 </style>

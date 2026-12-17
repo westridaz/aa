@@ -40,8 +40,8 @@ ssh_ "sudo RECON_SCENARIO=${RECON_SCENARIO:-install} bash -s" < "$repo/docs/desi
 echo "== guest: $(ssh_ '. /etc/os-release; echo $PRETTY_NAME; uname -r; ps -p 1 -o comm=' | tr '\n' ' ')"
 export RECON_DIR=$w/recon RECON_MODE=ssh RECON_SSH="ssh $SSHO tester@127.0.0.1" RECON_AGENT_PORT=18443 RECON_ENROLL_HOST=10.0.2.2
 cd "$repo/backend"; rc=0
-phases="setup install reconcile recover agent-restart negative reconcile"
-[ "${RECON_SCENARIO:-install}" = adopt ] && phases="setup adopt-fixture adopt"   # R6.3 C3: the operator's own Unbound is adopted, nothing is installed by the agent
+phases="setup install reconcile recover agent-restart negative reconcile cfg-managed"   # R6.3 C4: the managed configuration lifecycle runs last, on the installation the earlier phases proved
+[ "${RECON_SCENARIO:-install}" = adopt ] && phases="setup adopt-fixture adopt cfg-adopted"   # R6.3 C3: the operator's own Unbound is adopted, nothing is installed by the agent
 for ph in $phases; do
   echo "=================== $ph"
   timeout -k 30 1500 python3 "$repo/docs/design/live-test/reconcile/recon_live.py" "$ph" || rc=1

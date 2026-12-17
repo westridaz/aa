@@ -1,6 +1,6 @@
 # R6.3 C4: managed Unbound configuration lifecycle
 
-Status: **IN PROGRESS (operator authorization of 2026-12-17 16:29).** Only C4 is authorized. C5 to C8 and R-CERT are not started. No live host (TEST-DNS, TEST-UNBOUND, TEST-LB, CLEAN-DNS, CLEAN-LB, NPMplus) is touched by Claude; qualification runs on disposable runner VMs and QEMU guests only.
+Status: **IMPLEMENTED; disposable-host qualification in progress (operator authorization of 2026-12-17 16:29).** Only C4 is authorized. C5 to C8 and R-CERT are not started. No live host (TEST-DNS, TEST-UNBOUND, TEST-LB, CLEAN-DNS, CLEAN-LB, NPMplus) is touched by Claude; qualification runs on disposable runner VMs and QEMU guests only.
 
 ## 0. Closure of C3
 
@@ -66,3 +66,44 @@ Unit and contract tests (agent and backend) with scripted commands; real-binary 
 ## 8. Not in C4
 
 Restart-requiring options (stay read-only); listeners, ports, TLS certificates, system resolver, AdGuard Home upstreams, package updates, service enable/disable; Statistics and Logs tabs (roadmap, no placeholders); C5 to C8 and R-CERT.
+
+## 9. Implementation notes and disclosures
+
+- The operation record layout is `<state>/cfgops/<id>.json` plus `<id>.before` (the agent-owned file's previous bytes); the revision record is `cfg.json` with the independent copy `cfg-lkg.conf`. Section 5 describes the phases; the names `approved, recorded, staged, written, reloaded, verified, done` are the ones in the code. After a commit the adoption or install record is updated so that the C2/C3 drift checks stay truthful.
+- Apply is asynchronous: the agent answers 202 and the manager polls `GET`. The manager records its own operation row before sending and sends exactly once; after an ambiguous timeout it only reads.
+- Bug found by the new tests (not by a live run): `sameValue("msg-cache-size","64m","67108864")` was false, which would have broken no-op protection and the in-sync comparison. Fixed by a loose canonical form for size values.
+- Historical assertions modified (disclosed, each a consequence of the new capability or tab layout, none weakened): `agent/internal/server/server_test.go` (capability list 7 to 8), `backend/tests/test_c1_unbound.py` (route allow-list), `frontend/e2e/unbound-adopt.e2e.mjs` and `unbound-install.e2e.mjs` (the install and adoption panels now live in the Management tab, so the URL opens that section).
+- Statistics and Logs remain roadmap; the page has no placeholder for either.
+- Limitations: the live phases `cfg-adopted` and `cfg-managed` (and the Go test `TestLiveConfigEveryCatalogOptionIsReloadClassOnARealUnbound`) cannot run in the authoring sandbox (no Unbound, no root); they are run only by the CI live workflows. DNS timeouts during operations are measured and reported, not asserted to be zero. Screenshots are synthetic (seeded database, closed-port agent) and labelled as such.
+
+## 10. Operator runbooks (operator-run; Claude does not run these)
+
+Record every "before" value first (PID and ActiveEnterTimestamp of unbound, `ss -lntup`, sha256 of every file under /etc/unbound, DNS and DNSSEC probes over IPv4 and IPv6, AdGuard Home upstreams) and compare after each step. No step requests a restart.
+
+**TEST-UNBOUND (10.0.1.200): fresh managed install first.** Test host only.
+1. Install Unbound through the C2 flow (if not already Ready). Expect the header: Managed, In sync.
+2. Configuration tab: change `msg-cache-size` to 64m. Read the preview (before/after file, effective values, "reload"). Approve. Expect Approval, Application, Verification and Outcome shown separately, outcome Committed, same PID and start time, `unbound-control get_option msg-cache-size` = 64m.
+3. Try `harden-dnssec-stripped: no`: expect refusal. Repeat step 2's value: expect no-op refusal.
+4. Edit a file under /etc/unbound/unbound.conf.d by hand after previewing, then approve: expect 409 stale and no change.
+5. Management tab: roll back to the previous revision (a new revision); values return.
+6. Reboot (separate approval): status as left, resolver healthy.
+
+**TEST-DNS (10.0.1.175): existing FourNine installation.** Ports 5335 (DNS) and 8535 (DoT). Read-only and observe-only work as in the C3 runbook. Any ownership change (a C3 fragment, then expanding it with a new option) needs a **separate operator approval** before it is run; do not run Configuration changes on TEST-DNS until then. If approved: preview a fragment with one option the operator files do not set, confirm operator hashes unchanged after apply and after rollback.
+
+## 11. Rollback instructions
+
+- Normal: Management tab, Roll back to the previous revision (preview, approve). The agent-owned file is restored from the rollback record and verified.
+- Manual (agent unavailable): delete only the agent-owned file (`90-adguard-admin.conf` for a managed install, `zz-adguard-admin-adopted.conf` for an adopted one, after checking its first line is the agent marker), run `unbound-checkconf`, then `systemctl reload unbound`. Never edit operator files for this.
+
+## 12. Test counts (reconciled against the C3 baseline of 2,398)
+
+| Suite | C3 baseline | C4 | Added |
+|---|---|---|---|
+| Backend (pytest) | 1,352 | 1,386 | +34 |
+| Go agent (`--- PASS` events, same method on both sides) | 840 | 877 | +37 (33 option-lifecycle tests, 1 contract-golden test, 3 server tests) |
+| Frontend unit | 80 | 86 | +6 |
+| Browser e2e (full run, fresh database) | 95 | 110 | +15 |
+| Acceptance self-tests | 31 | 31 | 0 |
+| **Total** | **2,398** | **2,490** | **+92** |
+
+The Go live test `TestLiveConfigEveryCatalogOptionIsReloadClassOnARealUnbound` and the harness phases are not in these counts (they need a real Unbound and run only in the live workflows). Failures during development, disclosed: the first full browser run had 3 failing historical assertions (B, G of the adoption file and the unmanaged-host test); all three assert text or locations that moved with the new tab layout and were updated, not removed (the final run is 110 of 110, no retries). The Go count baseline was re-measured at the commit before C4 with the same script (704 on the non-dnsprobe packages, 741 now, +37).

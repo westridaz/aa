@@ -8,8 +8,8 @@ sudo RECON_SCENARIO="${RECON_SCENARIO:-install}" bash "$repo/docs/design/live-te
 sudo install -m 0755 "$bin" /usr/local/bin/adguard-admin-agent
 echo "== host: $(. /etc/os-release; echo "$PRETTY_NAME") $(uname -m), kernel $(uname -r), init $(ps -p 1 -o comm=)"
 cd "$repo/backend"; rc=0
-phases="setup install reconcile recover agent-restart negative reconcile"
-[ "${RECON_SCENARIO:-install}" = adopt ] && phases="setup adopt-fixture adopt"   # R6.3 C3: the operator's own Unbound is adopted, nothing is installed by the agent
+phases="setup install reconcile recover agent-restart negative reconcile cfg-managed"   # R6.3 C4: the managed configuration lifecycle runs last, on the installation the earlier phases proved
+[ "${RECON_SCENARIO:-install}" = adopt ] && phases="setup adopt-fixture adopt cfg-adopted"   # R6.3 C3: the operator's own Unbound is adopted, nothing is installed by the agent
 for ph in $phases; do
   echo "=================== $ph"
   timeout -k 30 1500 python3 "$repo/docs/design/live-test/reconcile/recon_live.py" "$ph" || rc=1

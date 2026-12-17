@@ -41,7 +41,8 @@ async function shot(page, name) {
   await page.evaluate(() => { const b = document.createElement('div'); b.textContent = 'SYNTHETIC FIXTURE: not a real host'; b.style.cssText = 'position:absolute;top:0;left:0;right:0;z-index:99999;background:#7a1f1f;color:#fff;font:600 12px sans-serif;text-align:center;padding:3px'; document.body.appendChild(b) })
   await page.screenshot({ path: path.join(SHOTS, `${name}.png`), fullPage: true })
 }
-const url = (id) => `/servers/${id}?tab=resolver`
+// R6.3 C4 (modified historical test): installation and adoption now live in the Management section
+const url = (id) => `/servers/${id}?tab=resolver&section=management`
 
 before(async () => {
   assert.ok(PASSWORD, 'E2E_PASSWORD is required')
@@ -226,6 +227,8 @@ test('B: an adopted host (also after a reboot) is described by its own state, ne
     const { ctx, page, errors } = await open(url(id))
     try {
       // the adoption panel reports its state to the page a moment after it loads: wait for that, then assert
+      // R6.3 C4 (modified historical test): ownership boundaries live in the Overview section
+      await page.getByTestId('ub-sec-overview').click()
       await page.getByTestId('ub-ownership').waitFor()
       await page.waitForFunction(([sel, src]) => new RegExp(src).test(document.querySelector(sel)?.innerText || ''), ['[data-testid="ub-state"]', header.source])
       await page.waitForFunction(([sel, src]) => new RegExp(src).test(document.querySelector(sel)?.innerText || ''), ['[data-testid="ub-state-help"]', help.source])
@@ -333,6 +336,7 @@ test('G: discovery evidence is labelled as read-only discovery, separate from ac
   const id = seed({ name: 'g-dns', variant: 'adopted' })
   const { ctx, page } = await open(url(id))
   try {
+    await page.getByTestId('ub-sec-overview').click() // C4 (modified historical test): "What was verified" is in Overview
     await page.getByTestId('ub-checks').waitFor()
     const t = await page.locator('.ub-card', { has: page.getByTestId('ub-checks') }).innerText()
     assert.match(t, /come from read-only discovery/)

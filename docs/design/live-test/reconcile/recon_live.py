@@ -12,6 +12,8 @@ PUT answered with a full status, a contract the agent never had. This driver use
 Each invocation is one phase and one NEW manager process (so a manager restart is part of every phase); the database, CA and keys
 persist in RECON_DIR.  Phases:  setup | install | reconcile | recover | agent-restart | negative | after-reboot
           adopt-fixture | adopt | adopt-after-reboot   (R6.3 C3: adoption of an Unbound the OPERATOR installed; no installation by the agent)
+          cfg-adopted | cfg-managed   (R6.3 C4: the managed configuration lifecycle, run after `adopt` and after `reconcile` respectively; the
+          reboot phases check what C4 left behind)
 
 Environment: RECON_DIR, RECON_MODE=local|ssh, RECON_SSH (ssh command prefix, ssh mode), RECON_AGENT_PORT (the port the manager uses),
 RECON_ENROLL_HOST (how the host reaches this process during enrollment). Run from the backend directory. Run only on disposable hosts.
@@ -377,6 +379,7 @@ def after_reboot():
     ok(any(b.get("boot_id") == now for b in st["install"].get("reboot_verified") or []), "the agent recorded the new boot as verified")
     v = view(h)
     ok(v["managed"] is True and v["phase"] == "ready" and not ops(h), "Managed, Ready, and no active operation")
+    cfg_after_reboot(h)
 
 
 # ------------------------------------------------------------------------------------------------------------------------------ R6.3 C3 adoption
@@ -562,6 +565,7 @@ def adopt_after_reboot():
     while time.time() < end and hx("systemctl is-active unbound || true") != "active":
         time.sleep(3)
     ok(hx("systemctl is-active unbound") == "active", "the operator's Unbound is active after the reboot")
+    cfg_after_reboot(h)
     ok(db_state() == ("adopted_fragment", 0), f"the new manager process finds the adoption in its database alone: {db_state()}")
     time.sleep(5)
     mgr_poll()
@@ -577,10 +581,238 @@ def adopt_after_reboot():
 
 
 
+# ------------------------------------------------------------------------------------------------------------------------------ R6.3 C4 configuration
+PROBE = r"""
+import socket, struct, sys, time, json, os
+port, stop, out = int(sys.argv[1]), sys.argv[2], sys.argv[3]
+def query(family, addr):
+    q = struct.pack(">HHHHHH", 0x4321, 0x0100, 1, 0, 0, 0) + b"\x0acloudflare\x03com\x00" + struct.pack(">HH", 1, 1)
+    s = socket.socket(family, socket.SOCK_DGRAM); s.settimeout(1.5)
+    try:
+        s.sendto(q, (addr, port)); r = s.recv(512)
+        return "ok" if (r[3] & 15) == 0 and struct.unpack(">H", r[6:8])[0] > 0 else "wrong"
+    except socket.timeout:
+        return "timeout"
+    except OSError:
+        return "error"
+    finally:
+        s.close()
+n = {"ok": 0, "wrong": 0, "timeout": 0, "error": 0}
+longest = 0.0; t0 = time.time(); i = 0
+while not os.path.exists(stop):
+    a = time.time()
+    r = query(*((socket.AF_INET, "127.0.0.1") if i % 2 == 0 else (socket.AF_INET6, "::1"))); i += 1
+    n[r] += 1; longest = max(longest, time.time() - a); time.sleep(0.05)
+n.update(seconds=round(time.time() - t0, 1), slowest_s=round(longest, 3), queries=i)
+open(out, "w").write(json.dumps(n))
+"""
+
+
+class Probe:
+    """Continuous DNS regression measurement on the host while operations run: a query every ~50 ms over IPv4 and IPv6, from the host itself.
+    It is evidence DURING the operations; the before/after checks around them are separate statements."""
+    def __init__(self, port):
+        self.port = port
+        hx("rm -f /tmp/c4probe.stop /tmp/c4probe.json; cat > /tmp/c4probe.py <<'P'\n" + PROBE + "P")
+        hx(f"nohup python3 /tmp/c4probe.py {port} /tmp/c4probe.stop /tmp/c4probe.json >/dev/null 2>&1 &")
+        time.sleep(2)
+
+    def stop(self, label):
+        hx("touch /tmp/c4probe.stop")
+        for _ in range(30):
+            r = hx("cat /tmp/c4probe.json 2>/dev/null || true")
+            if r:
+                break
+            time.sleep(1)
+        res = json.loads(r) if r else {}
+        print(f"   [continuous DNS during {label}] {res}", flush=True)
+        ok(bool(res) and res["queries"] > 50, f"{label}: the continuous probe ran ({res.get('queries')} queries over {res.get('seconds')} s)")
+        ok(res.get("wrong", 1) == 0 and res.get("error", 1) == 0, f"{label}: no wrong answer and no socket error during the operations ({res.get('wrong')} wrong, {res.get('error')} errors)")
+        print(f"   [{label}] timeouts during operations (reported, not asserted): {res.get('timeout')} of {res.get('queries')}; slowest query {res.get('slowest_s')} s", flush=True)
+        return res
+
+
+def cview(h):
+    return client.get(f"/api/servers/{sid()}/unbound/config", headers=h).json()
+
+
+def cpost(path, body=None):
+    return client.post(f"/api/servers/{sid()}/unbound/config/{path}", json=body or {}, headers=headers())
+
+
+def cwait(h, op_id, seconds=300):
+    """GET-only reconciliation of one operation, as the page does it: never a second apply."""
+    end, last = time.time() + seconds, None
+    while time.time() < end:
+        r = client.get(f"/api/servers/{sid()}/unbound/config/operations/{op_id}", headers=h)
+        last = r.json()
+        if r.status_code == 200 and last.get("outcome"):
+            return last
+        time.sleep(2)
+    return last
+
+
+def cfg_change(h, label, set_=None, unset=None, override=None, expand=None, kind="apply", expect="committed"):
+    r = cpost("preview", {"kind": kind, "set": set_ or {}, "unset": unset or [], "override": override or {}, "expand": expand or []})
+    ok(r.status_code == 200, f"{label}: preview accepted by the real agent through the real manager: {r.status_code} {r.text[:200]}")
+    pv = r.json()["preview"]["response"]
+    ok(pv["refusals"] == [], f"{label}: no refusals: {pv['refusals']}")
+    before_calls = None
+    r = cpost("apply", {"preview_hash": pv["preview_hash"]})
+    ok(r.status_code == 202, f"{label}: the apply is accepted as a START (202), not as a result: {r.status_code} {r.text[:200]}")
+    op = r.json()["operations"][0]
+    ok(op["outcome"] in ("", "committed"), f"{label}: the start answer is not claimed as a failure: {op['outcome']!r}")
+    done = cwait(h, op["id"])
+    ok(done and done["outcome"] == expect, f"{label}: outcome {done and done['outcome']} (wanted {expect}); problems {done and done.get('problems')}")
+    if expect == "committed":
+        ok(done["approval"] == "approved" and done["application"] == "reloaded" and done["verification"] == "passed",
+           f"{label}: approval, application and verification are separate facts and all passed: {done['approval']}/{done['application']}/{done['verification']}")
+    return pv, done
+
+
+def cfg_host_facts():
+    return {"service": hx("systemctl show unbound -p MainPID -p ActiveEnterTimestamp | tr '\\n' ' '"),
+            "dpkg_log": hx("wc -c < /var/log/dpkg.log"), "resolv": hx("sha256sum /etc/resolv.conf | cut -d' ' -f1"),
+            "listeners": hx("ss -H -lntup | grep unbound | awk '{print $1, $5}' | sort | tr '\\n' ';'")}
+
+
+def runtime(name):
+    return hx(f"unbound-control get_option {name} 2>/dev/null || true")
+
+
+CHANGES = [("msg-cache-size", "96m", "100663296"), ("rrset-cache-size", "48m", "50331648"), ("prefetch-key", "yes", "yes"), ("cache-min-ttl", "30", "30"),
+           ("cache-max-ttl", "7200", "7200"), ("serve-expired", "yes", "yes"), ("qname-minimisation", "no", "no"), ("harden-below-nxdomain", "yes", "yes"),
+           ("harden-glue", "no", "no"), ("hide-version", "yes", "yes"), ("verbosity", "2", "2"), ("log-servfail", "yes", "yes")]
+
+
+def cfg_common(h, target, expand_needed):
+    """Everything C4 promises, through the real manager, the real agent and a real Unbound. `expand_needed`: adding an option is an expansion."""
+    port = hx("unbound-checkconf -o port /etc/unbound/unbound.conf")
+    ok(port.isdigit(), f"the resolver's plain DNS port is {port}")
+    facts0 = cfg_host_facts()
+    v = cview(h)
+    ok(v["available"] and v["document"]["writable"] and v["document"]["target"] == target, f"the document says target {v['document']['target']}, writable: {v['refusal']}")
+    ok(len(v["document"]["options"]) == 17, "the real agent lists all 17 catalog options")
+    rev0 = v["document"]["revision"]
+    ok(v["document"]["in_sync"], f"the real runtime and the files agree before any change: {v['document']['reasons']}")
+    files0 = hx("cd /etc/unbound && find . -type f ! -name zz-adguard-admin-adopted.conf ! -name 90-adguard-admin.conf | sort | xargs sha256sum | sha256sum | cut -d' ' -f1")
+    probe = Probe(int(port))
+    try:
+        # a preview changes nothing
+        r = cpost("preview", {"set": {"cache-min-ttl": "30"}, "expand": ["cache-min-ttl"]})
+        ok(r.status_code == 200 and cfg_host_facts() == facts0, "a preview changed nothing on the host")
+        # a no-op is refused, not applied
+        cur = [o for o in v["document"]["options"] if o["name"] == "hide-identity"][0]["effective"]
+        r = cpost("preview", {"set": {"hide-identity": cur}, "expand": ["hide-identity"]})
+        ok(r.status_code == 200 and any("nothing to change" in x or "already" in x for x in r.json()["preview"]["response"]["refusals"]),
+           f"a no-op is refused: {r.json()['preview']['response']['refusals']}")
+        # an option outside the catalog, and a listener, are refused before the agent is asked to apply anything
+        for name, val in (("interface", "0.0.0.0"), ("port", "5336"), ("harden-dnssec-stripped", "no"), ("num-threads", "4")):
+            r = cpost("preview", {"set": {name: val}})
+            bad = r.status_code != 200 or bool(r.json()["preview"]["response"]["refusals"])
+            ok(bad, f"{name}={val} is refused")
+        if expand_needed:
+            pvx = cpost("preview", {"set": {"cache-min-ttl": "30"}}).json()["preview"]["response"]
+            ok(any("ownership expansion" in x for x in pvx["refusals"]), f"adding an option to the adopted fragment needs an explicit expansion: {pvx['refusals']}")
+        # every change, one at a time, through the real transaction
+        pids = set()
+        for name, val, rt in CHANGES:
+            eff = [o for o in cview(h)["document"]["options"] if o["name"] == name][0]["effective"]
+            if eff.lower() == rt:   # a value already in effect is a no-op: use the opposite flag (or the next integer) so every change is a real one
+                val = rt = {"yes": "no", "no": "yes"}.get(rt) or str(int(rt) + 1)
+            exp = [name] if expand_needed and name not in [o["name"] for o in v["document"]["options"] if o["managed"]] else []
+            ov = {name: True} if any(o["name"] == name and o["source"] == "operator_defined" for o in cview(h)["document"]["options"]) else {}
+            if ov:
+                exp = [name] if expand_needed else []
+            pv, done = cfg_change(h, f"{name}={val}", {name: val}, override=ov, expand=exp)
+            now = cfg_host_facts()
+            ok(now["service"] == facts0["service"], f"{name}: same PID and service start time after the reload (not a restart)")
+            got = runtime(name)
+            ok(got.lower() == rt, f"{name}: the RUNNING process reports {got!r} (wanted {rt!r})")
+            ok(now["listeners"] == facts0["listeners"] and now["resolv"] == facts0["resolv"] and now["dpkg_log"] == facts0["dpkg_log"], f"{name}: listeners, resolver and packages unchanged")
+        # an operator edit after the preview makes the approval stale, and nothing is written
+        r = cpost("preview", {"set": {"cache-min-ttl": "45"}, "expand": ["cache-min-ttl"] if expand_needed else []})
+        pv = r.json()["preview"]["response"]
+        fsha = hx("sha256sum /etc/unbound/unbound.conf.d/*adguard-admin*.conf | sha256sum | cut -d' ' -f1")
+        hx("echo '# edited by the operator after the preview' >> /etc/unbound/unbound.conf.d/10-operator.conf 2>/dev/null || echo '# edited by the operator after the preview' >> /etc/unbound/unbound.conf")
+        time.sleep(1)
+        r = cpost("apply", {"preview_hash": pv["preview_hash"]})
+        op = (r.json().get("operations") or [{}])[0] if r.status_code == 202 else {}
+        done = cwait(h, op["id"]) if op else None
+        ok(done is not None and done["outcome"] in ("stale", "refused"), f"a stale approval is not applied: HTTP {r.status_code}, outcome {done and done['outcome']}")
+        ok(hx("sha256sum /etc/unbound/unbound.conf.d/*adguard-admin*.conf | sha256sum | cut -d' ' -f1") == fsha, "the stale approval wrote nothing")
+        hx("sed -i '/edited by the operator after the preview/d' /etc/unbound/unbound.conf.d/10-operator.conf /etc/unbound/unbound.conf 2>/dev/null || true")
+        # an explicit rollback goes back one revision through the same transaction
+        rev = cview(h)["document"]["revision"]
+        pv, done = cfg_change(h, "explicit rollback", kind="rollback")
+        ok(cview(h)["document"]["revision"] == rev + 1 and done["kind"] == "rollback", "the rollback is a new revision, not a rewind of history")
+        ok(runtime("log-servfail") == "no", f"after the rollback the running process no longer has the last change: log-servfail={runtime('log-servfail')}")
+    finally:
+        res = probe.stop(f"the {target} configuration operations")
+    ok(hx("cd /etc/unbound && find . -type f ! -name zz-adguard-admin-adopted.conf ! -name 90-adguard-admin.conf | sort | xargs sha256sum | sha256sum | cut -d' ' -f1") == files0,
+       "no operator file changed during any operation")
+    return port, rev0, res
+
+
+def cfg_adopted():
+    h = headers()
+    before = state()["adopt_before"]
+    ok(db_state() == ("adopted_fragment", 0), f"adopted at fragment level before C4 starts: {db_state()}")
+    port, rev0, res = cfg_common(h, "adopted", True)
+    # drift: a hand-edited fragment is reported and never repaired or written over
+    frag_good = hx(f"base64 -w0 {FRAG}")
+    hx(f"echo '    # hand edit' >> {FRAG}")
+    mgr_poll()
+    doc = client.post(f"/api/servers/{sid()}/unbound/config/refresh", headers=h).json()["document"]
+    ok(doc["writable"] is False and "drift" in doc["why"].lower(), f"a hand-edited fragment is not writable: {doc['why']}")
+    ok(hx(f"grep -c 'hand edit' {FRAG}") == "1", "the hand edit was not repaired")
+    r = cpost("preview", {"set": {"verbosity": "3"}, "expand": ["verbosity"]})
+    ok(r.status_code == 200 and r.json()["preview"]["response"]["refusals"], "no change is previewed on a drifted target")
+    hx(f"echo {frag_good} | base64 -d > {FRAG}")
+    client.post(f"/api/servers/{sid()}/unbound/config/refresh", headers=h)
+    # leave it as the C3 phase left it (64m / hide-version) so the reboot phase can verify it
+    pv, done = cfg_change(h, "restore msg-cache-size 64m", {"msg-cache-size": "64m"})
+    v = cview(h)
+    ok(v["document"]["in_sync"] and v["open_operation"] is None, f"in sync again, nothing open: {v['document']['reasons']}")
+    a = asnap()
+    ok(a["tree"] == before["tree"] and a["dot_serial"] == before["dot_serial"], "the operator's files and the DoT certificate are byte-identical after every C4 operation")
+    ok(hx("unbound-checkconf -o msg-cache-size /etc/unbound/unbound.conf") == "67108864", "msg-cache-size is back at the C3 value")
+    save(adopt_fragment_sha=hx(f"sha256sum {FRAG} | cut -d' ' -f1"), adopt_final=a, boot_id=hx("cat /proc/sys/kernel/random/boot_id"),
+         cfg_revision=v["document"]["revision"], cfg_target="adopted")
+
+
+def cfg_managed():
+    h = headers()
+    ok(view(h)["managed"] is True and view(h)["phase"] == "ready", "a fresh AdGuard Admin installation is managed and Ready before C4 starts")
+    port, rev0, res = cfg_common(h, "managed", False)
+    # C2's own check stays truthful: the manager still says Ready, and the agent's own record matches the file it now owns
+    ok(drive() == "ready", "the installation reconciler agrees the managed file is as recorded (Ready)")
+    pv, done = cfg_change(h, "managed cache back to defaults", {"msg-cache-size": "64m"})
+    v = cview(h)
+    ok(v["document"]["in_sync"], f"in sync: {v['document']['reasons']}")
+    ok(drive() == "ready" and not ops(h), "still Ready, and no installation operation is active")
+    save(after_install={**state().get("after_install", {}), **snap()}, cfg_revision=v["document"]["revision"], cfg_target="managed")
+
+
+def cfg_after_reboot(h):
+    """What C4 leaves behind must survive a REAL reboot and a NEW manager process."""
+    s0 = state()
+    if "cfg_revision" not in s0:
+        return
+    ok(db_state()[0] in ("adopted_fragment", "managed"), f"the manager still knows the host as {db_state()}")
+    v = client.post(f"/api/servers/{sid()}/unbound/config/refresh", headers=h).json()
+    d = v["document"]
+    ok(d["target"] == s0["cfg_target"] and d["writable"] and d["revision"] == s0["cfg_revision"], f"revision {d['revision']} and target {d['target']} survived the reboot (wanted {s0['cfg_revision']})")
+    ok(d["in_sync"], f"after the reboot the files and the freshly started process agree: {d['reasons']}")
+    ok(v["open_operation"] is None and len(v["operations"]) >= 12, f"{len(v['operations'])} operation records are durable and none is open")
+    ok(all(o["outcome"] for o in v["operations"]), "every operation has an outcome after the reboot")
+    ok(runtime("msg-cache-size") == "67108864", f"the running process after the reboot has the approved value: {runtime('msg-cache-size')}")
+
+
 try:
     {"setup": setup, "install": install, "reconcile": reconcile, "recover": recover, "agent-restart": agent_restart,
      "negative": negative, "after-reboot": after_reboot, "adopt-fixture": adopt_fixture, "adopt": adopt,
-     "adopt-after-reboot": adopt_after_reboot}[PHASE]()
+     "adopt-after-reboot": adopt_after_reboot, "cfg-adopted": cfg_adopted, "cfg-managed": cfg_managed}[PHASE]()
 except SystemExit:
     raise
 except Exception as exc:  # noqa: BLE001
