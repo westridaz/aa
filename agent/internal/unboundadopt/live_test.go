@@ -66,6 +66,10 @@ systemctl stop unbound || true`)
 	}
 	sh(t, `cd /etc/unbound && openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout dot.key -out dot.pem -subj /CN=operator-dot -days 30 -addext "subjectAltName=IP:127.0.0.1" 2>/dev/null
 chown root:unbound dot.key && chmod 0640 dot.key && chmod 0644 dot.pem
+# the package creates the root trust anchor when the service starts (its ExecStartPre helper); do that before anything validates
+/usr/lib/unbound/package-helper root_trust_anchor_update >/dev/null 2>&1 || true
+[ -s /var/lib/unbound/root.key ] || unbound-anchor -a /var/lib/unbound/root.key >/dev/null 2>&1 || true
+chown -R unbound:unbound /var/lib/unbound 2>/dev/null || true
 unbound-checkconf >/dev/null && systemctl enable unbound >/dev/null 2>&1; systemctl restart unbound; sleep 2; systemctl is-active unbound`)
 }
 

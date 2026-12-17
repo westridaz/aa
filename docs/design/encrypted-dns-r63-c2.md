@@ -332,3 +332,49 @@ The host is healthy and stays as it is. **The agent does not change** (version `
 ### 17.7 What stays pending
 
 C2 live acceptance stays PENDING until: agent restart persistence, manager restart persistence and VM reboot persistence are accepted on TEST-UNBOUND, and the remaining negative and authorization cases are done. Do these after step 2 above shows Managed and Ready with PID 7255. B5 and the other nine blockers stay open. C3 to C8 are not started. TEST-DNS, TEST-LB, CLEAN-DNS, CLEAN-LB and NPMplus are untouched.
+
+## 18. Final live acceptance of C2 (17 December 2026): CLOSED
+
+Candidate accepted: the **fourth** candidate, qualified head `689083e381ef54fe313aad4d153360196068a7e5`, agent `0.6.0-rc1-dev.5cd90573562e`, manager image `ghcr.io/westridaz/aa@sha256:2aac083bca8bd31c173e24bca5272205908acd0024ca49f0c9f299e80b27a5e1` (section 17.5). Environment: TEST-UNBOUND, Ubuntu Server 26.04.1 LTS amd64 on VMware, IPv4 `10.0.1.200`, IPv6 `2a02:a469:614a:1001::200`, zone UNBOUND-TEST, Agent ID 5, no VIP and no load balancer.
+
+### 18.1 How each result is classified
+
+Three kinds of evidence are kept apart, because they are not the same thing:
+
+- **Operator-measured**: the operator ran the commands on TEST-UNBOUND and supplied the values (PIDs, timestamps, checksums, query results). Recorded exactly as supplied.
+- **Operator-confirmed**: the operator reports that a case was completed and passed; no output was supplied. Recorded as a confirmation and nothing more. No detail has been added here.
+- **Independently captured**: produced by our own CI and live harness on disposable hosts (section 17.4). This is *not* evidence about TEST-UNBOUND.
+
+### 18.2 Results on TEST-UNBOUND
+
+| Case | Result | Class |
+|---|---|---|
+| Fourth candidate deployed to the isolated DEV manager; the existing TEST-UNBOUND installation reconciled with **no VM reinstall, no package reinstall, no new approval, no agent replacement and no database modification** | Passed | Operator-confirmed |
+| Manager reconciliation correction: before and after snapshots of the host have an **empty diff**. Unbound PID `7255`, AdGuard Home PID `2666` and systemd-resolved PID `598` unchanged; every service activation timestamp unchanged; the package installation log, the managed Unbound configuration and the system resolver unchanged | Passed | Operator-measured (snapshots supplied) |
+| Resolver page shows **Managed by AdGuard Admin** and **Installation Ready**; all managed verification checks passed; the stuck *Active operations* entry is gone | Passed | Operator-measured |
+| Agent restart and manager restart: before and after snapshots preserve the PIDs, the activation timestamps and the file checksums; the page stayed Managed and Ready | Passed | Operator-confirmed (completion reported; the individual values were not supplied) |
+| **Real VM reboot** at 2026-12-17 02:16:15 UTC: `adguard-admin-agent`, `AdGuardHome`, `unbound` and `systemd-resolved` all returned by themselves, active and enabled. Post-reboot PIDs: agent `1243`, AdGuard Home `1242`, Unbound `1126`, systemd-resolved `604` | Passed | Operator-measured |
+| After the reboot: `unbound-checkconf` reports no errors; Unbound's IPv4 and IPv6 loopback TCP and UDP listeners are back; **no** non-loopback Unbound listener; AdGuard Home's IPv4 and IPv6 TCP and UDP port 53 listeners are back; its management port 3000 is loopback only | Passed | Operator-measured |
+| After the reboot, DNS: `cloudflare.com` NOERROR with AD over all four Unbound transport and address-family combinations; `dnssec-failed.org` SERVFAIL over IPv4 and IPv6; AdGuard Home answers IPv4 and IPv6 over UDP and TCP | Passed | Operator-measured |
+| After the reboot: managed configuration unchanged; no package reinstall; system resolver unchanged | Passed | Operator-measured |
+| Preserved SHA-256 across the reboot: `/var/log/dpkg.log` `4567b1b43588154bef6e03e418af1138ad684c71e9836689a5bc2e04782a1ecf`; `/etc/resolv.conf` `ebdf560272a77357195c39e98340b77e18c8a8ce2025ee950e9e0c7b01467ab8`; `/etc/unbound/unbound.conf.d/90-adguard-admin.conf` `effd6e6b163c880ab7d761c1a049c3cacad663d507688c93456d36b2ca937fd3` | Unchanged | Operator-measured |
+| Managed and Ready after the reboot | Passed | Operator-confirmed |
+| Protection of an existing unmanaged Unbound installation (refused untouched) | Passed | Operator-confirmed |
+| Load balancer installation restrictions | Passed | Operator-confirmed |
+| Older-agent capability protection | Passed | Operator-confirmed |
+| Viewer authorization restrictions | Passed | Operator-confirmed |
+
+Not recorded because nothing was supplied: screenshots, raw terminal output for the operator-confirmed rows, and the exact times of the agent and manager restarts. None is implied.
+
+### 18.3 What the independent evidence adds, and what it does not
+
+Our own harness (run `49944024045`, section 17.4) exercised the same reconciliation, restarts and a real reboot with the real manager code, the real agent binary and a real Unbound on two runner VMs and five QEMU guests. That is evidence about the code and about those disposable hosts. It is **not** evidence about TEST-UNBOUND, and the TEST-UNBOUND results above are not evidence about other platforms. Only amd64 and the platforms in the support matrix are claimed.
+
+### 18.4 History preserved
+
+Two defects were found in live use and are recorded in full, with their causes, fixes and recoveries, in this document and not rewritten: the fresh-host AdGuard Home first run beside the systemd-resolved stub (section 16; candidate 3) and the manager's failure to recognise a finished installation (section 17; candidate 4). Candidates 1, 2 and 3 are superseded. TEST-UNBOUND was recovered both times without reinstalling the VM.
+
+### 18.5 Closure
+
+**C2 is CLOSED** as live-accepted on TEST-UNBOUND with the fourth candidate. The live-accepted pins in `docs/design/live-test/env.sh` are updated to it (image digest, agent version, commit and the three agent SHA-256 values). This is acceptance of the C2 feature on an isolated TEST host. It is **not production qualification**: all ten formal production release blockers stay open (B5 with the widened criteria of section 16.2), the 49 TEST-only acceptances and the two 2027-01-15 expiries are unchanged, `aa/main` is unchanged, and nothing was merged or deployed by us. TEST-DNS, TEST-LB, CLEAN-DNS, CLEAN-LB and NPMplus are untouched. A genuinely fresh reinstall of the CLEAN servers is not part of C2 and needs its own operator authorization.
+

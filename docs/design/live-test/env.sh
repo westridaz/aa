@@ -38,14 +38,20 @@ export NPM=10.0.10.115
 # Superseded images: R6.1 177330493c25..., R6.1.1 5e01a5ac36ef..., R6.2 f1d93dfcf187..., R6.2.1 1b7e453f30d2..., R6.2.2 fe769ea1e002...,
 # R6.2.4 4181ae6ccf5c... R6.2.3 f8ed1d7d8eaec14b4f1e7f4537d34123bfa608b81c36f5a3264c670870986d1c.
 # R6.3 C1 (read-only Unbound discovery): CI-qualified AND live-accepted on TEST-DNS (operator, 16 December 2026). Tested commit
-# 4e1e103dc532cf7d03c0186f30ba18b4bf8acaec, CI 49804774258, image run 49804774358, release-security 49804774108. Supersedes R6.2.7
-# (image fae884a8..., agent 0.6.0-rc1-dev.1f8bd9f2f2f7, agent commit a1e9041e5f0a6a743885fe01d0d7480f0436d5b5).
-export AA_IMAGE=ghcr.io/westridaz/aa@sha256:28df6d474033c9f5a1bcc3ceaebdaa2820c1c2f3dd0e0e872054cec67357ffda
-export AA_AGENT_VERSION=0.6.0-rc1-dev.f25320a8b9a7
-export AA_COMMIT=4e1e103dc532cf7d03c0186f30ba18b4bf8acaec
-export AA_AGENT_SHA256_AMD64=69890bd717d3c5214ea63dc10defff0e3f2219b4bf91aa02432116695b38f79d
-export AA_AGENT_SHA256_ARM64=f2cfef1fe355bc70180a7095f80e3ec0912a510f85f49b9ae8f641f1ae90810f
-export AA_AGENT_SHA256_ARM=58508b1a4690cd76146c6221d26e221b0d9ecc1c96a66b608e13a53407310283
+# 4e1e103dc532cf7d03c0186f30ba18b4bf8acaec, CI 49804774258, image run 49804774358, release-security 49804774108. Superseded by C2 (below):
+# image 28df6d474033..., agent 0.6.0-rc1-dev.f25320a8b9a7 (rollback target).
+# R6.3 C2 (automated native Unbound installation on fresh hosts): CI-qualified AND live-accepted on TEST-UNBOUND (operator, 17 December 2026;
+# encrypted-dns-r63-c2.md section 18). FOURTH candidate: qualified head 689083e381ef54fe313aad4d153360196068a7e5, CI 49949420539, image run
+# 49949420545, release-security 49951679567 (FIXABLE 0, UNREVIEWED 0, BLOCKERS 0, ACCEPTED FOR TEST ONLY 49). The agent is the one built for the
+# third candidate (agent tree 5cd90573562eb06407d41425695ea0d8124a3418, impl commit 9ca0b3b8, stamp e9f5a948, go1.26.12); only the manager changed.
+# Superseded C2 candidates: 1 (agent 0.6.0-rc1-dev.88f82f6e47ee), 2 (0.6.0-rc1-dev.0cdaa3a3c2d3, image 9feb4305...), 3 (image da9ee665...).
+# Every acceptance result recorded against the C1 pins is stale. NOT production qualification: the ten blockers stay open.
+export AA_IMAGE=ghcr.io/westridaz/aa@sha256:2aac083bca8bd31c173e24bca5272205908acd0024ca49f0c9f299e80b27a5e1
+export AA_AGENT_VERSION=0.6.0-rc1-dev.5cd90573562e
+export AA_COMMIT=689083e381ef54fe313aad4d153360196068a7e5
+export AA_AGENT_SHA256_AMD64=79170c7f3afb785f01e3ee4c7590346765c39898d510e3e115be3783f886c6f5
+export AA_AGENT_SHA256_ARM64=a07fd265047eed4580bfbc6a8425367b6f471b852ea4aca48ad511b5bce92990
+export AA_AGENT_SHA256_ARM=17c42b65b1074d1870bcac3fb4899f21f3e579afe9e23dd7e29e4ce0b20c39c8
 
 # The tested topology: fill these for the test environment before running the acceptance script. A run with a
 # variable unset makes the checks that need it UNVERIFIED. The values are part of the topology fingerprint.
