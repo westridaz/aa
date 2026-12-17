@@ -29,6 +29,7 @@ import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
+sys.path.insert(0, os.getcwd())   # the backend directory: `app` is the manager package
 D = Path(os.environ["RECON_DIR"])
 D.mkdir(parents=True, exist_ok=True)
 MODE = os.environ.get("RECON_MODE", "local")
