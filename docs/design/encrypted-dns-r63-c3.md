@@ -33,7 +33,7 @@ Backend tests use the real `AgentClient` over `httpx.MockTransport` and load age
 
 ## 3. Real-daemon live tests (run `49993325433`, agent tree of `d42be9ca`)
 
-Build-tagged `unboundlive` tests with a real package-installed Unbound configured as an operator would (own listeners, DoT on 8853 with a real certificate, DNSSEC), real discovery, real adoption, `openssl s_client` for the DoT serial. **All 7 jobs passed:** ubuntu-22.04 and 24.04 runner VMs (real systemd), and QEMU guests (own kernel and systemd) for ubuntu 22.04, 24.04, 26.04, debian 12 and 13, each with a real reboot (`TestLiveAdoptForReboot` then `TestLiveAdoptAfterReboot`). The tests prove: operator files byte-identical, PID/ActiveEnter unchanged across the reload, listeners and DoT certificate serial unchanged, DNSSEC probes unchanged, refusal of a conflicting later setting before any write, and rollback after a failed verification.
+Build-tagged `unboundlive` tests with a real package-installed Unbound configured as an operator would (own listeners, DoT on 8853 with a real certificate (disposable fixture only; TEST-DNS uses 5335 and 8535), DNSSEC), real discovery, real adoption, `openssl s_client` for the DoT serial. **All 7 jobs passed:** ubuntu-22.04 and 24.04 runner VMs (real systemd), and QEMU guests (own kernel and systemd) for ubuntu 22.04, 24.04, 26.04, debian 12 and 13, each with a real reboot (`TestLiveAdoptForReboot` then `TestLiveAdoptAfterReboot`). The tests prove: operator files byte-identical, PID/ActiveEnter unchanged across the reload, listeners and DoT certificate serial unchanged, DNSSEC probes unchanged, refusal of a conflicting later setting before any write, and rollback after a failed verification.
 
 Defects the real daemons found (fixed, each with a unit test): (1) systemd 249 reports `reloading` briefly after `systemctl reload`; verification treated it as a service change and rolled back a good adoption. (2) One probe could time out on a cold cache on slow guests; unanswered probes are now asked again up to three times (changed rcode or lost AD bit is never retried). Earlier failed runs (49964112611, 49965077073, 49965607478, 49990448468) were fixture defects or these two defects; a run stopped for the Actions budget (49966213752, 49966437866) was re-run once the budget returned.
 
@@ -49,20 +49,26 @@ Limitations and deviations:
 - The reconcile harness (real manager → real agent → real Unbound) has **no adoption phases**; the workflow has no `reconcile` job.
 - All ten encrypted-DNS release blockers remain open; all 49 TEST-only acceptances and both 2027-01-15 expiries are unchanged; no new acceptances. `aa/main` is still `7f965a56…`.
 
-## 5. Live acceptance runbook for TEST-DNS (to run only after qualification)
+## 5. Live acceptance runbook for TEST-DNS
 
-Operator-run; Claude does not touch TEST-DNS. Record every "before" value first.
+Operator-run; Claude does not touch TEST-DNS. **Ports on TEST-DNS: plain Unbound DNS is 127.0.0.1 and ::1 port 5335; Unbound DoT is port 8535.** (Port 8853 and the `local-dot` names belong only to the disposable test fixtures in CI; never use them against TEST-DNS.) Record every "before" value first and keep them; "unchanged" always means equal to these.
 
-1. **Before**: `systemctl show unbound -p MainPID -p ActiveEnterTimestamp`; `ss -lntup | grep unbound`; `sha256sum` of every file under `/etc/unbound/` (keep the list); DoT cert serial/fingerprint via `openssl s_client -connect 127.0.0.1:8853`; `dig +dnssec cloudflare.com @127.0.0.1` (expect `ad`) and `dig dnssec-failed.org @127.0.0.1` (expect SERVFAIL); AdGuard upstream list screenshot/export.
-2. **Discovery** (read-only): confirm state `discovered_unmanaged`, listeners and DoT match step 1. Re-hash `/etc/unbound`: identical.
-3. **Observe adoption** (level observe): apply; confirm nothing changed in step 1 values or file hashes; status shows `observed_only`.
-4. **Preview fragment**: pick a harmless option (e.g. `prefetch: yes`). Read the diff; confirm conflicting or restart-needing options are refused; confirm nothing was written.
-5. **Stale approval test**: after previewing, change the operator config by one comment on the host, then approve. Expect 409 stale and no write. Revert the comment, preview again.
-6. **Fragment adoption**: approve; confirm backup exists (0600, root), fragment present with marker, `unbound-checkconf` OK, reload only: MainPID and ActiveEnterTimestamp unchanged, listeners, DoT cert and probes identical, operator-file hashes unchanged (fragment excluded).
-7. **Drift**: edit the fragment by hand; status must say `drifted` and repair nothing. Restore it.
-8. **Rollback**: roll back; fragment equals last-known-good, same safeguards pass.
-9. **Release** (with and without fragment removal); AdGuard upstreams unchanged throughout. No restart is ever requested.
-10. **Reboot** (separate operator approval): after a reboot, status still `adopted_fragment` or `observed_only` as left, resolver healthy.
+**Part A — authorized now: read-only discovery and observe-only adoption.** Nothing in Part A writes to the host except the agent's own record under its state directory.
+
+1. **Before**: `systemctl show unbound -p MainPID -p ActiveEnterTimestamp`; `ss -lntup | grep unbound`; `find /etc/unbound /var/lib/unbound -type f | sort | xargs sha256sum > before.sha256` (keep it); DoT certificate serial via `echo | openssl s_client -connect 127.0.0.1:8535 -servername <name> 2>/dev/null | openssl x509 -noout -serial -fingerprint -sha256`; `dig +dnssec cloudflare.com @127.0.0.1 -p 5335` (expect NOERROR and `ad`) and the same over `@::1`; `dig dnssec-failed.org @127.0.0.1 -p 5335` (expect SERVFAIL); export the AdGuard Home upstream list.
+2. **Discovery** (read-only): run Discover from the Resolver page. Expect state `discovered_unmanaged`, the listeners and the DoT certificate as in step 1. Re-run the hash list: identical.
+3. **Observe adoption**: Preview (level observe), read it, approve. Expect state `observed_only`, `managed` false, no rollback record created, no fragment file, and every "before" value identical (PID, ActiveEnterTimestamp, hashes, listeners, certificate serial, probes, AdGuard upstreams).
+4. **Release** the observe-only adoption; the host is back to `discovered_unmanaged`; values identical again.
+
+**Part B — NOT authorized yet: managed fragment.** Do not run until the operator has accepted the rollback-record design (section 8) and says so. Same "before" values as above.
+
+5. **Preview fragment**: choose one harmless option that the operator file does not set (for example `msg-cache-size: 64m`). Read the exact fragment and the option table; confirm conflicting, restart-needing, listener and certificate options are refused; confirm nothing was written.
+6. **Stale approval**: after previewing, add one comment to an operator file, then approve. Expect HTTP 409 and no fragment. Remove the comment (verify with the hash list), preview again.
+7. **Fragment adoption**: approve. Expect `adopted_fragment`; fragment `/etc/unbound/unbound.conf.d/zz-adguard-admin-adopted.conf` mode 0644 with the marker; reload only, so MainPID and ActiveEnterTimestamp are unchanged; listeners (5335 and 8535, both address families), DoT certificate serial, probes and operator-file hashes unchanged; `unbound-checkconf -o msg-cache-size /etc/unbound/unbound.conf` shows the new value. The rollback record under the agent's state directory (`adopt-backups/<id>/manifest.json`, root-only) lists paths and hashes; verify with `grep -c 'PRIVATE KEY'` that it contains no key material.
+8. **Drift**: change the fragment by hand; Status must say `drifted` and repair nothing. Restore it.
+9. **Rollback**: roll back; the fragment is gone, everything equals the "before" values.
+10. **Release** with and without fragment removal; AdGuard upstreams unchanged throughout. No restart is ever requested.
+11. **Reboot** (separate operator approval): after a reboot status is as left, resolver healthy, hashes and certificate unchanged.
 
 Report each step's before/after values; keep operator-supplied and independently captured evidence separate.
 

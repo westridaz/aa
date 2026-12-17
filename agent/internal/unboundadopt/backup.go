@@ -20,8 +20,9 @@ import (
 // (local-ca.key, unbound.key, ...) is ever copied, encrypted or not. The manifest proves, before and after the change and again at
 // rollback, that every operator file is still byte-for-byte what it was; if one is not, rollback refuses to guess.
 //
-// backupSources are the places whose files are recorded in the manifest.
-var backupSources = []string{"/etc/unbound", "/var/lib/unbound", "/etc/systemd/system/unbound.service.d", "/etc/default/unbound"}
+// backupSources are the places whose files are recorded in the manifest. /var/lib/unbound is deliberately not one of them: it is the
+// daemon's own runtime state (root.key is rewritten by Unbound itself), which no adoption touches and which changes by itself.
+var backupSources = []string{"/etc/unbound", "/etc/systemd/system/unbound.service.d", "/etc/default/unbound"}
 
 const (
 	backupKeep = 5

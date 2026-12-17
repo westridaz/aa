@@ -345,7 +345,7 @@ func verifyBackupFile(path string) error {
 	for _, x := range m.Entries {
 		seen[x.Path] = true
 	}
-	for _, want := range []string{"/etc/unbound/unbound.conf", "/etc/unbound/unbound.conf.d/10-operator.conf", "/etc/unbound/certs/dot.pem", "/var/lib/unbound/root.key"} {
+	for _, want := range []string{"/etc/unbound/unbound.conf", "/etc/unbound/unbound.conf.d/10-operator.conf", "/etc/unbound/certs/dot.pem"} {
 		if !seen[want] {
 			return fmt.Errorf("the rollback record lacks %s", want)
 		}
@@ -727,9 +727,19 @@ func TestRollbackRemovesOnlyTheFragmentAndReportsAnOperatorFileThatDiffers(t *te
 
 func TestAnOperatorFileChangedByTheChangeItselfIsCaught(t *testing.T) {
 	h := newHarness(t)
-	h.touchOnReload = "/var/lib/unbound/root.key"
+	h.touchOnReload = "/etc/default/unbound"
 	res, err := h.env.Apply(context.Background(), h.approve(t, h.fragReq(map[string]string{"msg-cache-size": "64m"})))
 	if err != nil || !res.RolledBack || h.read(FragmentPath) != "<missing>" || !strings.Contains(strings.Join(res.Problems, " "), "differ from the rollback record") {
+		t.Fatalf("%v %+v", err, res)
+	}
+}
+
+// Found by the real-daemon harness: Unbound itself rewrites /var/lib/unbound/root.key, which must never be mistaken for an operator change.
+func TestTheDaemonsOwnStateIsNotAnOperatorFile(t *testing.T) {
+	h := newHarness(t)
+	h.touchOnReload = "/var/lib/unbound/root.key"
+	res, err := h.env.Apply(context.Background(), h.approve(t, h.fragReq(map[string]string{"msg-cache-size": "64m"})))
+	if err != nil || res.State != StateFragment || res.RolledBack {
 		t.Fatalf("%v %+v", err, res)
 	}
 }

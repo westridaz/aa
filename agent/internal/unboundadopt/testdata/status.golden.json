@@ -23,7 +23,7 @@
       "id": "20261217T030000Z-5aff75c3",
       "path": "/var/lib/adguard-admin/unbound/adopt-backups/20261217T030000Z-5aff75c3/manifest.json",
       "sha256": "ARCHIVE-SHA256",
-      "files": 8,
+      "files": 6,
       "bytes": 0,
       "created": "2026-12-17T03:00:00Z"
     },
