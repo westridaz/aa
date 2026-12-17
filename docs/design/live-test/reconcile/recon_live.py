@@ -690,8 +690,10 @@ def cfg_common(h, target, expand_needed):
     port = hx("unbound-checkconf -o port /etc/unbound/unbound.conf")
     ok(port.isdigit(), f"the resolver's plain DNS port is {port}")
     facts0 = cfg_host_facts()
+    # a new manager process starts with no stored document: the first GET shows nothing until the operator refreshes (the page does the same)
+    client.post(f"/api/servers/{sid()}/unbound/config/refresh", headers=h)
     v = cview(h)
-    ok(v["available"] and v["document"]["writable"] and v["document"]["target"] == target, f"the document says target {v['document']['target']}, writable: {v['refusal']}")
+    ok(v["available"] and v["document"] and v["document"]["writable"] and v["document"]["target"] == target, f"the document says target {v['document']['target']}, writable: {v['refusal']}")
     ok(len(v["document"]["options"]) == 17, "the real agent lists all 17 catalog options")
     rev0 = v["document"]["revision"]
     ok(v["document"]["in_sync"], f"the real runtime and the files agree before any change: {v['document']['reasons']}")
