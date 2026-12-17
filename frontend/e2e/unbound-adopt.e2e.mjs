@@ -225,7 +225,10 @@ test('B: an adopted host (also after a reboot) is described by its own state, ne
   ]) {
     const { ctx, page, errors } = await open(url(id))
     try {
-      await page.getByTestId('ub-state').waitFor()
+      // the adoption panel reports its state to the page a moment after it loads: wait for that, then assert
+      await page.getByTestId('ub-ownership').waitFor()
+      await page.waitForFunction(([sel, src]) => new RegExp(src).test(document.querySelector(sel)?.innerText || ''), ['[data-testid="ub-state"]', header.source])
+      await page.waitForFunction(([sel, src]) => new RegExp(src).test(document.querySelector(sel)?.innerText || ''), ['[data-testid="ub-state-help"]', help.source])
       assert.match(await page.getByTestId('ub-state').innerText(), header)
       assert.match(await page.getByTestId('ub-state-help').innerText(), help)
       assert.match(await page.getByTestId('ub-ownership').innerText(), own)
