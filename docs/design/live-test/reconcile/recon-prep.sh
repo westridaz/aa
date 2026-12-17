@@ -17,3 +17,4 @@ prep apt-get install -y -q -o DPkg::Lock::Timeout=300 --no-install-recommends py
 echo "== holds: $(apt-mark showhold | tr '\n' ' ')"
 up=$(apt-get -s install --no-install-recommends unbound unbound-anchor dns-root-data 2>/dev/null | awk '/^Inst / && /\[/ {print $2}')
 if [ -n "$up" ]; then echo "== host prep: upgrading $up"; prep apt-get -y -q -o DPkg::Lock::Timeout=300 install --only-upgrade $up; apt-cache policy $up | head -12; fi
+exit 0
