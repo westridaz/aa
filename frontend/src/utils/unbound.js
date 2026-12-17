@@ -89,6 +89,8 @@ export const INSTALL_PHASE = {
   not_verified: ['Installed, not verified yet', 'warn'],
   retrying: ['Retrying', 'warn'],
   failed: ['Failed', 'bad'],
+  blocked: ['Blocked by policy', 'bad'],
+  unavailable: ['Agent unavailable', 'warn'],
   ready: ['Ready', 'ok'],
 }
 export function installPhase(phase) {
@@ -144,5 +146,7 @@ export const INSTALL_HELP = {
   not_verified: 'Unbound is installed and listening on loopback, but resolution or DNSSEC could not be proven yet (for example, the host has no outbound DNS). It is retried automatically and is not reported as ready until it is proven.',
   retrying: 'The last attempt did not finish. It is retried automatically.',
   failed: 'The installation failed and the agent restored the host to how it was. Read the reason, fix the cause, then retry.',
+  blocked: 'The agent refuses this specification by policy and changed nothing on the host. Read the reason.',
+  unavailable: 'The agent cannot be reached. The last facts it reported stay visible with their time; nothing is assumed about the host until it answers.',
   ready: 'Unbound was installed by AdGuard Admin and every check passed.',
 }

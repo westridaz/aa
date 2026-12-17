@@ -41,7 +41,7 @@ const managed = computed(() => state.value === 'managed' || !!data.value?.config
 const staleBanner = computed(() => latest.value && latest.value.ok === false)
 
 // While an installation is under way the header says so, instead of repeating what discovery saw before it started.
-const IN_FLIGHT = ['installing', 'not_verified', 'retrying', 'failed']
+const IN_FLIGHT = ['installing', 'not_verified', 'retrying', 'failed', 'blocked', 'unavailable']
 const stateView = computed(() => {
   const s = managed.value ? MANAGED_LABEL : IN_FLIGHT.includes(instPhase.value) ? installPhase(instPhase.value) : stateLabel(state.value)
   return [t(s[0]), s[1]]

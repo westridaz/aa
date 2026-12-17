@@ -232,11 +232,14 @@ def upgrade_operations(session: Session, now: datetime | None = None) -> list[di
 _UNBOUND_STAGES = ["requested", "approved", "downloaded", "unpacked", "configured", "started", "verified"]
 _UNBOUND_AGENT_STAGE = {"planned": 2, "downloaded": 3, "unpacked": 4, "deps_configured": 5, "started": 6, "ready": 7}
 _UNBOUND_STATE = {"awaiting_capability": "blocked", "refused": "blocked", "awaiting_approval": "waiting", "approval_stale": "waiting",
-                  "installing": "provisioning", "not_verified": "verifying", "retrying": "retrying", "failed": "failed", "ready": "complete"}
+                  "installing": "provisioning", "not_verified": "verifying", "retrying": "retrying", "failed": "failed", "ready": "complete",
+                  "blocked": "blocked", "unavailable": "unavailable"}
 _UNBOUND_TEXT = {"awaiting_approval": "waiting for the operator to approve the installation plan",
                  "approval_stale": "the host changed since the plan was approved; approve the new plan",
                  "awaiting_capability": "the agent is too old to install Unbound; update the agent first",
-                 "not_verified": "Unbound is installed and running safely, but resolution or DNSSEC is not proven yet"}
+                 "not_verified": "Unbound is installed and running safely, but resolution or DNSSEC is not proven yet",
+                 "unavailable": "the agent cannot be reached; the last verified facts are shown with their time",
+                 "blocked": "the agent refuses the specification by policy; nothing was changed on the host"}
 
 
 def unbound_operations(session: Session) -> list[dict]:

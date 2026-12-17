@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       jobs:
-        description: "which jobs to run: all, native, container, qemu, or firstrun (real AdGuard Home first-run provisioning on stock systemd hosts)"
+        description: "which jobs to run: all, native, container, qemu, firstrun (real AdGuard Home first-run provisioning on stock systemd hosts), or reconcile (real manager code, real agent binary, real Unbound: approval, asynchronous install, reconciliation, restarts, reboot)"
         default: all
   push:
     branches: ["testing/**"]
@@ -31,7 +31,10 @@ jobs:
         run: |
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -tags unboundlive -o "$RUNNER_TEMP/live.test" ./internal/roles/unbound
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -tags aghfirstrun -o "$RUNNER_TEMP/firstrun.test" ./internal/roles/adguard
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$RUNNER_TEMP/adguard-admin-agent" ./cmd/adguard-admin-agent
           go version
+      - uses: actions/upload-artifact@v4
+        with: { name: recon-agent-binary, path: "${{ runner.temp }}/adguard-admin-agent", retention-days: 3 }
       - uses: actions/upload-artifact@v4
         with: { name: live-test-binary, path: "${{ runner.temp }}/live.test", retention-days: 3 }
       - uses: actions/upload-artifact@v4
@@ -175,4 +178,50 @@ jobs:
       - run: bash .github/scripts/fetch_adguardhome.sh
       - run: chmod +x "$RUNNER_TEMP/bin/firstrun.test"
       - run: bash docs/design/live-test/firstrun/qemu-firstrun.sh "${{ matrix.name }}" "${{ matrix.url }}" "$RUNNER_TEMP/bin/firstrun.test" "$PWD" "${{ matrix.stub }}" "$AGH_BIN_CURRENT" "$AGH_BIN_LEGACY"
-# (harness registered by this push)
+
+  # --- the real manager -> the real agent binary -> real Unbound (C2 live finding of 17 December 2026: the manager never recognised a finished install) ---
+  reconcile-native:
+    name: "reconcile ${{ matrix.os }} (runner VM, real systemd; real manager code, real agent, real Unbound)"
+    if: ${{ inputs.jobs == 'all' || inputs.jobs == 'reconcile' }}
+    needs: build
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.14" }
+      - run: pip install --require-hashes --no-deps -r backend/requirements.lock
+      - uses: actions/download-artifact@v4
+        with: { name: recon-agent-binary, path: "${{ runner.temp }}/bin" }
+      - name: reconciliation (approval, asynchronous install, repeated passes, recovery, agent restart, failed verification)
+        timeout-minutes: 45
+        run: bash docs/design/live-test/reconcile/recon-native.sh "$RUNNER_TEMP/bin/adguard-admin-agent"
+
+  reconcile-qemu:
+    name: "reconcile ${{ matrix.name }} (QEMU guest, own kernel and systemd, real reboot)"
+    if: ${{ inputs.jobs == 'all' || inputs.jobs == 'reconcile' }}
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: ubuntu-26.04, url: "https://cloud-images.ubuntu.com/resolute/current/resolute-server-cloudimg-amd64.img" }
+          - { name: ubuntu-24.04, url: "https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img" }
+          - { name: ubuntu-22.04, url: "https://cloud-images.ubuntu.com/jammy/current/jammy-server-cloudimg-amd64.img" }
+          - { name: debian-13, url: "https://cloud.debian.org/images/cloud/trixie/latest/debian-13-genericcloud-amd64.qcow2" }
+          - { name: debian-12, url: "https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-genericcloud-amd64.qcow2" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.14" }
+      - run: pip install --require-hashes --no-deps -r backend/requirements.lock
+      - uses: actions/download-artifact@v4
+        with: { name: recon-agent-binary, path: "${{ runner.temp }}/bin" }
+      - run: chmod +x "$RUNNER_TEMP/bin/adguard-admin-agent"
+      - run: bash docs/design/live-test/reconcile/recon-qemu.sh "${{ matrix.name }}" "${{ matrix.url }}" "$RUNNER_TEMP/bin/adguard-admin-agent" "$PWD"

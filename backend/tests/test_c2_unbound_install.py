@@ -7,12 +7,14 @@ default off, approval bound to a plan hash, no spec to an older agent, never a l
 from __future__ import annotations
 
 import copy
+from datetime import datetime, timezone
 
 import pytest
 from sqlmodel import select
 
 from app import unbound_install as ui
 from app.agent_client import AgentError
+from app.pki import spec_hash
 from app.models import Server, UnboundConfig
 from tests.test_hosts import make_agent, make_lb, make_server
 
@@ -43,12 +45,28 @@ class FakeAgent:
         return copy.deepcopy(FakeAgent.status)
 
     async def put_role(self, role, spec):
+        """What the REAL agent does (agent/internal/server putRole + roles.Manager.Put): HTTP 202 {"accepted": true, "hash": ...} and
+        nothing about the role's state. The status is read with GET. (The first version of this fake returned a full status from PUT,
+        a contract the agent never had, which hid the live C2 reconciliation defect.)"""
         FakeAgent.puts.append(copy.deepcopy(spec))
-        return copy.deepcopy(FakeAgent.status)
+        h = spec_hash(spec)
+        st = FakeAgent.status
+        st["desired_hash"] = h
+        if st.pop("_applies", False):       # the agent converged the spec it was sent
+            st["applied_hash"] = h
+            st.setdefault("install", {})["plan_hash"] = spec["approval"]["plan_hash"]
+            st["report"] = fresh_report()
+        return {"accepted": True, "hash": h}
 
     async def retry(self, role):
         FakeAgent.puts.append("retry")
         return {}
+
+
+def fresh_report(ready=True, **extra):
+    rep = {"ready": ready, "checked_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "dns_checked": True, "checks": []}
+    rep.update(extra)
+    return rep
 
 
 def agent_status(state="installing", phase=None, message="", mem=4096, cpus=2, **extra):
@@ -205,7 +223,7 @@ def test_phases_never_say_ready_without_the_agents_proof(client, admin_headers, 
 
 def test_ready_marks_the_server_managed_and_stops_resending(client, admin_headers, session, host):
     client.put(url(host), json={}, headers=admin_headers)
-    FakeAgent.status = agent_status("ready", "ready")
+    FakeAgent.status = agent_status("ready", "ready", _applies=True)
     client.post(url(host, "/approve"), json={"plan_hash": GOLDEN_DEFAULT_HASH}, headers=admin_headers)
     body = client.get(url(host), headers=admin_headers).json()
     assert body["phase"] == "ready" and body["managed"] is True
@@ -280,7 +298,7 @@ def test_active_operations_show_the_installation_without_inventing_progress(clie
     client.post(url(host, "/approve"), json={"plan_hash": GOLDEN_DEFAULT_HASH}, headers=admin_headers)
     op = [o for o in client.get("/api/encrypted-dns/operations", headers=admin_headers).json()["operations"] if o["type"] == "unbound_install"][0]
     assert op["state"] == "provisioning" and op["progress"]["current"] == "configured"
-    FakeAgent.status = agent_status("ready", "ready")
+    FakeAgent.status = agent_status("ready", "ready", _applies=True)
     import asyncio
     session.expire_all()
     asyncio.run(ui.drive_server(session, session.get(Server, host.id)))

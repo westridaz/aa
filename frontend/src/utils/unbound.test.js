@@ -93,3 +93,13 @@ test('the six facts are separate and a missing check is never a pass', () => {
   assert.equal(by.resolution.status, 'fail'); assert.equal(by.resolution.detail, 'no outbound DNS')
   assert.equal(by.dnssec.status, 'not_checked')
 })
+
+test('every phase the manager can report has a label and a help text, and the new ones are never ready', () => {
+  for (const p of ['installing', 'not_verified', 'retrying', 'failed', 'blocked', 'unavailable']) {
+    assert.ok(INSTALL_PHASE[p], p)
+    assert.ok(INSTALL_HELP[p], p)
+    assert.notEqual(INSTALL_PHASE[p][0], 'Ready', p)
+  }
+  assert.equal(installPhase('unavailable')[1], 'warn')
+  assert.equal(installPhase('blocked')[1], 'bad')
+})

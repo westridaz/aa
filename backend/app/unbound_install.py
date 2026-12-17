@@ -12,12 +12,14 @@ from __future__ import annotations
 
 import hashlib
 import logging
+from datetime import datetime, timezone
 from typing import Any
 
 from sqlmodel import Session
 
 from .agent_client import AgentClient, AgentError
 from .capabilities import agent_capabilities
+from .pki import spec_hash
 from .models import Agent, LoadBalancer, Server, UnboundConfig, utcnow
 from sqlmodel import select
 
@@ -236,21 +238,58 @@ def spec_for(cfg: UnboundConfig) -> dict | None:
 # --------------------------------------------------------------------------- #
 # What the agent said, in the manager's words
 # --------------------------------------------------------------------------- #
-def phase_of(agent_status: dict | None) -> tuple[str, str | None]:
+REPORT_MAX_AGE_SECONDS = 300   # the agent re-verifies every converge pass (30 s); a report older than this is stale, not proof
+AFTER_APPROVAL = ("installing", "retrying", "not_verified", "failed", "blocked", "unavailable", "ready")
+
+
+def _age_seconds(stamp: str | None, now: datetime | None = None) -> float | None:
+    if not stamp:
+        return None
+    try:
+        t = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if t.tzinfo is None:
+        t = t.replace(tzinfo=timezone.utc)
+    return ((now or datetime.now(timezone.utc)) - t).total_seconds()
+
+
+def phase_of(agent_status: dict | None, approval: dict | None = None, want_hash: str | None = None,
+             now: datetime | None = None) -> tuple[str, str | None]:
+    """The installation phase from what the agent REPORTED (GET), never from an acknowledgement.
+
+    Ready needs all of: the agent's own state and record both ready; the record's plan hash is the one the operator approved; the
+    agent's desired and applied hashes agree (and equal the spec that was approved, when it is known); and a fresh, passing report
+    with no unsafe listener. Anything less is never Ready, whatever the durable record says."""
     if not agent_status:
         return "installing", None
     state = agent_status.get("state")
     msg = agent_status.get("message") or None
     inst = agent_status.get("install") or {}
     if state == "ready" and inst.get("phase") == "ready":
+        if not approval or inst.get("plan_hash") != approval.get("plan_hash"):
+            return "not_verified", "The installation record on the host does not match the plan that was approved here; nothing is trusted until they match."
+        dh, ah = agent_status.get("desired_hash"), agent_status.get("applied_hash")
+        if not dh or dh != ah or (want_hash and dh != want_hash):
+            return "installing", "The agent has not applied the approved specification yet."
+        rep = agent_status.get("report")
+        if not rep:
+            return "installing", "Waiting for the agent's first verification after it started."
+        age = _age_seconds(rep.get("checked_at"), now)
+        if age is None or age > REPORT_MAX_AGE_SECONDS:
+            return "not_verified", "The agent's last verification is too old to rely on; it is checked again every 30 seconds."
+        if rep.get("unsafe") or not rep.get("ready"):
+            bad = [c.get("id") for c in rep.get("checks") or [] if c.get("status") == "failed" and not c.get("advisory")]
+            return "not_verified", ("Verification did not pass: " + ", ".join(bad)) if bad else (rep.get("unsafe") or "Verification did not pass.")
         return "ready", None
-    if state == "installing":
+    if state == "installing" or state == "ready":
         return "installing", msg
     if state == "error":
         if msg and "not verified" in msg:
             return "not_verified", msg
-        if (agent_status.get("retry") or {}).get("blocked"):
-            return "failed", msg
+        retry = agent_status.get("retry") or {}
+        if retry.get("blocked"):
+            return ("blocked" if retry.get("class") == "policy_violation" else "failed"), msg
         return "retrying", msg
     return "installing", msg
 
@@ -258,6 +297,18 @@ def phase_of(agent_status: dict | None) -> tuple[str, str | None]:
 def _trim(status: dict) -> dict:
     keep = ("state", "message", "desired_hash", "applied_hash", "last_change", "platform", "install", "report", "host", "retry", "record_error")
     return {k: status[k] for k in keep if k in status}
+
+
+def _merge_agent(prev: dict | None, status: dict) -> dict:
+    """What the agent said now, without losing earlier facts it momentarily does not repeat (the host's memory, the installation
+    record). A status that lacks them is not evidence that they are gone, so progress never goes backwards on a thin answer."""
+    new = _trim(status)
+    for k in ("host", "platform", "install"):
+        if k not in new and prev and k in prev:
+            new[k] = prev[k]
+            if k == "install":
+                new["install_stale"] = True
+    return new
 
 
 def view(session: Session, server: Server) -> dict:
@@ -283,7 +334,17 @@ def view(session: Session, server: Server) -> dict:
         "agent": inst.get("agent"),
         "checked_at": inst.get("checked_at"),
         "managed": bool(cfg.managed) if cfg else False,
+        "unavailable_since": inst.get("unavailable_since"),
+        # What the agent verified about the installation it made: separate from read-only discovery.
+        "verification": _verification(inst, now=None),
     }
+
+
+def _verification(inst: dict, now: datetime | None) -> dict:
+    rep = (inst.get("agent") or {}).get("report") or {}
+    age = _age_seconds(rep.get("checked_at"), now)
+    return {"ready": bool(rep.get("ready")), "checked_at": rep.get("checked_at"), "age_seconds": None if age is None else round(age),
+            "stale": age is None or age > REPORT_MAX_AGE_SECONDS, "dns_checked": bool(rep.get("dns_checked")), "unsafe": rep.get("unsafe") or None}
 
 
 # --------------------------------------------------------------------------- #
@@ -300,12 +361,13 @@ def _save(session: Session, cfg: UnboundConfig, **changes: Any) -> None:
 
 
 async def drive_server(session: Session, server: Server) -> str:
-    """One step for one server. Returns the phase. Never raises: failures are recorded."""
+    """One step for one server. Returns the phase. Never raises: failures are recorded.
+
+    The agent's GET is the only source of its state. PUT is an acknowledgement (HTTP 202 with the spec's hash): it is validated and
+    nothing else is read from it. The spec is sent only when the agent does not already hold it, so a repeated pass changes nothing."""
     cfg = session.exec(select(UnboundConfig).where(UnboundConfig.server_id == server.id)).first()
     if cfg is None or not (cfg.install or {}).get("intent"):
         return "off"
-    if cfg.managed and ((cfg.install or {}).get("phase") == "ready"):
-        return "ready"  # steady state: the agent's own convergence keeps checking; the manager does not re-send
     agent = session.get(Agent, server.agent_id) if server.agent_id else None
     if agent is None:
         _save(session, cfg, phase="refused", reason="agent_required")
@@ -322,28 +384,45 @@ async def drive_server(session: Session, server: Server) -> str:
     try:
         async with AgentClient(url) as client:
             status = await client.get_role("unbound")
-            _save(session, cfg, agent=_trim(status))
+            _save(session, cfg, agent=_merge_agent((cfg.install or {}).get("agent"), status), unavailable_since=None)
             spec = spec_for(cfg)
-            if spec is None:
-                ap = (cfg.install or {}).get("approval")
-                phase = "approval_stale" if ap else "awaiting_approval"
-                _save(session, cfg, phase=phase, reason=("The host changed since the plan was approved; review and approve again." if ap else None))
+            approval = (cfg.install or {}).get("approval")
+            if spec is None and not (cfg.managed and approval):
+                phase = "approval_stale" if approval else "awaiting_approval"
+                _save(session, cfg, phase=phase, reason=("The host changed since the plan was approved; review and approve again." if approval else None))
                 return phase
-            status = await client.put_role("unbound", spec)
+            # An installed (managed) host whose memory changed is still judged against the plan that was approved, never re-planned.
+            want = spec_hash(spec) if spec else None
+            if spec is not None and status.get("desired_hash") != want:
+                ack = await client.put_role("unbound", spec)
+                if not isinstance(ack, dict) or ack.get("accepted") is not True or ack.get("hash") != want:
+                    _save(session, cfg, reason="The agent's acknowledgement of the specification did not match what was sent; nothing is assumed.")
+                    return (cfg.install or {}).get("phase") or "installing"
+                status = await client.get_role("unbound")
+                _save(session, cfg, agent=_merge_agent((cfg.install or {}).get("agent"), status))
     except AgentError as exc:
-        _save(session, cfg, reason=f"agent: {exc}")
-        return (cfg.install or {}).get("phase") or "installing"
+        return _unavailable(session, cfg, f"agent: {exc}")
     except Exception as exc:  # noqa: BLE001 - recorded, the next pass retries
         logger.warning("unbound install step for server %s failed: %s", server.id, exc)
-        _save(session, cfg, reason=f"manager: {exc}")
-        return (cfg.install or {}).get("phase") or "installing"
-    phase, reason = phase_of(status)
-    _save(session, cfg, agent=_trim(status), phase=phase, reason=reason)
-    if phase == "ready":
-        cfg.managed = True
+        return _unavailable(session, cfg, f"manager: {exc}")
+    phase, reason = phase_of(status, approval, want)
+    _save(session, cfg, phase=phase, reason=reason)
+    if phase == "ready" and not cfg.managed:
+        cfg.managed = True      # ownership is established only here: matching approval, matching record, fresh passing report
         cfg.state = "managed"
         session.add(cfg)
         session.commit()
+    return phase
+
+
+def _unavailable(session: Session, cfg: UnboundConfig, reason: str) -> str:
+    """The agent could not be asked. Earlier facts stay visible and are labelled; nothing is promoted or forgotten."""
+    inst = cfg.install or {}
+    phase = inst.get("phase") or "installing"
+    if phase in AFTER_APPROVAL:
+        _save(session, cfg, phase="unavailable", reason=reason, unavailable_since=inst.get("unavailable_since") or utcnow().isoformat())
+        return "unavailable"
+    _save(session, cfg, reason=reason)
     return phase
 
 

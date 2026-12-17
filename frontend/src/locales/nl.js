@@ -2395,4 +2395,10 @@ export default {
   'Platform': 'Platform',
   'Qualified (real machine)': 'Gekwalificeerd (echte machine)',
   'Not qualified': 'Niet gekwalificeerd',
+
+  // R6.3 C2: reconciliation phases
+  'Blocked by policy': 'Geblokkeerd door beleid',
+  'Agent unavailable': 'Agent niet beschikbaar',
+  'The agent refuses this specification by policy and changed nothing on the host. Read the reason.': 'De agent weigert deze specificatie op grond van beleid en heeft niets op de host gewijzigd. Lees de reden.',
+  'The agent cannot be reached. The last facts it reported stay visible with their time; nothing is assumed about the host until it answers.': 'De agent is niet bereikbaar. De laatst gemelde gegevens blijven zichtbaar met hun tijdstip; er wordt niets over de host aangenomen totdat hij antwoordt.',
 }
