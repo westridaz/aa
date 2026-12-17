@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"adguard-admin/agent/internal/unbounddisc"
@@ -113,18 +114,29 @@ func (e Env) probes(ctx context.Context, ls []unbounddisc.Listener) []probe {
 }
 
 func (e Env) probesWithin(ctx context.Context, ls []unbounddisc.Listener, each time.Duration) []probe {
+	// The probes are independent, so they run together: a slow or cold resolver costs one timeout in total, not one per probe (a host whose
+	// DNS was slow once made a verification last minutes). The order of the result is the order of the listeners and names.
 	var out []probe
 	for _, l := range ls {
 		if l.Role != "plain" || (l.Proto != "udp" && l.Proto != "tcp") {
 			continue
 		}
 		for _, n := range probeNames {
-			qctx, cancel := context.WithTimeout(ctx, each)
-			r, err := e.query()(qctx, l.Proto, probeAddr(l), n, false)
-			cancel()
-			out = append(out, probe{Net: l.Proto, Addr: probeAddr(l), Name: n, RCode: r.RCode, AD: r.AD, OK: err == nil})
+			out = append(out, probe{Net: l.Proto, Addr: probeAddr(l), Name: n})
 		}
 	}
+	var wg sync.WaitGroup
+	for i := range out {
+		wg.Add(1)
+		go func(p *probe) {
+			defer wg.Done()
+			qctx, cancel := context.WithTimeout(ctx, each)
+			defer cancel()
+			r, err := e.query()(qctx, p.Net, p.Addr, p.Name, false)
+			p.RCode, p.AD, p.OK = r.RCode, r.AD, err == nil
+		}(&out[i])
+	}
+	wg.Wait()
 	return out
 }
 
