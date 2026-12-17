@@ -358,6 +358,7 @@ def negative():
         s.commit()
     ok(drive() == "ready", "restoring the matching approval restores Ready")
     ok(snap()["dpkg_log"] == before["dpkg_log"], "no package operation happened during the negative cases")
+    save(after_install=snap())     # the operator's own stop/start above legitimately gave Unbound a new process id: the baseline moves
 
 
 def after_reboot():
