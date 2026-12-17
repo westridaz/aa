@@ -57,11 +57,16 @@ const (
 	// release actions under /v1/unbound/adopt. Nothing converges and nothing acts without an approval bound to a fresh preview, so the
 	// code is always present and the capability is always listed; the manager offers nothing the operator did not approve.
 	ResolverUnboundAdoptV1 = "resolver.unbound.adopt.v1"
+
+	// ResolverUnboundConfigV1 is the managed configuration lifecycle of an Unbound this agent owns (R6.3 C4): a read-only configuration
+	// document, previews, asynchronous approved changes and operation records under /v1/unbound/config. It never acts on its own and
+	// refuses anything that is not an agent-owned file, so it is always present and always listed.
+	ResolverUnboundConfigV1 = "resolver.unbound.config.v1"
 )
 
 func init() {
 	RegisterDynamic(func() []string {
-		return []string{AdminAccessV1, AdminAccessV2, DoHProbeIdentityV1, ResolverUnboundDiscoveryV1, ResolverUnboundInstallV1, ResolverUnboundAdoptV1}
+		return []string{AdminAccessV1, AdminAccessV2, DoHProbeIdentityV1, ResolverUnboundDiscoveryV1, ResolverUnboundInstallV1, ResolverUnboundAdoptV1, ResolverUnboundConfigV1}
 	})
 }
 
@@ -89,7 +94,7 @@ func Has(name string) bool { return supported[name] }
 // whether an upgrade is needed; it is NOT what makes a spec acceptable (that is
 // Effective) and it never activates anything (R6.3).
 func Artifact() []string {
-	out := []string{IPVSServicesV1, IPVSDoTProbeV1, IPVSDoHV1, IPVSDoQV1, AdminAccessV1, ResolverUnboundDiscoveryV1, ResolverUnboundInstallV1, ResolverUnboundAdoptV1}
+	out := []string{IPVSServicesV1, IPVSDoTProbeV1, IPVSDoHV1, IPVSDoQV1, AdminAccessV1, ResolverUnboundDiscoveryV1, ResolverUnboundInstallV1, ResolverUnboundAdoptV1, ResolverUnboundConfigV1}
 	sort.Strings(out)
 	return out
 }

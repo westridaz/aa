@@ -51,6 +51,8 @@ var Options = []string{
 	"auto-trust-anchor-file", "trust-anchor-file", "root-hints", "tls-service-pem", "tls-service-key",
 	"chroot", "username", "so-reuseport", "log-queries", "verbosity", "use-syslog",
 	"control-enable", "control-interface", "control-port", "control-use-cert",
+	// R6.3 C4: the options C3 could not report, so the Configuration page can show their effective values.
+	"harden-glue", "hide-identity", "hide-version", "harden-below-nxdomain", "log-replies", "log-servfail",
 }
 
 var systemctlProps = map[string]bool{

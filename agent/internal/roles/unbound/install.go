@@ -430,7 +430,7 @@ func (in *Installer) rollback(ctx context.Context, rec *Record, cause error) err
 	in.say("installing", "installation failed, restoring the host")
 	_, _, _ = e.Run.Run(ctx, "systemctl", "stop", "unbound")
 	_, _, _ = e.Run.Run(ctx, "systemctl", "disable", "unbound")
-	if b, err := e.read(Fragment); err == nil && strings.HasPrefix(string(b), Marker) {
+	if b, err := e.read(Fragment); err == nil && strings.HasPrefix(string(b), MarkerPrefix) {
 		_ = os.Remove(e.path(Fragment))
 	}
 	var purge []string

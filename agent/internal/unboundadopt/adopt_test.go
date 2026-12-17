@@ -125,7 +125,11 @@ func (h *harness) value(path, opt string) string {
 	if len(v) == 0 {
 		return defaults[opt]
 	}
-	if c, err := Allowed[opt].canon(v[len(v)-1]); err == nil {
+	if a, ok := Allowed[opt]; ok {
+		if c, err := a.canon(v[len(v)-1]); err == nil {
+			return c
+		}
+	} else if c, _, err := checkValue(opt, v[len(v)-1]); err == nil {
 		return c
 	}
 	return v[len(v)-1]

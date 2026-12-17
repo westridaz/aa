@@ -250,6 +250,7 @@ func serve(d config.Dirs, logger *log.Logger) error {
 		Updater: &selfupdate.Updater{Version: server.Version, Logger: logger, StateDir: d.State,
 			Required: func() []string { return keepalived.ActiveRequires(keepalived.ConfPath) }},
 	}
+	srv.RecoverUnboundOperations(ctx) // a configuration change the agent was in the middle of is settled from the host, never repeated
 	return srv.ListenAndServe(ctx)
 }
 

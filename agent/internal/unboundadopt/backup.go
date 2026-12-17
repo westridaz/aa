@@ -69,7 +69,7 @@ func (e Env) snapshot() ([]manifestEntry, error) {
 			if werr != nil {
 				return werr
 			}
-			if e.unfs(p) == FragmentPath {
+			if isOwnedPath(e.unfs(p)) {
 				return nil
 			}
 			fi, err := d.Info()

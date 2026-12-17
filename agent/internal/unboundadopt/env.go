@@ -38,6 +38,8 @@ type Env struct {
 	IsLoadBalancer func() bool
 	// Arch is reported by discovery.
 	Arch string
+	// NoRecover makes Config purely read-only: it does not settle interrupted operations (used while another action holds the host).
+	NoRecover bool
 }
 
 func (e Env) fs(p string) string {
@@ -107,7 +109,7 @@ func (e Env) operatorHash() (string, []ConfigFile, []string) {
 	type fh struct{ P, H string }
 	var l []fh
 	for _, f := range files {
-		if f.Path == FragmentPath {
+		if isOwnedPath(f.Path) {
 			continue
 		}
 		l = append(l, fh{f.Path, sha([]byte(f.Text))})
@@ -118,6 +120,10 @@ func (e Env) operatorHash() (string, []ConfigFile, []string) {
 		I []string
 	}{l, issues}), files, issues
 }
+
+// isOwnedPath: the files this agent owns (the adopted fragment, the managed installation's file). They are never part of the operator's
+// hash or of the rollback record's manifest of operator files.
+func isOwnedPath(p string) bool { return p == FragmentPath || p == ManagedFragmentPath }
 
 // writeAtomic writes through a temp file in the same directory and renames it into place.
 func writeAtomic(path string, b []byte, mode os.FileMode) error {

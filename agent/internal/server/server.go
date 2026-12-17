@@ -77,6 +77,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/unbound/adopt/apply", s.adoptAction("apply"))
 	mux.HandleFunc("POST /v1/unbound/adopt/rollback", s.adoptAction("rollback"))
 	mux.HandleFunc("POST /v1/unbound/adopt/release", s.adoptAction("release"))
+	mux.HandleFunc("GET /v1/unbound/config", s.cfgView)
+	mux.HandleFunc("POST /v1/unbound/config/preview", s.cfgPreview)
+	mux.HandleFunc("POST /v1/unbound/config/apply", s.cfgApply)
+	mux.HandleFunc("GET /v1/unbound/config/operations", s.cfgOperations)
+	mux.HandleFunc("GET /v1/unbound/config/operations/{id}", s.cfgOperation)
 	mux.HandleFunc("PUT /v1/adguard", s.putRole("adguard"))
 	mux.HandleFunc("GET /v1/adguard", s.getRole("adguard"))
 	mux.HandleFunc("POST /v1/adguard/update", s.adguardUpdate)
@@ -758,3 +763,133 @@ func (s *Server) adoptAction(action string) http.HandlerFunc {
 		}
 	}
 }
+
+// ---- R6.3 C4: managed Unbound configuration -------------------------------------------------------------------------- //
+
+// cfgView is the configuration document. It reads only. While another action holds the host it still answers, without settling interrupted
+// operations (which is a write), so a client polling during a change always gets an answer.
+func (s *Server) cfgView(w http.ResponseWriter, r *http.Request) {
+	if r.URL.RawQuery != "" {
+		writeErr(w, http.StatusBadRequest, errors.New("this endpoint takes no parameters"))
+		return
+	}
+	env := s.adoptEnv()
+	if s.unboundMu.TryLock() {
+		defer s.unboundMu.Unlock()
+	} else {
+		env.NoRecover = true
+	}
+	writeJSON(w, 200, env.Config(r.Context()))
+}
+
+func decodeCfgRequest(w http.ResponseWriter, r *http.Request) (unboundadopt.CfgRequest, bool) {
+	var req unboundadopt.CfgRequest
+	if r.URL.RawQuery != "" {
+		writeErr(w, http.StatusBadRequest, errors.New("this endpoint takes no parameters"))
+		return req, false
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("bad request: %w", err))
+		return req, false
+	}
+	return req, true
+}
+
+func cfgErr(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, unboundadopt.ErrStale):
+		writeErr(w, http.StatusConflict, err)
+	case errors.Is(err, unboundadopt.ErrRefused):
+		writeErr(w, http.StatusUnprocessableEntity, err)
+	case errors.Is(err, unboundadopt.ErrNotFound):
+		writeErr(w, http.StatusNotFound, err)
+	default:
+		writeErr(w, http.StatusInternalServerError, err)
+	}
+}
+
+// cfgPreview plans a change and writes nothing.
+func (s *Server) cfgPreview(w http.ResponseWriter, r *http.Request) {
+	req, ok := decodeCfgRequest(w, r)
+	if !ok {
+		return
+	}
+	if !s.unboundMu.TryLock() {
+		writeErr(w, http.StatusTooManyRequests, errors.New("another Unbound action is already running"))
+		return
+	}
+	defer s.unboundMu.Unlock()
+	pv, err := s.adoptEnv().CfgPreviewOf(r.Context(), req)
+	if err != nil {
+		cfgErr(w, err)
+		return
+	}
+	writeJSON(w, 200, pv)
+}
+
+// cfgApply validates the approval and records the operation, then runs it in the background and answers 202 with the record. 202 is the
+// start of the change, never its result: the manager polls the operation until it has an outcome. A repeated operation id answers with the
+// existing record and starts nothing.
+func (s *Server) cfgApply(w http.ResponseWriter, r *http.Request) {
+	req, ok := decodeCfgRequest(w, r)
+	if !ok {
+		return
+	}
+	env := s.adoptEnv()
+	// A replay of a known operation id is answered without the host lock: it only reads the record.
+	if old, err := env.CfgOperation(req.OperationID); err == nil {
+		writeJSON(w, 200, old)
+		return
+	}
+	if !s.unboundMu.TryLock() {
+		writeErr(w, http.StatusTooManyRequests, errors.New("another Unbound action is already running"))
+		return
+	}
+	op, existing, err := env.CfgBegin(r.Context(), req)
+	if err != nil {
+		s.unboundMu.Unlock()
+		cfgErr(w, err)
+		return
+	}
+	if existing || op.Terminal() {
+		s.unboundMu.Unlock()
+		writeJSON(w, 200, op)
+		return
+	}
+	go func() {
+		defer s.unboundMu.Unlock()
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		defer cancel()
+		_, _ = env.CfgRun(ctx, op.ID)
+	}()
+	writeJSON(w, http.StatusAccepted, op)
+}
+
+func (s *Server) cfgOperations(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, 200, map[string]any{"operations": s.adoptEnv().CfgOperations(50)})
+}
+
+func (s *Server) cfgOperation(w http.ResponseWriter, r *http.Request) {
+	op, err := s.adoptEnv().CfgOperation(r.PathValue("id"))
+	if err != nil {
+		cfgErr(w, err)
+		return
+	}
+	writeJSON(w, 200, op)
+}
+
+// RecoverUnboundOperations settles configuration operations that an earlier run of the agent left without an outcome. It looks at the host
+// and never repeats a mutation. The agent calls it once at startup.
+func (s *Server) RecoverUnboundOperations(ctx context.Context) {
+	if !s.unboundMu.TryLock() {
+		return
+	}
+	defer s.unboundMu.Unlock()
+	s.adoptEnv().RecoverOps(ctx)
+}
+
+// LockForTest and UnlockForTest let tests hold the host the way a running action does.
+func (s *Server) LockForTest() bool { return s.unboundMu.TryLock() }
+func (s *Server) UnlockForTest()    { s.unboundMu.Unlock() }

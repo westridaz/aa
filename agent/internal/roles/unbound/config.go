@@ -18,6 +18,9 @@ const (
 	Marker = "# Managed by adguard-admin-agent (R6.3 C2). Installed once on a fresh host; this release does not edit it afterwards."
 )
 
+// MarkerPrefix is common to the marker written at installation and the one written once the configuration lifecycle (R6.3 C4) has edited the file.
+const MarkerPrefix = "# Managed by adguard-admin-agent (R6.3 C2"
+
 // Packages is the exact set C0 showed is required for a working root trust anchor: unbound-anchor and dns-root-data are not optional.
 var Packages = []string{"unbound", "unbound-anchor", "dns-root-data"}
 
