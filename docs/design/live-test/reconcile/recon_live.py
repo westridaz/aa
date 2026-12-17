@@ -697,6 +697,7 @@ def cfg_common(h, target, expand_needed):
     ok(len(v["document"]["options"]) == 17, "the real agent lists all 17 catalog options")
     rev0 = v["document"]["revision"]
     ok(v["document"]["in_sync"], f"the real runtime and the files agree before any change: {v['document']['reasons']}")
+    list0 = hx("cd /etc/unbound && find . -type f ! -name zz-adguard-admin-adopted.conf ! -name 90-adguard-admin.conf | sort | xargs sha256sum")
     files0 = hx("cd /etc/unbound && find . -type f ! -name zz-adguard-admin-adopted.conf ! -name 90-adguard-admin.conf | sort | xargs sha256sum | sha256sum | cut -d' ' -f1")
     probe = Probe(int(port))
     try:
@@ -751,6 +752,9 @@ def cfg_common(h, target, expand_needed):
         ok(runtime("log-servfail") == "no", f"after the rollback the running process no longer has the last change: log-servfail={runtime('log-servfail')}")
     finally:
         res = probe.stop(f"the {target} configuration operations")
+    list1 = hx("cd /etc/unbound && find . -type f ! -name zz-adguard-admin-adopted.conf ! -name 90-adguard-admin.conf | sort | xargs sha256sum")
+    if list1 != list0:
+        print("   [diagnostic] operator-file listing before:\n" + list0 + "\n   [diagnostic] after:\n" + list1)
     ok(hx("cd /etc/unbound && find . -type f ! -name zz-adguard-admin-adopted.conf ! -name 90-adguard-admin.conf | sort | xargs sha256sum | sha256sum | cut -d' ' -f1") == files0,
        "no operator file changed during any operation")
     return port, rev0, res
@@ -788,7 +792,10 @@ def cfg_managed():
     ok(view(h)["managed"] is True and view(h)["phase"] == "ready", "a fresh AdGuard Admin installation is managed and Ready before C4 starts")
     port, rev0, res = cfg_common(h, "managed", False)
     # C2's own check stays truthful: the manager still says Ready, and the agent's own record matches the file it now owns
-    ok(drive() == "ready", "the installation reconciler agrees the managed file is as recorded (Ready)")
+    dv = drive()
+    if dv != "ready":
+        print("   [diagnostic] drive() returned", dv, "failing checks:", [(c.get("id"), c.get("detail")) for c in (view(h).get("checks") or []) if c.get("status") not in ("pass", "skip", None)][:6], "phase:", view(h).get("phase"))
+    ok(dv == "ready", "the installation reconciler agrees the managed file is as recorded (Ready)")
     pv, done = cfg_change(h, "managed cache back to defaults", {"msg-cache-size": "64m"})
     v = cview(h)
     ok(v["document"]["in_sync"], f"in sync: {v['document']['reasons']}")
