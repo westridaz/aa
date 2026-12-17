@@ -1,6 +1,6 @@
 name: R6.3 C3 live adoption of an existing Unbound (real Unbound, real systemd, disposable hosts)
 
-# Run by hand (workflow_dispatch) or on a change to this file. Everything happens on disposable runner VMs and QEMU guests; nothing
+# Run by hand (workflow_dispatch) or on a change to this file (a change to it also runs every job once). Everything happens on disposable runner VMs and QEMU guests; nothing
 # touches a TEST or production host and nothing is published. The tests are behind the `unboundlive` build tag so the normal suite,
 # which forbids skipped tests, never collects them. "native" is a runner VM (real kernel and systemd); "qemu" is a guest with its own
 # kernel and systemd that is REALLY rebooted; "reconcile" drives the real manager code against the real agent binary and a real
