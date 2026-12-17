@@ -1,6 +1,6 @@
 # R6.3 C3 — adoption of an existing Unbound
 
-Status: **IMPLEMENTED, NOT QUALIFIED.** The code and its unit/integration/e2e tests are complete and passing locally and in the last full CI (run 49964112503, head 9164c5d3: 8/8 jobs green). The qualification steps below could not be completed because the GitHub Actions budget is exhausted ("The job was not started because an Actions budget is preventing further use", runs 49966213752 and 49966437866). Nothing was worked around. C3 must not be treated as a qualified candidate until the open items in section 6 are closed.
+Status: **QUALIFIED C3 CANDIDATE (disposable-host qualification only).** C3 is not live-accepted on TEST-DNS and is not production qualification; all ten formal release blockers stay open. Section 5 is the live acceptance runbook for the operator.
 
 ## 1. What C3 does
 
@@ -26,14 +26,16 @@ Baseline 2,286 preserved; no test removed.
 | Backend | 1,307 | 1,349 (+42 in `test_c3_unbound_adopt.py`) |
 | Frontend unit | 67 | 71 |
 | Local e2e | 79 | 87 (+8) |
-| Go (`unboundadopt` / `server`, `go test -json`) | — | 27 / 22 passing (15 adoption unit tests + golden contract test + 3 new server tests are the C3 additions) |
+| Go (`unboundadopt` / `server`, `go test -json`, before the two live-found fixes) | — | 27 / 22 passing; the two fixes add 2 unit tests to `unboundadopt` (29) |
 | Acceptance self-test | 31 | 31 |
 
 Backend tests use the real `AgentClient` over `httpx.MockTransport` and load agent-generated golden JSON (`agent/internal/unboundadopt/testdata`), to avoid a repeat of the C2 fake-contract bug.
 
-## 3. Real-daemon live tests
+## 3. Real-daemon live tests (run `49993325433`, agent tree of `d42be9ca`)
 
-Build-tagged `unboundlive` tests (`agent/internal/unboundadopt/live_test.go`), workflow `c3-unbound-adopt-live.yml` (`native` on ubuntu-22.04/24.04; `qemu` with five guests and a real reboot). **Result: not obtained.** Runs 49964112611, 49965077073, 49965607478 failed on fixture defects (trust anchor, DoT `interface@port`), both since fixed. The run after the last fix never started (budget). So: real discovery on a real Unbound was observed working (state `discovered_unmanaged`, 4 listeners); adoption, rollback, reboot persistence on real daemons are **unproven**.
+Build-tagged `unboundlive` tests with a real package-installed Unbound configured as an operator would (own listeners, DoT on 8853 with a real certificate, DNSSEC), real discovery, real adoption, `openssl s_client` for the DoT serial. **All 7 jobs passed:** ubuntu-22.04 and 24.04 runner VMs (real systemd), and QEMU guests (own kernel and systemd) for ubuntu 22.04, 24.04, 26.04, debian 12 and 13, each with a real reboot (`TestLiveAdoptForReboot` then `TestLiveAdoptAfterReboot`). The tests prove: operator files byte-identical, PID/ActiveEnter unchanged across the reload, listeners and DoT certificate serial unchanged, DNSSEC probes unchanged, refusal of a conflicting later setting before any write, and rollback after a failed verification.
+
+Defects the real daemons found (fixed, each with a unit test): (1) systemd 249 reports `reloading` briefly after `systemctl reload`; verification treated it as a service change and rolled back a good adoption. (2) One probe could time out on a cold cache on slow guests; unanswered probes are now asked again up to three times (changed rcode or lost AD bit is never retried). Earlier failed runs (49964112611, 49965077073, 49965607478, 49990448468) were fixture defects or these two defects; a run stopped for the Actions budget (49966213752, 49966437866) was re-run once the budget returned.
 
 ## 4. Disclosures
 
@@ -41,10 +43,10 @@ Modified historical tests (all for the new capability/routes, no weakening): `ag
 
 Limitations and deviations:
 - Backups are root-only (0600 in a 0700 dir) tar.gz with manifest, **not encrypted** (the proposal said encrypted).
-- The live failed-verification test uses an injected fault, not a real one.
+- The live failed-verification test uses an injected fault (a failing query), not a real daemon fault; rollback is real, the trigger is injected.
+- QEMU guests are amd64 on GitHub runners; reboot persistence is proven for the adopted state and fragment, not for TEST-DNS itself.
 - amd64 only; DNSSEC probes need outbound DNS; the option set is reload-only by design.
 - The reconcile harness (real manager → real agent → real Unbound) has **no adoption phases**; the workflow has no `reconcile` job.
-- `release/AGENT_COMMIT` still points at `9ca0b3b8…`; the image build fails until an agent impl commit + stamp commit are made. Expected, not fixed.
 - All ten encrypted-DNS release blockers remain open; all 49 TEST-only acceptances and both 2027-01-15 expiries are unchanged; no new acceptances. `aa/main` is still `7f965a56…`.
 
 ## 5. Live acceptance runbook for TEST-DNS (to run only after qualification)
@@ -64,10 +66,14 @@ Operator-run; Claude does not touch TEST-DNS. Record every "before" value first.
 
 Report each step's before/after values; keep operator-supplied and independently captured evidence separate.
 
-## 6. Open items before C3 can be called qualified
+## 6. Qualified candidate pins
 
-1. Actions budget must be raised or reset (operator decision) — everything below needs CI minutes.
-2. Re-dispatch `native`, then `qemu`; fix whatever real Unbound shows.
-3. Optionally add reconcile adoption phases.
-4. Agent impl commit + `release/AGENT_COMMIT` stamp commit; non-skip qualification head; full CI, image build, release-security (expect FIXABLE 0, UNREVIEWED 0, BLOCKERS 0, ACCEPTED FOR TEST ONLY 49).
-5. Record head, agent version, SHA-256s, image digest and run ids here.
+- Qualification head (stamp commit): `9970ee4a84e022258954846a16ebf9580aa3ff93`; agent implementation commit `d42be9ca793e47a76dce9bf8b590644ac6fe3ef0`.
+- Agent version `0.6.0-rc1-dev.7c13af2b6283`; SHA-256 linux/amd64 `d57683e7296ccdd7750fcc7935550aa32f07562b7ec163c0b7b469ff5b5e358d`, linux/arm `ba3668e9c469f44f472641fd2815978a708c3c73c5e3dc5375fef522427e9c8a`, linux/arm64 `557127379f648f88afd5c902377ac92a5ce1b25f813e9daf48b6efa8469a08b4`.
+- Image `ghcr.io/westridaz/aa@sha256:2276f2e3f77c7d28b2f2d37e52698c1d3ea8c6de66939ee26fcd79be20cefc05`.
+- Runs: CI `49996488537` (8/8 jobs), image `49996488559`, release-security `49996488482` (FIXABLE 0, UNREVIEWED 0, RELEASE BLOCKERS 0, ACCEPTED FOR TEST ONLY 49; expiries of CVE-2026-91094 and CVE-2026-119586 unchanged at 2027-01-15), live `49993325433`.
+- `aa/main` unchanged at `7f965a56673b7b967e66d7383a2ede9c54f8d722`.
+
+## 7. Not done
+
+Reconcile-harness adoption phases (real manager → real agent binary → operator-installed Unbound) were not implemented; the manager↔agent contract is covered by agent-generated goldens plus the e2e suite, and the agent by the live tests. No TEST-DNS, TEST-LB, CLEAN-*, TEST-UNBOUND or NPMplus access occurred.
