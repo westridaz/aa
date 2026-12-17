@@ -1,6 +1,6 @@
 # R6.3 C3 — adoption of an existing Unbound
 
-Status: **QUALIFIED C3 CANDIDATE (disposable-host qualification only).** C3 is not live-accepted on TEST-DNS and is not production qualification; all ten formal release blockers stay open. Section 5 is the live acceptance runbook for the operator.
+Status: **QUALIFIED C3 CANDIDATE, second revision (disposable-host qualification only).** It answers the review of the first candidate: hash-only rollback record (section 8), real manager → real agent → real Unbound adoption tests (section 3), TEST-DNS runbook with ports 5335/8535 (section 5). Operator testing on TEST-DNS is limited to Part A of the runbook (read-only discovery and observe-only adoption) until the operator accepts section 8. All ten formal release blockers stay open.
 
 ## 1. What C3 does
 
@@ -19,30 +19,24 @@ Interfaces: agent `GET /v1/unbound/adopt`, `POST /v1/unbound/adopt/{preview,appl
 
 ## 2. Test evidence and counts
 
-Baseline 2,286 preserved; no test removed.
+Baseline 2,372 events (operator count from CI logs: 1,349 backend, 834 Go, 71 frontend unit, 87 browser e2e, 31 acceptance self-tests). No test was removed. Additions since: backend +3 (`test_c3_unbound_adopt.py` now 45: timeout reconciliation, unconfirmed outcome, refused connection); Go +8 in `unboundadopt` (key never copied, recovery from the record alone, own-fragment rollback with differences reported, change-induced operator edit caught, daemon state not an operator file, transient `reloading`, probe retry, cold resolver); frontend and e2e counts unchanged. CI's agent test job shows 840 `--- PASS` lines for the Go suite by my count; my method may differ from yours, so please reconcile the exact total from the CI logs of run `50063581281`.
 
-| Suite | Before | Now |
-|---|---|---|
-| Backend | 1,307 | 1,349 (+42 in `test_c3_unbound_adopt.py`) |
-| Frontend unit | 67 | 71 |
-| Local e2e | 79 | 87 (+8) |
-| Go (`unboundadopt` / `server`, `go test -json`, before the two live-found fixes) | — | 27 / 22 passing; the two fixes add 2 unit tests to `unboundadopt` (29) |
-| Acceptance self-test | 31 | 31 |
+Backend tests use the real `AgentClient` over `httpx.MockTransport` and agent-generated goldens, and **in addition** the real-stack harness of section 3.
 
-Backend tests use the real `AgentClient` over `httpx.MockTransport` and load agent-generated golden JSON (`agent/internal/unboundadopt/testdata`), to avoid a repeat of the C2 fake-contract bug.
+## 3. Real-daemon tests
 
-## 3. Real-daemon live tests (run `49993325433`, agent tree of `d42be9ca`)
+**Live agent tests** (build-tagged `unboundlive`; runs `50056638505`): real package-installed Unbound configured as an operator would, real discovery, adoption, rollback, injected-fault rollback, conflict refusal and QEMU reboot persistence, on ubuntu 22.04 and 24.04 runner VMs and ubuntu 22.04, 24.04, 26.04, debian 12 and 13 guests. The live test also scans the agent's state directory for key material (the fixture has real private keys).
 
-Build-tagged `unboundlive` tests with a real package-installed Unbound configured as an operator would (own listeners, DoT on 8853 with a real certificate (disposable fixture only; TEST-DNS uses 5335 and 8535), DNSSEC), real discovery, real adoption, `openssl s_client` for the DoT serial. **All 7 jobs passed:** ubuntu-22.04 and 24.04 runner VMs (real systemd), and QEMU guests (own kernel and systemd) for ubuntu 22.04, 24.04, 26.04, debian 12 and 13, each with a real reboot (`TestLiveAdoptForReboot` then `TestLiveAdoptAfterReboot`). The tests prove: operator files byte-identical, PID/ActiveEnter unchanged across the reload, listeners and DoT certificate serial unchanged, DNSSEC probes unchanged, refusal of a conflicting later setting before any write, and rollback after a failed verification.
+**Real manager → real agent → real Unbound** (`docs/design/live-test/reconcile/recon_live.py`, scenario `adopt`, job `reconcile` of `c3-unbound-adopt-live.yml`): the manager's real FastAPI app, database and PKI, driven in-process, talks over real mutual TLS to the real agent binary under systemd, which adopts an Unbound the operator installed by hand (plain DNS 5335, DoT 8535, real certificate and key). It covers discovery, observe-only adoption and release, conflict refusal, a stale approval rejected on the real wire (HTTP 409), fragment adoption with a real reload, the operator's PID, start time, files, DoT certificate serial and listeners unchanged, no key material in the agent state, drift reported and not repaired by the manager's reconcile hook, rollback, release with removal, re-adoption, and (QEMU) a real reboot with the new manager process recovering the adoption from its database. All 17 jobs of run `50056638505` passed (2 + 5 live, 2 + 5 reconcile, plus build).
 
-Defects the real daemons found (fixed, each with a unit test): (1) systemd 249 reports `reloading` briefly after `systemctl reload`; verification treated it as a service change and rolled back a good adoption. (2) One probe could time out on a cold cache on slow guests; unanswered probes are now asked again up to three times (changed rcode or lost AD bit is never retried). Earlier failed runs (49964112611, 49965077073, 49965607478, 49990448468) were fixture defects or these two defects; a run stopped for the Actions budget (49966213752, 49966437866) was re-run once the budget returned.
+The harness found three defects that mocks and goldens had not shown (each fixed, each with a regression test): (1) an apply on a slow host outlived the manager's request, so the manager recorded a refusal while the host had adopted; the manager now waits longer, and after a timeout asks the agent's status for the real outcome (never guessing, and never waiting on a refused connection); (2) Unbound's own `/var/lib/unbound/root.key` was counted as an operator file; (3) verification probes were too impatient on a cold, slow resolver (and a concurrent-probe attempt made it worse, so probes run one after another, stop asking after three misses in a row, and re-ask only unanswered probes within 90 s). Earlier failures of runs `50024265590` to `50052877411` were these defects, runner `apt upgrade` hangs (the adoption scenario now skips the full upgrade) and fixture bugs.
 
 ## 4. Disclosures
 
-Modified historical tests (all for the new capability/routes, no weakening): `agent/internal/server/server_test.go` capability list (now 7 entries); `backend/tests/test_c1_unbound.py::test_no_route_can_change_unbound_configuration` (five adopt routes allowed, `/adopt` removed from POST-tail check); `frontend/src/utils/unbound.test.js` (state-label keys, reserved-states comment).
+Modified historical tests (no weakening): in this revision `verifyBackupFile` and `TestACorruptBackupIsNotAccepted` (the record is a manifest, not a tar.gz), the backend `test_an_unreachable_agent_changes_nothing` (the agent now answers a status saying nothing is adopted) and a hard-coded backup file count replaced by the golden's. From the first candidate, all for the new capability/routes: `agent/internal/server/server_test.go` capability list (now 7 entries); `backend/tests/test_c1_unbound.py::test_no_route_can_change_unbound_configuration` (five adopt routes allowed, `/adopt` removed from POST-tail check); `frontend/src/utils/unbound.test.js` (state-label keys, reserved-states comment).
 
 Limitations and deviations:
-- Backups are root-only (0600 in a 0700 dir) tar.gz with manifest, **not encrypted** (the proposal said encrypted).
+- The rollback record is hash-only (section 8); the proposal's encrypted full backup is replaced by this design, which needs operator acceptance.
 - The live failed-verification test uses an injected fault (a failing query), not a real daemon fault; rollback is real, the trigger is injected.
 - QEMU guests are amd64 on GitHub runners; reboot persistence is proven for the adopted state and fragment, not for TEST-DNS itself.
 - amd64 only; DNSSEC probes need outbound DNS; the option set is reload-only by design.
@@ -72,14 +66,20 @@ Operator-run; Claude does not touch TEST-DNS. **Ports on TEST-DNS: plain Unbound
 
 Report each step's before/after values; keep operator-supplied and independently captured evidence separate.
 
-## 6. Qualified candidate pins
+## 6. Qualified candidate pins (second revision)
 
-- Qualification head (stamp commit): `9970ee4a84e022258954846a16ebf9580aa3ff93`; agent implementation commit `d42be9ca793e47a76dce9bf8b590644ac6fe3ef0`.
-- Agent version `0.6.0-rc1-dev.7c13af2b6283`; SHA-256 linux/amd64 `d57683e7296ccdd7750fcc7935550aa32f07562b7ec163c0b7b469ff5b5e358d`, linux/arm `ba3668e9c469f44f472641fd2815978a708c3c73c5e3dc5375fef522427e9c8a`, linux/arm64 `557127379f648f88afd5c902377ac92a5ce1b25f813e9daf48b6efa8469a08b4`.
-- Image `ghcr.io/westridaz/aa@sha256:2276f2e3f77c7d28b2f2d37e52698c1d3ea8c6de66939ee26fcd79be20cefc05`.
-- Runs: CI `49996488537` (8/8 jobs), image `49996488559`, release-security `49996488482` (FIXABLE 0, UNREVIEWED 0, RELEASE BLOCKERS 0, ACCEPTED FOR TEST ONLY 49; expiries of CVE-2026-91094 and CVE-2026-119586 unchanged at 2027-01-15), live `49993325433`.
-- `aa/main` unchanged at `7f965a56673b7b967e66d7383a2ede9c54f8d722`.
+- Qualification head (stamp commit): `a040461692d580582f2c4c6766a1e0787abd340d`; agent implementation commit `4eaecf4763111e0e3b1bf50376a9d198ae3b3f76` (agent tree `a185588e…`, identical to the tree the live run `50056638505` exercised).
+- Agent `0.6.0-rc1-dev.a185588ef537`; SHA-256 linux/amd64 `b0fa9b3851c90d28c7b685dfbd09dcc007abb4d2cf77833ca1ac2ecf9f924116`, linux/arm `05ff4d2ffba318d56305550f31e9ddc3996a212d7789d63dc8cbd36c7dda1145`, linux/arm64 `efa93a0e7ae4d9023d949cfa3ddcf4dafc002af193561053fc0f4f3231fada92`.
+- Image `ghcr.io/westridaz/aa@sha256:7da1c7d92ed2fb33ddaaacbc3a014ad042cc2bfd85495cd46398a5dfed12c9a8`.
+- Runs: CI `50063581281` (8/8), image `50063581283`, release-security `50063581314` (FIXABLE 0, UNREVIEWED 0, BLOCKERS 0, ACCEPTED FOR TEST ONLY 49; CVE expiries unchanged at 2027-01-15), live `50056638505`.
+- `aa/main` unchanged at `7f965a56673b7b967e66d7383a2ede9c54f8d722`. The first candidate (`9970ee4a`) is superseded.
 
 ## 7. Not done
 
-Reconcile-harness adoption phases (real manager → real agent binary → operator-installed Unbound) were not implemented; the manager↔agent contract is covered by agent-generated goldens plus the e2e suite, and the agent by the live tests. No TEST-DNS, TEST-LB, CLEAN-*, TEST-UNBOUND or NPMplus access occurred.
+The manager's browser UI is not part of the real-stack harness (it is covered by the browser e2e against a seeded database). No TEST-DNS, TEST-LB, CLEAN-*, TEST-UNBOUND or NPMplus access occurred.
+
+## 8. Rollback record design (replaces the encrypted full backup; needs operator acceptance)
+
+Adoption changes exactly one file, the agent's own fragment. The previous design copied `/etc/unbound` and `/var/lib/unbound` (including `local-ca.key` and `unbound.key`) into a tar.gz. That duplicated private keys for no recovery benefit, because the agent never changes those files. The rollback record (`<state>/adopt-backups/<id>/`, 0700, files 0600) holds only: `manifest.json` (path, type, mode, SHA-256 of every operator file under `/etc/unbound`, `/etc/systemd/system/unbound.service.d` and `/etc/default/unbound`; never contents) and `fragment.before` when a fragment existed (agent-written allow-listed options, never secret). `/var/lib/unbound` is excluded because Unbound rewrites its own state there.
+
+Uses: (1) verified at creation (read back, hash compared); (2) after a change, the operator files are re-hashed against it and any difference triggers rollback; (3) rollback and automatic recovery restore the fragment from it (tested with the separate last-known-good copy deleted), and report, but do not hide, an operator file that differs, because removing the agent's own fragment is safe regardless; (4) a corrupt record is refused. Consequence to accept: the record cannot restore an operator file, so it never claims to; an operator who wants their own backup of `/etc/unbound` makes it themselves. If you prefer an encrypted full backup anyway, say so and it will be designed separately (key management is the open problem).

@@ -153,3 +153,5 @@ Hardest because QUIC connections are bound to 4-tuples and clients may migrate.
 
 
 R6.3 C3 (adoption of an existing Unbound): QUALIFIED CANDIDATE on disposable hosts, head `9970ee4a84e022258954846a16ebf9580aa3ff93`, agent `0.6.0-rc1-dev.7c13af2b6283`, image `ghcr.io/westridaz/aa@sha256:2276f2e3f77c7d28b2f2d37e52698c1d3ea8c6de66939ee26fcd79be20cefc05`. See `encrypted-dns-r63-c3.md` for evidence, disclosures and the TEST-DNS live acceptance runbook. Live acceptance on TEST-DNS is pending operator execution. All ten production blockers remain open. C4–C8 not started.
+
+R6.3 C3 second revision (after the operator review): QUALIFIED CANDIDATE on disposable hosts, head `a040461692d580582f2c4c6766a1e0787abd340d`, agent `0.6.0-rc1-dev.a185588ef537`, image `ghcr.io/westridaz/aa@sha256:7da1c7d92ed2fb33ddaaacbc3a014ad042cc2bfd85495cd46398a5dfed12c9a8`. Hash-only rollback record, real manager→agent→Unbound adoption tests, TEST-DNS runbook corrected (5335/8535). Only runbook Part A (discovery, observe-only) is to be run on TEST-DNS. Supersedes `9970ee4a`. All ten production blockers remain open; C4–C8 not started.
