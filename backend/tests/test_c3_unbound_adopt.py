@@ -297,7 +297,7 @@ def test_an_approved_fragment_adoption_is_recorded_and_stays_unmanaged(client, a
     v = r.json()
     assert v["state"] == "adopted_fragment" and v["adopted"] is True and v["level"] == "fragment"
     assert v["approval"]["by"] == "admin-user" and v["record"]["fragment_sha256"] == golden("apply_result")["record"]["fragment_sha256"]
-    assert v["record"]["backup"]["files"] == 8 and v["result"]["problems"] == []
+    assert v["record"]["backup"]["files"] == golden("apply_result")["record"]["backup"]["files"] and v["result"]["problems"] == []
     body = [b for m, p, b in Wire.calls if p.endswith("/apply")][0]
     assert body["approved_by"] == "admin-user" and body["options"] == {"msg-cache-size": "64m", "hide-version": "yes"}
     cfg = cfg_of(session)

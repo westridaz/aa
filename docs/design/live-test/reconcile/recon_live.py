@@ -538,7 +538,10 @@ def adopt():
     r = apost(h, "apply", {"preview_hash": pv["preview_hash"]})
     ok(r.status_code == 200 and r.json()["state"] == "adopted_fragment", "adopted again")
     r = apost(h, "release", {"remove_fragment": True})
-    ok(r.status_code == 200 and not hx(f"test -e {FRAG} && echo yes || true") and asnap() == before, "release with removal leaves the operator's host untouched")
+    gone, a2 = not hx(f"test -e {FRAG} && echo yes || true"), asnap()
+    ok(r.status_code == 200 and gone and a2 == before,
+       f"release with removal leaves the operator's host untouched: http {r.status_code}, fragment gone {gone}, changed {[k for k in a2 if a2[k] != before[k]]}, "
+       f"state {r.json().get('state') if r.status_code == 200 else r.text[:300]}, result {(r.json().get('result') or {}).get('problems') if r.status_code == 200 else ''}")
 
     # --- leave it adopted for the reboot
     pv = fragment_apply(h, {"msg-cache-size": "64m", "hide-version": "yes"}, label="final ")
