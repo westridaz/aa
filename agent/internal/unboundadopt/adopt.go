@@ -84,7 +84,13 @@ func (e Env) saveRecord(r Record) error {
 
 func (e Env) hist(r *Record, action, result, detail string) {
 	r.History = append(r.History, HistoryEntry{At: e.now().UTC().Format(time.RFC3339), Action: action, Result: result, Detail: detail})
+	// the record keeps the newest entries only (the manager accepts at most 20); every configuration change adds one (R6.3 C4)
+	if len(r.History) > maxHistory {
+		r.History = append([]HistoryEntry(nil), r.History[len(r.History)-maxHistory:]...)
+	}
 }
+
+const maxHistory = 20
 
 // ---- runtime facts ------------------------------------------------------------------------------------------------------ //
 

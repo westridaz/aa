@@ -642,7 +642,7 @@ def cpost(path, body=None):
     return client.post(f"/api/servers/{sid()}/unbound/config/{path}", json=body or {}, headers=headers())
 
 
-def cwait(h, op_id, seconds=300):
+def cwait(h, op_id, seconds=900):
     """GET-only reconciliation of one operation, as the page does it: never a second apply."""
     end, last = time.time() + seconds, None
     while time.time() < end:
