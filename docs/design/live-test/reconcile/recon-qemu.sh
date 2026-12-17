@@ -36,7 +36,7 @@ boot; wait_ssh
 ssh_ 'cloud-init status --wait >/dev/null 2>&1 || true'
 scp -i $w/key -P 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR "$bin" tester@127.0.0.1:/tmp/adguard-admin-agent
 ssh_ 'sudo install -m 0755 /tmp/adguard-admin-agent /usr/local/bin/adguard-admin-agent'
-ssh_ 'sudo bash -s' < "$repo/docs/design/live-test/reconcile/recon-prep.sh"
+ssh_ "sudo RECON_SCENARIO=${RECON_SCENARIO:-install} bash -s" < "$repo/docs/design/live-test/reconcile/recon-prep.sh"
 echo "== guest: $(ssh_ '. /etc/os-release; echo $PRETTY_NAME; uname -r; ps -p 1 -o comm=' | tr '\n' ' ')"
 export RECON_DIR=$w/recon RECON_MODE=ssh RECON_SSH="ssh $SSHO tester@127.0.0.1" RECON_AGENT_PORT=18443 RECON_ENROLL_HOST=10.0.2.2
 cd "$repo/backend"; rc=0

@@ -4,7 +4,7 @@
 set -uo pipefail
 bin=$(readlink -f "$1"); repo=$PWD
 export RECON_DIR=${RUNNER_TEMP:-/tmp}/recon RECON_MODE=local RECON_AGENT_PORT=8443 RECON_ENROLL_HOST=127.0.0.1
-sudo bash "$repo/docs/design/live-test/reconcile/recon-prep.sh"
+sudo RECON_SCENARIO="${RECON_SCENARIO:-install}" bash "$repo/docs/design/live-test/reconcile/recon-prep.sh"
 sudo install -m 0755 "$bin" /usr/local/bin/adguard-admin-agent
 echo "== host: $(. /etc/os-release; echo "$PRETTY_NAME") $(uname -m), kernel $(uname -r), init $(ps -p 1 -o comm=)"
 cd "$repo/backend"; rc=0
