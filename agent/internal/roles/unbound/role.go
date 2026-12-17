@@ -20,6 +20,10 @@ type Role struct {
 	Env      Env
 	StateDir string
 
+	// Guard lets the agent keep this background pass away from a configuration change that is in flight (R6.3 C4): it returns a release
+	// function and true when the host is free. When it says false the pass is skipped, never reported as an error, and nothing is read or saved.
+	Guard func() (func(), bool)
+
 	mu       sync.Mutex
 	last     *Report
 	lastAt   time.Time
@@ -49,6 +53,19 @@ func (r *Role) remember(rep Report) {
 // Converge installs on a fresh host, or verifies what it installed. It never changes an installation that is ready.
 func (r *Role) Converge(ctx context.Context, spec any, _ string, report roles.Reporter) (roles.Outcome, error) {
 	s := spec.(*Spec)
+	if r.Guard != nil {
+		release, free := r.Guard()
+		if !free {
+			r.mu.Lock()
+			var ver string
+			if r.last != nil {
+				ver = r.last.Version
+			}
+			r.mu.Unlock()
+			return roles.Outcome{Version: ver, Enabled: true}, nil
+		}
+		defer release()
+	}
 	rec, err := LoadRecord(r.StateDir)
 	if err != nil {
 		return roles.Outcome{}, err

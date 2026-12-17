@@ -677,6 +677,15 @@ func (s *Server) mgmtCertDelete(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]bool{"removed": true})
 }
 
+// TryHoldUnbound is the agent's own background installation check asking whether the host is free of a discovery, an adoption change
+// or a configuration change. It never waits.
+func (s *Server) TryHoldUnbound() (func(), bool) {
+	if !s.unboundMu.TryLock() {
+		return nil, false
+	}
+	return s.unboundMu.Unlock, true
+}
+
 // unboundDiscovery is the read-only observation of an existing Unbound (R6.3 C1). It takes no input at all: no path, command or
 // option comes from the request. One discovery runs at a time; a second request while one is running is refused, so a client cannot
 // pile up work on the host.

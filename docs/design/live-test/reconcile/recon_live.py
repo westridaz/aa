@@ -737,6 +737,7 @@ def cfg_common(h, target, expand_needed):
         r = cpost("preview", {"set": {"cache-min-ttl": "45"}, "expand": ["cache-min-ttl"] if expand_needed else []})
         pv = r.json()["preview"]["response"]
         fsha = hx("sha256sum /etc/unbound/unbound.conf.d/*adguard-admin*.conf | sha256sum | cut -d' ' -f1")
+        had_op = hx("test -f /etc/unbound/unbound.conf.d/10-operator.conf && echo y || echo n") == "y"
         hx("echo '# edited by the operator after the preview' >> /etc/unbound/unbound.conf.d/10-operator.conf 2>/dev/null || echo '# edited by the operator after the preview' >> /etc/unbound/unbound.conf")
         time.sleep(1)
         r = cpost("apply", {"preview_hash": pv["preview_hash"]})
@@ -745,6 +746,8 @@ def cfg_common(h, target, expand_needed):
         ok(done is not None and done["outcome"] in ("stale", "refused"), f"a stale approval is not applied: HTTP {r.status_code}, outcome {done and done['outcome']}")
         ok(hx("sha256sum /etc/unbound/unbound.conf.d/*adguard-admin*.conf | sha256sum | cut -d' ' -f1") == fsha, "the stale approval wrote nothing")
         hx("sed -i '/edited by the operator after the preview/d' /etc/unbound/unbound.conf.d/10-operator.conf /etc/unbound/unbound.conf 2>/dev/null || true")
+        if not had_op:  # the harness created that file itself: leave the host as it was found
+            hx("rm -f /etc/unbound/unbound.conf.d/10-operator.conf")
         # an explicit rollback goes back one revision through the same transaction
         rev = cview(h)["document"]["revision"]
         pv, done = cfg_change(h, "explicit rollback", kind="rollback")
