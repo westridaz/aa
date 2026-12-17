@@ -35,16 +35,17 @@ const operatorConf = `server:
 
 // harness is an operator-managed Unbound in a temp directory, with a scripted unbound-checkconf and systemctl.
 type harness struct {
-	t         *testing.T
-	root      string
-	state     string
-	env       Env
-	pid       int
-	faultPID  bool // a reload that restarts the service
-	badAnswer bool // a signed name stops validating after the fragment
-	reloads   int
-	lb        bool
-	fake      *execx.Fake
+	t              *testing.T
+	root           string
+	state          string
+	env            Env
+	pid            int
+	faultPID       bool // a reload that restarts the service
+	reloadingShows int  // how many `systemctl show` answers say "reloading" after a reload (-1: forever)
+	badAnswer      bool // a signed name stops validating after the fragment
+	reloads        int
+	lb             bool
+	fake           *execx.Fake
 }
 
 func newHarness(t *testing.T) *harness {
@@ -152,7 +153,14 @@ func (h *harness) handle(name string, args []string) execx.Result {
 	case "systemctl":
 		switch args[0] {
 		case "show":
-			return execx.Result{Stdout: fmt.Sprintf("ActiveState=active\nMainPID=%d\nActiveEnterTimestamp=Wed 2026-12-16 10:00:00 UTC\n", h.pid)}
+			state := "active"
+			if h.reloads > 0 && h.reloadingShows != 0 {
+				state = "reloading"
+				if h.reloadingShows > 0 {
+					h.reloadingShows--
+				}
+			}
+			return execx.Result{Stdout: fmt.Sprintf("ActiveState="+state+"\nMainPID=%d\nActiveEnterTimestamp=Wed 2026-12-16 10:00:00 UTC\n", h.pid)}
 		case "reload":
 			h.reloads++
 			if h.faultPID && strings.Contains(h.read(FragmentPath), "server:") {
@@ -444,6 +452,21 @@ func TestAReloadThatRestartsTheServiceIsRolledBack(t *testing.T) {
 	}
 	if fmt.Sprint(op) != fmt.Sprint(operatorFiles(h)) {
 		t.Fatal("operator files changed")
+	}
+}
+
+func TestATransientReloadingStateIsNotAChangeButAStuckOneIs(t *testing.T) {
+	h := newHarness(t)
+	h.reloadingShows = 2
+	res, err := h.env.Apply(context.Background(), h.approve(t, h.fragReq(map[string]string{"msg-cache-size": "64m"})))
+	if err != nil || res.State != StateFragment || res.RolledBack {
+		t.Fatalf("a brief reloading state of the same process must pass: %v %+v", err, res)
+	}
+	h2 := newHarness(t)
+	h2.reloadingShows = 3 // longer than the 2-poll window, then the restored state answers active
+	res, err = h2.env.Apply(context.Background(), h2.approve(t, h2.fragReq(map[string]string{"msg-cache-size": "64m"})))
+	if err != nil || !res.RolledBack {
+		t.Fatalf("a service that stays in reloading must be rolled back: %v %+v", err, res)
 	}
 }
 

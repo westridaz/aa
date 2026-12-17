@@ -219,7 +219,9 @@ func (e Env) verify(ctx context.Context, b before, want map[string]string, ignor
 	polls := int(e.window() / e.poll())
 	for i := 0; ; i++ {
 		s := e.service(ctx)
-		if s.Active != "active" || s.PID != b.Svc.PID || s.Enter != b.Svc.Enter {
+		// systemd reports "reloading" for a moment after `systemctl reload` (seen on systemd 249); the same process in that state is not a change.
+		transient := s.Active == "reloading" && i < polls
+		if (s.Active != "active" && !transient) || s.PID != b.Svc.PID || s.Enter != b.Svc.Enter {
 			problems = append(problems, fmt.Sprintf("the service changed during the reload (state %s, PID %s, started %s)", s.Active, s.PID, s.Enter))
 			return problems
 		}
