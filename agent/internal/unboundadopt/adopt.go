@@ -109,13 +109,17 @@ func probeAddr(l unbounddisc.Listener) string {
 }
 
 func (e Env) probes(ctx context.Context, ls []unbounddisc.Listener) []probe {
+	return e.probesWithin(ctx, ls, 5*time.Second)
+}
+
+func (e Env) probesWithin(ctx context.Context, ls []unbounddisc.Listener, each time.Duration) []probe {
 	var out []probe
 	for _, l := range ls {
 		if l.Role != "plain" || (l.Proto != "udp" && l.Proto != "tcp") {
 			continue
 		}
 		for _, n := range probeNames {
-			qctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			qctx, cancel := context.WithTimeout(ctx, each)
 			r, err := e.query()(qctx, l.Proto, probeAddr(l), n, false)
 			cancel()
 			out = append(out, probe{Net: l.Proto, Addr: probeAddr(l), Name: n, RCode: r.RCode, AD: r.AD, OK: err == nil})
@@ -267,7 +271,7 @@ func (e Env) verify(ctx context.Context, b before, want map[string]string, ignor
 	bad := worse(b.Probes, e.probes(ctx, after.Listeners))
 	for try := 0; try < 3 && len(bad) > 0 && onlyNoAnswer(bad); try++ {
 		e.sleep(2 * e.poll())
-		bad = worse(b.Probes, e.probes(ctx, after.Listeners))
+		bad = worse(b.Probes, e.probesWithin(ctx, after.Listeners, 10*time.Second)) // a cold cache on a slow host: wait longer, not just again
 	}
 	problems = append(problems, bad...)
 	return problems

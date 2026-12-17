@@ -54,6 +54,8 @@ class Wire:
             code, msg = Wire.fail[key]
             if code == 0:
                 raise httpx.ConnectError("unreachable")
+            if code == -1:
+                raise httpx.ReadTimeout("no answer")
             return httpx.Response(code, json={"error": msg})
         if key == "GET /v1/info":
             return httpx.Response(200, json={"agent_version": "0.6.0-rc1-dev.x", "capabilities": CAPS})
@@ -496,9 +498,18 @@ def test_a_timeout_during_apply_is_reconciled_with_what_the_agent_says_happened(
 def test_a_timeout_whose_outcome_cannot_be_confirmed_claims_nothing(client, admin_headers, host, session):
     discovered(client, admin_headers, host)
     pv = preview(client, admin_headers, host).json()["preview"]["response"]
-    Wire.fail["POST /v1/unbound/adopt/apply"] = (0, "unreachable")
+    Wire.fail["POST /v1/unbound/adopt/apply"] = (-1, "no answer")
     Wire.fail["GET /v1/unbound/adopt"] = (0, "unreachable")
     r = client.post(url(host, "/apply"), json={"preview_hash": pv["preview_hash"]}, headers=admin_headers)
     assert r.status_code == 409 and "outcome could not be confirmed" in r.text
     assert cfg_of(session).state == "discovered_unmanaged"
     assert cfg_of(session).adoption["history"][-1]["result"] == "unknown"
+
+
+def test_a_refused_connection_is_not_waited_on(client, admin_headers, host, session, monkeypatch):
+    discovered(client, admin_headers, host)
+    pv = preview(client, admin_headers, host).json()["preview"]["response"]
+    Wire.fail["POST /v1/unbound/adopt/apply"] = (0, "refused")
+    monkeypatch.setattr(unbound_adopt, "OUTCOME_WAIT", 3600.0)   # would hang the request if the manager waited
+    r = client.post(url(host, "/apply"), json={"preview_hash": pv["preview_hash"]}, headers=admin_headers)
+    assert r.status_code == 409 and "refused" in r.text and not [1 for m, p in agent_calls() if m == "GET" and p.endswith("/adopt")][1:]

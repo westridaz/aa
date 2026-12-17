@@ -18,6 +18,7 @@ import logging
 import re
 from typing import Any
 
+import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlmodel import Session, select
 
@@ -252,6 +253,11 @@ async def preview(session: Session, server: Server, level: str, options: dict | 
     return view(session, server)
 
 
+def _may_have_run(exc: AgentError) -> bool:
+    """True when the request may have reached the agent (timeout, dropped connection). A refused or failed connection means it did not."""
+    return exc.status_code is None and not isinstance(exc.__cause__, (httpx.ConnectError, httpx.ConnectTimeout))
+
+
 async def _outcome(url: str, expect: set[str], preview_hash: str | None = None) -> dict | None:
     """The agent did not answer in time (or the connection dropped). It may still be working or may have finished, so the manager does not
     guess: it asks the agent's status until the agent says what the outcome was, and returns it in the shape of a result, or None."""
@@ -298,7 +304,7 @@ async def apply(session: Session, server: Server, preview_hash: str, actor: str)
             raw = await client.unbound_adopt("apply", body)
     except AgentError as exc:
         raw = None
-        if exc.status_code is None:
+        if _may_have_run(exc):
             raw = await _outcome(url, {"observed_only", "adopted_fragment"}, pv["preview_hash"])
             if raw is None:
                 _note(adoption, "apply", "unknown", actor, _detail(exc))
@@ -347,11 +353,11 @@ async def action(session: Session, server: Server, name: str, actor: str, *, rem
         async with AgentClient(url, timeout=APPLY_TIMEOUT) as client:
             raw = await client.unbound_adopt(name, {"remove_fragment": remove_fragment} if name == "release" else {})
     except AgentError as exc:
-        raw = await _outcome(url, {"rolled_back" if name == "rollback" else "released"}) if exc.status_code is None else None
+        raw = await _outcome(url, {"rolled_back" if name == "rollback" else "released"}) if _may_have_run(exc) else None
         if raw is None:
-            _note(adoption, name, "unknown" if exc.status_code is None else "refused", actor, _detail(exc))
+            _note(adoption, name, "unknown" if _may_have_run(exc) else "refused", actor, _detail(exc))
             _save(session, cfg, adoption)
-            if exc.status_code is None:
+            if _may_have_run(exc):
                 raise Invalid("The agent did not answer and its outcome could not be confirmed. Nothing is assumed: check the status on this page.")
             raise Invalid(f"The agent refused: {_detail(exc)}")
     res = _parse(Result, raw)

@@ -503,7 +503,7 @@ def adopt():
     pv = fragment_apply(h, {"msg-cache-size": "64m", "hide-version": "yes", "prefetch": "yes"}, {"prefetch": True}, "fresh ")
     r = apost(h, "apply", {"preview_hash": pv["preview_hash"]})
     body = r.json()
-    ok(r.status_code == 200 and body["state"] == "adopted_fragment" and not body["result"]["problems"], f"fragment adoption (real reload): {r.status_code} {body.get('state')} {body.get('result', {}).get('problems')}")
+    ok(r.status_code == 200 and body["state"] == "adopted_fragment" and not body["result"]["problems"], f"fragment adoption (real reload): {r.status_code} {body.get('state')} {(body.get('result') or {}).get('problems') or body.get('detail')}")
     after = asnap()
     ok(after == before, f"adoption did not change PID, start time, operator files, DoT certificate, listeners or resolver: {[k for k in after if after[k] != before[k]]}")
     ok(hx("unbound-checkconf -o msg-cache-size /etc/unbound/unbound.conf") == "67108864", "the real daemon's effective msg-cache-size is the approved one")
