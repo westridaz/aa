@@ -1,13 +1,10 @@
 package unboundadopt
 
 import (
-	"archive/tar"
-	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -40,10 +37,11 @@ type harness struct {
 	state          string
 	env            Env
 	pid            int
-	faultPID       bool // a reload that restarts the service
-	reloadingShows int  // how many `systemctl show` answers say "reloading" after a reload (-1: forever)
-	timeouts       int  // that many probe queries time out after a reload, then answer (-1: always)
-	badAnswer      bool // a signed name stops validating after the fragment
+	faultPID       bool   // a reload that restarts the service
+	reloadingShows int    // how many `systemctl show` answers say "reloading" after a reload (-1: forever)
+	timeouts       int    // that many probe queries time out after a reload, then answer (-1: always)
+	touchOnReload  string // a file a reload (wrongly) rewrites
+	badAnswer      bool   // a signed name stops validating after the fragment
 	reloads        int
 	lb             bool
 	fake           *execx.Fake
@@ -164,6 +162,9 @@ func (h *harness) handle(name string, args []string) execx.Result {
 			return execx.Result{Stdout: fmt.Sprintf("ActiveState="+state+"\nMainPID=%d\nActiveEnterTimestamp=Wed 2026-12-16 10:00:00 UTC\n", h.pid)}
 		case "reload":
 			h.reloads++
+			if h.touchOnReload != "" && h.reloads == 1 {
+				h.write(h.touchOnReload, "TOUCHED")
+			}
 			if h.faultPID && strings.Contains(h.read(FragmentPath), "server:") {
 				h.pid++
 			}
@@ -332,30 +333,21 @@ func TestApplyKeepsEveryOperatorFileByteForByteAndReloadsOnce(t *testing.T) {
 }
 
 func verifyBackupFile(path string) error {
-	f, err := os.Open(path)
+	b, err := os.ReadFile(path)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-	gz, err := gzip.NewReader(f)
-	if err != nil {
+	var m manifest
+	if err := json.Unmarshal(b, &m); err != nil {
 		return err
 	}
-	tr := tar.NewReader(gz)
 	seen := map[string]bool{}
-	for {
-		h, err := tr.Next()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return err
-		}
-		seen[h.Name] = true
+	for _, x := range m.Entries {
+		seen[x.Path] = true
 	}
-	for _, want := range []string{"etc/unbound/unbound.conf", "etc/unbound/unbound.conf.d/10-operator.conf", "etc/unbound/certs/dot.pem", "var/lib/unbound/root.key"} {
+	for _, want := range []string{"/etc/unbound/unbound.conf", "/etc/unbound/unbound.conf.d/10-operator.conf", "/etc/unbound/certs/dot.pem", "/var/lib/unbound/root.key"} {
 		if !seen[want] {
-			return fmt.Errorf("backup lacks %s", want)
+			return fmt.Errorf("the rollback record lacks %s", want)
 		}
 	}
 	return nil
@@ -594,14 +586,17 @@ func TestAdoptingTwiceIsRefused(t *testing.T) {
 
 func TestACorruptBackupIsNotAccepted(t *testing.T) {
 	h := newHarness(t)
-	info, err := h.env.makeBackup("t1")
+	info, err := h.env.makeBackup("t1", []byte("server:\n    prefetch: yes\n"), true)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyBackup(info.Path, info.SHA256); err != nil {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(info.Path)
 	b[len(b)/2] ^= 0xff
 	_ = os.WriteFile(info.Path, b, 0o600)
-	if err := verifyBackup(info.Path, info.SHA256, nil); err == nil {
+	if err := verifyBackup(info.Path, info.SHA256); err == nil {
 		t.Fatal("a corrupt archive verified")
 	}
 }
@@ -655,5 +650,86 @@ func TestContractGoldens(t *testing.T) {
 		if string(want) != norm(v) {
 			t.Fatalf("%s differs from the contract document; if the change is intended, regenerate with UPDATE_GOLDEN=1 and update the manager side", name)
 		}
+	}
+}
+
+// The rollback record never holds operator file content: a private key on the host must not be copied anywhere under the state directory.
+func TestTheRollbackRecordNeverCopiesAPrivateKey(t *testing.T) {
+	h := newHarness(t)
+	const secret = "-----BEGIN PRIVATE KEY-----\nSECRET-MARKER-7f3a\n-----END PRIVATE KEY-----\n"
+	h.write("/etc/unbound/certs/local-ca.key", secret)
+	h.write("/etc/unbound/certs/unbound.key", secret)
+	req := h.approve(t, h.fragReq(map[string]string{"msg-cache-size": "64m"}))
+	res, err := h.env.Apply(context.Background(), req)
+	if err != nil || res.State != StateFragment {
+		t.Fatalf("%v %+v", err, res)
+	}
+	if _, err := h.env.Release(context.Background(), Request{RemoveFragment: true}); err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	_ = filepath.WalkDir(h.state, func(p string, d os.DirEntry, err error) error {
+		if err == nil && d.Type().IsRegular() {
+			n++
+			b, _ := os.ReadFile(p)
+			if strings.Contains(string(b), "SECRET-MARKER") {
+				t.Errorf("key material found in %s", p)
+			}
+		}
+		return nil
+	})
+	if n == 0 {
+		t.Fatal("nothing was written under the state directory")
+	}
+	b, _ := os.ReadFile(res.Backup.Path)
+	if !strings.Contains(string(b), "/etc/unbound/certs/local-ca.key") || strings.Contains(string(b), "SECRET") {
+		t.Fatal("the manifest must list the key by path and hash only")
+	}
+}
+
+func TestRecoveryFromTheRollbackRecord(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t)
+	op := operatorFiles(h)
+	res, err := h.env.Apply(ctx, h.approve(t, h.fragReq(map[string]string{"msg-cache-size": "64m"})))
+	if err != nil || res.State != StateFragment {
+		t.Fatalf("%v %+v", err, res)
+	}
+	// the last-known-good copy is gone: recovery must work from the record alone
+	_ = os.Remove(h.env.lkgPath())
+	rb, err := h.env.Rollback(ctx, Request{})
+	if err != nil || !rb.RolledBack || h.read(FragmentPath) != "<missing>" {
+		t.Fatalf("%v %+v fragment %q", err, rb, h.read(FragmentPath))
+	}
+	if fmt.Sprint(op) != fmt.Sprint(operatorFiles(h)) {
+		t.Fatal("operator files changed")
+	}
+}
+
+func TestRollbackRemovesOnlyTheFragmentAndReportsAnOperatorFileThatDiffers(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t)
+	if _, err := h.env.Apply(ctx, h.approve(t, h.fragReq(map[string]string{"msg-cache-size": "64m"}))); err != nil {
+		t.Fatal(err)
+	}
+	h.write("/etc/unbound/unbound.conf.d/20-added-later.conf", "server:\n    verbosity: 1\n")
+	rb, err := h.env.Rollback(ctx, Request{})
+	if err != nil || !rb.RolledBack || h.read(FragmentPath) != "<missing>" {
+		t.Fatalf("%v %+v", err, rb)
+	}
+	if len(rb.Problems) != 1 || !strings.Contains(rb.Problems[0], "20-added-later.conf is new") {
+		t.Fatalf("the difference must be reported: %+v", rb.Problems)
+	}
+	if h.read("/etc/unbound/unbound.conf.d/20-added-later.conf") == "<missing>" {
+		t.Fatal("an operator file was removed")
+	}
+}
+
+func TestAnOperatorFileChangedByTheChangeItselfIsCaught(t *testing.T) {
+	h := newHarness(t)
+	h.touchOnReload = "/var/lib/unbound/root.key"
+	res, err := h.env.Apply(context.Background(), h.approve(t, h.fragReq(map[string]string{"msg-cache-size": "64m"})))
+	if err != nil || !res.RolledBack || h.read(FragmentPath) != "<missing>" || !strings.Contains(strings.Join(res.Problems, " "), "differ from the rollback record") {
+		t.Fatalf("%v %+v", err, res)
 	}
 }

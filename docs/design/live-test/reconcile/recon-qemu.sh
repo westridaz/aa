@@ -40,7 +40,9 @@ ssh_ 'sudo bash -s' < "$repo/docs/design/live-test/reconcile/recon-prep.sh"
 echo "== guest: $(ssh_ '. /etc/os-release; echo $PRETTY_NAME; uname -r; ps -p 1 -o comm=' | tr '\n' ' ')"
 export RECON_DIR=$w/recon RECON_MODE=ssh RECON_SSH="ssh $SSHO tester@127.0.0.1" RECON_AGENT_PORT=18443 RECON_ENROLL_HOST=10.0.2.2
 cd "$repo/backend"; rc=0
-for ph in setup install reconcile recover agent-restart negative reconcile; do
+phases="setup install reconcile recover agent-restart negative reconcile"
+[ "${RECON_SCENARIO:-install}" = adopt ] && phases="setup adopt-fixture adopt"   # R6.3 C3: the operator's own Unbound is adopted, nothing is installed by the agent
+for ph in $phases; do
   echo "=================== $ph"
   timeout -k 30 1500 python3 "$repo/docs/design/live-test/reconcile/recon_live.py" "$ph" || rc=1
   [ "$ph" = setup ] && [ "$rc" = 1 ] && break
@@ -49,6 +51,7 @@ echo "================= reboot the guest for real"
 ssh_ "sudo systemctl reboot" || true
 sleep 25; wait_ssh
 echo "================= after-reboot"
-timeout -k 30 1500 python3 "$repo/docs/design/live-test/reconcile/recon_live.py" after-reboot || rc=1
+lastph=after-reboot; [ "${RECON_SCENARIO:-install}" = adopt ] && lastph=adopt-after-reboot
+timeout -k 30 1500 python3 "$repo/docs/design/live-test/reconcile/recon_live.py" $lastph || rc=1
 ssh_ "sudo shutdown -h now" || true
 exit $rc

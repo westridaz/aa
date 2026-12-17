@@ -11,6 +11,7 @@ PUT answered with a full status, a contract the agent never had. This driver use
 
 Each invocation is one phase and one NEW manager process (so a manager restart is part of every phase); the database, CA and keys
 persist in RECON_DIR.  Phases:  setup | install | reconcile | recover | agent-restart | negative | after-reboot
+          adopt-fixture | adopt | adopt-after-reboot   (R6.3 C3: adoption of an Unbound the OPERATOR installed; no installation by the agent)
 
 Environment: RECON_DIR, RECON_MODE=local|ssh, RECON_SSH (ssh command prefix, ssh mode), RECON_AGENT_PORT (the port the manager uses),
 RECON_ENROLL_HOST (how the host reaches this process during enrollment). Run from the backend directory. Run only on disposable hosts.
@@ -378,9 +379,203 @@ def after_reboot():
     ok(v["managed"] is True and v["phase"] == "ready" and not ops(h), "Managed, Ready, and no active operation")
 
 
+# ------------------------------------------------------------------------------------------------------------------------------ R6.3 C3 adoption
+OPCONF = """# The operator's own configuration. AdGuard Admin never edits this file.
+server:
+    interface: 127.0.0.1
+    interface: ::1
+    interface: 127.0.0.1@8535
+    interface: ::1@8535
+    port: 5335
+    tls-port: 8535
+    tls-service-key: "/etc/unbound/local-dot.key"
+    tls-service-pem: "/etc/unbound/local-dot.pem"
+    do-ip6: yes
+    num-threads: 1
+    prefetch: no
+    hide-identity: yes
+    verbosity: 1
+    access-control: 127.0.0.0/8 allow
+    access-control: ::1/128 allow
+"""
+FRAG = "/etc/unbound/unbound.conf.d/zz-adguard-admin-adopted.conf"
+
+
+def adopt_fixture():
+    """The operator installs and configures Unbound by hand, exactly as on TEST-DNS (plain DNS on 5335, DoT on 8535). No agent involved."""
+    hx("""export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
+apt-get install -y -q -o DPkg::Lock::Timeout=300 --no-install-recommends unbound unbound-anchor dns-root-data openssl ca-certificates >/dev/null
+systemctl stop unbound || true""", timeout=900)
+    hx("cat > /etc/unbound/unbound.conf.d/10-operator.conf <<'U'\n" + OPCONF + "U")
+    hx("""cd /etc/unbound && openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout local-dot.key -out local-dot.pem -subj /CN=operator-dot -days 30 -addext "subjectAltName=IP:127.0.0.1" 2>/dev/null
+chown root:unbound local-dot.key && chmod 0640 local-dot.key && chmod 0644 local-dot.pem
+mkdir -p /var/lib/unbound && cp /usr/share/dns/root.key /var/lib/unbound/root.key && chown -R unbound:unbound /var/lib/unbound
+unbound-checkconf >/dev/null && systemctl enable unbound >/dev/null 2>&1; systemctl restart unbound; sleep 2""")
+    ok(hx("systemctl is-active unbound") == "active", "the operator's own Unbound is running")
+    save(boot_id=hx("cat /proc/sys/kernel/random/boot_id"), adopt_before=asnap())
+
+
+def asnap():
+    """Everything adoption must not change (the agent's own fragment is excluded from the file tree)."""
+    return {
+        "service": hx("systemctl show unbound -p MainPID -p ActiveEnterTimestamp | tr '\\n' ' '"),
+        "tree": hx("cd /etc/unbound && find . -type f ! -name zz-adguard-admin-adopted.conf | sort | xargs sha256sum | sha256sum | cut -d' ' -f1"),
+        "dot_serial": hx("echo | openssl s_client -connect 127.0.0.1:8535 -servername x 2>/dev/null | openssl x509 -noout -serial"),
+        "listeners": hx("ss -H -lntup | grep unbound | awk '{print $1, $5}' | sort | tr '\\n' ';'"),
+        "resolv": hx("sha256sum /etc/resolv.conf | cut -d' ' -f1"),
+        "dpkg_log": hx("wc -c < /var/log/dpkg.log"),
+    }
+
+
+def aview(h):
+    return client.get(f"/api/servers/{sid()}/unbound/adopt", headers=h).json()
+
+
+def apost(h, path, body=None):
+    time.sleep(3.2)   # the manager's discovery throttle
+    return client.post(f"/api/servers/{sid()}/unbound/adopt/{path}", json=body or {}, headers=h)
+
+
+def agent_adopt_status():
+    async def go():
+        async with AgentClient(f"https://127.0.0.1:{PORT}") as c:
+            return await c.unbound_adopt("status")
+    return asyncio.run(go())
+
+
+def mgr_poll():
+    from app import unbound_adopt as ua
+    with Session(engine) as s:
+        asyncio.run(ua.poll(s, s.get(Server, sid())))
+
+
+def db_state():
+    with __import__("sqlite3").connect(D / "manager.db") as c:
+        return c.execute("select state, managed from unboundconfig").fetchone()
+
+
+def fragment_apply(h, opts, override=None, label=""):
+    r = apost(h, "preview", {"level": "fragment", "options": opts, "override": override or {}})
+    ok(r.status_code == 200, f"{label}preview accepted by the real agent through the real manager: {r.status_code} {r.text[:200]}")
+    pv = r.json()["preview"]["response"]
+    return pv
+
+
+def adopt():
+    h = headers()
+    before = state()["adopt_before"]
+    ok(agent_adopt_status()["state"] == "none", "the real agent reports nothing adopted yet")
+    # --- discovery through the real manager and real agent
+    r = client.post(f"/api/servers/{sid()}/unbound/discover", headers=h)
+    ok(r.status_code == 200, f"manager discovery of the operator's Unbound: {r.status_code}")
+    v = aview(h)
+    ok(v["state"] == "discovered_unmanaged" and v["available"] and v["capability"]["listed"], f"discovered, unmanaged, adoption available: {v['state']} {v['refusal']}")
+    ok(asnap() == before, "discovery changed nothing on the host")
+
+    # --- observe-only adoption
+    r = apost(h, "preview", {"level": "observe"})
+    ok(r.status_code == 200 and r.json()["preview"]["response"]["refusals"] == [], f"observe preview: {r.status_code}")
+    ph = r.json()["preview"]["response"]["preview_hash"]
+    ok(not hx(f"test -e {FRAG} && echo yes || true"), "the preview wrote no fragment")
+    r = apost(h, "apply", {"preview_hash": ph})
+    ok(r.status_code == 200 and r.json()["state"] == "observed_only", f"observe-only adoption: {r.status_code} {r.json().get('state')}")
+    ok(asnap() == before and not hx(f"test -e {FRAG} && echo yes || true"), "observe-only adoption wrote nothing on the host (PID, tree, DoT certificate, listeners identical)")
+    ok(agent_adopt_status()["state"] == "observed_only" and db_state() == ("observed_only", 0), f"agent and manager database agree: {db_state()}")
+    rec_path = r.json()["record"]["backup"]["path"]
+    ok(rec_path == "", "observe-only took no rollback record because it changes nothing")
+    r = apost(h, "release", {})
+    ok(r.status_code == 200 and r.json()["state"] == "discovered_unmanaged", "observe-only release returns the host to discovered_unmanaged")
+
+    # --- fragment adoption: preview, conflict, stale approval
+    pv = fragment_apply(h, {"msg-cache-size": "64m", "hide-version": "yes", "prefetch": "yes"}, label="conflicting ")
+    ok(any(x for x in pv["refusals"]) , f"prefetch conflicts with the operator's value and blocks without an override: {pv['refusals']}")
+    pv = fragment_apply(h, {"msg-cache-size": "64m", "hide-version": "yes", "prefetch": "yes"}, {"prefetch": True}, "approved-override ")
+    ok(pv["refusals"] == [] and "msg-cache-size: 64m" in pv["fragment"], "the exact fragment is shown")
+    ok(asnap() == before and not hx(f"test -e {FRAG} && echo yes || true"), "the preview wrote nothing")
+    orig = hx("cat /etc/unbound/unbound.conf.d/10-operator.conf | base64 -w0")
+    hx("echo '    # edited by the operator after the preview' >> /etc/unbound/unbound.conf.d/10-operator.conf")
+    r = apost(h, "apply", {"preview_hash": pv["preview_hash"]})
+    ok(r.status_code == 409, f"a stale approval is rejected over the real wire: {r.status_code}")
+    ok(not hx(f"test -e {FRAG} && echo yes || true"), "the stale approval wrote no fragment")
+    hx(f"echo {orig} | base64 -d > /etc/unbound/unbound.conf.d/10-operator.conf")
+    ok(asnap()["tree"] == before["tree"], "the operator file was put back byte for byte")
+
+    pv = fragment_apply(h, {"msg-cache-size": "64m", "hide-version": "yes", "prefetch": "yes"}, {"prefetch": True}, "fresh ")
+    r = apost(h, "apply", {"preview_hash": pv["preview_hash"]})
+    body = r.json()
+    ok(r.status_code == 200 and body["state"] == "adopted_fragment" and not body["result"]["problems"], f"fragment adoption (real reload): {r.status_code} {body.get('state')} {body.get('result', {}).get('problems')}")
+    after = asnap()
+    ok(after == before, f"adoption did not change PID, start time, operator files, DoT certificate, listeners or resolver: {[k for k in after if after[k] != before[k]]}")
+    ok(hx("unbound-checkconf -o msg-cache-size /etc/unbound/unbound.conf") == "67108864", "the real daemon's effective msg-cache-size is the approved one")
+    ok(hx(f"stat -c %a {FRAG}") == "644" and "Managed by AdGuard Admin" in hx(f"head -1 {FRAG}"), "the single fragment is agent-owned and marked")
+    ok(db_state() == ("adopted_fragment", 0), f"manager state is adopted_fragment and managed stays false: {db_state()}")
+    rb_path = body["record"]["backup"]["path"]
+    state_root = rb_path.rsplit("/adopt-backups/", 1)[0]
+    ok(hx(f"test -f {rb_path} && stat -c %a {rb_path}") == "600", "the rollback record exists, root-only")
+    ok(hx(f"grep -rl 'PRIVATE KEY' {state_root} 2>/dev/null || true") == "", "no private key material under the agent's unbound state")
+    ok(hx(f"grep -c 'local-dot.key' {rb_path}") != "0" and hx(f"grep -c 'BEGIN' {rb_path} || true") == "0", "the record lists the operator's key by path and hash only")
+    ok(bool(hx("grep -l 'PRIVATE KEY' /etc/unbound/local-dot.key")), "the operator's own key is still where it was")
+
+    # --- the manager's reconcile hook reports drift and repairs nothing
+    frag_good = hx(f"base64 -w0 {FRAG}")
+    hx(f"echo '    verbosity: 3' >> {FRAG}")
+    mgr_poll()
+    ok(aview(h)["status"]["state"] == "drifted", f"drift is reported: {aview(h)['status']}")
+    ok(hx(f"grep -c 'verbosity: 3' {FRAG}") == "1", "the manager did not repair the drift")
+    hx(f"echo {frag_good} | base64 -d > {FRAG}")
+    mgr_poll()
+    ok(aview(h)["status"]["state"] == "adopted_fragment", "status returns to adopted_fragment when the fragment is as written")
+
+    # --- rollback to the operator's own state
+    r = apost(h, "rollback")
+    ok(r.status_code == 200 and r.json()["state"] == "discovered_unmanaged", f"rollback: {r.status_code}")
+    ok(not hx(f"test -e {FRAG} && echo yes || true"), "the fragment is gone")
+    ok(asnap() == before, "after rollback the host is exactly the operator's (PID, files, certificate, listeners)")
+    ok(hx("unbound-checkconf -o msg-cache-size /etc/unbound/unbound.conf") != "67108864", "the fragment's value is no longer in force")
+
+    # --- adopt again, release and remove
+    pv = fragment_apply(h, {"msg-cache-size": "32m"}, label="second ")
+    r = apost(h, "apply", {"preview_hash": pv["preview_hash"]})
+    ok(r.status_code == 200 and r.json()["state"] == "adopted_fragment", "adopted again")
+    r = apost(h, "release", {"remove_fragment": True})
+    ok(r.status_code == 200 and not hx(f"test -e {FRAG} && echo yes || true") and asnap() == before, "release with removal leaves the operator's host untouched")
+
+    # --- leave it adopted for the reboot
+    pv = fragment_apply(h, {"msg-cache-size": "64m", "hide-version": "yes"}, label="final ")
+    r = apost(h, "apply", {"preview_hash": pv["preview_hash"]})
+    ok(r.status_code == 200 and r.json()["state"] == "adopted_fragment", "left adopted at the fragment level")
+    ok(asnap() == before, "final adoption changed nothing of the operator's")
+    save(adopt_final=asnap(), adopt_fragment_sha=hx(f"sha256sum {FRAG} | cut -d' ' -f1"), boot_id=hx("cat /proc/sys/kernel/random/boot_id"))
+
+
+def adopt_after_reboot():
+    h = headers()
+    s0 = state()
+    now = hx("cat /proc/sys/kernel/random/boot_id")
+    ok(now != s0["boot_id"], f"the host really rebooted: {s0['boot_id'][:8]} -> {now[:8]}")
+    end = time.time() + 240
+    while time.time() < end and hx("systemctl is-active unbound || true") != "active":
+        time.sleep(3)
+    ok(hx("systemctl is-active unbound") == "active", "the operator's Unbound is active after the reboot")
+    ok(db_state() == ("adopted_fragment", 0), f"the new manager process finds the adoption in its database alone: {db_state()}")
+    time.sleep(5)
+    mgr_poll()
+    v = aview(h)
+    ok(v["status"]["state"] == "adopted_fragment", f"agent and manager agree after the reboot: {v['status']}")
+    ok(hx(f"sha256sum {FRAG} | cut -d' ' -f1") == s0["adopt_fragment_sha"], "the fragment survived the reboot unchanged")
+    a = asnap()
+    ok(a["tree"] == s0["adopt_final"]["tree"] and a["dot_serial"] == s0["adopt_final"]["dot_serial"], "operator files and the DoT certificate are unchanged across the reboot")
+    ok(hx("unbound-checkconf -o msg-cache-size /etc/unbound/unbound.conf") == "67108864", "the adopted option is in force after the reboot")
+    ok(a["dpkg_log"] == s0["adopt_final"]["dpkg_log"], "no package operation happened")
+    r = apost(h, "release", {"remove_fragment": True})
+    ok(r.status_code == 200 and not hx(f"test -e {FRAG} && echo yes || true"), "release with removal after the reboot")
+
+
+
 try:
     {"setup": setup, "install": install, "reconcile": reconcile, "recover": recover, "agent-restart": agent_restart,
-     "negative": negative, "after-reboot": after_reboot}[PHASE]()
+     "negative": negative, "after-reboot": after_reboot, "adopt-fixture": adopt_fixture, "adopt": adopt,
+     "adopt-after-reboot": adopt_after_reboot}[PHASE]()
 except SystemExit:
     raise
 except Exception as exc:  # noqa: BLE001

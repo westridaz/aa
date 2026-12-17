@@ -2402,7 +2402,7 @@ export default {
   'The agent cannot be reached. The last facts it reported stay visible with their time; nothing is assumed about the host until it answers.': 'De agent is niet bereikbaar. De laatst gemelde gegevens blijven zichtbaar met hun tijdstip; er wordt niets over de host aangenomen totdat hij antwoordt.',
 
   // R6.3 C3: adoption of an existing Unbound
-  'A backup of the configuration is taken first. If anything is wrong after the reload, the change is undone automatically.': 'Eerst wordt een back-up van de configuratie gemaakt. Gaat er na het herladen iets mis, dan wordt de wijziging automatisch ongedaan gemaakt.',
+  'A rollback record is taken first: the fingerprints of your files, never their contents or keys. If anything is wrong after the reload, the change is undone automatically.': 'Eerst wordt een terugdraai-record gemaakt: de vingerafdrukken van je bestanden, nooit de inhoud of sleutels. Gaat er na het herladen iets mis, dan wordt de wijziging automatisch ongedaan gemaakt.',
   'Adopt this Unbound': 'Deze Unbound overnemen',
   'Adopted Unbound': 'Overgenomen Unbound',
   'Adopted by': 'Overgenomen door',
@@ -2414,7 +2414,8 @@ export default {
   'Applied with a reload. No restart: the process, its listeners and its certificates stay as they are.': 'Toegepast met een herlaadactie. Geen herstart: het proces, de luisterpoorten en de certificaten blijven zoals ze zijn.',
   'Approve and adopt': 'Goedkeuren en overnemen',
   'Approve and record': 'Goedkeuren en vastleggen',
-  'Backup before the change': 'Back-up vóór de wijziging',
+  'Rollback record before the change': 'Terugdraai-record vóór de wijziging',
+  'files fingerprinted': 'bestanden vastgelegd',
   'Cannot be adopted as it is': 'Kan zo niet worden overgenomen',
   'Conflicts with the operator': 'Botst met de beheerder',
   'Discovery looks at the host and changes nothing: no package, configuration, certificate, service, resolver or AdGuard Home setting is touched, and nothing is adopted or managed. Adopting an existing Unbound is optional and separate (below); configuration editing is not available in this release.': 'Ontdekking kijkt alleen naar de host en wijzigt niets: er wordt geen pakket, configuratie, certificaat, service, resolver of AdGuard Home-instelling aangeraakt en niets wordt overgenomen of beheerd. Een bestaande Unbound overnemen is optioneel en staat los hiervan (hieronder); configuratie bewerken is in deze versie niet beschikbaar.',

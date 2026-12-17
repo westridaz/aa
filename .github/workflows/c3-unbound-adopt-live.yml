@@ -3,12 +3,12 @@ name: R6.3 C3 live adoption of an existing Unbound (real Unbound, real systemd, 
 # Run by hand (workflow_dispatch) or on a change to this file (a change to it also runs every job once). Everything happens on disposable runner VMs and QEMU guests; nothing
 # touches a TEST or production host and nothing is published. The tests are behind the `unboundlive` build tag so the normal suite,
 # which forbids skipped tests, never collects them. "native" is a runner VM (real kernel and systemd); "qemu" is a guest with its own
-# kernel and systemd that is REALLY rebooted; (A "reconcile" job, driving the real manager against the real agent and an operator-installed Unbound, is NOT implemented yet.)
+# kernel and systemd that is REALLY rebooted; "reconcile" drives the REAL manager code against the REAL agent binary and an operator-installed Unbound (RECON_SCENARIO=adopt).
 on:
   workflow_dispatch:
     inputs:
       jobs:
-        description: "which jobs to run: all, native or qemu"
+        description: "which jobs to run: all, native, qemu or reconcile (real manager, real agent, real operator-installed Unbound)"
         default: all
   push:
     branches: ["testing/**"]
@@ -76,3 +76,53 @@ jobs:
         with: { name: adopt-test-binary, path: "${{ runner.temp }}/bin" }
       - run: chmod +x "$RUNNER_TEMP/bin/adopt.test"
       - run: bash docs/design/live-test/c3/qemu-vm.sh "${{ matrix.name }}" "${{ matrix.url }}" "$RUNNER_TEMP/bin/adopt.test" "$PWD"
+
+  # --- the real manager -> the real agent binary -> an Unbound the OPERATOR installed (the contract is exercised end to end, not only by goldens) ---
+  reconcile-native:
+    name: "reconcile ${{ matrix.os }} (runner VM; real manager, real agent, real operator Unbound)"
+    if: ${{ inputs.jobs == 'all' || inputs.jobs == 'reconcile' }}
+    needs: build
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.14" }
+      - run: pip install --require-hashes --no-deps -r backend/requirements.lock
+      - uses: actions/download-artifact@v4
+        with: { name: adopt-agent-binary, path: "${{ runner.temp }}/bin" }
+      - run: chmod +x "$RUNNER_TEMP/bin/adguard-admin-agent"
+      - name: adoption through the real manager API
+        timeout-minutes: 45
+        env: { RECON_SCENARIO: adopt }
+        run: bash docs/design/live-test/reconcile/recon-native.sh "$RUNNER_TEMP/bin/adguard-admin-agent"
+
+  reconcile-qemu:
+    name: "reconcile ${{ matrix.name }} (QEMU guest, own kernel and systemd, real reboot)"
+    if: ${{ inputs.jobs == 'all' || inputs.jobs == 'reconcile' }}
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: ubuntu-26.04, url: "https://cloud-images.ubuntu.com/resolute/current/resolute-server-cloudimg-amd64.img" }
+          - { name: ubuntu-24.04, url: "https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img" }
+          - { name: ubuntu-22.04, url: "https://cloud-images.ubuntu.com/jammy/current/jammy-server-cloudimg-amd64.img" }
+          - { name: debian-13, url: "https://cloud.debian.org/images/cloud/trixie/latest/debian-13-genericcloud-amd64.qcow2" }
+          - { name: debian-12, url: "https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-genericcloud-amd64.qcow2" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.14" }
+      - run: pip install --require-hashes --no-deps -r backend/requirements.lock
+      - uses: actions/download-artifact@v4
+        with: { name: adopt-agent-binary, path: "${{ runner.temp }}/bin" }
+      - run: chmod +x "$RUNNER_TEMP/bin/adguard-admin-agent"
+      - env: { RECON_SCENARIO: adopt }
+        run: bash docs/design/live-test/reconcile/recon-qemu.sh "${{ matrix.name }}" "${{ matrix.url }}" "$RUNNER_TEMP/bin/adguard-admin-agent" "$PWD"

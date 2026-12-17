@@ -166,7 +166,15 @@ func TestLiveAdoptionOfAnOperatorManagedUnbound(t *testing.T) {
 	if st := e.Status(ctx); st.State != StateFragment {
 		t.Fatalf("status %+v", st)
 	}
-	t.Logf("backup %s sha256=%s files=%d", res.Backup.Path, res.Backup.SHA256, res.Backup.Files)
+	t.Logf("rollback record %s sha256=%s entries=%d", res.Backup.Path, res.Backup.SHA256, res.Backup.Files)
+	// The operator's real private keys are on this host; none of them may have been copied anywhere under the agent's state.
+	keys := sh(t, `grep -rl -- "PRIVATE KEY" /etc/unbound /var/lib/unbound 2>/dev/null | head -5`)
+	if strings.TrimSpace(keys) == "" {
+		t.Fatal("the fixture has no private key to protect: the test would prove nothing")
+	}
+	if leak := sh(t, "grep -rl -- 'PRIVATE KEY' "+state+" 2>/dev/null || true"); strings.TrimSpace(leak) != "" {
+		t.Fatalf("key material was copied into the agent's state: %s", leak)
+	}
 
 	// Drift is reported, never repaired.
 	fragBytes, _ := os.ReadFile(FragmentPath)

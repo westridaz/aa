@@ -329,7 +329,7 @@ func (e Env) Apply(ctx context.Context, req Request) (Result, error) {
 	}
 
 	b := e.capture(ctx, p.obs)
-	bk, err := e.makeBackup(e.now().UTC().Format("20060102T150405Z") + "-" + p.pv.ObservedHash[:8])
+	bk, err := e.makeBackup(e.now().UTC().Format("20060102T150405Z")+"-"+p.pv.ObservedHash[:8], nil, false)
 	if err != nil {
 		return Result{}, err
 	}
@@ -361,17 +361,24 @@ func (e Env) Apply(ctx context.Context, req Request) (Result, error) {
 		}
 		problems = e.verify(ctx, b, canon, ignore)
 	}
+	if len(problems) == 0 {
+		if m, _, err := readBackup(bk.Path, bk.SHA256); err != nil {
+			problems = append(problems, err.Error())
+		} else if d := e.operatorDiff(m); len(d) > 0 {
+			problems = append(problems, "the operator's files differ from the rollback record: "+strings.Join(d, ", "))
+		}
+	}
 	if len(problems) > 0 {
 		ign := map[string]bool{}
 		for k := range want {
 			ign[k] = true
 		}
-		rbErr := e.restoreFragment(ctx, rec.LKG, b, ign)
+		_, rbErr := e.restoreFromBackup(ctx, bk, b, ign)
 		e.hist(&rec, "adopt", "rolled_back", strings.Join(problems, "; "))
 		rec.State = StateRecovered
 		if rbErr != nil {
 			rec.State = StateDrifted
-			problems = append(problems, "ROLLBACK FAILED, restore by hand from the backup "+bk.Path+": "+rbErr.Error())
+			problems = append(problems, "ROLLBACK FAILED, remove the fragment by hand (the rollback record is "+bk.Path+"): "+rbErr.Error())
 		}
 		_ = e.saveRecord(rec)
 		return Result{State: rec.State, RolledBack: rbErr == nil, Problems: problems, Backup: bk, Record: rec}, nil
@@ -426,7 +433,13 @@ func (e Env) Rollback(ctx context.Context, req Request) (Result, error) {
 	for k := range rec.Options {
 		ign[k] = true
 	}
-	rbErr := e.restoreFragment(ctx, rec.LKG, b, ign)
+	var rbErr error
+	note := ""
+	if rec.Backup.Path != "" {
+		note, rbErr = e.restoreFromBackup(ctx, rec.Backup, b, ign)
+	} else {
+		rbErr = e.restoreFragment(ctx, rec.LKG, b, ign)
+	}
 	if rbErr != nil {
 		e.hist(&rec, "rollback", "failed", rbErr.Error())
 		_ = e.saveRecord(rec)
@@ -437,7 +450,11 @@ func (e Env) Rollback(ctx context.Context, req Request) (Result, error) {
 	if err := e.saveRecord(rec); err != nil {
 		return Result{}, err
 	}
-	return Result{State: rec.State, Changed: true, RolledBack: true, Problems: []string{}, Record: rec}, nil
+	notes := []string{}
+	if note != "" {
+		notes = append(notes, note)
+	}
+	return Result{State: rec.State, Changed: true, RolledBack: true, Problems: notes, Record: rec}, nil
 }
 
 // Release stops managing. The fragment stays unless remove_fragment is asked for; removing it is a reload with the same safeguards.
@@ -452,7 +469,7 @@ func (e Env) Release(ctx context.Context, req Request) (Result, error) {
 			b := e.capture(ctx, e.discover(ctx))
 			old, _ := os.ReadFile(e.fs(FragmentPath))
 			_ = writeAtomic(e.lkgPath(), old, 0o600)
-			bk, err := e.makeBackup(e.now().UTC().Format("20060102T150405Z") + "-release")
+			bk, err := e.makeBackup(e.now().UTC().Format("20060102T150405Z")+"-release", old, true)
 			if err != nil {
 				return Result{}, err
 			}

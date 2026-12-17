@@ -1,14 +1,10 @@
 package unboundadopt
 
 import (
-	"archive/tar"
-	"compress/gzip"
-	"crypto/sha256"
-	"encoding/hex"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -16,16 +12,22 @@ import (
 	"strings"
 )
 
-// backupSources are everything adoption could depend on. Nothing here is changed by an adoption; the backup exists so that the
-// operator can always get back to what the host looked like before.
+// The rollback record ("backup").
+//
+// Adoption changes exactly one file: the agent's own fragment. So the rollback record holds only what is needed to put that one file
+// back (its previous content, which is only ever agent-written, allow-listed options and is never secret) plus a manifest of the
+// operator's files as they were: path, type, mode and SHA-256. It never holds the CONTENT of any operator file, so no private key
+// (local-ca.key, unbound.key, ...) is ever copied, encrypted or not. The manifest proves, before and after the change and again at
+// rollback, that every operator file is still byte-for-byte what it was; if one is not, rollback refuses to guess.
+//
+// backupSources are the places whose files are recorded in the manifest.
 var backupSources = []string{"/etc/unbound", "/var/lib/unbound", "/etc/systemd/system/unbound.service.d", "/etc/default/unbound"}
 
 const (
-	backupCap  = 256 << 20
 	backupKeep = 5
 )
 
-// BackupInfo identifies one verified backup.
+// BackupInfo identifies one verified rollback record. Files is the number of manifest entries; Bytes the size of the saved fragment.
 type BackupInfo struct {
 	ID      string `json:"id"`
 	Path    string `json:"path"`
@@ -43,30 +45,20 @@ type manifestEntry struct {
 	Link   string `json:"link,omitempty"`
 }
 
-// makeBackup writes the archive, then reads it back and compares every file hash with the manifest. A backup that does not verify is
-// removed and reported as an error: adoption never proceeds on an unverified backup.
-//
-// The archive is root-only (0600 in a 0700 directory). It is NOT encrypted: it holds the operator's own configuration and, where the
-// operator keeps them there, private keys, exactly as they are on the host. This is disclosed in the runbook.
-func (e Env) makeBackup(id string) (BackupInfo, error) {
-	dir := filepath.Join(e.StateDir, "adopt-backups", id)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return BackupInfo{}, err
-	}
-	fail := func(err error) (BackupInfo, error) {
-		_ = os.RemoveAll(dir)
-		return BackupInfo{}, fmt.Errorf("backup: %w", err)
-	}
-	arch := filepath.Join(dir, "backup.tar.gz")
-	f, err := os.OpenFile(arch, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
-		return fail(err)
-	}
-	h := sha256.New()
-	gz := gzip.NewWriter(io.MultiWriter(f, h))
-	tw := tar.NewWriter(gz)
+type manifest struct {
+	Format          string          `json:"format"`
+	Contents        string          `json:"contents"`
+	Created         string          `json:"created"`
+	FragmentExisted bool            `json:"fragment_existed"`
+	FragmentSHA256  string          `json:"fragment_sha256,omitempty"`
+	Entries         []manifestEntry `json:"entries"`
+}
+
+const fragmentBeforeName = "fragment.before"
+
+// snapshot lists the operator's files (never the agent's own fragment) with their hashes. File contents are read only to hash them.
+func (e Env) snapshot() ([]manifestEntry, error) {
 	var man []manifestEntry
-	var total int64
 	for _, src := range backupSources {
 		root := e.fs(src)
 		if _, err := os.Lstat(root); err != nil {
@@ -76,114 +68,155 @@ func (e Env) makeBackup(id string) (BackupInfo, error) {
 			if werr != nil {
 				return werr
 			}
+			if e.unfs(p) == FragmentPath {
+				return nil
+			}
 			fi, err := d.Info()
 			if err != nil {
 				return err
 			}
-			name := strings.TrimPrefix(e.unfs(p), "/")
-			hdr, err := tar.FileInfoHeader(fi, "")
-			if err != nil {
-				return err
-			}
-			hdr.Name = name
-			me := manifestEntry{Path: "/" + name, Mode: fmt.Sprintf("%04o", fi.Mode().Perm())}
+			me := manifestEntry{Path: e.unfs(p), Mode: fmt.Sprintf("%04o", fi.Mode().Perm())}
 			switch {
 			case fi.Mode()&os.ModeSymlink != 0:
 				l, err := os.Readlink(p)
 				if err != nil {
 					return err
 				}
-				hdr.Linkname, me.Type, me.Link = l, "symlink", l
-				return tw.WriteHeader(hdr)
+				me.Type, me.Link = "symlink", l
 			case fi.IsDir():
-				hdr.Name += "/"
 				me.Type = "dir"
-				man = append(man, me)
-				return tw.WriteHeader(hdr)
 			case fi.Mode().IsRegular():
-				total += fi.Size()
-				if total > backupCap {
-					return errors.New("the configuration is larger than the backup limit")
-				}
 				b, err := os.ReadFile(p)
 				if err != nil {
 					return err
 				}
-				hdr.Size = int64(len(b))
 				me.Type, me.SHA256 = "file", sha(b)
-				man = append(man, me)
-				if err := tw.WriteHeader(hdr); err != nil {
-					return err
-				}
-				_, err = tw.Write(b)
-				return err
 			default:
 				return nil // sockets, devices: not configuration
 			}
+			man = append(man, me)
+			return nil
 		})
 		if err != nil {
-			return fail(err)
-		}
-	}
-	for _, c := range []io.Closer{tw, gz, f} {
-		if err := c.Close(); err != nil {
-			return fail(err)
+			return nil, err
 		}
 	}
 	sort.Slice(man, func(i, j int) bool { return man[i].Path < man[j].Path })
-	info := BackupInfo{ID: id, Path: arch, SHA256: hex.EncodeToString(h.Sum(nil)), Files: len(man), Bytes: total, Created: e.now().UTC().Format("2006-01-02T15:04:05Z")}
-	mb, _ := json.MarshalIndent(map[string]any{"backup": info, "entries": man, "encrypted": false}, "", "  ")
-	if err := writeAtomic(filepath.Join(dir, "manifest.json"), mb, 0o600); err != nil {
+	return man, nil
+}
+
+// makeBackup writes the rollback record (mode 0600 in a 0700 directory), reads it back and verifies it. A record that does not verify is
+// removed and reported as an error: adoption never proceeds without one. `frag` is the agent's fragment as it is now (had=false: none).
+func (e Env) makeBackup(id string, frag []byte, had bool) (BackupInfo, error) {
+	dir := filepath.Join(e.StateDir, "adopt-backups", id)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return BackupInfo{}, err
+	}
+	fail := func(err error) (BackupInfo, error) {
+		_ = os.RemoveAll(dir)
+		return BackupInfo{}, fmt.Errorf("backup: %w", err)
+	}
+	ents, err := e.snapshot()
+	if err != nil {
 		return fail(err)
 	}
-	if err := verifyBackup(arch, info.SHA256, man); err != nil {
+	m := manifest{Format: "adopt-rollback-record/1", Contents: "hashes of the operator's files only; no operator file content and no key material", Created: e.now().UTC().Format("2006-01-02T15:04:05Z"),
+		FragmentExisted: had, Entries: ents}
+	if had {
+		m.FragmentSHA256 = sha(frag)
+		if err := writeAtomic(filepath.Join(dir, fragmentBeforeName), frag, 0o600); err != nil {
+			return fail(err)
+		}
+	}
+	mb, _ := json.MarshalIndent(m, "", "  ")
+	path := filepath.Join(dir, "manifest.json")
+	if err := writeAtomic(path, mb, 0o600); err != nil {
+		return fail(err)
+	}
+	info := BackupInfo{ID: id, Path: path, SHA256: sha(mb), Files: len(ents), Bytes: int64(len(frag)), Created: m.Created}
+	if err := verifyBackup(path, info.SHA256); err != nil {
 		return fail(err)
 	}
 	e.pruneBackups()
 	return info, nil
 }
 
-func verifyBackup(arch, wantSHA string, man []manifestEntry) error {
-	b, err := os.ReadFile(arch)
+// readBackup returns the verified manifest and the saved fragment. Anything that does not read back exactly as written is an error.
+func readBackup(path, wantSHA string) (manifest, []byte, error) {
+	var m manifest
+	b, err := os.ReadFile(path)
 	if err != nil {
-		return err
+		return m, nil, err
 	}
 	if sha(b) != wantSHA {
-		return errors.New("the archive does not read back as written")
+		return m, nil, errors.New("the rollback record does not read back as written")
 	}
-	f, err := os.Open(arch)
+	if err := json.Unmarshal(b, &m); err != nil {
+		return m, nil, err
+	}
+	if !m.FragmentExisted {
+		return m, nil, nil
+	}
+	f, err := os.ReadFile(filepath.Join(filepath.Dir(path), fragmentBeforeName))
 	if err != nil {
-		return err
+		return m, nil, err
 	}
-	defer f.Close()
-	gz, err := gzip.NewReader(f)
+	if sha(f) != m.FragmentSHA256 {
+		return m, nil, errors.New("the saved fragment does not match its recorded hash")
+	}
+	return m, f, nil
+}
+
+func verifyBackup(path, wantSHA string) error {
+	_, _, err := readBackup(path, wantSHA)
+	return err
+}
+
+// operatorDiff compares the operator's files now with a manifest and lists every difference (changed, missing or new).
+func (e Env) operatorDiff(m manifest) []string {
+	now, err := e.snapshot()
 	if err != nil {
-		return err
+		return []string{"the operator's files could not be read: " + err.Error()}
 	}
-	tr := tar.NewReader(gz)
-	got := map[string]string{}
-	for {
-		hdr, err := tr.Next()
-		if err == io.EOF {
-			break
+	idx := map[string]manifestEntry{}
+	for _, x := range now {
+		idx[x.Path] = x
+	}
+	var out []string
+	for _, w := range m.Entries {
+		g, ok := idx[w.Path]
+		switch {
+		case !ok:
+			out = append(out, w.Path+" is missing")
+		case g != w:
+			out = append(out, w.Path+" changed")
 		}
-		if err != nil {
-			return err
-		}
-		if hdr.Typeflag == tar.TypeReg {
-			c, err := io.ReadAll(tr)
-			if err != nil {
-				return err
-			}
-			got["/"+hdr.Name] = sha(c)
+		delete(idx, w.Path)
+	}
+	for p := range idx {
+		out = append(out, p+" is new")
+	}
+	sort.Strings(out)
+	return out
+}
+
+// restoreFromBackup puts the fragment back as the rollback record says (removed when there was none). The fragment is the agent's own
+// file, so putting it back is safe even if an operator file changed meanwhile; any difference from the record is returned as a note so
+// that it is reported, never silently ignored.
+func (e Env) restoreFromBackup(ctx context.Context, bk BackupInfo, b before, ignore map[string]bool) (note string, err error) {
+	m, frag, err := readBackup(bk.Path, bk.SHA256)
+	if err != nil {
+		return "", err
+	}
+	if d := e.operatorDiff(m); len(d) > 0 {
+		note = "the operator's files differ from the rollback record: " + strings.Join(d, ", ")
+	}
+	if m.FragmentExisted {
+		if err := writeAtomic(e.lkgPath(), frag, 0o600); err != nil {
+			return note, err
 		}
 	}
-	for _, m := range man {
-		if m.Type == "file" && got[m.Path] != m.SHA256 {
-			return fmt.Errorf("%s does not match its recorded hash in the archive", m.Path)
-		}
-	}
-	return nil
+	return note, e.restoreFragment(ctx, LKG{Exists: m.FragmentExisted, SHA256: m.FragmentSHA256}, b, ignore)
 }
 
 func (e Env) pruneBackups() {

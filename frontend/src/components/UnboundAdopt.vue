@@ -65,7 +65,7 @@ const TONE = { ok: 'ok', warn: 'warn', bad: 'bad', neutral: 'neutral' }
         <template v-if="d.level === 'fragment'">
           <dt>{{ t('Options managed') }}</dt><dd class="mono" data-testid="ua-managed">{{ Object.entries(d.record.options).map(([k, v]) => `${k}: ${v}`).join(', ') }}</dd>
           <dt>{{ t('Fragment fingerprint') }}</dt><dd class="mono">{{ shortHash(d.record.fragment_sha256) }}</dd>
-          <dt>{{ t('Backup before the change') }}</dt><dd class="mono" data-testid="ua-backup">{{ d.record.backup.files }} {{ t('files') }} · {{ shortHash(d.record.backup.sha256) }}</dd>
+          <dt>{{ t('Rollback record before the change') }}</dt><dd class="mono" data-testid="ua-backup">{{ d.record.backup.files }} {{ t('files fingerprinted') }} · {{ shortHash(d.record.backup.sha256) }}</dd>
         </template>
       </dl>
       <p class="hint">{{ t('Drift and changes to your own files are reported here and never repaired automatically.') }}</p>
@@ -85,7 +85,7 @@ const TONE = { ok: 'ok', warn: 'warn', bad: 'bad', neutral: 'neutral' }
           <p class="hint">{{ t('Optional. Choose how much AdGuard Admin may do with the Unbound that is already running here. You see the exact change first, and nothing happens until you approve it.') }}</p>
           <ul class="ua-never" data-testid="ua-never">
             <li>{{ t('It never restarts Unbound, never edits your files, never replaces a certificate and never changes a listener, a port or an AdGuard Home upstream.') }}</li>
-            <li>{{ t('A backup of the configuration is taken first. If anything is wrong after the reload, the change is undone automatically.') }}</li>
+            <li>{{ t('A rollback record is taken first: the fingerprints of your files, never their contents or keys. If anything is wrong after the reload, the change is undone automatically.') }}</li>
           </ul>
           <fieldset class="ua-levels" :disabled="busy || !isAdmin">
             <label><input type="radio" v-model="level" value="observe" data-testid="ua-level-observe" /> <strong>{{ t('Observe only') }}</strong> <span class="hint">{{ t('Nothing is written to the host.') }}</span></label>
