@@ -118,7 +118,7 @@ Live evidence on emulated guests (disclosed, see the final report): the check "t
 
 ## 14. Final candidate and live evidence (honest status)
 
-Candidate head `627f3dd925a9caab17a60b0e3370fe7d70942285` (stamp commit; implementation commit `9c3b4d4…` is its parent, see `release/AGENT_COMMIT`), agent `0.6.0-rc1-dev.e870fd8c84ab`. CI `50149558017` 8/8; image `50149558148` success; release-security success (FIXABLE 0, UNREVIEWED 0, BLOCKERS 0, 49 TEST-only; earlier same-tree run reported the same). Image digest and per-arch agent checksums are in the image job logs of that run and in the agent manifest; they are not repeated here because they were not re-extracted after the last rebuild.
+Candidate head `627f3dd925a9caab17a60b0e3370fe7d70942285` (stamp commit; agent implementation commit `71800c4ebbdecd4c5d84f2fe5ecac5b6a296dc7e` per `release/AGENT_COMMIT`), agent `0.6.0-rc1-dev.e870fd8c84ab`. CI `50149558017` 8/8; image `50149558148` success; release-security success (FIXABLE 0, UNREVIEWED 0, BLOCKERS 0, 49 TEST-only; earlier same-tree run reported the same). Image digest and per-arch agent checksums are in the image job logs of that run and in the agent manifest; they are not repeated here because they were not re-extracted after the last rebuild.
 
 | Workflow run on that head | Result |
 |---|---|
