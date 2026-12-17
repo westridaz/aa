@@ -116,13 +116,21 @@ func (e Env) probesWithin(ctx context.Context, ls []unbounddisc.Listener, each t
 	// One after another, deliberately: on a cold, single-threaded resolver the first answer warms the cache for the next, whereas a burst of
 	// concurrent validations made a slow host time out on every probe (seen live on an emulated guest).
 	var out []probe
+	misses := 0
 	for _, l := range ls {
 		if l.Role != "plain" || (l.Proto != "udp" && l.Proto != "tcp") {
 			continue
 		}
 		for _, n := range probeNames {
 			p := probe{Net: l.Proto, Addr: probeAddr(l), Name: n}
-			e.ask(ctx, &p, each)
+			if misses < 3 { // three misses in a row: the resolver is not answering, and asking the rest one by one only makes this slower
+				e.ask(ctx, &p, each)
+				if p.OK {
+					misses = 0
+				} else {
+					misses++
+				}
+			}
 			out = append(out, p)
 		}
 	}
@@ -139,9 +147,15 @@ func (e Env) ask(ctx context.Context, p *probe, each time.Duration) {
 // reprobe asks again only the probes that did not answer.
 func (e Env) reprobe(ctx context.Context, ps []probe, each time.Duration) []probe {
 	out := append([]probe(nil), ps...)
+	misses := 0
 	for i := range out {
-		if !out[i].OK {
+		if !out[i].OK && misses < 3 {
 			e.ask(ctx, &out[i], each)
+			if out[i].OK {
+				misses = 0
+			} else {
+				misses++
+			}
 		}
 	}
 	return out
@@ -152,7 +166,8 @@ func (e Env) reprobe(ctx context.Context, ps []probe, each time.Duration) []prob
 // a longer timeout; a host that really cannot reach the internet pays about twenty seconds and then has nothing to compare, as before.
 func (e Env) patientProbes(ctx context.Context, ls []unbounddisc.Listener) []probe {
 	ps := e.probes(ctx, ls)
-	for try := 0; try < 2; try++ {
+	start := time.Now()
+	for try := 0; try < 2 && time.Since(start) < 30*time.Second; try++ {
 		bad := false
 		for _, p := range ps {
 			bad = bad || !p.OK
