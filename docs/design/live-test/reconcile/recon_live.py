@@ -577,6 +577,8 @@ def adopt_after_reboot():
     ok(hx("unbound-checkconf -o msg-cache-size /etc/unbound/unbound.conf") == "67108864", "the adopted option is in force after the reboot")
     ok(a["dpkg_log"] == s0["adopt_final"]["dpkg_log"], "no package operation happened")
     r = apost(h, "release", {"remove_fragment": True})
+    if not (r.status_code == 200 and not hx(f"test -e {FRAG} && echo yes || true")):
+        print("   [diagnostic] release answered", r.status_code, r.text[:1500])
     ok(r.status_code == 200 and not hx(f"test -e {FRAG} && echo yes || true"), "release with removal after the reboot")
 
 
