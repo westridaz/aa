@@ -117,7 +117,7 @@ jobs:
     if: ${{ github.event_name == 'push' || inputs.jobs == 'all' || inputs.jobs == 'qemu' }}
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
@@ -161,7 +161,7 @@ jobs:
     if: ${{ inputs.jobs == 'all' || inputs.jobs == 'firstrun' }}
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
@@ -206,7 +206,7 @@ jobs:
     if: ${{ inputs.jobs == 'all' || inputs.jobs == 'reconcile' }}
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:

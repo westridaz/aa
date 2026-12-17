@@ -44,7 +44,8 @@ phases="setup install reconcile recover agent-restart negative reconcile cfg-man
 [ "${RECON_SCENARIO:-install}" = adopt ] && phases="setup adopt-fixture adopt cfg-adopted"   # R6.3 C3: the operator's own Unbound is adopted, nothing is installed by the agent
 for ph in $phases; do
   echo "=================== $ph"
-  timeout -k 30 1500 python3 "$repo/docs/design/live-test/reconcile/recon_live.py" "$ph" || rc=1
+  lim=1500; [ "$ph" = adopt ] && lim=2700   # emulated guests: the C3 adoption phase alone needs about 25 minutes with the C4 discovery list
+  timeout -k 30 $lim python3 "$repo/docs/design/live-test/reconcile/recon_live.py" "$ph" || rc=1
   [ "$ph" = setup ] && [ "$rc" = 1 ] && break
 done
 echo "================= reboot the guest for real"

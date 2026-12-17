@@ -795,14 +795,26 @@ def cfg_managed():
     ok(view(h)["managed"] is True and view(h)["phase"] == "ready", "a fresh AdGuard Admin installation is managed and Ready before C4 starts")
     port, rev0, res = cfg_common(h, "managed", False)
     # C2's own check stays truthful: the manager still says Ready, and the agent's own record matches the file it now owns
+    # the installation reconciler refreshes its own verification every 30 s; wait for that refresh (up to 3 minutes) and report what it said
     dv = drive()
+    for _ in range(18):
+        if dv == "ready":
+            break
+        time.sleep(10)
+        dv = drive()
     if dv != "ready":
         print("   [diagnostic] drive() returned", dv, "failing checks:", [(c.get("id"), c.get("detail")) for c in (view(h).get("checks") or []) if c.get("status") not in ("pass", "skip", None)][:6], "phase:", view(h).get("phase"))
     ok(dv == "ready", "the installation reconciler agrees the managed file is as recorded (Ready)")
     pv, done = cfg_change(h, "managed cache back to defaults", {"msg-cache-size": "64m"})
     v = cview(h)
     ok(v["document"]["in_sync"], f"in sync: {v['document']['reasons']}")
-    ok(drive() == "ready" and not ops(h), "still Ready, and no installation operation is active")
+    dv2 = drive()
+    for _ in range(18):
+        if dv2 == "ready":
+            break
+        time.sleep(10)
+        dv2 = drive()
+    ok(dv2 == "ready" and not ops(h), "still Ready, and no installation operation is active")
     save(after_install={**state().get("after_install", {}), **snap()}, cfg_revision=v["document"]["revision"], cfg_target="managed")
 
 
