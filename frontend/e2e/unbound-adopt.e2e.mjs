@@ -181,3 +181,184 @@ test('a viewer sees the state but has no way to change it', async () => {
   const res = await fetch(`${BASE}/api/servers/${id}/unbound/adopt/apply`, { method: 'POST', headers: { authorization: `Bearer ${vt}`, 'content-type': 'application/json' }, body: '{"preview_hash":"x"}' })
   assert.equal(res.status, 403)
 })
+
+// ---- R6.3 C3 corrective checkpoint: defects found in real operator testing on TEST-DNS (synthetic fixtures, real interface) ----
+const body = async (page) => page.locator('body').innerText()
+const NOT_OBSERVED = /has not been observed, or the agent could not provide an observation/
+
+test('A: after a successful release or rollback the page never says the attempt failed, in either mode', async () => {
+  const cases = [
+    ['released_observe', /Adoption released/, /Nothing was written to this host/],
+    ['released_keep', /fragment file kept/, /byte for byte/],
+    ['released_remove', /fragment file removed/, /Only the fragment file was removed/],
+    ['rolled_back', /Rolled back/, /host is as it was before the adoption/],
+  ]
+  for (const [variant, title, text] of cases) {
+    const id = seed({ name: `${variant}-dns`, variant })
+    const { ctx, page, errors } = await open(url(id))
+    try {
+      const o = page.getByTestId('ua-outcome')
+      await o.waitFor()
+      assert.match(await o.innerText(), title)
+      assert.match(await o.innerText(), text)
+      assert.equal(await o.getAttribute('data-kind'), variant === 'rolled_back' ? 'rolled_back' : 'released')
+      const all = await body(page)
+      assert.doesNotMatch(all, /The last attempt did not finish/)
+      assert.doesNotMatch(all, NOT_OBSERVED)
+      assert.equal(await page.locator('[data-testid="ua-outcome"].bad, [data-testid="ua-outcome"].warn').count(), 0, 'a success is not drawn as a warning or an error')
+      assert.deepEqual(errors, [])
+      await shot(page, `adopt-${variant}`)
+    } finally { await ctx.close() }
+  }
+})
+
+test('B: an adopted host (also after a reboot) is described by its own state, never as "not observed"', async () => {
+  const frag = seed({ name: 'b-frag-dns', variant: 'adopted' })
+  const obs = seed({ name: 'b-obs-dns', variant: 'observed' })
+  const drift = seed({ name: 'b-drift-dns', variant: 'drifted' })
+  const away = seed({ name: 'b-away-dns', variant: 'unavailable' })
+  for (const [id, header, help, own] of [
+    [frag, /Adopted — one fragment file/, /exactly one file with the options listed/, /owns exactly one file on this host: \/etc\/unbound\/unbound\.conf\.d\/zz-adguard-admin-adopted\.conf/],
+    [obs, /Adopted — observed only/, /observe-only level/, /Adopted at the observe-only level.*manages nothing/],
+    [drift, /Adopted — drifted/, /no longer matches what was approved.*never repaired/, /owns exactly one file/],
+    [away, /Adopted — agent unavailable/, /could not be asked just now/, /owns exactly one file/],
+  ]) {
+    const { ctx, page, errors } = await open(url(id))
+    try {
+      await page.getByTestId('ub-state').waitFor()
+      assert.match(await page.getByTestId('ub-state').innerText(), header)
+      assert.match(await page.getByTestId('ub-state-help').innerText(), help)
+      assert.match(await page.getByTestId('ub-ownership').innerText(), own)
+      const all = await body(page)
+      assert.doesNotMatch(all, NOT_OBSERVED)
+      assert.doesNotMatch(all, /Nothing is managed by AdGuard Admin/)
+      assert.doesNotMatch(all, /Managed by AdGuard Admin/)
+      assert.equal(await page.getByTestId('ub-readonly').count(), 0, 'the "nothing is adopted" banner is not shown for an adopted host')
+      assert.equal(await page.getByTestId('ub-adopted-note').count(), 1)
+      assert.deepEqual(errors, [])
+    } finally { await ctx.close() }
+  }
+})
+
+test('C: installation is clearly unavailable for an adopted or existing host, with no fresh-install instructions', async () => {
+  for (const variant of ['adopted', 'observed', 'released_keep']) {
+    const id = seed({ name: `c-${variant}-dns`, variant })
+    const { ctx, page } = await open(url(id))
+    try {
+      await page.getByTestId('ui-existing').waitFor()
+      const text = await page.getByTestId('ui-existing').innerText()
+      assert.match(text, /Installation is not available/)
+      if (variant !== 'released_keep') assert.match(text, /you adopted it/)
+      const all = await body(page)
+      assert.doesNotMatch(all, /Run discovery first/)
+      assert.equal(await page.getByTestId('ui-request').count(), 0)
+      assert.equal(await page.getByTestId('ui-prereq').count(), 0)
+    } finally { await ctx.close() }
+  }
+})
+
+test('D/E: observe-only offers "Release adoption"; the fragment level explains what a kept file is', async () => {
+  const obs = seed({ name: 'd-obs-dns', variant: 'observed' })
+  const frag = seed({ name: 'd-frag-dns', variant: 'adopted' })
+  let { ctx, page } = await open(url(obs))
+  try {
+    await page.getByTestId('ua-adopted').waitFor()
+    assert.equal((await page.getByTestId('ua-release').innerText()).trim(), 'Release adoption')
+    assert.equal(await page.getByTestId('ua-release-remove').count(), 0)
+    assert.equal(await page.getByTestId('ua-rollback').count(), 0)
+    assert.doesNotMatch(await page.getByTestId('ua-adopted').innerText(), /fragment file/i)
+  } finally { await ctx.close() }
+  ;({ ctx, page } = await open(url(frag)))
+  try {
+    await page.getByTestId('ua-adopted').waitFor()
+    assert.match(await page.getByTestId('ua-release').innerText(), /Release \(keep the fragment file\)/)
+    const help = await page.getByTestId('ua-release-help').innerText()
+    assert.match(help, /exactly as it is, still in effect, and does not reload Unbound/)
+    assert.match(help, /no longer checked or repaired/)
+  } finally { await ctx.close() }
+})
+
+test('F: radio buttons and checkboxes sit beside their labels, nothing overflows, in Light and Dark, desktop and mobile', async () => {
+  const id = seed({ name: 'f-layout-dns', variant: 'offer' })
+  for (const mode of [{}, { dark: true }, { mobile: true }, { mobile: true, dark: true }]) {
+    const { ctx, page, errors } = await open(url(id), mode)
+    try {
+      await page.getByTestId('ua-level-fragment').click()
+      for (const n of ['msg-cache-size', 'prefetch', 'cache-min-ttl']) await page.getByTestId(`ua-pick-${n}`).check()
+      await page.getByTestId('ua-options').waitFor()
+      const beside = async (inputId, textSel) => {
+        const a = await page.getByTestId(inputId).boundingBox()
+        const b = await page.locator(textSel).first().boundingBox()
+        assert.ok(a && b, inputId)
+        assert.ok(b.x >= a.x + a.width - 1 && b.x - (a.x + a.width) < 24, `${inputId}: label starts right after the control (${b.x} vs ${a.x + a.width})`)
+        assert.ok(Math.abs(a.y + a.height / 2 - (b.y + 10)) < 14, `${inputId}: control is on the label's first line`)
+      }
+      await beside('ua-level-observe', 'label:has([data-testid="ua-level-observe"]) strong')
+      await beside('ua-level-fragment', 'label:has([data-testid="ua-level-fragment"]) strong')
+      await beside('ua-pick-msg-cache-size', 'label[for="ua-chk-msg-cache-size"] span')
+      // the value control stays on the row of its own setting and shows the current effective value first
+      const row = page.locator('.ua-opt', { has: page.getByTestId('ua-pick-prefetch') })
+      const rb = await row.boundingBox(); const vb = await page.getByTestId('ua-val-prefetch').boundingBox()
+      assert.ok(vb.y >= rb.y - 1 && vb.y + vb.height <= rb.y + rb.height + 1, 'the value control is inside its own row')
+      assert.match(await page.getByTestId('ua-cur-msg-cache-size').innerText(), /\d+ MiB/)
+      assert.match(await page.getByTestId('ua-cur-verbosity').innerText(), /not reported by discovery/)
+      const over = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+      assert.ok(over <= 1, `no horizontal overflow (${over}px)`)
+      if (!mode.mobile) assert.ok((await page.getByTestId('ua-options').boundingBox()).width < 1100, 'no excess width')
+      assert.deepEqual(errors, [])
+      await shot(page, `adopt-layout-${mode.dark ? 'dark' : 'light'}-${mode.mobile ? 'mobile' : 'desktop'}`)
+    } finally { await ctx.close() }
+  }
+})
+
+test('F: a conflict says what is replaced, where, and needs the explicit approval; a no-op is explained', async () => {
+  const id = seed({ name: 'f-conflict-dns', variant: 'conflict' })
+  const { ctx, page } = await open(url(id))
+  try {
+    await page.getByTestId('ua-conflicts').waitFor()
+    const text = await page.getByTestId('ua-conflicts').innerText()
+    assert.match(text, /without your explicit approval the fragment would not take effect/)
+    assert.match(text, /Let the fragment replace the value in my files for\s+prefetch/)
+    assert.match(text, /10-operator\.conf:5/)
+    assert.match(await page.getByTestId('ua-src-prefetch').innerText(), /Set in your files/)
+    assert.equal(await page.getByTestId('ua-approve').isDisabled(), true)
+    assert.equal(await page.getByTestId('ua-noop').count(), 0)
+  } finally { await ctx.close() }
+})
+
+test('G: discovery evidence is labelled as read-only discovery, separate from active verification', async () => {
+  const id = seed({ name: 'g-dns', variant: 'adopted' })
+  const { ctx, page } = await open(url(id))
+  try {
+    await page.getByTestId('ub-checks').waitFor()
+    const t = await page.locator('.ub-card', { has: page.getByTestId('ub-checks') }).innerText()
+    assert.match(t, /come from read-only discovery/)
+    assert.match(t, /Configured sockets, a TLS handshake, DNS resolution and DNSSEC validation are separate facts/)
+    assert.match(await page.getByTestId('ub-adopted-note').innerText(), /Discovery below is still read-only/)
+  } finally { await ctx.close() }
+})
+
+test('Dutch: the corrective texts are translated (outcome, observation, ownership, install guidance, layout)', async () => {
+  const keep = seed({ name: 'nl-keep-dns', variant: 'released_keep' })
+  const frag = seed({ name: 'nl-frag-dns', variant: 'adopted' })
+  const off = seed({ name: 'nl-offer-dns', variant: 'offer' })
+  for (const [id, must] of [[keep, [/Overname losgelaten, fragmentbestand behouden/, /nu van jou/, /Installeren is niet beschikbaar/]],
+                            [frag, [/Je hebt deze Unbound overgenomen/, /beheert precies één bestand/, /Installeren is niet beschikbaar/, /Overgenomen — één fragmentbestand|Overgenomen/]]]) {
+    const { ctx, page } = await open(url(id), { lang: 'nl' })
+    try {
+      await page.getByTestId('ua-root').waitFor()
+      const all = await body(page)
+      for (const re of must) assert.match(all, re)
+      assert.doesNotMatch(all, /Adoption released|Installation is not available|The last attempt did not finish/)
+    } finally { await ctx.close() }
+  }
+  const { ctx, page } = await open(url(off), { lang: 'nl' })
+  try {
+    await page.getByTestId('ua-level-fragment').click()
+    await page.getByTestId('ua-options').waitFor()
+    const text = await page.getByTestId('ua-options').innerText()
+    assert.match(text, /niet gemeld door ontdekking/)
+    assert.match(text, /Te schrijven waarde/)
+    assert.doesNotMatch(text, /not reported by discovery|Value to write/)
+  } finally { await ctx.close() }
+})

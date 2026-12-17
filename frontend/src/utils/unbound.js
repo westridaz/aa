@@ -160,6 +160,8 @@ export const INSTALL_HELP = {
 export const ADOPT_STATUS = {
   observed_only: ['Observed only', 'neutral'],
   adopted_fragment: ['In sync', 'ok'],
+  rolled_back: ['Rolled back', 'neutral'],
+  released: ['Released', 'neutral'],
   drifted: ['Drifted', 'warn'],
   host_changed: ['Operator files changed', 'warn'],
   unavailable: ['Unavailable', 'bad'],
@@ -214,4 +216,97 @@ export function adoptRequest(level, picked, override) {
 export function canApprove(view) {
   const r = view && view.preview && view.preview.response
   return !!r && r.refusals.length === 0 && !view.preview.stale && !view.preview_outdated && !view.approval && !view.adopted
+}
+
+
+// ---- R6.3 C3 corrective checkpoint: what the page says about an adopted, released or unobserved host ------------------------
+export const FRAGMENT_PATH = '/etc/unbound/unbound.conf.d/zz-adguard-admin-adopted.conf'
+
+// The action that releases an adoption: its name depends on whether a fragment file exists at all.
+export function releaseLabel(level) {
+  return level === 'fragment' ? 'Release (keep the fragment file)' : 'Release adoption'
+}
+
+// Where each option's CURRENT effective value comes from in a discovery observation (name -> [settings key, kind]).
+// Options that discovery does not report are shown as such: they are read from the operator's files by the preview.
+const OBSERVED = {
+  'msg-cache-size': ['msg_cache_bytes', 'bytes'], 'rrset-cache-size': ['rrset_cache_bytes', 'bytes'],
+  prefetch: ['prefetch', 'yesno'], 'prefetch-key': ['prefetch_key', 'yesno'], 'qname-minimisation': ['qname_minimisation', 'yesno'],
+  'cache-min-ttl': ['cache_min_ttl', 'int'], 'cache-max-ttl': ['cache_max_ttl', 'int'],
+}
+// -> { known, text }; never invents a value: an unreported option is "not reported", an absent number is not shown as 0.
+export function effectiveValue(name, settings) {
+  const m = OBSERVED[name]
+  if (!m || !settings) return { known: false, text: '' }
+  const v = settings[m[0]]
+  if (v === undefined || v === null || v === '') return { known: false, text: '' }
+  if (m[1] === 'bytes') return v ? { known: true, text: `${Math.round(v / 1048576)} MiB` } : { known: false, text: '' }
+  return { known: true, text: String(v) }
+}
+
+// The preview's own statement about an option: set in the operator's files, or not set there (Unbound's default applies).
+export function optionSource(o) {
+  if (!o) return 'unknown'
+  if (o.where) return 'operator'
+  return o.current ? 'operator' : 'default'
+}
+export const SOURCE_LABEL = { operator: 'Set in your files', default: 'Not set in your files (default)', unknown: 'Unknown' }
+
+// What happened last. kind is one of released | rolled_back | undone | refused | stale | failed | unknown | pending | none.
+// A successful release or rollback is NEVER a failure; only the agent's own report of a problem is.
+export function lastOutcome(view, busy) {
+  if (busy) return { kind: 'pending', tone: 'neutral', title: 'Waiting for the agent', text: 'The agent is carrying out the request. The result is shown here when it answers.' }
+  const h = view && view.history && view.history.length ? view.history[view.history.length - 1] : null
+  if (!h) return { kind: 'none', tone: 'neutral', title: '', text: '' }
+  const level = (view.record && view.record.level) || view.level
+  const removed = /remove_fragment=true/i.test(h.detail || '')
+  const problems = (view.result && view.result.problems) || []
+  if (h.action === 'release' && h.result === 'ok') {
+    if (level !== 'fragment') return { kind: 'released', tone: 'ok', title: 'Adoption released', text: 'Nothing was written to this host when it was adopted, so nothing was removed or changed. AdGuard Admin manages nothing here.' }
+    return removed
+      ? { kind: 'released', tone: 'ok', title: 'Adoption released, fragment file removed', text: 'Only the fragment file was removed. Your own files are unchanged and the options it set return to your configuration.' }
+      : { kind: 'released', tone: 'ok', title: 'Adoption released, fragment file kept', text: 'The fragment file was left byte for byte as it is and Unbound was not reloaded. It is now yours: it stays in effect, AdGuard Admin no longer checks or repairs it, and the AdGuard Admin marker in its first line is only history.' }
+  }
+  if (h.action === 'rollback' && h.result === 'ok') return { kind: 'rolled_back', tone: 'ok', title: 'Rolled back', text: 'The fragment file is removed and the host is as it was before the adoption. Nothing is adopted.' }
+  if (h.action === 'apply' && h.result === 'rolled_back') return { kind: 'undone', tone: 'warn', title: 'The change was undone', text: 'A check failed after the reload, so the agent restored the host. Nothing is adopted.', problems }
+  if (h.result === 'stale') return { kind: 'stale', tone: 'warn', title: 'The host changed since the preview', text: 'Nothing was changed. Make a new preview.' }
+  if (h.result === 'unknown') return { kind: 'unknown', tone: 'warn', title: 'Outcome not confirmed', text: 'The agent did not answer and its outcome could not be confirmed. Nothing is assumed: check the status on this page before you try again.' }
+  if (h.result === 'refused') return { kind: 'refused', tone: 'bad', title: 'The agent refused', text: 'Nothing was changed on the host.' }
+  if (h.result === 'failed' || h.result === 'drifted') return { kind: 'failed', tone: 'bad', title: 'The request failed', text: 'The host may need your attention.', problems }
+  return { kind: 'none', tone: 'neutral', title: '', text: '' }
+}
+
+// The Resolver header text for the state the page is in. `adopt` is { status, level, outcome } from the adoption panel, or null.
+export function stateHelp(state, adopt) {
+  const status = adopt && adopt.status
+  if (state === 'adopted_fragment' || state === 'observed_only') {
+    if (status === 'unavailable') return 'You adopted this Unbound, but the agent could not be asked just now. The last known state stays shown with its time; nothing is assumed.'
+    if (status === 'drifted') return 'You adopted this Unbound and its fragment file no longer matches what was approved. The difference is reported and never repaired; roll back or release to deal with it.'
+    if (status === 'host_changed') return 'You adopted this Unbound and one of your own files changed since. This is reported only; AdGuard Admin never edits your files.'
+    return state === 'adopted_fragment'
+      ? 'You adopted this Unbound. AdGuard Admin owns exactly one file with the options listed under Adopted Unbound, and it matches what was approved. Everything else on this host is yours.'
+      : 'You adopted this Unbound at the observe-only level. Nothing was written to the host and nothing is managed; changes to your files are reported.'
+  }
+  if (adopt && adopt.outcome && adopt.outcome.kind === 'released' && state === 'discovered_unmanaged') {
+    return 'The adoption was released. Unbound is shown as found, with nothing adopted. A fragment file that was kept belongs to you.'
+  }
+  return null
+}
+
+// The Ownership section: one plain statement per fact, never "nothing is managed" while a fragment is in force.
+export function ownershipLines(state, adopt) {
+  const o = adopt && adopt.outcome
+  if (state === 'adopted_fragment') return ['AdGuard Admin owns exactly one file on this host: ' + FRAGMENT_PATH + '. Every other file, certificate, listener and service is yours and unchanged.']
+  if (state === 'observed_only') return ['Adopted at the observe-only level. AdGuard Admin wrote nothing to this host and manages nothing; everything here is yours.']
+  if (o && o.kind === 'released' && /kept/.test(o.title)) return ['Released. The fragment file ' + FRAGMENT_PATH + ' stays on the host, is still in effect and is now yours; AdGuard Admin no longer checks or repairs it.']
+  return null
+}
+
+// Whether a fresh installation may be offered, and what to say when it may not (never "run discovery" for a host that has an Unbound).
+export const EXISTING_STATES = ['discovered_unmanaged', 'existing_unsupported', 'observed_only', 'adopted_fragment']
+export function installGuidance(state) {
+  if (state === 'observed_only' || state === 'adopted_fragment') return 'unavailable_adopted'
+  if (EXISTING_STATES.includes(state)) return 'unavailable_existing'
+  if (state === 'not_installed' || state === 'unknown') return 'offer'
+  return 'unavailable_unobserved'
 }

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { stateLabel, STATE_LABEL, RESERVED_STATES, checkRows, checkTone, CHECKS, supportLabel, mib, shortHash, nonLoopback, allowedActions, adoptStatus, adoptRequest, canApprove, optionStatus, ADOPT_OPTIONS } from './unbound.js'
+import { stateLabel, STATE_LABEL, RESERVED_STATES, checkRows, checkTone, CHECKS, supportLabel, mib, shortHash, nonLoopback, allowedActions, adoptStatus, adoptRequest, canApprove, optionStatus, ADOPT_OPTIONS, lastOutcome, stateHelp, ownershipLines, releaseLabel, effectiveValue, optionSource, installGuidance, FRAGMENT_PATH } from './unbound.js'
 
 test('an existing installation is shown as discovered and unmanaged, never as managed', () => {
   assert.deepEqual(stateLabel('discovered_unmanaged'), ['Discovered — unmanaged', 'neutral'])
@@ -135,4 +135,119 @@ test('C3: a preview with a refusal, an outdated preview or an adopted host canno
   assert.equal(canApprove({ ...ok, approval: { by: 'a' } }), false)
   assert.equal(canApprove(null), false)
   assert.deepEqual(optionStatus('conflict'), ['Conflicts with the operator', 'bad'])
+})
+
+
+// ---- R6.3 C3 corrective checkpoint (defects A to G, found in real operator testing on TEST-DNS) ---------------------------
+const H = (action, result, detail = '') => ({ at: '2026-12-17T15:25:00Z', action, result, by: 'admin', detail })
+
+test('A: a successful release or rollback is never shown as a failure, in either mode', () => {
+  for (const [view, kind] of [
+    [{ history: [H('release', 'ok', 'remove_fragment=False')], level: 'observe', record: { level: 'observe' }, result: { state: 'released', problems: [] } }, 'released'],
+    [{ history: [H('release', 'ok', 'remove_fragment=False')], level: 'fragment', record: { level: 'fragment' }, result: { state: 'released', problems: [] } }, 'released'],
+    [{ history: [H('release', 'ok', 'remove_fragment=True')], level: 'fragment', record: { level: 'fragment' }, result: { state: 'released', problems: [] } }, 'released'],
+    [{ history: [H('rollback', 'ok')], level: 'fragment', record: { level: 'fragment' }, result: { state: 'rolled_back', problems: [] } }, 'rolled_back'],
+  ]) {
+    const o = lastOutcome(view, false)
+    assert.equal(o.kind, kind)
+    assert.equal(o.tone, 'ok')
+    assert.doesNotMatch(o.title + o.text, /did not finish|failed|refused/i)
+  }
+})
+
+test('A: refused, failed, undone, stale, unknown and pending outcomes are told apart', () => {
+  const k = (h, extra = {}) => lastOutcome({ history: [h], level: 'fragment', record: { level: 'fragment' }, ...extra }, false)
+  assert.deepEqual([k(H('apply', 'rolled_back')).kind, k(H('apply', 'rolled_back')).tone], ['undone', 'warn'])
+  assert.deepEqual([k(H('apply', 'stale')).kind, k(H('apply', 'stale')).tone], ['stale', 'warn'])
+  assert.deepEqual([k(H('release', 'unknown')).kind, k(H('release', 'unknown')).tone], ['unknown', 'warn'])
+  assert.deepEqual([k(H('apply', 'refused')).kind, k(H('apply', 'refused')).tone], ['refused', 'bad'])
+  assert.deepEqual([k(H('rollback', 'failed'), { result: { problems: ['x'] } }).kind], ['failed'])
+  assert.equal(lastOutcome({ history: [H('release', 'ok')] }, true).kind, 'pending')
+  assert.equal(lastOutcome({ history: [H('apply', 'ok')], level: 'fragment' }, false).kind, 'none', 'a successful adoption needs no banner: the adopted card says it')
+  assert.equal(lastOutcome({ history: [H('preview', 'ok')] }, false).kind, 'none')
+  assert.equal(lastOutcome(null, false).kind, 'none')
+})
+
+test('D: observe-only has its own release action; the fragment level keeps its own', () => {
+  assert.equal(releaseLabel('observe'), 'Release adoption')
+  assert.doesNotMatch(releaseLabel('observe'), /fragment/i)
+  assert.equal(releaseLabel('fragment'), 'Release (keep the fragment file)')
+})
+
+test('E: the retained fragment is explained as the operator\'s, in effect, unreconciled and not reloaded', () => {
+  const o = lastOutcome({ history: [H('release', 'ok', 'remove_fragment=False')], level: 'fragment', record: { level: 'fragment' } }, false)
+  assert.match(o.text, /byte for byte/)
+  assert.match(o.text, /not reloaded/)
+  assert.match(o.text, /now yours/)
+  assert.match(o.text, /stays in effect/)
+  assert.match(o.text, /no longer checks or repairs/)
+  const removed = lastOutcome({ history: [H('release', 'ok', 'remove_fragment=True')], level: 'fragment', record: { level: 'fragment' } }, false)
+  assert.match(removed.title, /removed/)
+  assert.doesNotMatch(removed.text, /stays in effect/)
+  const observe = lastOutcome({ history: [H('release', 'ok', 'remove_fragment=False')], level: 'observe', record: { level: 'observe' } }, false)
+  assert.doesNotMatch(observe.title + observe.text, /fragment/i, 'an observe-only release never talks about a fragment file')
+})
+
+test('B: every adoption state has its own observation text and never the "not observed" message', () => {
+  const NOT_OBSERVED = 'This host has not been observed, or the agent could not provide an observation.'
+  const texts = []
+  for (const state of ['observed_only', 'adopted_fragment']) {
+    for (const status of ['', 'adopted_fragment', 'observed_only', 'drifted', 'host_changed', 'unavailable']) {
+      const h = stateHelp(state, { status, level: 'fragment', outcome: { kind: 'none' } })
+      assert.ok(h && h !== NOT_OBSERVED, `${state}/${status}`)
+      texts.push(h)
+    }
+  }
+  assert.match(stateHelp('adopted_fragment', { status: 'drifted' }), /never repaired/)
+  assert.match(stateHelp('adopted_fragment', { status: 'unavailable' }), /could not be asked/)
+  assert.match(stateHelp('observed_only', null), /Nothing was written/)
+  assert.match(stateHelp('adopted_fragment', null), /exactly one file/)
+  assert.match(stateHelp('discovered_unmanaged', { outcome: { kind: 'released' } }), /released/)
+  assert.equal(stateHelp('discovered_unmanaged', null), null, 'a plain discovered host keeps the discovery text')
+  assert.ok(new Set(texts).size >= 5)
+})
+
+test('B: the ownership text never says nothing is managed while a fragment is in force', () => {
+  const frag = ownershipLines('adopted_fragment', null)[0]
+  assert.ok(frag.includes(FRAGMENT_PATH))
+  assert.doesNotMatch(frag, /Nothing is managed/)
+  assert.match(ownershipLines('observed_only', null)[0], /manages nothing/)
+  const kept = ownershipLines('discovered_unmanaged', { outcome: { kind: 'released', title: 'Adoption released, fragment file kept' } })[0]
+  assert.match(kept, /still in effect and is now yours/)
+  assert.equal(ownershipLines('discovered_unmanaged', { outcome: { kind: 'released', title: 'Adoption released' } }), null)
+  assert.equal(ownershipLines('discovered_unmanaged', null), null)
+})
+
+test('C: installation is unavailable for an existing or adopted Unbound and offered only when none was found', () => {
+  assert.equal(installGuidance('observed_only'), 'unavailable_adopted')
+  assert.equal(installGuidance('adopted_fragment'), 'unavailable_adopted')
+  assert.equal(installGuidance('discovered_unmanaged'), 'unavailable_existing')
+  assert.equal(installGuidance('existing_unsupported'), 'unavailable_existing')
+  assert.equal(installGuidance('not_installed'), 'offer')
+  assert.equal(installGuidance('unknown'), 'offer')
+  assert.equal(installGuidance('unreachable'), 'unavailable_unobserved')
+})
+
+test('F: current values come from discovery only, never invented, and the preview says where a value is set', () => {
+  const s = { msg_cache_bytes: 134217728, prefetch: 'no', cache_min_ttl: 0, rrset_cache_bytes: 0 }
+  assert.deepEqual(effectiveValue('msg-cache-size', s), { known: true, text: '128 MiB' })
+  assert.deepEqual(effectiveValue('prefetch', s), { known: true, text: 'no' })
+  assert.deepEqual(effectiveValue('cache-min-ttl', s), { known: true, text: '0' }, 'zero is a value, not an absence')
+  assert.equal(effectiveValue('rrset-cache-size', s).known, false)
+  assert.equal(effectiveValue('verbosity', s).known, false, 'an option discovery does not report is not guessed')
+  assert.equal(effectiveValue('prefetch', null).known, false)
+  assert.equal(optionSource({ current: 'no', where: '/etc/unbound/x.conf:5' }), 'operator')
+  assert.equal(optionSource({ current: '', where: '' }), 'default')
+  assert.equal(effectiveValue('prefetch-key', {}).known, false)
+  assert.ok(ADOPT_OPTIONS.every(([name]) => typeof name === 'string'))
+})
+
+test('no-op, conflict and stale protection are unchanged: approval needs a clean, current, unapproved preview', () => {
+  const ok = { preview: { response: { refusals: [] }, stale: false }, preview_outdated: false, approval: null, adopted: false }
+  assert.equal(canApprove(ok), true)
+  assert.equal(canApprove({ ...ok, preview: { response: { refusals: ['no-op'] }, stale: false } }), false)
+  assert.equal(canApprove({ ...ok, preview: { response: { refusals: [] }, stale: true } }), false)
+  assert.equal(canApprove({ ...ok, preview_outdated: true }), false)
+  assert.deepEqual(adoptRequest('fragment', { prefetch: 'yes' }, { prefetch: true }), { level: 'fragment', options: { prefetch: 'yes' }, override: { prefetch: true } })
+  assert.deepEqual(adoptRequest('observe', { prefetch: 'yes' }, {}), { level: 'observe', options: {}, override: {} })
 })

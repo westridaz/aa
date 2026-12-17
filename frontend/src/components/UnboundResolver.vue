@@ -10,7 +10,7 @@ import api from '../api'
 import { fmtDateTime } from '../format'
 import { useAuth } from '../stores/auth'
 import { t } from '../i18n'
-import { stateLabel, MANAGED_LABEL, installPhase, checkRows, checkTone, supportLabel, mib, shortHash, SEVERITY_TONE, CHECK_LABEL } from '../utils/unbound'
+import { stateLabel, MANAGED_LABEL, installPhase, checkRows, checkTone, supportLabel, mib, shortHash, SEVERITY_TONE, CHECK_LABEL, stateHelp, ownershipLines } from '../utils/unbound'
 
 const props = defineProps({ serverId: { type: [Number, String], required: true } })
 const route = useRoute()
@@ -38,15 +38,19 @@ const latest = computed(() => data.value?.latest || null)
 const meta = computed(() => data.value?.observation_meta || null)
 const state = computed(() => data.value?.config?.state || 'unknown')
 const instPhase = ref('off')
+// what the adoption panel last reported (status, level, outcome); null until it has answered
+const adopt = ref(null)
 const managed = computed(() => state.value === 'managed' || !!data.value?.config?.managed)
 const staleBanner = computed(() => latest.value && latest.value.ok === false)
 
 // While an installation is under way the header says so, instead of repeating what discovery saw before it started.
 const IN_FLIGHT = ['installing', 'not_verified', 'retrying', 'failed', 'blocked', 'unavailable']
 const stateView = computed(() => {
-  const s = managed.value ? MANAGED_LABEL : IN_FLIGHT.includes(instPhase.value) ? installPhase(instPhase.value) : stateLabel(state.value)
+  const drift = adopt.value && ['drifted', 'host_changed', 'unavailable'].includes(adopt.value.status) && ['observed_only', 'adopted_fragment'].includes(state.value)
+  const s = managed.value ? MANAGED_LABEL : drift ? ADOPT_HEADER[adopt.value.status] : IN_FLIGHT.includes(instPhase.value) ? installPhase(instPhase.value) : stateLabel(state.value)
   return [t(s[0]), s[1]]
 })
+const ADOPT_HEADER = { drifted: ['Adopted — drifted', 'warn'], host_changed: ['Adopted — your files changed', 'warn'], unavailable: ['Adopted — agent unavailable', 'warn'] }
 const STATE_HELP = {
   discovered_unmanaged: 'Unbound is installed and running as the operator set it up. It is shown as found; nothing has been adopted or changed.',
   not_installed: 'No Unbound binary, unit or configuration was found on this host.',
@@ -56,6 +60,7 @@ const STATE_HELP = {
   managed: 'AdGuard Admin installed this Unbound and the agent proved it ready. Changing its settings afterwards is not available in this release.',
 }
 
+const ownership = computed(() => ownershipLines(state.value, adopt.value))
 const checks = computed(() => (o.value ? checkRows(o.value.checks).map((c) => ({ ...c, label: t(c.label), text: t(c.text) })) : []))
 const checkTone2 = checkTone
 const support = computed(() => data.value?.support || null)
@@ -89,9 +94,12 @@ const short = shortHash
       </button>
     </div>
 
-    <p class="hint" data-testid="ub-state-help">{{ t(STATE_HELP[state] || STATE_HELP.unknown) }}</p>
+    <p class="hint" data-testid="ub-state-help">{{ t(stateHelp(state, adopt) || STATE_HELP[state] || STATE_HELP.unknown) }}</p>
     <div v-if="managed" class="ub-alert info" data-testid="ub-managed">
       <strong>{{ t('Managed installation.') }}</strong> {{ t('Discovery below is read-only. Settings, certificates and upstreams cannot be changed from here in this release.') }}
+    </div>
+    <div v-else-if="['observed_only', 'adopted_fragment'].includes(state)" class="ub-alert info" data-testid="ub-adopted-note">
+      <strong>{{ t('Adopted.') }}</strong> {{ t('Discovery below is still read-only: it looks at the host and changes nothing. What AdGuard Admin may change is limited to what the Adopted Unbound panel shows.') }}
     </div>
     <div v-else class="ub-alert info" data-testid="ub-readonly">
       <strong>{{ t('Read-only.') }}</strong> {{ t('Discovery looks at the host and changes nothing: no package, configuration, certificate, service, resolver or AdGuard Home setting is touched, and nothing is adopted or managed. Adopting an existing Unbound is optional and separate (below); configuration editing is not available in this release.') }}
@@ -112,13 +120,13 @@ const short = shortHash
 
     <UnboundInstall v-if="sub === 'overview' && data?.agent_managed" :server-id="serverId" :discovery-state="state" @changed="load" @phase="instPhase = $event" />
 
-    <UnboundAdopt v-if="sub === 'overview' && data?.agent_managed" :server-id="serverId" @changed="load" />
+    <UnboundAdopt v-if="sub === 'overview' && data?.agent_managed" :server-id="serverId" :settings="o ? o.settings : null" @changed="load" @view="adopt = $event" />
 
     <template v-if="o">
       <!-- six separate statements: one passing says nothing about the others -->
       <div class="ub-card" v-if="sub === 'overview'">
         <h3>{{ t('What was verified') }}</h3>
-        <p class="hint">{{ t('Each statement stands alone: one passing does not establish the others.') }}</p>
+        <p class="hint">{{ t('These statements come from read-only discovery. Configured sockets, a TLS handshake, DNS resolution and DNSSEC validation are separate facts: one passing does not establish the others, and a statement that was not tested stays "Not checked".') }}</p>
         <ul class="ub-checks" data-testid="ub-checks">
           <li v-for="c in checks" :key="c.key" :data-testid="`ub-check-${c.key}`">
             <span :class="['pill', checkTone(c.status)]">{{ c.text }}</span>
@@ -250,6 +258,7 @@ const short = shortHash
         <h3>{{ t('Ownership boundaries') }}</h3>
         <ul class="ub-plain">
           <li v-if="managed">{{ t('This Unbound was installed by AdGuard Admin. Its agent-owned file is /etc/unbound/unbound.conf.d/90-adguard-admin.conf; nothing else on this host was changed.') }}</li>
+          <li v-else-if="ownership" data-testid="ub-ownership">{{ t(ownership[0]) }}</li>
           <li v-else>{{ t('Everything on this page belongs to the operator. Nothing is managed by AdGuard Admin.') }}</li>
           <li>{{ t('System resolver') }}: /etc/resolv.conf {{ o.system.resolv_conf === 'symlink' ? t('is a symlink to {target}', { target: o.system.resolv_conf_target }) : o.system.resolv_conf === 'file' ? t('is a regular file') : t('is missing') }}; systemd-resolved {{ o.system.systemd_resolved || '—' }}.</li>
           <li v-if="o.system.policy_rc_d.exists">{{ t('A policy-rc.d file exists and would be preserved by any later installation step.') }}</li>

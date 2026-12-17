@@ -7,7 +7,7 @@ import api from '../api'
 import { fmtDateTime } from '../format'
 import { useAuth } from '../stores/auth'
 import { t } from '../i18n'
-import { installPhase, installSteps, installFacts, INSTALL_HELP, shortHash } from '../utils/unbound'
+import { installPhase, installSteps, installFacts, INSTALL_HELP, shortHash, installGuidance } from '../utils/unbound'
 
 const props = defineProps({
   serverId: { type: [Number, String], required: true },
@@ -57,8 +57,9 @@ const facts = computed(() => installFacts(d.value?.agent?.report))
 const plan = computed(() => d.value?.plan || null)
 const requested = computed(() => !!d.value?.enabled)
 // A fresh-host install is offered only where discovery found nothing (or has not run yet); an existing Unbound is never touched.
-const offerable = computed(() => !requested.value && !d.value?.managed && !d.value?.refusal && ['not_installed', 'unknown'].includes(props.discoveryState))
-const blockedByExisting = computed(() => !requested.value && !d.value?.managed && ['discovered_unmanaged', 'existing_unsupported'].includes(props.discoveryState))
+const guidance = computed(() => installGuidance(props.discoveryState))
+const offerable = computed(() => !requested.value && !d.value?.managed && !d.value?.refusal && guidance.value === 'offer')
+const blockedByExisting = computed(() => !requested.value && !d.value?.managed && ['unavailable_adopted', 'unavailable_existing'].includes(guidance.value))
 const started = computed(() => !!agentInstall.value && !['ready'].includes(phase.value))
 const reason = computed(() => d.value?.reason || d.value?.agent?.message || '')
 const STEP_TONE = { done: 'ok', current: 'neutral', failed: 'bad', waiting: 'neutral' }
@@ -73,7 +74,8 @@ const STEP_TEXT = { done: 'Done', current: 'In progress', failed: 'Stopped', wai
     <div v-if="!requested && !d.managed" class="ui-card" data-testid="ui-offer">
       <h3>{{ t('Install Unbound on this host') }}</h3>
       <p class="hint" v-if="d.refusal" data-testid="ui-refusal">{{ t(d.refusal.text) }}</p>
-      <p class="hint" v-else-if="blockedByExisting" data-testid="ui-existing">{{ t('An Unbound already exists on this host. It is never overwritten or adopted automatically, so an installation is not offered.') }}</p>
+      <p class="hint" v-else-if="guidance === 'unavailable_adopted'" data-testid="ui-existing">{{ t('Installation is not available: an Unbound is already installed on this host and you adopted it. Installing would replace your Unbound, so it is never offered here.') }}</p>
+      <p class="hint" v-else-if="blockedByExisting" data-testid="ui-existing">{{ t('Installation is not available: an Unbound already exists on this host. It is never overwritten or adopted automatically.') }}</p>
       <template v-else-if="offerable">
         <p class="hint">{{ t('Installs the distribution packages and a loopback-only resolver on a fresh host. Off by default: nothing is changed until you approve a plan that shows the exact values.') }}</p>
         <ul class="ui-prereq" data-testid="ui-prereq">
@@ -95,7 +97,7 @@ const STEP_TEXT = { done: 'Done', current: 'In progress', failed: 'Stopped', wai
         <button v-if="isAdmin" class="btn btn-primary" :disabled="busy || !d.capability.listed" data-testid="ui-request" @click="request">{{ t('Review the plan') }}</button>
         <p v-else class="hint">{{ t('Only an administrator can request an installation.') }}</p>
       </template>
-      <p class="hint" v-else>{{ t('Run discovery first: an installation is offered only when no Unbound was found on this host.') }}</p>
+      <p class="hint" v-else data-testid="ui-unobserved">{{ t('Installation is available only after a successful discovery shows that this host has no Unbound. The last discovery did not give that answer.') }}</p>
     </div>
 
     <!-- requested or running or done -->

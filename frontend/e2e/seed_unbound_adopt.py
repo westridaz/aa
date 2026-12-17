@@ -6,7 +6,8 @@ are the agent's own contract documents (agent/internal/unboundadopt/testdata). S
 Nothing here is a measurement of a real host.
 
   python3 seed_unbound_adopt.py <zone_id> '<json>'     run from backend/, with the backend's environment
-  json keys: name, variant (offer | previewed | conflict | adopted | drifted | observed | old_agent | load_balancer)
+  json keys: name, variant (offer | previewed | conflict | adopted | drifted | unavailable | observed | released_keep | released_remove |
+  released_observe | rolled_back | old_agent | load_balancer)
 Prints the new server id.
 """
 import importlib.util
@@ -60,14 +61,26 @@ def main(zone_id, patch):
             pv["observed_hash"] = obs["discovery_hash"]   # the host still matches what the manager last saw
             adoption = {"preview": {"request": {"level": "fragment", "options": {}, "override": {}}, "response": pv, "at": now, "by": "synthetic"},
                         "history": [{"at": now, "action": "preview", "result": "ok", "by": "synthetic", "detail": ""}]}
-        elif variant in ("adopted", "drifted", "observed"):
+        elif variant in ("released_keep", "released_remove", "released_observe", "rolled_back"):
+            # after a SUCCESSFUL release or rollback the manager's state is back to discovered_unmanaged and the result is the agent's own
+            res = golden("apply_result")
+            observe = variant == "released_observe"
+            action = "rollback" if variant == "rolled_back" else "release"
+            res["record"].update(level="observe" if observe else "fragment", state="rolled_back" if action == "rollback" else "released")
+            res.update(state=res["record"]["state"], changed=True)
+            detail = "" if action == "rollback" else f"remove_fragment={variant == 'released_remove'}"
+            adoption = {"record": res["record"], "result": {**res, "at": now},
+                        "history": [{"at": now, "action": "apply", "result": "ok", "by": "admin", "detail": "level=" + res["record"]["level"]},
+                                    {"at": now, "action": action, "result": "ok", "by": "admin", "detail": detail}]}
+        elif variant in ("adopted", "drifted", "unavailable", "observed"):
             res = golden("apply_result")
             level = "observe" if variant == "observed" else "fragment"
             if variant == "observed":
                 res["record"].update(level="observe", state="observed_only", options={}, fragment_sha256="")
             cfg.state = "observed_only" if variant == "observed" else "adopted_fragment"
-            status = {"state": "drifted" if variant == "drifted" else cfg.state, "at": now,
-                      "reasons": ["the fragment was changed after it was written"] if variant == "drifted" else []}
+            status = {"state": variant if variant in ("drifted", "unavailable") else cfg.state, "at": now,
+                      "reasons": {"drifted": ["the fragment was changed after it was written"],
+                                  "unavailable": ["The agent could not be asked: connection refused"]}.get(variant, [])}
             adoption = {"record": res["record"], "result": {**res, "at": now}, "status": status,
                         "approval": {"by": "admin", "at": now, "preview_hash": res["record"]["preview_hash"], "level": level},
                         "history": [{"at": now, "action": "apply", "result": "ok", "by": "admin", "detail": f"level={level}"}]}
