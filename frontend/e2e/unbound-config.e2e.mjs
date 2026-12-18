@@ -310,10 +310,12 @@ test('acceptance screenshot set: managed and adopted, every state, Light and Dar
     ['previewed', 'adopted-preview', cfgUrl], ['conflict', 'adopted-conflict', cfgUrl], ['expansion', 'adopted-expansion', cfgUrl], ['opchanged', 'adopted-operator-changed', cfgUrl],
     ['running', 'adopted-running', cfgUrl], ['committed', 'adopted-applied', cfgUrl], ['rolled_back', 'adopted-rolled-back-failed-verification', cfgUrl], ['failed', 'adopted-failed', cfgUrl],
     ['committed', 'adopted-history', mgmtUrl], ['rollbackpreview', 'adopted-rollback-preview', mgmtUrl],
+    ['previewed', 'managed-preview', cfgUrl, 'managed'], ['rolled_back', 'managed-rolled-back-failed-verification', cfgUrl, 'managed'], ['failed', 'managed-failed', cfgUrl, 'managed'],
+    ['committed', 'managed-history', mgmtUrl, 'managed'], ['rollbackpreview', 'managed-rollback-preview', mgmtUrl, 'managed'],
   ]
   const seen = []
-  for (const [variant, name, url] of states) {
-    const id = seed({ name: `shots-${name}`, variant })
+  for (const [variant, name, url, target] of states) {
+    const id = seed({ name: `shots-${name}`, variant, ...(target ? { target } : {}) })
     for (const mode of MODES) {
       const { ctx, page, errors } = await open(url(id), mode)
       try {

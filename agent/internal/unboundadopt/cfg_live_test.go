@@ -55,6 +55,11 @@ func TestLiveConfigEveryCatalogOptionIsReloadClassOnARealUnbound(t *testing.T) {
 		t.Fatalf("not writable: %+v", c)
 	}
 	for i, ch := range liveChanges {
+		if ch.value == "yes" || ch.value == "no" { // the default of an option differs between Unbound versions: always ask for the other value
+			if cur := strings.TrimSpace(sh(t, "unbound-checkconf -o "+ch.name+" 2>/dev/null || true")); cur == ch.value {
+				ch.value = map[string]string{"yes": "no", "no": "yes"}[ch.value]
+			}
+		}
 		req := CfgRequest{Set: map[string]string{ch.name: ch.value}, Expand: []string{ch.name}}
 		if _, operatorSets := map[string]bool{"prefetch": true, "hide-identity": true, "verbosity": true}[ch.name]; operatorSets {
 			req.Override = map[string]bool{ch.name: true}

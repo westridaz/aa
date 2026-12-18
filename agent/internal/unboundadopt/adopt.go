@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -105,6 +106,7 @@ type probe struct {
 	// is never read as DNSSEC rejection: only an answer carrying SERVFAIL (and no AD) is that.
 	Kind   string
 	Millis int64
+	Err    string // the transport error text when Kind is "transport", so the record says what it was
 }
 
 // Kind values of a probe that did not answer.
@@ -112,6 +114,7 @@ const (
 	kindTimeout   = "timeout"
 	kindRefused   = "refused"
 	kindTransport = "transport"
+	kindClosed    = "closed" // the resolver closed or reset the connection without an answer: silence, like a timeout
 	kindSkipped   = "skipped"
 )
 
@@ -124,6 +127,8 @@ func classify(err error) string {
 		return kindTimeout
 	case errors.Is(err, syscall.ECONNREFUSED):
 		return kindRefused
+	case errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE):
+		return kindClosed
 	default:
 		return kindTransport
 	}
@@ -179,6 +184,13 @@ func (e Env) ask(ctx context.Context, p *probe, each time.Duration) {
 	r, err := e.query()(qctx, p.Net, p.Addr, p.Name, false)
 	p.RCode, p.AD, p.OK = r.RCode, r.AD, err == nil
 	p.Kind, p.Millis = classify(err), time.Since(t0).Milliseconds()
+	p.Err = ""
+	if p.Kind == kindTransport {
+		p.Err = err.Error()
+		if len(p.Err) > 80 {
+			p.Err = p.Err[:80]
+		}
+	}
 }
 
 // reprobe asks again only the probes that did not answer.
@@ -250,7 +262,12 @@ func noAnswerDetail(a probe) string {
 		return fmt.Sprintf(" [timeout after %d ms]", a.Millis)
 	case kindRefused:
 		return " [connection refused]"
+	case kindClosed:
+		return " [connection closed without an answer]"
 	case kindTransport:
+		if a.Err != "" {
+			return " [transport error: " + a.Err + "]"
+		}
 		return " [transport error]"
 	case kindSkipped:
 		return " [not asked: the probes before it had not answered]"
@@ -262,7 +279,7 @@ func noAnswerDetail(a probe) string {
 // not retried as "slow", and a changed rcode or a lost AD bit is never silence.
 func onlyNoAnswer(bad []string) bool {
 	for _, b := range bad {
-		if !strings.Contains(b, "no answer after the change") || strings.Contains(b, "[connection refused]") || strings.Contains(b, "[transport error]") {
+		if !strings.Contains(b, "no answer after the change") || strings.Contains(b, "[connection refused]") || strings.Contains(b, "[transport error") {
 			return false
 		}
 	}

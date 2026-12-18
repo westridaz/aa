@@ -58,7 +58,7 @@ def main(zone_id, patch):
         if variant == "observed":
             cfg.state = "observed_only"
         elif variant not in ("unmanaged", "old_agent"):
-            managed = variant == "managed"
+            managed = variant == "managed" or patch.get("target") == "managed"
             cfg.state, cfg.managed = ("managed" if managed else "adopted_fragment"), managed
             doc = golden("document")
             doc["revision"] = base

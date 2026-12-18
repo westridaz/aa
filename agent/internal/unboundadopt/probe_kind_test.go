@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"syscall"
@@ -23,6 +24,8 @@ func TestClassifyKeepsTimeoutRefusalAndTransportApart(t *testing.T) {
 		{&net.OpError{Op: "dial", Err: syscall.ECONNREFUSED}, kindRefused},
 		{errors.New("network is unreachable"), kindTransport},
 		{fmt.Errorf("short reply"), kindTransport},
+		{io.EOF, kindClosed},
+		{syscall.ECONNRESET, kindClosed},
 	}
 	for _, c := range cases {
 		if got := classify(c.err); got != c.want {
@@ -33,7 +36,7 @@ func TestClassifyKeepsTimeoutRefusalAndTransportApart(t *testing.T) {
 
 func TestSilenceIsReportedWithItsKindAndNeverAsRejection(t *testing.T) {
 	before := []probe{{Net: "udp", Addr: "127.0.0.1:5335", Name: "dnssec-failed.org", OK: true, RCode: 2}, {Net: "udp", Addr: "127.0.0.1:5335", Name: "cloudflare.com", OK: true, AD: true}}
-	for kind, want := range map[string]string{kindTimeout: "[timeout after 10000 ms]", kindRefused: "[connection refused]", kindTransport: "[transport error]", kindSkipped: "[not asked"} {
+	for kind, want := range map[string]string{kindTimeout: "[timeout after 10000 ms]", kindRefused: "[connection refused]", kindTransport: "[transport error]", kindClosed: "[connection closed without an answer]", kindSkipped: "[not asked"} {
 		after := []probe{{Net: "udp", Addr: "127.0.0.1:5335", Name: "dnssec-failed.org", Kind: kind, Millis: 10000}, {Net: "udp", Addr: "127.0.0.1:5335", Name: "cloudflare.com", OK: true, AD: true}}
 		bad := worse(before, after)
 		if len(bad) != 1 || !contains(bad[0], "no answer after the change") || !contains(bad[0], want) {
@@ -55,6 +58,9 @@ func TestSilenceIsReportedWithItsKindAndNeverAsRejection(t *testing.T) {
 func TestOnlyTimeoutsAreWaitedOut(t *testing.T) {
 	if !onlyNoAnswer([]string{"x over udp at a: no answer after the change [timeout after 10000 ms]"}) {
 		t.Fatal("a timeout may be a resolver that is not ready yet")
+	}
+	if !onlyNoAnswer([]string{"x over tcp at a: no answer after the change [connection closed without an answer]"}) {
+		t.Fatal("a connection the resolver closed without answering is silence, and may be a resolver that is not ready yet")
 	}
 	for _, s := range []string{"x: no answer after the change [connection refused]", "x: no answer after the change [transport error]", "x: rcode 2 before, 0 after", "x: the answer lost its DNSSEC authentication"} {
 		if onlyNoAnswer([]string{s}) {
