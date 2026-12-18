@@ -1005,8 +1005,20 @@ def dnssec_trace():
     ok(hx("test -e /tmp/c4trace.done && echo y || true") == "y", "the DNSSEC trace finished inside its limit")
 
 
+def hermetic_v6():
+    """These disposable hosts have IPv6 addresses and a router advertisement but NO IPv6 route to the internet (measured: every query Unbound sent to an
+    IPv6 authoritative address went unanswered, 0 replies in 160+ sends each, while every IPv4 address of the same zone answered). A resolver with do-ip6: yes
+    then spends its time on dead IPv6 targets before it reaches an IPv4 one. Make the lack of IPv6 egress explicit, the way a v4-only host behaves
+    (immediate ENETUNREACH instead of a silent black hole). Loopback ::1 is untouched. RECON_KEEP_V6=1 leaves the host as it is."""
+    if os.environ.get("RECON_KEEP_V6") == "1":
+        return
+    hx("sysctl -qw net.ipv6.conf.all.accept_ra=0 net.ipv6.conf.default.accept_ra=0; for i in $(ls /sys/class/net); do sysctl -qw net.ipv6.conf.$i.accept_ra=0 2>/dev/null || true; done; "
+       "while ip -6 route del default 2>/dev/null; do :; done; ip -6 route replace unreachable default metric 1 2>/dev/null || true; ip -6 route show default | head -2", check=False)
+
+
 
 try:
+    hermetic_v6()
     {"setup": setup, "install": install, "reconcile": reconcile, "recover": recover, "agent-restart": agent_restart,
      "negative": negative, "after-reboot": after_reboot, "adopt-fixture": adopt_fixture, "adopt": adopt,
      "adopt-after-reboot": adopt_after_reboot, "cfg-adopted": cfg_adopted, "cfg-managed": cfg_managed, "dnssec-diag": dnssec_diag, "dnssec-trace": dnssec_trace}[PHASE]()
