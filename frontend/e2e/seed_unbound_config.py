@@ -74,13 +74,22 @@ def main(zone_id, patch):
                 state = {"document": {**doc, "at": now}, "status": {"state": "unavailable", "at": now, "reason": "The agent could not be asked: connection refused"}}
             else:
                 state = {"document": {**doc, "at": now}, "status": {"state": "in_sync", "at": now, "reason": ""}, "history": []}
-            if variant in ("previewed", "expansion", "opchanged"):
+            if variant in ("previewed", "expansion", "opchanged", "conflict", "rollbackpreview"):
                 pv = golden("preview_expansion" if variant == "expansion" else "preview")
                 pv["observed_hash"] = obs["discovery_hash"]
                 req = {"kind": "apply", "set": {"cache-max-ttl": "3600"} if variant == "expansion" else {"msg-cache-size": "96m"}, "unset": [],
                        "override": {}, "expand": []}
                 if variant == "opchanged":
                     pv["operator_changed"] = True
+                if variant == "conflict":
+                    req["set"] = {"prefetch": "yes"}
+                    pv["options"] = [{"name": "prefetch", "label": "Prefetch expiring cache entries", "group": "performance", "action": "conflict", "requested": "yes",
+                                      "in_file": "no", "effective": "no", "after": "no", "source": "operator_defined", "expansion": False}]
+                    pv["warnings"] = ["prefetch is set in your own file /etc/unbound/unbound.conf.d/10-operator.conf; the managed value would win only if you allow it"]
+                if variant == "rollbackpreview":
+                    req.update(kind="rollback", set={})
+                    pv["kind"] = "rollback"
+                    pv["options"][0].update(action="revert", requested="", after="67108864", in_file="96m", effective="100663296")
                 state["preview"] = {"request": req, "response": pv, "at": now, "by": "synthetic"}
             if variant in ("running", "committed", "rolled_back", "failed"):
                 op = golden("operation")

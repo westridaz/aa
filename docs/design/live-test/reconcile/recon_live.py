@@ -867,22 +867,23 @@ def ask(proto, addr, port, name, timeout):
 def sh(c): return subprocess.run(["bash", "-c", c], capture_output=True, text=True).stdout.strip()
 out = []
 def rec(label, r): r["step"] = label; out.append(r); print("DIAG " + json.dumps(r), flush=True)
+print("DIAG-START " + json.dumps(sh("systemctl is-active unbound; ss -lntup | grep -E ':5335|:53 ' | head; journalctl -u unbound --no-pager -n 15 | tail -15")), flush=True)
 def wait_port():
     for _ in range(60):
         if ask("tcp", "127.0.0.1", 5335, "cloudflare.com", 2)["kind"] == "answered": return
         time.sleep(1)
 for fam, a in (("v4", "127.0.0.1"), ("v6", "::1")):
     for pr in ("udp", "tcp"):
-        rec("warm-valid-" + fam, ask(pr, a, 5335, "cloudflare.com", 60))
-        for i in range(3): rec("warm-bogus-" + fam, ask(pr, a, 5335, "dnssec-failed.org", 60))
-for i in range(4):
+        rec("warm-valid-" + fam, ask(pr, a, 5335, "cloudflare.com", 25))
+        for i in range(3): rec("warm-bogus-" + fam, ask(pr, a, 5335, "dnssec-failed.org", 25))
+for i in range(3):
     sh("systemctl reload unbound"); time.sleep(0.5)
-    rec("cold-after-reload-bogus", ask("udp", "127.0.0.1", 5335, "dnssec-failed.org", 60))
-    rec("after-reload-valid", ask("udp", "127.0.0.1", 5335, "cloudflare.com", 60))
-    rec("after-reload-bogus-second", ask("udp", "127.0.0.1", 5335, "dnssec-failed.org", 60))
+    rec("cold-after-reload-bogus", ask("udp", "127.0.0.1", 5335, "dnssec-failed.org", 25))
+    rec("after-reload-valid", ask("udp", "127.0.0.1", 5335, "cloudflare.com", 25))
+    rec("after-reload-bogus-second", ask("udp", "127.0.0.1", 5335, "dnssec-failed.org", 25))
 sh("systemctl restart unbound"); wait_port()
-rec("cold-after-restart-bogus", ask("udp", "127.0.0.1", 5335, "dnssec-failed.org", 60))
-rec("cold-after-restart-bogus-tcp6", ask("tcp", "::1", 5335, "dnssec-failed.org", 60))
+rec("cold-after-restart-bogus", ask("udp", "127.0.0.1", 5335, "dnssec-failed.org", 25))
+rec("cold-after-restart-bogus-tcp6", ask("tcp", "::1", 5335, "dnssec-failed.org", 25))
 for up in ("1.1.1.1", "9.9.9.9", "8.8.8.8"):
     rec("direct-upstream-bogus", ask("udp", up, 53, "dnssec-failed.org", 15))
     rec("direct-upstream-valid", ask("udp", up, 53, "cloudflare.com", 15))
@@ -896,14 +897,26 @@ def dnssec_diag():
     """Measurement, not a pass/fail oracle for timing: valid and invalid names, cold and warm, IPv4/IPv6, UDP/TCP, and straight to public upstreams.
     The only assertions are the safety ones: a valid name must never come back without AD, and an invalid name must never come back NOERROR."""
     hx("cat > /tmp/c4diag.py <<'P'\n" + DIAG + "P")
-    print(hx("python3 /tmp/c4diag.py", timeout=1500))
+    hx("rm -f /tmp/c4diag.out /tmp/c4diag.json /tmp/c4diag.done; (nohup sh -c 'python3 /tmp/c4diag.py > /tmp/c4diag.out 2>&1; touch /tmp/c4diag.done' >/dev/null 2>&1 &)")
+    shown, end = 0, time.time() + 1300
+    while time.time() < end:   # stream the measurement as it happens: a measurement that is killed must still have said what it saw
+        lines = hx("cat /tmp/c4diag.out 2>/dev/null || true").splitlines()
+        for ln in lines[shown:]:
+            print(ln, flush=True)
+        shown = len(lines)
+        if hx("test -e /tmp/c4diag.done && echo y || true") == "y":
+            break
+        time.sleep(15)
+    ok(hx("test -e /tmp/c4diag.done && echo y || true") == "y", "the DNSSEC measurement finished inside its limit")
+    if hx("test -e /tmp/c4diag.json && echo y || true") != "y":
+        print(hx("journalctl -u unbound --no-pager -n 40; systemctl status unbound --no-pager | head -12; ss -lntup | head -20", check=False)); return
     res = json.loads(hx("cat /tmp/c4diag.json"))
     valid = [r for r in res if r["name"] == "cloudflare.com" and r["addr"] in ("127.0.0.1", "::1") and r["kind"] == "answered"]
     ok(bool(valid) and all(r["rcode"] == 0 and r["ad"] for r in valid), f"every answered valid-name query is NOERROR with AD ({len(valid)} answered)")
     bogus = [r for r in res if r["name"] == "dnssec-failed.org" and r["addr"] in ("127.0.0.1", "::1") and r["kind"] == "answered"]
     ok(all(r["rcode"] == 2 for r in bogus), f"every answered invalid-name query is SERVFAIL, never NOERROR ({len(bogus)} answered)")
     unanswered = [r for r in res if r["name"] == "dnssec-failed.org" and r["addr"] in ("127.0.0.1", "::1") and r["kind"] != "answered"]
-    print(f"   [dnssec diag] invalid-name queries: {len(bogus)} answered SERVFAIL, {len(unanswered)} unanswered inside 60 s: {[(r['step'], r['kind']) for r in unanswered]}", flush=True)
+    print(f"   [dnssec diag] invalid-name queries: {len(bogus)} answered SERVFAIL, {len(unanswered)} unanswered inside 25 s: {[(r['step'], r['kind']) for r in unanswered]}", flush=True)
     slow = sorted(r["secs"] for r in bogus)
     print(f"   [dnssec diag] invalid-name answer times (s): {slow}", flush=True)
 

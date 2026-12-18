@@ -244,7 +244,8 @@ const ACTION = { set: 'Change', add: 'Add', override: 'Override your value', uns
 .cf-reasons.bad { color: var(--red); }
 .cf-table th, .cf-table td { padding: 6px 10px; vertical-align: top; }
 .cf-table input, .cf-table select { max-width: 140px; }
-.cf-choice { display: flex; gap: 8px; align-items: center; margin-top: 6px; }
+.cf-choice { display: flex; gap: 8px; align-items: center; justify-content: flex-start; margin-top: 6px; }
+.cf-choice input[type="checkbox"] { width: auto; flex: none; margin: 0; }
 .cf-details { margin: 8px 0; font-size: 13px; }
 .cf-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; }
 .cf-pre { margin: 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius); font-size: 12px; overflow: auto; max-height: 260px; white-space: pre-wrap; }

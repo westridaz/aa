@@ -301,3 +301,29 @@ test('every state is free of page errors, in both languages', async () => {
     }
   }
 })
+
+// R6.3 C4 corrective: the UI acceptance set. Every state a person can meet, for a managed and an adopted Unbound, in Light and Dark, on
+// desktop and on a phone. The agent and the states are SYNTHETIC (seeded), and every screenshot carries a banner saying so.
+test('acceptance screenshot set: managed and adopted, every state, Light and Dark, desktop and mobile', async () => {
+  const states = [
+    ['adopted', 'adopted-editor', cfgUrl], ['managed', 'managed-editor', cfgUrl],
+    ['previewed', 'adopted-preview', cfgUrl], ['conflict', 'adopted-conflict', cfgUrl], ['expansion', 'adopted-expansion', cfgUrl], ['opchanged', 'adopted-operator-changed', cfgUrl],
+    ['running', 'adopted-running', cfgUrl], ['committed', 'adopted-applied', cfgUrl], ['rolled_back', 'adopted-rolled-back-failed-verification', cfgUrl], ['failed', 'adopted-failed', cfgUrl],
+    ['committed', 'adopted-history', mgmtUrl], ['rollbackpreview', 'adopted-rollback-preview', mgmtUrl],
+  ]
+  const seen = []
+  for (const [variant, name, url] of states) {
+    const id = seed({ name: `shots-${name}`, variant })
+    for (const mode of MODES) {
+      const { ctx, page, errors } = await open(url(id), mode)
+      try {
+        await page.waitForSelector('[data-testid^="cf-"]', { timeout: 15000 })
+        await page.waitForTimeout(300)
+        assert.deepEqual(errors, [], `${name} ${label(mode)}`)
+        if (SHOTS) await shot(page, `acceptance-${name}-${label(mode)}`)
+        seen.push(`${name}-${label(mode)}`)
+      } finally { await ctx.close() }
+    }
+  }
+  assert.equal(seen.length, states.length * MODES.length)
+})
