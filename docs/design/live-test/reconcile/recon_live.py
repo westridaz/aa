@@ -835,10 +835,83 @@ def cfg_after_reboot(h):
     ok(runtime("msg-cache-size") == "67108864", f"the running process after the reboot has the approved value: {runtime('msg-cache-size')}")
 
 
+# ------------------------------------------------------------------------------------------------------------------------------ R6.3 C4 corrective: DNSSEC measurement
+DIAG = r"""
+import socket, struct, sys, time, json, subprocess
+def build(name, do=True):
+    q = struct.pack(">HHHHHH", 0x5151, 0x0100, 1, 0, 0, 1 if do else 0)
+    for l in name.split("."): q += bytes([len(l)]) + l.encode()
+    q += b"\x00" + struct.pack(">HH", 1, 1)
+    if do: q += b"\x00" + struct.pack(">HHIH", 41, 4096, 0x8000, 0)
+    return q
+def ask(proto, addr, port, name, timeout):
+    fam = socket.AF_INET6 if ":" in addr else socket.AF_INET
+    t0 = time.time(); kind = "answered"; rc = ad = None
+    try:
+        if proto == "udp":
+            s = socket.socket(fam, socket.SOCK_DGRAM); s.settimeout(timeout); s.sendto(build(name), (addr, port)); r = s.recv(4096)
+        else:
+            s = socket.socket(fam, socket.SOCK_STREAM); s.settimeout(timeout); s.connect((addr, port)); q = build(name); s.sendall(struct.pack(">H", len(q)) + q)
+            hdr = b""
+            while len(hdr) < 2: hdr += s.recv(2 - len(hdr))
+            n = struct.unpack(">H", hdr)[0]; r = b""
+            while len(r) < n: r += s.recv(n - len(r))
+        rc, ad = r[3] & 15, bool(r[3] & 0x20)
+    except socket.timeout: kind = "timeout"
+    except ConnectionRefusedError: kind = "refused"
+    except OSError as e: kind = "transport:" + str(e)[:40]
+    finally:
+        try: s.close()
+        except Exception: pass
+    return {"proto": proto, "addr": addr, "name": name, "kind": kind, "rcode": rc, "ad": ad, "secs": round(time.time() - t0, 2)}
+def sh(c): return subprocess.run(["bash", "-c", c], capture_output=True, text=True).stdout.strip()
+out = []
+def rec(label, r): r["step"] = label; out.append(r); print("DIAG " + json.dumps(r), flush=True)
+def wait_port():
+    for _ in range(60):
+        if ask("tcp", "127.0.0.1", 5335, "cloudflare.com", 2)["kind"] == "answered": return
+        time.sleep(1)
+for fam, a in (("v4", "127.0.0.1"), ("v6", "::1")):
+    for pr in ("udp", "tcp"):
+        rec("warm-valid-" + fam, ask(pr, a, 5335, "cloudflare.com", 60))
+        for i in range(3): rec("warm-bogus-" + fam, ask(pr, a, 5335, "dnssec-failed.org", 60))
+for i in range(4):
+    sh("systemctl reload unbound"); time.sleep(0.5)
+    rec("cold-after-reload-bogus", ask("udp", "127.0.0.1", 5335, "dnssec-failed.org", 60))
+    rec("after-reload-valid", ask("udp", "127.0.0.1", 5335, "cloudflare.com", 60))
+    rec("after-reload-bogus-second", ask("udp", "127.0.0.1", 5335, "dnssec-failed.org", 60))
+sh("systemctl restart unbound"); wait_port()
+rec("cold-after-restart-bogus", ask("udp", "127.0.0.1", 5335, "dnssec-failed.org", 60))
+rec("cold-after-restart-bogus-tcp6", ask("tcp", "::1", 5335, "dnssec-failed.org", 60))
+for up in ("1.1.1.1", "9.9.9.9", "8.8.8.8"):
+    rec("direct-upstream-bogus", ask("udp", up, 53, "dnssec-failed.org", 15))
+    rec("direct-upstream-valid", ask("udp", up, 53, "cloudflare.com", 15))
+print("DIAG-JOURNAL " + json.dumps(sh("journalctl -u unbound --no-pager -n 25 | tail -25")))
+print("DIAG-VERSION " + json.dumps(sh("unbound -V | head -3; uname -r; nproc; free -m | head -2; ip -4 route; ip -6 route | head -3")))
+json.dump(out, open("/tmp/c4diag.json", "w"))
+"""
+
+
+def dnssec_diag():
+    """Measurement, not a pass/fail oracle for timing: valid and invalid names, cold and warm, IPv4/IPv6, UDP/TCP, and straight to public upstreams.
+    The only assertions are the safety ones: a valid name must never come back without AD, and an invalid name must never come back NOERROR."""
+    hx("cat > /tmp/c4diag.py <<'P'\n" + DIAG + "P")
+    print(hx("python3 /tmp/c4diag.py", timeout=1500))
+    res = json.loads(hx("cat /tmp/c4diag.json"))
+    valid = [r for r in res if r["name"] == "cloudflare.com" and r["addr"] in ("127.0.0.1", "::1") and r["kind"] == "answered"]
+    ok(bool(valid) and all(r["rcode"] == 0 and r["ad"] for r in valid), f"every answered valid-name query is NOERROR with AD ({len(valid)} answered)")
+    bogus = [r for r in res if r["name"] == "dnssec-failed.org" and r["addr"] in ("127.0.0.1", "::1") and r["kind"] == "answered"]
+    ok(all(r["rcode"] == 2 for r in bogus), f"every answered invalid-name query is SERVFAIL, never NOERROR ({len(bogus)} answered)")
+    unanswered = [r for r in res if r["name"] == "dnssec-failed.org" and r["addr"] in ("127.0.0.1", "::1") and r["kind"] != "answered"]
+    print(f"   [dnssec diag] invalid-name queries: {len(bogus)} answered SERVFAIL, {len(unanswered)} unanswered inside 60 s: {[(r['step'], r['kind']) for r in unanswered]}", flush=True)
+    slow = sorted(r["secs"] for r in bogus)
+    print(f"   [dnssec diag] invalid-name answer times (s): {slow}", flush=True)
+
+
 try:
     {"setup": setup, "install": install, "reconcile": reconcile, "recover": recover, "agent-restart": agent_restart,
      "negative": negative, "after-reboot": after_reboot, "adopt-fixture": adopt_fixture, "adopt": adopt,
-     "adopt-after-reboot": adopt_after_reboot, "cfg-adopted": cfg_adopted, "cfg-managed": cfg_managed}[PHASE]()
+     "adopt-after-reboot": adopt_after_reboot, "cfg-adopted": cfg_adopted, "cfg-managed": cfg_managed, "dnssec-diag": dnssec_diag}[PHASE]()
 except SystemExit:
     raise
 except Exception as exc:  # noqa: BLE001

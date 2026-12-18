@@ -10,6 +10,9 @@ on:
       jobs:
         description: "which jobs to run: all, native, qemu or reconcile (real manager, real agent, real operator-installed Unbound)"
         default: all
+      phases:
+        description: "optional: run only these reconcile phases (for measurement runs, e.g. 'setup adopt-fixture dnssec-diag'); no reboot is done then"
+        default: ""
   push:
     branches: ["testing/**"]
     paths: [".github/workflows/c3-unbound-adopt-live.yml"]
@@ -98,7 +101,7 @@ jobs:
       - run: chmod +x "$RUNNER_TEMP/bin/adguard-admin-agent"
       - name: adoption through the real manager API
         timeout-minutes: 45
-        env: { RECON_SCENARIO: adopt }
+        env: { RECON_SCENARIO: adopt, RECON_PHASES: '${{ inputs.phases }}', RECON_NO_REBOOT: '1' }
         run: bash docs/design/live-test/reconcile/recon-native.sh "$RUNNER_TEMP/bin/adguard-admin-agent"
 
   reconcile-qemu:
@@ -124,5 +127,5 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { name: adopt-agent-binary, path: "${{ runner.temp }}/bin" }
       - run: chmod +x "$RUNNER_TEMP/bin/adguard-admin-agent"
-      - env: { RECON_SCENARIO: adopt }
+      - env: { RECON_SCENARIO: adopt, RECON_PHASES: '${{ inputs.phases }}', RECON_NO_REBOOT: '1' }
         run: bash docs/design/live-test/reconcile/recon-qemu.sh "${{ matrix.name }}" "${{ matrix.url }}" "$RUNNER_TEMP/bin/adguard-admin-agent" "$PWD"
