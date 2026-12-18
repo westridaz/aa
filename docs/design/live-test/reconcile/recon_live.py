@@ -920,11 +920,67 @@ def dnssec_diag():
     slow = sorted(r["secs"] for r in bogus)
     print(f"   [dnssec diag] invalid-name answer times (s): {slow}", flush=True)
 
+TRACE = r"""
+import socket, struct, time, json, subprocess, re
+def build(name, qtype=1, cd=False):
+    q = struct.pack(">HHHHHH", 0x5252, 0x0110 if cd else 0x0100, 1, 0, 0, 1)
+    for l in name.split("."): q += bytes([len(l)]) + l.encode()
+    q += b"\x00" + struct.pack(">HH", qtype, 1) + b"\x00" + struct.pack(">HHIH", 41, 4096, 0x8000, 0)
+    return q
+def ask(name, qtype, cd, timeout):
+    t0 = time.time(); kind = "answered"; rc = ad = None; n = 0
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.settimeout(timeout)
+    try:
+        s.sendto(build(name, qtype, cd), ("127.0.0.1", 5335)); r = s.recv(65535); rc, ad, n = r[3] & 15, bool(r[3] & 0x20), (r[6] << 8) | r[7]
+    except socket.timeout: kind = "timeout"
+    return {"name": name, "qtype": qtype, "cd": cd, "kind": kind, "rcode": rc, "ad": ad, "answers": n, "secs": round(time.time() - t0, 2)}
+def sh(c): return subprocess.run(["bash", "-c", c], capture_output=True, text=True).stdout.strip()
+def rec(label, r): r["step"] = label; print("TRACE " + json.dumps(r), flush=True)
+sh("printf 'server:\\n    verbosity: 4\\n    log-time-ascii: yes\\n' > /etc/unbound/unbound.conf.d/zz-c4trace.conf; systemctl restart unbound")
+for _ in range(60):
+    if ask("cloudflare.com", 1, False, 3)["kind"] == "answered": break
+    time.sleep(1)
+t0 = time.strftime("%Y-%m-%d %H:%M:%S")
+rec("bogus-with-CD-bit-checking-disabled", ask("dnssec-failed.org", 1, True, 150))
+rec("bogus-DNSKEY", ask("dnssec-failed.org", 48, True, 150))
+rec("bogus-DS-of-parent-side", ask("dnssec-failed.org", 43, True, 150))
+rec("bogus-validating", ask("dnssec-failed.org", 1, False, 200))
+rec("bogus-validating-again", ask("dnssec-failed.org", 1, False, 25))
+log = sh("journalctl -u unbound --no-pager --since '%s'" % t0)
+open("/tmp/c4trace.log", "w").write(log)
+print("TRACE-LINES %d" % len(log.splitlines()), flush=True)
+for pat in ("timeout", "reply from", "sending query", "servfail", "validat", "bogus", "failed", "rto", "lame", "tcp"):
+    print("TRACE-COUNT %s %d" % (pat, len(re.findall(pat, log, re.I))), flush=True)
+print("TRACE-TIMEOUT-ADDRS " + json.dumps(sorted(set(re.findall(r"timeout[^\\n]*?(\\d+\\.\\d+\\.\\d+\\.\\d+|[0-9a-f:]{6,})", log, re.I)))[:40]), flush=True)
+for ln in log.splitlines()[:60]: print("TRACE-HEAD " + ln[:220], flush=True)
+for ln in [l for l in log.splitlines() if re.search(r"timeout|servfail|bogus|validat|dnssec", l, re.I)][:120]: print("TRACE-KEY " + ln[:240], flush=True)
+sh("rm -f /etc/unbound/unbound.conf.d/zz-c4trace.conf; systemctl restart unbound")
+open("/tmp/c4trace.done", "w").write("1")
+"""
+
+
+def dnssec_trace():
+    """Measurement: why does Unbound inside a QEMU guest need so long to answer the invalid-DNSSEC name?"""
+    hx("cat > /tmp/c4trace.py <<'P'\n" + TRACE + "P")
+    hx("rm -f /tmp/c4trace.out /tmp/c4trace.done; (nohup sh -c 'python3 /tmp/c4trace.py > /tmp/c4trace.out 2>&1' >/dev/null 2>&1 &)")
+    shown, end = 0, time.time() + 1000
+    while time.time() < end:
+        lines = hx("cat /tmp/c4trace.out 2>/dev/null || true").splitlines()
+        for ln in lines[shown:]:
+            print(ln, flush=True)
+        shown = len(lines)
+        if hx("test -e /tmp/c4trace.done && echo y || true") == "y":
+            break
+        time.sleep(10)
+    hx("rm -f /etc/unbound/unbound.conf.d/zz-c4trace.conf; systemctl restart unbound || true", check=False)
+    ok(hx("test -e /tmp/c4trace.done && echo y || true") == "y", "the DNSSEC trace finished inside its limit")
+
+
 
 try:
     {"setup": setup, "install": install, "reconcile": reconcile, "recover": recover, "agent-restart": agent_restart,
      "negative": negative, "after-reboot": after_reboot, "adopt-fixture": adopt_fixture, "adopt": adopt,
-     "adopt-after-reboot": adopt_after_reboot, "cfg-adopted": cfg_adopted, "cfg-managed": cfg_managed, "dnssec-diag": dnssec_diag}[PHASE]()
+     "adopt-after-reboot": adopt_after_reboot, "cfg-adopted": cfg_adopted, "cfg-managed": cfg_managed, "dnssec-diag": dnssec_diag, "dnssec-trace": dnssec_trace}[PHASE]()
 except SystemExit:
     raise
 except Exception as exc:  # noqa: BLE001
