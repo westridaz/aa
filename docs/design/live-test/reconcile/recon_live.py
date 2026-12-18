@@ -1021,9 +1021,9 @@ def ask(name, cd, timeout):
 def sh(c): return subprocess.run(["bash", "-c", c], capture_output=True, text=True).stdout.strip()
 D = "/etc/unbound/unbound.conf.d/zz-c4variant.conf"
 variants = [("baseline", ""), ("qname-minimisation-no", "qname-minimisation: no"), ("prefer-ip4", "prefer-ip4: yes"), ("do-ip6-no", "do-ip6: no"),
-            ("harden-referral-path-no-and-glue", "harden-glue: no\\n    harden-referral-path: no"), ("target-fetch-policy-0", "target-fetch-policy: \\"0 0 0 0 0\\""), ("aggressive-nsec-no", "aggressive-nsec: no")]
+            ("harden-referral-path-no-and-glue", "harden-glue: no|    harden-referral-path: no"), ("target-fetch-policy-0", "target-fetch-policy: 0 0 0 0 0"), ("aggressive-nsec-no", "aggressive-nsec: no")]
 for label, body in variants:
-    sh("printf 'server:\\n    %s\\n' '%s' > %s; systemctl restart unbound" % (body or "verbosity: 1", body or "", D) if body else "printf 'server:\\n    verbosity: 1\\n' > %s; systemctl restart unbound" % D)
+    open(D, "w").write("server:\n    " + (body or "verbosity: 1").replace("|", "\n") + "\n"); sh("systemctl restart unbound")
     for _ in range(60):
         if ask("cloudflare.com", False, 3)[0] == "answered": break
         time.sleep(1)
