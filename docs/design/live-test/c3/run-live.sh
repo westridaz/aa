@@ -6,7 +6,7 @@ bin=$1
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a NEEDRESTART_SUSPEND=1
 timeout -k 20 900 apt-get update -q > /tmp/prep.log 2>&1; tail -n 2 /tmp/prep.log
 echo "== host: $(. /etc/os-release; echo "$PRETTY_NAME") $(uname -m), kernel $(uname -r), init $(ps -p 1 -o comm= 2>/dev/null), systemd $(systemctl --version 2>/dev/null | head -1)"
-tests="TestLiveAdoptionOfAnOperatorManagedUnbound TestLiveFailedVerificationIsRolledBackOnARealDaemon TestLiveConflictingLaterSettingIsRefusedBeforeAnyWrite"
+tests="TestLiveAdoptionOfAnOperatorManagedUnbound TestLiveFailedVerificationIsRolledBackOnARealDaemon TestLiveConflictingLaterSettingIsRefusedBeforeAnyWrite TestLiveConfigEveryCatalogOptionIsReloadClassOnARealUnbound TestLiveConfigFailedVerificationRestoresThePreviousVerifiedConfiguration TestLiveConfigAValueUnboundRejectsLeavesEverythingUntouched"   # R6.3 C4 tests are part of the live list
 rc=0; : > /tmp/c3-live-summary.txt
 for t in $tests; do
   echo "=================== $t"

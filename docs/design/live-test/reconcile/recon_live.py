@@ -951,9 +951,38 @@ open("/tmp/c4trace.log", "w").write(log)
 print("TRACE-LINES %d" % len(log.splitlines()), flush=True)
 for pat in ("timeout", "reply from", "sending query", "servfail", "validat", "bogus", "failed", "rto", "lame", "tcp"):
     print("TRACE-COUNT %s %d" % (pat, len(re.findall(pat, log, re.I))), flush=True)
+tg = {}
+for ln in log.splitlines():
+    m = re.search(r"sending to target: <([^>]*)> (\S+)#53", ln)
+    if m: tg.setdefault((m.group(1), m.group(2)), [0, 0])[0] += 1
+    m = re.search(r"reply from <([^>]*)> (\S+)#53", ln)
+    if m: tg.setdefault((m.group(1), m.group(2)), [0, 0])[1] += 1
+for (zone, ip), (sent, got) in sorted(tg.items(), key=lambda kv: -kv[1][0])[:40]:
+    print("TRACE-TARGET " + json.dumps({"zone": zone, "ip": ip, "sent": sent, "replies": got}), flush=True)
+def direct(ip, proto, qtype):
+    fam = socket.AF_INET6 if ":" in ip else socket.AF_INET
+    t0 = time.time(); kind = "answered"; size = 0; tc = False
+    try:
+        if proto == "udp":
+            s = socket.socket(fam, socket.SOCK_DGRAM); s.settimeout(6); s.sendto(build("dnssec-failed.org", qtype, True), (ip, 53)); r = s.recv(65535)
+        else:
+            s = socket.socket(fam, socket.SOCK_STREAM); s.settimeout(6); s.connect((ip, 53)); q = build("dnssec-failed.org", qtype, True); s.sendall(struct.pack(">H", len(q)) + q)
+            h = b""
+            while len(h) < 2: h += s.recv(2 - len(h))
+            n = struct.unpack(">H", h)[0]; r = b""
+            while len(r) < n: r += s.recv(n - len(r))
+        size = len(r); tc = bool(r[2] & 2)
+    except socket.timeout: kind = "timeout"
+    except OSError as e: kind = "transport:" + str(e)[:30]
+    return {"ip": ip, "proto": proto, "qtype": qtype, "kind": kind, "size": size, "truncated": tc, "secs": round(time.time() - t0, 2)}
+for (zone, ip), _ in sorted(tg.items(), key=lambda kv: -kv[1][0])[:6]:
+    if zone.rstrip(".") not in ("dnssec-failed.org", "org") and "failed" not in zone: continue
+    for proto in ("udp", "tcp"):
+        for qt in (1, 48):
+            print("TRACE-DIRECT " + json.dumps(direct(ip, proto, qt)), flush=True)
 print("TRACE-TIMEOUT-ADDRS " + json.dumps(sorted(set(re.findall(r"timeout[^\\n]*?(\\d+\\.\\d+\\.\\d+\\.\\d+|[0-9a-f:]{6,})", log, re.I)))[:40]), flush=True)
 for ln in log.splitlines()[:60]: print("TRACE-HEAD " + ln[:220], flush=True)
-for ln in [l for l in log.splitlines() if re.search(r"timeout|servfail|bogus|validat|dnssec", l, re.I)][:120]: print("TRACE-KEY " + ln[:240], flush=True)
+for ln in [l for l in log.splitlines() if re.search(r"servfail|bogus|rrset failed|failed to|sending to target|reply from", l, re.I)][:150]: print("TRACE-KEY " + ln[:240], flush=True)
 sh("rm -f /etc/unbound/unbound.conf.d/zz-c4trace.conf; systemctl restart unbound")
 open("/tmp/c4trace.done", "w").write("1")
 """
