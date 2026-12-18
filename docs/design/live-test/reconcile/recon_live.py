@@ -1009,7 +1009,7 @@ import socket, struct, time, json, subprocess, re, os
 def build(name, qtype=1, cd=False):
     q = struct.pack(">HHHHHH", 0x5353, 0x0110 if cd else 0x0100, 1, 0, 0, 1)
     for l in name.split("."): q += bytes([len(l)]) + l.encode()
-    q += b"\\x00" + struct.pack(">HH", qtype, 1) + b"\\x00" + struct.pack(">HHIH", 41, 4096, 0x8000, 0)
+    q += b"\x00" + struct.pack(">HH", qtype, 1) + b"\x00" + struct.pack(">HHIH", 41, 4096, 0x8000, 0)
     return q
 def ask(name, cd, timeout):
     t0 = time.time(); kind = "answered"; rc = None
