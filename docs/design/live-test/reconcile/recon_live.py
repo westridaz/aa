@@ -1004,6 +1004,52 @@ def dnssec_trace():
     hx("rm -f /etc/unbound/unbound.conf.d/zz-c4trace.conf; systemctl restart unbound || true", check=False)
     ok(hx("test -e /tmp/c4trace.done && echo y || true") == "y", "the DNSSEC trace finished inside its limit")
 
+VARIANTS = r"""
+import socket, struct, time, json, subprocess, re, os
+def build(name, qtype=1, cd=False):
+    q = struct.pack(">HHHHHH", 0x5353, 0x0110 if cd else 0x0100, 1, 0, 0, 1)
+    for l in name.split("."): q += bytes([len(l)]) + l.encode()
+    q += b"\\x00" + struct.pack(">HH", qtype, 1) + b"\\x00" + struct.pack(">HHIH", 41, 4096, 0x8000, 0)
+    return q
+def ask(name, cd, timeout):
+    t0 = time.time(); kind = "answered"; rc = None
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.settimeout(timeout)
+    try:
+        s.sendto(build(name, 1, cd), ("127.0.0.1", 5335)); r = s.recv(65535); rc = r[3] & 15
+    except socket.timeout: kind = "timeout"
+    return kind, rc, round(time.time() - t0, 2)
+def sh(c): return subprocess.run(["bash", "-c", c], capture_output=True, text=True).stdout.strip()
+D = "/etc/unbound/unbound.conf.d/zz-c4variant.conf"
+variants = [("baseline", ""), ("qname-minimisation-no", "qname-minimisation: no"), ("prefer-ip4", "prefer-ip4: yes"), ("do-ip6-no", "do-ip6: no"),
+            ("harden-referral-path-no-and-glue", "harden-glue: no\\n    harden-referral-path: no"), ("target-fetch-policy-0", "target-fetch-policy: \\"0 0 0 0 0\\""), ("aggressive-nsec-no", "aggressive-nsec: no")]
+for label, body in variants:
+    sh("printf 'server:\\n    %s\\n' '%s' > %s; systemctl restart unbound" % (body or "verbosity: 1", body or "", D) if body else "printf 'server:\\n    verbosity: 1\\n' > %s; systemctl restart unbound" % D)
+    for _ in range(60):
+        if ask("cloudflare.com", False, 3)[0] == "answered": break
+        time.sleep(1)
+    print("VARIANT " + json.dumps({"variant": label, "cd_query": ask("dnssec-failed.org", True, 60), "validating_query": ask("dnssec-failed.org", False, 30), "second": ask("dnssec-failed.org", False, 10)}), flush=True)
+sh("rm -f %s; systemctl restart unbound" % D)
+open("/tmp/c4var.done", "w").write("1")
+"""
+
+
+def dnssec_variants():
+    """Measurement: which Unbound setting makes the cold lookup of the invalid name finish on this version?"""
+    hx("cat > /tmp/c4var.py <<'P'\n" + VARIANTS + "P")
+    hx("rm -f /tmp/c4var.out /tmp/c4var.done; (nohup sh -c 'python3 /tmp/c4var.py > /tmp/c4var.out 2>&1' >/dev/null 2>&1 &)")
+    shown, end = 0, time.time() + 1500
+    while time.time() < end:
+        lines = hx("cat /tmp/c4var.out 2>/dev/null || true").splitlines()
+        for ln in lines[shown:]:
+            print(ln, flush=True)
+        shown = len(lines)
+        if hx("test -e /tmp/c4var.done && echo y || true") == "y":
+            break
+        time.sleep(10)
+    hx("rm -f /etc/unbound/unbound.conf.d/zz-c4variant.conf; systemctl restart unbound || true", check=False)
+    ok(hx("test -e /tmp/c4var.done && echo y || true") == "y", "the variant measurement finished inside its limit")
+
+
 
 def hermetic_v6():
     """These disposable hosts have IPv6 addresses and a router advertisement but NO IPv6 route to the internet (measured: every query Unbound sent to an
@@ -1021,7 +1067,7 @@ try:
     hermetic_v6()
     {"setup": setup, "install": install, "reconcile": reconcile, "recover": recover, "agent-restart": agent_restart,
      "negative": negative, "after-reboot": after_reboot, "adopt-fixture": adopt_fixture, "adopt": adopt,
-     "adopt-after-reboot": adopt_after_reboot, "cfg-adopted": cfg_adopted, "cfg-managed": cfg_managed, "dnssec-diag": dnssec_diag, "dnssec-trace": dnssec_trace}[PHASE]()
+     "adopt-after-reboot": adopt_after_reboot, "cfg-adopted": cfg_adopted, "cfg-managed": cfg_managed, "dnssec-diag": dnssec_diag, "dnssec-trace": dnssec_trace, "dnssec-variants": dnssec_variants}[PHASE]()
 except SystemExit:
     raise
 except Exception as exc:  # noqa: BLE001
