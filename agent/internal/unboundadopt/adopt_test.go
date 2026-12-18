@@ -208,13 +208,13 @@ func (h *harness) query(_ context.Context, _, _ string, name string, _ bool) (un
 	}
 	if h.coldStart > 0 && h.reloads == 0 {
 		h.coldStart--
-		return unbound.Reply{}, errors.New("i/o timeout")
+		return unbound.Reply{}, os.ErrDeadlineExceeded // a real timeout (R6.3 C4 corrective: modified historical test, the fake now fails the way the network does)
 	}
 	if h.timeouts != 0 && h.reloads > 0 {
 		if h.timeouts > 0 {
 			h.timeouts--
 		}
-		return unbound.Reply{}, errors.New("i/o timeout")
+		return unbound.Reply{}, os.ErrDeadlineExceeded
 	}
 	if h.badAnswer && strings.Contains(h.read(FragmentPath), "server:") {
 		return unbound.Reply{RCode: 2}, nil

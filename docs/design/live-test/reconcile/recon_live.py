@@ -394,6 +394,9 @@ server:
     tls-service-key: "/etc/unbound/local-dot.key"
     tls-service-pem: "/etc/unbound/local-dot.pem"
     do-ip6: yes
+    # These disposable hosts have no IPv6 route to the internet. Measured: on Unbound 1.13.1 a cold lookup of dnssec-failed.org then never finishes
+    # without this line (qname-minimisation: no or do-ip6: no also fix it); on 1.17 and newer it is only slow. See docs/design/encrypted-dns-r63-c4.md.
+    prefer-ip4: yes
     num-threads: 1
     prefetch: no
     hide-identity: yes

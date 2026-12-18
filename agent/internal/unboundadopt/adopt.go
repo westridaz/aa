@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"adguard-admin/agent/internal/unbounddisc"
@@ -99,6 +100,33 @@ type probe struct {
 	RCode           int
 	AD              bool
 	OK              bool
+	// Why a probe has no answer is kept apart (R6.3 C4 corrective): "timeout" (the resolver never replied inside the deadline), "refused" (nothing was
+	// listening), "transport" (any other network error) or "skipped" (not asked, because three before it had already failed). An unanswered probe
+	// is never read as DNSSEC rejection: only an answer carrying SERVFAIL (and no AD) is that.
+	Kind   string
+	Millis int64
+}
+
+// Kind values of a probe that did not answer.
+const (
+	kindTimeout   = "timeout"
+	kindRefused   = "refused"
+	kindTransport = "transport"
+	kindSkipped   = "skipped"
+)
+
+func classify(err error) string {
+	var ne net.Error
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &ne) && ne.Timeout()):
+		return kindTimeout
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return kindRefused
+	default:
+		return kindTransport
+	}
 }
 
 var probeNames = []string{"cloudflare.com", "dnssec-failed.org"}
@@ -129,6 +157,7 @@ func (e Env) probesWithin(ctx context.Context, ls []unbounddisc.Listener, each t
 		}
 		for _, n := range probeNames {
 			p := probe{Net: l.Proto, Addr: probeAddr(l), Name: n}
+			p.Kind = kindSkipped
 			if misses < 3 { // three misses in a row: the resolver is not answering, and asking the rest one by one only makes this slower
 				e.ask(ctx, &p, each)
 				if p.OK {
@@ -146,8 +175,10 @@ func (e Env) probesWithin(ctx context.Context, ls []unbounddisc.Listener, each t
 func (e Env) ask(ctx context.Context, p *probe, each time.Duration) {
 	qctx, cancel := context.WithTimeout(ctx, each)
 	defer cancel()
+	t0 := time.Now()
 	r, err := e.query()(qctx, p.Net, p.Addr, p.Name, false)
 	p.RCode, p.AD, p.OK = r.RCode, r.AD, err == nil
+	p.Kind, p.Millis = classify(err), time.Since(t0).Milliseconds()
 }
 
 // reprobe asks again only the probes that did not answer.
@@ -202,7 +233,7 @@ func worse(before, after []probe) []string {
 		desc := b.Name + " over " + b.Net + " at " + b.Addr
 		switch {
 		case !ok || !a.OK:
-			bad = append(bad, desc+": no answer after the change")
+			bad = append(bad, desc+": no answer after the change"+noAnswerDetail(a))
 		case a.RCode != b.RCode:
 			bad = append(bad, fmt.Sprintf("%s: rcode %d before, %d after", desc, b.RCode, a.RCode))
 		case b.AD && !a.AD:
@@ -212,9 +243,26 @@ func worse(before, after []probe) []string {
 	return bad
 }
 
+// noAnswerDetail says which kind of silence it was, so a timeout, a refusal and a transport error stay distinguishable in the record.
+func noAnswerDetail(a probe) string {
+	switch a.Kind {
+	case kindTimeout:
+		return fmt.Sprintf(" [timeout after %d ms]", a.Millis)
+	case kindRefused:
+		return " [connection refused]"
+	case kindTransport:
+		return " [transport error]"
+	case kindSkipped:
+		return " [not asked: the probes before it had not answered]"
+	}
+	return ""
+}
+
+// onlyNoAnswer is true when every difference is silence that may still be a resolver that is not ready; a refusal or another transport error is
+// not retried as "slow", and a changed rcode or a lost AD bit is never silence.
 func onlyNoAnswer(bad []string) bool {
 	for _, b := range bad {
-		if !strings.HasSuffix(b, "no answer after the change") {
+		if !strings.Contains(b, "no answer after the change") || strings.Contains(b, "[connection refused]") || strings.Contains(b, "[transport error]") {
 			return false
 		}
 	}

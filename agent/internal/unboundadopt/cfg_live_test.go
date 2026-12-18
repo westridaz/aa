@@ -9,6 +9,9 @@
 package unboundadopt
 
 import (
+	"os"
+
+	"adguard-admin/agent/internal/roles/unbound"
 	"context"
 	"fmt"
 	"strings"
@@ -102,4 +105,94 @@ func TestLiveConfigEveryCatalogOptionIsReloadClassOnARealUnbound(t *testing.T) {
 		t.Fatalf("C3 status after C4: %+v", st)
 	}
 	t.Logf("final fragment:\n%s", frag)
+}
+
+// ---- R6.3 C4 corrective: a failed operation leaves the previous VERIFIED configuration intact, on a real daemon ------------------------ //
+
+type cfgFacts struct{ fragSHA, tree, service, runtimeMaxTTL, status string }
+
+func cfgSnapshot(t *testing.T, e Env) cfgFacts {
+	t.Helper()
+	f := cfgFacts{
+		fragSHA: sh(t, "sha256sum "+FragmentPath+" | cut -d' ' -f1"),
+		tree:    sh(t, `cd /etc/unbound && find . -type f ! -name zz-adguard-admin-adopted.conf | sort | xargs sha256sum | sha256sum`),
+		service: sh(t, `systemctl show unbound -p MainPID -p ActiveEnterTimestamp | tr '\n' ' '`),
+	}
+	if sh(t, `unbound-control status >/dev/null 2>&1 && echo yes || echo no`) == "yes" {
+		f.runtimeMaxTTL = sh(t, "unbound-control get_option cache-max-ttl")
+	}
+	c := e.Config(context.Background())
+	f.status = fmt.Sprintf("rev=%d in_sync=%v reasons=%v", c.Revision, c.InSync, c.Reasons)
+	return f
+}
+
+// TestLiveConfigFailedVerificationRestoresThePreviousVerifiedConfiguration: the file is really written, Unbound is really reloaded, and then
+// the DNS check is made to fail (the single INJECTED fact: the answers the agent reads after the reload). The agent must restore the exact
+// previous file, reload again, leave the revision where it was, never restart the service, and report rolled_back with verification failed.
+func TestLiveConfigFailedVerificationRestoresThePreviousVerifiedConfiguration(t *testing.T) {
+	operatorHost(t)
+	e := liveEnv(t, t.TempDir())
+	ctx := context.Background()
+	if res, err := e.Apply(ctx, approve(t, e, Request{Level: LevelFragment, Options: map[string]string{"msg-cache-size": "64m"}})); err != nil || res.State != StateFragment {
+		t.Fatalf("adoption: %v %+v", err, res)
+	}
+	good := cfgSnapshot(t, e)
+	req := cfgApproved(t, e, CfgRequest{Set: map[string]string{"cache-max-ttl": "3600"}, Expand: []string{"cache-max-ttl"}}, 0x31)
+	real := e.query()
+	e.Query = func(ctx context.Context, network, addr, name string, cd bool) (unbound.Reply, error) {
+		r, err := real(ctx, network, addr, name, cd)
+		if b, rerr := os.ReadFile(FragmentPath); rerr == nil && strings.Contains(string(b), "cache-max-ttl") {
+			return unbound.Reply{RCode: 5}, err // INJECTED: a daemon that answers differently once the new file is in force
+		}
+		return r, err
+	}
+	res, err := e.CfgApply(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("outcome %s, application %s, verification %s, problems %v", res.Outcome, res.Application, res.Verification, res.Problems)
+	if res.Outcome == OutCommitted {
+		t.Fatal("inconclusive: no probe answered before the change on this host, so the injected difference could not be detected")
+	}
+	if res.Outcome != OutRolledBack || res.Verification != "failed" || len(res.Problems) == 0 {
+		t.Fatalf("a failed verification must be rolled_back with verification failed: %+v", res)
+	}
+	e.Query = nil
+	after := cfgSnapshot(t, e)
+	if after != good {
+		t.Fatalf("the previous verified configuration is not intact:\nbefore %+v\nafter  %+v", good, after)
+	}
+	// the very same change, once the daemon behaves, is a normal committed revision
+	req2 := cfgApproved(t, e, CfgRequest{Set: map[string]string{"cache-max-ttl": "3600"}, Expand: []string{"cache-max-ttl"}}, 0x32)
+	if res2, err := e.CfgApply(ctx, req2); err != nil || res2.Outcome != OutCommitted {
+		t.Fatalf("the honest retry: %v %+v", err, res2)
+	}
+}
+
+// TestLiveConfigAValueUnboundRejectsLeavesEverythingUntouched: a combination the real unbound-checkconf rejects (a minimum lifetime above the
+// maximum). It must be stopped by the preview or by the staged validation, before the live file is touched; the host must be exactly as before.
+func TestLiveConfigAValueUnboundRejectsLeavesEverythingUntouched(t *testing.T) {
+	operatorHost(t)
+	e := liveEnv(t, t.TempDir())
+	ctx := context.Background()
+	if res, err := e.Apply(ctx, approve(t, e, Request{Level: LevelFragment, Options: map[string]string{"msg-cache-size": "64m"}})); err != nil || res.State != StateFragment {
+		t.Fatalf("adoption: %v %+v", err, res)
+	}
+	good := cfgSnapshot(t, e)
+	req := CfgRequest{Set: map[string]string{"cache-min-ttl": "999999"}, Expand: []string{"cache-min-ttl"}}
+	pv, err := e.CfgPreviewOf(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pv.Refusals) == 0 {
+		req.ObservedHash, req.PreviewHash, req.ApprovedBy, req.BaseRevision, req.OperationID = pv.ObservedHash, pv.PreviewHash, "live-test", pv.BaseRevision, "00000041-c4c4-4000-8000-000000000041"
+		res, err := e.CfgApply(ctx, req)
+		t.Logf("not refused by the preview; apply: %v outcome %s problems %v", err, res.Outcome, res.Problems)
+		if err == nil && res.Outcome == OutCommitted {
+			t.Fatalf("a value real Unbound rejects was committed: %+v", res)
+		}
+	}
+	if after := cfgSnapshot(t, e); after != good {
+		t.Fatalf("a rejected value changed the host:\nbefore %+v\nafter  %+v", good, after)
+	}
 }
