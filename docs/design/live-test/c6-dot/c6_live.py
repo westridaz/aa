@@ -91,6 +91,16 @@ def hx(cmd, check=True, timeout=900):
     return (r.stdout or "").strip()
 
 
+def exists(path):
+    """Explicit existence probe. Returns True or False ONLY when the shell reported exactly 'present' or 'absent'; anything else (sudo or shell failure,
+    odd output, a timeout) raises, so an unexpected command failure can never be mistaken for the expected absence of a file."""
+    r = subprocess.run(["sudo", "bash", "-c", 'if [ -e "$1" ]; then echo present; else echo absent; fi', "_", path], capture_output=True, text=True, timeout=60)
+    out = (r.stdout or "").strip()
+    if r.returncode != 0 or out not in ("present", "absent"):
+        raise SystemExit(f"existence probe of {path} failed unexpectedly: rc={r.returncode} stdout={out!r} stderr={r.stderr!r}")
+    return out == "present"
+
+
 def state() -> dict:
     p = D / "state.json"
     return json.loads(p.read_text()) if p.exists() else {}
@@ -337,7 +347,7 @@ def steps():
     info = agent(lambda c: c.info())
     E("agent_info", {"version": info.get("version"), "commit": info.get("commit"), "capabilities": info.get("capabilities")})
     ok(ud.CAP_DOT in (info.get("capabilities") or []), "step 0: the stamped agent lists " + ud.CAP_DOT)
-    ok(plain_ok() and closed() and not hx(f"ls {DROPIN} 2>/dev/null"), "step 0: plain DNS on the real Unbound answers, 127.0.0.1:8535 is closed and there is no DoT file")
+    ok(plain_ok() and closed() and not exists(f"{DROPIN}"), "step 0: plain DNS on the real Unbound answers, 127.0.0.1:8535 is closed and there is no DoT file")
     ok(agh_list() == initial, "step 0: AdGuard Home's real list is the operator list: " + json.dumps(initial))
     E("pid_unbound_before", unbound_pid())
     E("hosts_line", hx(f"grep {NAME} /etc/hosts"))
@@ -375,16 +385,16 @@ def steps():
         cs = json.dumps(agent_certs()).lower()
         ok(reason in cs, f"step 3: the certificates role refuses '{label}' with {reason}: " + cs[:300])
         E(f"certificates_status_{label}", agent_certs())
-    ok(not hx(f"ls {STORE}/live 2>/dev/null"), "step 3: no generation was promoted by any refused candidate")
+    ok(not exists(f"{STORE}/live"), "step 3: no generation was promoted by any refused candidate")
     ok(call("PUT", "/dot", {"enabled": True, "tls_name": NAME, "min_remaining_hours": 1})[0] == 200, "step 3: the operator's wish to enable DoT is recorded")
     converge(lambda s_: s_.get("state") == "error", 90)
     st = agent_dot()
-    ok(st["state"] == "error" and closed() and not hx(f"ls {DROPIN} 2>/dev/null") and plain_ok(), "step 3: with no valid certificate DoT is not installed, 8535 is closed, plain DNS resolves: " + json.dumps({k_: st.get(k_) for k_ in ("state", "message", "listening")}))
+    ok(st["state"] == "error" and closed() and not exists(f"{DROPIN}") and plain_ok(), "step 3: with no valid certificate DoT is not installed, 8535 is closed, plain DNS resolves: " + json.dumps({k_: st.get(k_) for k_ in ("state", "message", "listening")}))
     E("30_minute_leaf", "refused by the one-hour minimum (expiring_too_soon); production validation was not weakened")
 
     print("\n===== step 4: a failed change is rolled back, and the rollback is proved (the DoT port cannot be bound)")
     source("good30d")
-    ok(wait(lambda: "live" in hx(f"ls {STORE}") or hx(f"ls {STORE}/live 2>/dev/null"), 90), "step 4: the good synthetic certificate is promoted into the real certstore")
+    ok(wait(lambda: exists(f"{STORE}/live"), 90), "step 4: the good synthetic certificate is promoted into the real certstore")
     E("store_listing", hx(f"ls -la {STORE}"))
     occ = occupy_8535()
     time.sleep(1)
@@ -392,7 +402,7 @@ def steps():
     st = converge(lambda s_: s_.get("rolled_back") is True or s_.get("state") == "error", 150)
     E("rollback_status", st)
     ok(bool(st) and st.get("rolled_back") is True, "step 4: the agent reports a VERIFIED rollback: " + json.dumps({k_: (st or {}).get(k_) for k_ in ("state", "rolled_back", "message")}))
-    ok(not hx(f"ls {DROPIN} 2>/dev/null") and not hx("ls /etc/unbound/adguard-admin-dot 2>/dev/null"), "step 4: the drop-in and the new certificate copy are gone from disk")
+    ok(not exists(f"{DROPIN}") and not exists("/etc/unbound/adguard-admin-dot"), "step 4: the drop-in and the new certificate copy are gone from disk")
     ok(plain_ok(), "step 4: plain DNS on 127.0.0.1:5335 resolves a real query after the rollback")
     ok(closed(), "step 4: connections to 127.0.0.1:8535 are refused after the rollback (listener closed)")
     ok(hx("systemctl is-active unbound") == "active", "step 4: Unbound is active again (pid " + before_pid + " -> " + unbound_pid() + ")")
@@ -408,7 +418,7 @@ def steps():
     ok(ss.count("\n") == 0 and "127.0.0.1:8535" in ss and "[::1]" not in ss, "step 5: 8535 is listened on 127.0.0.1 only (loopback; the fragment has no IPv6)")
     ok(plain_ok(), "step 5: plain DNS on 5335 still resolves")
     fp, verified = served_fp()
-    live_fp = fp_of(f"{STORE}/live/fullchain.pem") if hx(f"ls {STORE}/live 2>/dev/null") else fp_of(f"{PKI}/good30d/fullchain.pem")
+    live_fp = fp_of(f"{STORE}/live/fullchain.pem") if exists(f"{STORE}/live") else fp_of(f"{PKI}/good30d/fullchain.pem")
     ok(verified and fp == fp_of(f"{PKI}/good30d/fullchain.pem") == live_fp, "step 5: OpenSSL verifies chain AND host name against the system store and the served fingerprint is the synthetic one: " + fp)
     bad = hx(f"echo | openssl s_client -connect 127.0.0.1:8535 -servername {NAME} -verify_return_error -verify_hostname other.c6.test 2>&1 | grep -c 'Verification: OK' || true")
     ok(bad == "0", "step 5: a different host name does NOT verify")
@@ -473,7 +483,7 @@ def steps():
     hx(f"rm -f {DOTSTATE}/dot.json && systemctl restart adguard-admin-agent")
     time.sleep(8)
     st = converge(lambda s_: s_.get("state") in ("ready", "warning") and s_.get("listening"), 150)
-    ok(bool(st) and unbound_pid() == pid0 and bool(hx(f"ls {DOTSTATE}/dot.json")), "step 10: with the record deleted it was rebuilt from the installed files and Unbound was not restarted")
+    ok(bool(st) and unbound_pid() == pid0 and exists(f"{DOTSTATE}/dot.json"), "step 10: with the record deleted it was rebuilt from the installed files and Unbound was not restarted")
 
     print("\n===== step 11: the certificate store is missing: the installed certificate keeps serving, honestly reported")
     certs_spec(False)
@@ -491,7 +501,7 @@ def steps():
     ok(c == 200 and out["applied"] and agh_list() == initial, "step 12: AdGuard Home's list is the operator list again: " + json.dumps(agh_list()))
     ok(call("PUT", "/dot", {"enabled": False})[0] == 200, "step 12: only now is DoT switched off")
     st = converge(lambda s_: s_.get("enabled") is False and s_.get("listener_closed") is True, 150)
-    ok(bool(st) and closed() and not hx(f"ls {DROPIN} 2>/dev/null") and not hx("ls /etc/unbound/adguard-admin-dot 2>/dev/null") and plain_ok(),
+    ok(bool(st) and closed() and not exists(f"{DROPIN}") and not exists("/etc/unbound/adguard-admin-dot") and plain_ok(),
        "step 12: the agent PROVED withdrawal: drop-in and copies gone, 8535 refuses connections, plain DNS resolves: " + json.dumps({k_: (st or {}).get(k_) for k_ in ("state", "listener_closed", "plain_dns_ok")}))
     rc, n = dns("example.org")
     ok(rc == 0 and n > 0, "step 12: AdGuard Home answers through its restored upstreams")
@@ -515,7 +525,7 @@ def steps():
     held_after = agent(lambda c: c.info()).get("desired_hashes", {}).get("unbound_dot")
     ok(bool(st) and closed() and held_before == held_after, "step 13: the AGENT withdrew DoT by itself after its grant expired, before the manager sent anything (the agent's desired hash for unbound_dot did not change: " + str(held_after) + "): " + json.dumps({k_: (st or {}).get(k_) for k_ in ("state", "authorized", "message")}))
     push()                       # only now does the manager send enabled=false (its grant is no longer live)
-    ok(bool(st) and closed() and plain_ok() and not hx(f"ls {DROPIN} 2>/dev/null"), "step 13: with the grant gone the agent withdrew DoT: 8535 closed, plain DNS resolves, drop-in removed: " + json.dumps({k_: (st or {}).get(k_) for k_ in ("state", "authorized", "message")}))
+    ok(bool(st) and closed() and plain_ok() and not exists(f"{DROPIN}"), "step 13: with the grant gone the agent withdrew DoT: 8535 closed, plain DNS resolves, drop-in removed: " + json.dumps({k_: (st or {}).get(k_) for k_ in ("state", "authorized", "message")}))
     ok(dot_view()["desired"]["enabled"] is True and dot_view()["authorization"]["active"] is False, "step 13: the operator's wish is kept; the view says not authorized")
     with Session(engine) as s:     # put the throwaway row back to its one-day life: the same grant, not a new one
         row = s.exec(select(EncryptedActivation).where(EncryptedActivation.protocol == "dot")).first()
@@ -548,12 +558,12 @@ def steps():
     retry()
     st = wait(lambda: (lambda x: x if closed() else None)(agent_dot()), 180)
     st = agent_dot()
-    ok(closed() and not hx(f"ls {DROPIN} 2>/dev/null") and plain_ok(), "step 14: the certificate expired: the agent withdrew DoT, 8535 is closed, plain DNS resolves: " + json.dumps({k_: st.get(k_) for k_ in ("state", "message", "listener_closed")}))
+    ok(closed() and not exists(f"{DROPIN}") and plain_ok(), "step 14: the certificate expired: the agent withdrew DoT, 8535 is closed, plain DNS resolves: " + json.dumps({k_: st.get(k_) for k_ in ("state", "message", "listener_closed")}))
     ok(call("POST", "/upstream/preview", {"action": "add", "transport": "dot"})[0] == 409, "step 14: a DoT upstream preview is refused now")
 
     print("\n===== step 15: what was never touched")
     ok(agh_list() == initial, "step 15: AdGuard Home's final list is the operator list: " + json.dumps(agh_list()))
-    ok(not hx("ls /etc/adguardhome/certs 2>/dev/null"), "step 15: the NPMplus receiver directory was never created or written (/etc/adguardhome/certs absent)")
+    ok(not exists("/etc/adguardhome/certs"), "step 15: the NPMplus receiver directory was never created or written (/etc/adguardhome/certs absent)")
     ok(hx("md5sum /etc/hosts") == state()["hosts_md5"], "step 15: the hosts file is still byte-identical to the harness setup")
     ok(hx("grep -c control-enable /etc/unbound/unbound.conf.d/remote-control.conf >/dev/null; grep -h 'control-enable' /etc/unbound/unbound.conf.d/remote-control.conf | tr -d ' '") == "control-enable:no", "step 15: the distribution remote-control file is exactly as the disposable-VM operator step left it (not changed by the product)")
     print(f"\nRESULT: {passes} PASS, {len(failures)} FAIL")
