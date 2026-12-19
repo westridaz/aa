@@ -1,0 +1,64 @@
+name: R6.3 C5 live upstream acceptance (real AdGuard Home, real stamped agent, real managed Unbound; disposable runner VM)
+
+# Runs on a GitHub-hosted runner VM that exists for this job only. It touches no TEST or production host, changes no firewall rule and publishes
+# nothing. A push that changes THIS file starts it (the same way the C2 live workflow is started); it can also be dispatched by hand.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["testing/**"]
+    paths: [".github/workflows/c5-upstream-live.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - id: gov
+        run: echo "v=$(tr -d ' \n' < agent/GO_VERSION)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ steps.gov.outputs.v }}
+          cache-dependency-path: agent/go.sum
+      - name: build the agent exactly as the image build stamps it (release/AGENT_COMMIT, and its agent/ tree must equal this one)
+        run: |
+          set -euo pipefail
+          rel="$(tr -d ' \n' < agent/RELEASE)"; tree="$(git rev-parse HEAD:agent)"; ver="${rel}-dev.${tree:0:12}"
+          commit="${GITHUB_SHA}"
+          if [[ -s release/AGENT_COMMIT ]]; then
+            commit="$(tr -d ' \n' < release/AGENT_COMMIT)"
+            git cat-file -e "${commit}^{commit}"
+            [[ "$(git rev-parse "${commit}:agent")" == "${tree}" ]] || { echo "release/AGENT_COMMIT ${commit} has a different agent/ than this build"; exit 1; }
+          fi
+          echo "manager commit ${GITHUB_SHA}; agent version ${ver}; agent stamp ${commit}; agent tree ${tree}"
+          cd agent
+          CGO_ENABLED=0 GOFLAGS=-buildvcs=false GOOS=linux GOARCH=amd64 go build -trimpath \
+            -ldflags="-s -w -X adguard-admin/agent/internal/server.Version=${ver} -X adguard-admin/agent/internal/server.Commit=${commit}" \
+            -o "$RUNNER_TEMP/adguard-admin-agent" ./cmd/adguard-admin-agent
+          go version; sha256sum "$RUNNER_TEMP/adguard-admin-agent"
+      - uses: actions/upload-artifact@v4
+        with: { name: c5-agent-binary, path: "${{ runner.temp }}/adguard-admin-agent", retention-days: 3 }
+
+  live:
+    name: "C5 live (ubuntu-24.04 runner VM, real systemd)"
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.14" }
+      - run: pip install --require-hashes --no-deps -r backend/requirements.lock
+      - uses: actions/download-artifact@v4
+        with: { name: c5-agent-binary, path: "${{ runner.temp }}/bin" }
+      - name: fetch the pinned real AdGuard Home (SHA-256 verified)
+        run: bash .github/scripts/fetch_adguardhome.sh agent/testdata/adguardhome-pins.txt "$RUNNER_TEMP/adguardhome"
+      - name: the focused live acceptance
+        timeout-minutes: 75
+        run: bash docs/design/live-test/c5-upstream/c5-native.sh "$RUNNER_TEMP/bin/adguard-admin-agent" "$RUNNER_TEMP/adguardhome/v1.0.2/AdGuardHome/AdGuardHome"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: c5-live-evidence, path: "${{ runner.temp }}/c5", retention-days: 14 }
