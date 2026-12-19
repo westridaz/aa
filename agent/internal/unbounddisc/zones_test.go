@@ -148,6 +148,16 @@ func TestZonesUnsupportedSyntaxMakesTheEvidenceIncomplete(t *testing.T) {
 	}
 }
 
+// Found by the first live run: the managed file itself says "access-control: 127.0.0.0/8 allow" (a server option with two values).
+func TestZonesServerOptionsMayTakeSeveralValues(t *testing.T) {
+	f := newFixture(t)
+	f.mk("/etc/unbound/unbound.conf.d/zz.conf", "server:\n    access-control: 0.0.0.0/0 refuse\n    access-control: 127.0.0.0/8 allow\n    local-zone: \"x.lan\" static\n    local-data: \"a.x.lan A 10.0.0.1\"\nforward-zone:\n  name: \"corp.lan\"\n  forward-addr: 10.0.0.53\n", 0o644)
+	ev := zonesFor(t, f)
+	if !ev.Complete || len(ev.Zones) != 1 {
+		t.Fatalf("a server option with several values was refused or the zone was lost: %+v", ev)
+	}
+}
+
 func TestZonesReadsTheFileTheWayUnboundDoesNotLineByLine(t *testing.T) {
 	f := newFixture(t)
 	// valid unbound.conf: one line, and a value on the line after its keyword

@@ -111,12 +111,17 @@ func parseZones(file string, raw []byte) (zones []Zone, auth, views int, issues 
 		}
 		return v
 	}
+	sawKey := false
 	for i := 0; i < len(toks); i++ {
 		t := toks[i]
 		if !t.keyword() {
+			if cur == nil && sawKey {
+				continue // a server-level option may take several values (access-control: net action, local-zone: name type); none of them is a zone
+			}
 			issue("text %q is not part of any option", limited(t.text, 40, "text"))
 			continue
 		}
+		sawKey = true
 		key := strings.TrimSuffix(t.text, ":")
 		val, hasVal := "", false
 		if i+1 < len(toks) && !toks[i+1].keyword() {
