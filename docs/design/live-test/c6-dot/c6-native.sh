@@ -15,6 +15,8 @@ echo "== agent: $(/usr/local/bin/adguard-admin-agent version 2>&1 | head -2 | tr
 echo "== AdGuard Home: $("$agh" --version 2>&1 | head -1) sha256 $(sha256sum "$agh" | cut -c1-64)"
 echo "== before: listeners on 53 5335 8535 853 443"; sudo ss -H -lntup | grep -E ':(53|5335|8535|853|443|3000) ' || echo "(none)"
 
+echo "== harness self-tests (stdlib only; they must pass before anything touches this VM)"
+( cd "$live" && python3 -m unittest -v test_c6_helpers 2>&1 | tail -n 5 ) || { echo "harness self-tests FAILED: nothing was run"; exit 1; }
 echo "== VM SETUP (a test fixture of THIS disposable VM, not product behaviour): synthetic CA in this VM's system trust store, the test name mapped to loopback"
 sudo apt-get install -y -q --no-install-recommends bind9-dnsutils openssl > /dev/null 2>&1 || true
 python3 "$live/c6_pki.py" init "$C6/pki" || exit 1
@@ -35,12 +37,13 @@ if [ "$rc" = 0 ]; then
   sudo systemctl restart unbound; sleep 2
   sudo grep -rn "control-enable" /etc/unbound/ || true; sudo unbound-checkconf > /dev/null && echo "unbound-checkconf: ok"
   echo "=================== c6 prepare"; timeout -k 30 300 python3 "$live/c6_live.py" prepare || rc=1
-  echo "=================== c6 steps 0-15"; timeout -k 60 7000 python3 "$live/c6_live.py" steps || rc=1
+  echo "=================== c6 steps 0-15"; timeout -k 60 8400 python3 "$live/c6_live.py" steps || rc=1
 fi
 echo "=================== evidence"
 sudo journalctl -u adguard-admin-agent --no-pager > "$C6/agent.journal" 2>&1
 sudo journalctl -u unbound --no-pager > "$C6/unbound.journal" 2>&1
 sudo journalctl -u c5-agh --no-pager > "$C6/agh.journal" 2>&1
+echo "---- agent journal: every certificate and unbound_dot line of this run"; grep -aE "certificate|unbound_dot|listening on" "$C6/agent.journal" | cut -c1-400
 echo "---- agent journal (tail)"; tail -n 40 "$C6/agent.journal" | cut -c1-300
 echo "---- unbound journal (tail)"; tail -n 25 "$C6/unbound.journal" | cut -c1-300
 echo "---- AdGuard Home journal (tail)"; tail -n 20 "$C6/agh.journal" | cut -c1-300

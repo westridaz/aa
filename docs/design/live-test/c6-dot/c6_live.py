@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""R6.3 C6 combined live acceptance. PREPARED, NOT RUN (see ACCEPTANCE-PLAN.md). REAL manager code (routes, database, AgentClient over mutual TLS, driven
+"""R6.3 C6 combined live acceptance (see ACCEPTANCE-PLAN.md and ATTEMPTS.md). REAL manager code (routes, database, AgentClient over mutual TLS, driven
 in-process WITHOUT its background loop) -> REAL stamped agent -> REAL managed Unbound -> REAL AdGuard Home (pinned release), on a DISPOSABLE runner VM,
 with SYNTHETIC certificates (c6_pki.py). One run covers everything in ACCEPTANCE-PLAN.md.
 
@@ -67,21 +67,12 @@ from app.main import app  # noqa: E402
 from app.models import EncryptedActivation, Server, utcnow  # noqa: E402
 from app.security import encrypt_secret  # noqa: E402
 
-failures: list[str] = []
-passes = 0
+import c6_helpers as ch  # noqa: E402  (this directory is on sys.path as the script's own directory)
 
-
-def ok(cond, msg):
-    global passes
-    print(("PASS: " if cond else "FAIL: ") + msg, flush=True)
-    if cond:
-        passes += 1
-    else:
-        failures.append(msg)
-
-
-def E(label, value):
-    print("EVIDENCE " + label + ": " + json.dumps(value, default=str, sort_keys=True), flush=True)
+R = ch.Report()
+ok = R.ok                      # PASS/FAIL accounting
+E = R.evidence                 # verbatim measurements only; a sentence that asserts something goes through R.claim(passed, ...)
+failures = R.failures
 
 
 def hx(cmd, check=True, timeout=900):
@@ -91,14 +82,23 @@ def hx(cmd, check=True, timeout=900):
     return (r.stdout or "").strip()
 
 
+def _sudo(argv):
+    r = subprocess.run(["sudo"] + argv, capture_output=True, text=True, timeout=60)
+    return r.returncode, r.stdout, r.stderr
+
+
 def exists(path):
-    """Explicit existence probe. Returns True or False ONLY when the shell reported exactly 'present' or 'absent'; anything else (sudo or shell failure,
-    odd output, a timeout) raises, so an unexpected command failure can never be mistaken for the expected absence of a file."""
-    r = subprocess.run(["sudo", "bash", "-c", 'if [ -e "$1" ]; then echo present; else echo absent; fi', "_", path], capture_output=True, text=True, timeout=60)
-    out = (r.stdout or "").strip()
-    if r.returncode != 0 or out not in ("present", "absent"):
-        raise SystemExit(f"existence probe of {path} failed unexpectedly: rc={r.returncode} stdout={out!r} stderr={r.stderr!r}")
-    return out == "present"
+    return ch.exists_probe(_sudo, path)
+
+
+def sh(cmd, timeout=120):
+    """A host command whose exit status is NOT an error (systemctl is-active, grep -c, ...): (rc, stdout)."""
+    r = subprocess.run(["sudo", "bash", "-c", cmd], capture_output=True, text=True, timeout=timeout)
+    return r.returncode, (r.stdout or "").strip()
+
+
+def agent_journal():
+    return hx("journalctl -u adguard-admin-agent -o short-unix --no-pager --since -20min", timeout=60)
 
 
 def state() -> dict:
@@ -129,6 +129,17 @@ async def _res(self, name, bootstrap):
 
 
 AgentClient.unbound_dot_check, AgentClient.unbound_dot_resolution = _check, _res
+SENT = {"n": 0}                    # every non-GET request this harness's manager side makes to the agent
+_orq = AgentClient._request
+
+
+async def _counting_request(self, method, path, *a, **kw):
+    if str(method).upper() != "GET":
+        SENT["n"] += 1
+    return await _orq(self, method, path, *a, **kw)
+
+
+AgentClient._request = _counting_request
 H = None
 
 
@@ -203,14 +214,15 @@ def wait(fn, seconds=180, every=3):
     return last
 
 
-def converge(until, seconds=180):
-    """What the loop does: push the wish, let the agent run its pass, read the status."""
-    def one():
-        push()
-        retry()
-        st = agent_dot()
-        return st if until(st) else None
-    return wait(one, seconds, every=6)
+def trig():
+    """What the manager's loop does: send the wish (only if it differs), and ask the agent for one attempt now."""
+    push()
+    retry()
+
+
+def converge(until, seconds=240):
+    """Trigger, then poll the agent's status until `until` holds (bounded). The trigger is repeated at most once a minute."""
+    return ch.drive(until, agent_dot, trig, seconds, 60, log=print)
 
 
 # ---- the real AdGuard Home
@@ -238,19 +250,36 @@ def dns(name, port=53, qtype=1, host="127.0.0.1"):
         s.close()
 
 
-def via_dot(tag):
-    """Resolve a name nobody has asked before (so no cache, in AdGuard Home or in Unbound, can answer) through AdGuard Home, then read AdGuard Home's OWN
-    query log for which upstream answered it, and look for AdGuard Home's established connection to the DoT port. Returns (answered, upstream, connection)."""
-    name = f"c6-{tag}-{os.urandom(5).hex()}.example.com"
-    rc, n = dns(name)
-    time.sleep(1)
-    conn = hx("ss -H -tnp state established '( dport = :8535 )' | grep -c -i adguardhome || true")
-    c, j = agh("GET", f"/control/querylog?search={name}&limit=5")
-    rows = [r for r in (j or {}).get("data", []) if r.get("question", {}).get("name", "").lower().rstrip(".") == name]
-    up = rows[0].get("upstream") if rows else None
-    E(f"uncached_query_{tag}", {"name": name, "rcode": rc, "answers": n, "querylog_upstream": up, "querylog_rows": len(rows), "agh_connections_to_8535": conn,
-                              "querylog_row": {k_: rows[0].get(k_) for k_ in ("upstream", "reason", "status", "elapsedMs", "cached")} if rows else None})
-    return rc in (0, 3), up, conn not in ("", "0")
+def dot_sockets():
+    return hx("ss -H -tan state all '( dport = :8535 )' || true")
+
+
+def via_dot(tag, timeout=60):
+    """Ask AdGuard Home for a name nobody has asked before (so neither its cache nor Unbound's can answer), then read AdGuard Home's OWN query log for the
+    upstream it forwarded THAT name to, and look for its connection to the DoT port. Each attempt uses a new name. Bounded polling, no fixed sleep.
+    Returns the last attempt's dict: {name, rcode, answers, forwarded, connection, ok}."""
+    last = {}
+
+    def one():
+        name = f"c6-{tag}-{os.urandom(5).hex()}.example.com"
+        before = ch.parse_ss_sockets(dot_sockets())
+        rc, n = dns(name)
+        rows = []
+        for _ in range(5):
+            c, j = agh("GET", f"/control/querylog?search={name}&limit=5")
+            rows = (j or {}).get("data", []) if c == 200 else []
+            if any((r.get("question") or {}).get("name", "").lower().rstrip(".") == name for r in rows):
+                break
+            time.sleep(0.5)
+        fwd = ch.forwarded_via(rows, name, ENTRY)
+        conn = ch.new_connection_seen(before, dot_sockets())
+        last.clear()
+        last.update(name=name, rcode=rc, answers=n, forwarded=fwd, connection=conn, ok=rc in (0, 3) and fwd["ok"] and conn)
+        return last["ok"]
+
+    ch.poll(one, timeout, 2.0, log=print)
+    E(f"uncached_query_{tag}", last)
+    return last
 
 
 def plain_ok():
@@ -286,7 +315,7 @@ def certs_spec(enabled=True):
     spec = {"enabled": enabled, "tls_name": NAME if enabled else "disabled.invalid"}
     if enabled:
         spec.update(source_cert=f"{SRC}/fullchain.pem", source_key=f"{SRC}/privkey.pem", interval_s=10, min_remaining_hours=1)
-    agent(lambda c: c.put_role("certificates", spec))
+    return agent(lambda c: c.put_role("certificates", spec))
 
 
 def fp_of(path):
@@ -339,19 +368,47 @@ def prepare():
     save(agh_initial=agh_list(), hosts_md5=hx("md5sum /etc/hosts"))
 
 
+
 # =========================================================================================================== steps
-def steps():
-    global ORIGINAL_EXPIRY
+# Every step is a function. A step that crashes (an unexpected host failure, an unreachable agent) is recorded as a FAIL with the exception and the run
+# CONTINUES with the next step, whose own first checks will say what it found. Nothing is skipped to reach a passing result, and no criterion is relaxed.
+PROBLEMS = {}
+
+
+def journal_text():
+    return agent_journal()
+
+
+def port_held():
+    """True if 127.0.0.1:8535 cannot be bound the way Unbound binds it (SO_REUSEADDR set): the occupant really holds it."""
+    s = socket.socket()
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        s.bind(("127.0.0.1", 8535))
+        return False
+    except OSError:
+        return True
+    finally:
+        s.close()
+
+
+def unbound_active(timeout=90):
+    return ch.wait_active(lambda cmd: sh(cmd), "unbound", timeout)
+
+
+def step0():
     initial = state()["agh_initial"]
     print("\n===== step 0: where this run starts")
     info = agent(lambda c: c.info())
     E("agent_info", {"version": info.get("version"), "commit": info.get("commit"), "capabilities": info.get("capabilities")})
     ok(ud.CAP_DOT in (info.get("capabilities") or []), "step 0: the stamped agent lists " + ud.CAP_DOT)
-    ok(plain_ok() and closed() and not exists(f"{DROPIN}"), "step 0: plain DNS on the real Unbound answers, 127.0.0.1:8535 is closed and there is no DoT file")
+    ok(plain_ok() and closed() and not exists(DROPIN), "step 0: plain DNS on the real Unbound answers, 127.0.0.1:8535 is closed and there is no DoT file")
     ok(agh_list() == initial, "step 0: AdGuard Home's real list is the operator list: " + json.dumps(initial))
     E("pid_unbound_before", unbound_pid())
     E("hosts_line", hx(f"grep {NAME} /etc/hosts"))
 
+
+def step1():
     print("\n===== step 1: off by default, and not enableable without the operator's grant")
     v = dot_view()
     ok(v["desired"]["enabled"] is False and v["authorization"]["active"] is False and v["available"] is True, "step 1: DoT is off and unauthorized: " + json.dumps({k_: v[k_] for k_ in ("desired", "available")}))
@@ -362,6 +419,9 @@ def steps():
     ok(st["enabled"] is False and st["authorized"] is False and st["state"] in ("off", ""), "step 1: the agent reports DoT off and unauthorized: " + json.dumps({k_: st.get(k_) for k_ in ("state", "enabled", "authorized")}))
     ok(call("POST", "/upstream/preview", {"action": "add", "transport": "dot"})[0] == 409, "step 1: a DoT upstream preview is refused while DoT is off")
 
+
+def step2():
+    global ORIGINAL_EXPIRY
     print("\n===== step 2: THE OPERATOR-APPROVED TEST GRANT (dot only), then the agent's view of it")
     with Session(engine) as s:
         g = encrypted.authorize(s, "dot", scope="test", days=1, by="c6-live-run")
@@ -377,59 +437,87 @@ def steps():
     ok([x["kind"] for x in spec["grants"]] == ["dot"], "step 2: the activation spec carries exactly one grant, dot: " + json.dumps(spec))
     ok(hx("ss -H -lntu | grep -cE ':(443|853|8853) ' || true") == "0", "step 2: no DoH, DoQ or port-853 listener appeared: " + listeners())
 
-    print("\n===== step 3: certificates are refused one by one (synthetic), the store stays empty, DoT stays closed")
+
+def step3():
+    print("\n===== step 3: certificates are refused one by one (synthetic), each shown by a journal line written AFTER that candidate was installed")
     certs_spec(True)
+    refused = {}
     for label, reason in (("wrongname", "name_mismatch"), ("untrusted", "untrusted_chain"), ("mismatch", "key_mismatch"), ("short30m", "expiring_too_soon")):
+        t_inst = time.time()
         source(label)
-        time.sleep(25)
-        cs = json.dumps(agent_certs()).lower()
-        ok(reason in cs, f"step 3: the certificates role refuses '{label}' with {reason}: " + cs[:300])
-        E(f"certificates_status_{label}", agent_certs())
+        want = fp_of(f"{PKI}/{label}/fullchain.pem")
+        res = ch.candidate_refused(journal_text, t_inst, reason, lambda want=want: fp_of(f"{SRC}/fullchain.pem") == want, 180)
+        refused[label] = res["ok"]
+        ok(res["ok"], f"step 3: the agent refused '{label}' with {reason}; its own journal line, written after this candidate was installed and while its files were still in place: {res['line']} (refusal reasons logged since: {res['reasons_seen']})")
+        E(f"refusal_{label}", {"installed_at_epoch": round(t_inst, 3), "candidate_fingerprint": want, "journal_line": res["line"], "reasons_logged_since": res["reasons_seen"]})
     ok(not exists(f"{STORE}/live"), "step 3: no generation was promoted by any refused candidate")
     ok(call("PUT", "/dot", {"enabled": True, "tls_name": NAME, "min_remaining_hours": 1})[0] == 200, "step 3: the operator's wish to enable DoT is recorded")
-    converge(lambda s_: s_.get("state") == "error", 90)
-    st = agent_dot()
-    ok(st["state"] == "error" and closed() and not exists(f"{DROPIN}") and plain_ok(), "step 3: with no valid certificate DoT is not installed, 8535 is closed, plain DNS resolves: " + json.dumps({k_: st.get(k_) for k_ in ("state", "message", "listening")}))
-    E("30_minute_leaf", "refused by the one-hour minimum (expiring_too_soon); production validation was not weakened")
+    res = ch.attempt_result(trig, journal_text, agent_dot, "unbound_dot: converge failed", 150,
+                            lambda s_: s_.get("state") == "error" and "no valid certificate generation" in (s_.get("message") or ""))
+    st = res["status"] or {}
+    ok(res["accepted"] and closed() and not exists(DROPIN) and plain_ok(), "step 3: with no valid certificate DoT is not installed, 8535 is closed, plain DNS resolves; the agent's own log of the attempt: " + str(res["line"]) + " " + json.dumps({k_: st.get(k_) for k_ in ("state", "message", "listening")}))
+    R.claim(refused.get("short30m", False), "30_minute_leaf", "a 30-minute leaf was refused by the agent as expiring_too_soon (the one-hour minimum); production validation was not weakened")
 
+
+def step4():
     print("\n===== step 4: a failed change is rolled back, and the rollback is proved (the DoT port cannot be bound)")
+    t_inst = time.time()
     source("good30d")
-    ok(wait(lambda: exists(f"{STORE}/live"), 90), "step 4: the good synthetic certificate is promoted into the real certstore")
+    lines = ch.wait_for_log(journal_text, t_inst, "a renewed certificate was validated", 180)
+    live_ok = exists(f"{STORE}/live") and fp_of(f"{STORE}/live/fullchain.pem") == fp_of(f"{PKI}/good30d/fullchain.pem")
+    ok(bool(lines) and live_ok, "step 4: the good synthetic certificate was promoted into the real certstore (agent log after installation: " + str(lines[-1] if lines else None) + ")")
     E("store_listing", hx(f"ls -la {STORE}"))
     occ = occupy_8535()
-    time.sleep(1)
-    before_pid = unbound_pid()
-    st = converge(lambda s_: s_.get("rolled_back") is True or s_.get("state") == "error", 150)
-    E("rollback_status", st)
-    ok(bool(st) and st.get("rolled_back") is True, "step 4: the agent reports a VERIFIED rollback: " + json.dumps({k_: (st or {}).get(k_) for k_ in ("state", "rolled_back", "message")}))
-    ok(not exists(f"{DROPIN}") and not exists("/etc/unbound/adguard-admin-dot"), "step 4: the drop-in and the new certificate copy are gone from disk")
-    ok(plain_ok(), "step 4: plain DNS on 127.0.0.1:5335 resolves a real query after the rollback")
-    ok(closed(), "step 4: connections to 127.0.0.1:8535 are refused after the rollback (listener closed)")
-    ok(hx("systemctl is-active unbound") == "active", "step 4: Unbound is active again (pid " + before_pid + " -> " + unbound_pid() + ")")
-    occ.kill()
-    occ.wait()
+    try:
+        ok(ch.poll(port_held, 10, 0.5), "step 4: the test occupant really holds 127.0.0.1:8535 (a bind the way Unbound binds is refused), without listening")
+        before_pid = unbound_pid()
+        res = ch.attempt_result(trig, journal_text, agent_dot, "the new DoT configuration failed", 240,
+                                lambda s_: s_.get("rolled_back") is True and s_.get("state") == "error" and "restored and verified" in (s_.get("message") or ""))
+        st = res["status"] or {}
+        E("rollback_status", {"journal_line": res["line"], "status": st})
+        ok(res["accepted"], "step 4: the agent logged the failed change and reports a VERIFIED rollback: " + json.dumps({k_: st.get(k_) for k_ in ("state", "rolled_back", "message")}))
+        act = unbound_active(90)
+        ok(act == "active", "step 4: Unbound is active again after the rollback (last state seen: " + str(act) + "; pid " + before_pid + " -> " + unbound_pid() + ")")
+        ok(bool(ch.poll(plain_ok, 60, 2.0)), "step 4: plain DNS on 127.0.0.1:5335 resolves a real query after the rollback")
+        ok(not exists(DROPIN) and not exists("/etc/unbound/adguard-admin-dot"), "step 4: the failed DoT drop-in and the new certificate copy are gone from disk")
+        rc1, tls_pem = sh("unbound-checkconf -o tls-service-pem")
+        rc2, tls_port = sh("unbound-checkconf -o tls-port")
+        rc3, _ = sh("unbound-checkconf")
+        ok(rc1 == 0 and tls_pem.strip() in ("", '""') and tls_port.strip() != "8535" and rc3 == 0,
+           "step 4: the effective Unbound configuration no longer carries the failed DoT configuration (tls-service-pem " + repr(tls_pem) + ", tls-port " + repr(tls_port) + ") and unbound-checkconf passes (rc " + str(rc3) + ")")
+        ok(closed(), "step 4: connections to 127.0.0.1:8535 are refused after the rollback (the occupant does not listen; real listener closure is proved again in steps 12 to 14)")
+    finally:
+        occ.kill()
+        occ.wait()
+    ok(bool(ch.poll(lambda: not port_held(), 10, 0.5)), "step 4: the test occupant released 127.0.0.1:8535")
 
+
+def step5():
     print("\n===== step 5: with the port free, the installation succeeds and every claim is measured independently")
-    st = converge(lambda s_: s_.get("state") in ("ready", "warning", "critical") and s_.get("listening"), 240)
+    st = converge(lambda s_: s_.get("state") in ("ready", "warning", "critical") and s_.get("listening"), 300)
     E("dot_status", st)
-    ok(bool(st) and st["state"] == "ready" and st["plain_dns_ok"] and st["effective_config_ok"], "step 5: the agent reports ready, plain DNS ok, effective configuration validated")
-    ss = hx("ss -H -lntp | grep -E ':8535 '")
+    ok(bool(st) and st["state"] == "ready" and st["plain_dns_ok"] and st["effective_config_ok"], "step 5: the agent reports ready, plain DNS ok, effective configuration validated: " + json.dumps({k_: (st or {}).get(k_) for k_ in ("state", "plain_dns_ok", "effective_config_ok", "message")}))
+    rc, ss = sh("ss -H -lntp | grep -E ':8535 ' || true")
     E("ss_8535", ss)
     ok(ss.count("\n") == 0 and "127.0.0.1:8535" in ss and "[::1]" not in ss, "step 5: 8535 is listened on 127.0.0.1 only (loopback; the fragment has no IPv6)")
     ok(plain_ok(), "step 5: plain DNS on 5335 still resolves")
     fp, verified = served_fp()
-    live_fp = fp_of(f"{STORE}/live/fullchain.pem") if exists(f"{STORE}/live") else fp_of(f"{PKI}/good30d/fullchain.pem")
+    live_fp = fp_of(f"{STORE}/live/fullchain.pem") if exists(f"{STORE}/live") else ""
     ok(verified and fp == fp_of(f"{PKI}/good30d/fullchain.pem") == live_fp, "step 5: OpenSSL verifies chain AND host name against the system store and the served fingerprint is the synthetic one: " + fp)
-    bad = hx(f"echo | openssl s_client -connect 127.0.0.1:8535 -servername {NAME} -verify_return_error -verify_hostname other.c6.test 2>&1 | grep -c 'Verification: OK' || true")
-    ok(bad == "0", "step 5: a different host name does NOT verify")
+    rc, bad = sh(f"echo | openssl s_client -connect 127.0.0.1:8535 -servername {NAME} -verify_return_error -verify_hostname other.c6.test 2>&1 | grep -c 'Verification: OK'")
+    ok(bad == "0", "step 5: a different host name does NOT verify (matches: " + bad + ")")
     ok(hx("unbound-checkconf -o tls-port") == "8535" and hx("unbound-checkconf -o interface | sort | tr '\\n' ' '").strip().startswith("127.0.0.1"), "step 5: the effective configuration says tls-port 8535 and loopback interfaces")
     E("dropin", hx(f"cat {DROPIN}"))
     E("copy_modes", hx("stat -c '%a %U:%G %n' /etc/unbound/adguard-admin-dot /etc/unbound/adguard-admin-dot/*/*"))
     ok(hx("md5sum /etc/hosts") == state()["hosts_md5"], "step 5: the hosts file is byte-identical to what the harness set up (the product never edits it)")
     v = dot_view(live=True)
-    ok(v["live"] and not v["live"]["problems"] and v["live"]["certificate"]["fingerprint"] == fp, "step 5: the manager's live check shows the same fingerprint and no problems: " + json.dumps(v["live"]["certificate"]))
+    lv = v.get("live") or {}
+    ok(bool(lv) and not lv.get("problems") and (lv.get("certificate") or {}).get("fingerprint") == fp, "step 5: the manager's live check shows the same fingerprint and no problems: " + json.dumps(lv.get("certificate")) + " problems=" + json.dumps(lv.get("problems")))
     save(fp_good=fp)
 
+
+def step6():
+    initial = state()["agh_initial"]
     print("\n===== step 6: the name must lead only to loopback FROM ADGUARD HOME'S ENVIRONMENT (its hosts file and its bootstrap server)")
     c0 = CALLS["resolution"]
     for mode, needle in (("public", "loopback"), ("servfail", "did not give an address")):
@@ -437,143 +525,199 @@ def steps():
         r = call("POST", "/upstream/preview", {"action": "add", "transport": "dot"})
         good, d = refused_by(r, needle)
         ok(good, f"step 6: with the bootstrap answering '{mode}' the preview is refused: " + d[:240])
-    ok(agh_list() == initial, "step 6: AdGuard Home's list is untouched after the refusals")
     bootstrap("loopback")
-    ok(CALLS["resolution"] > c0, "step 6: the host was asked for the resolution proof on each attempt")
+    ok(agh_list() == initial, "step 6: AdGuard Home's list is untouched after the refusals")
+    ok(CALLS["resolution"] >= c0 + 2, "step 6: the host was asked for the resolution proof on each attempt (" + str(CALLS["resolution"] - c0) + " requests)")
 
+
+def step7():
+    initial = state()["agh_initial"]
+    fp = state()["fp_good"]
     print("\n===== step 7: the DoT upstream: fresh evidence, preview, approval, read-back, and AdGuard Home really answers through DoT")
     k0 = CALLS["check"]
     c, pv = call("POST", "/upstream/preview", {"action": "replace", "transport": "dot", "confirm_replace": True})
-    ok(c == 200 and pv["entries"] == [ENTRY] and pv["after"] == [ENTRY] and pv["proof"]["dot"]["fingerprint"] == fp and pv["proof"]["dot"]["addresses"] == ["127.0.0.1"],
-       "step 7: the preview names " + ENTRY + ", the certificate fingerprint and the loopback address: " + json.dumps({k_: pv.get(k_) for k_ in ("entries", "after")}) + json.dumps(pv.get("proof", {}).get("dot")))
-    ok(CALLS["check"] == k0 + 1 and agh_list() == initial, "step 7: the preview asked the host for a fresh measurement and wrote nothing")
-    c, out = call("POST", "/upstream/apply", {"preview_hash": pv["hash"]})
-    ok(c == 200 and out["applied"] and out["verified"], "step 7: applied and verified by reading AdGuard Home back: " + json.dumps(out)[:200])
-    ok(CALLS["check"] == k0 + 2, "step 7: the host was measured again at approval (the preview's evidence is not reused)")
+    dotp = ((pv or {}).get("proof") or {}).get("dot") or {}
+    ok(c == 200 and pv.get("entries") == [ENTRY] and pv.get("after") == [ENTRY] and dotp.get("fingerprint") == fp and dotp.get("addresses") == ["127.0.0.1"],
+       "step 7: the preview names " + ENTRY + ", the certificate fingerprint and the loopback address: " + json.dumps({k_: (pv or {}).get(k_) for k_ in ("entries", "after", "detail")}) + json.dumps(dotp))
+    ok(CALLS["check"] == k0 + 1 and agh_list() == initial, "step 7: the preview asked the host for a fresh measurement (" + str(CALLS["check"] - k0) + " request) and wrote nothing")
+    c, out = call("POST", "/upstream/apply", {"preview_hash": (pv or {}).get("hash")})
+    ok(c == 200 and out.get("applied") and out.get("verified"), "step 7: applied and verified by reading AdGuard Home back: " + json.dumps(out)[:200])
+    ok(CALLS["check"] == k0 + 2, "step 7: the host was measured again at approval (" + str(CALLS["check"] - k0) + " requests in total; the preview's evidence is not reused)")
     ok(agh_list() == [ENTRY], "step 7: AdGuard Home's real list is now exactly [" + ENTRY + "]: " + json.dumps(agh_list()))
-    time.sleep(3)
-    answered, up, conn = via_dot("s7")
-    ok(answered and up == ENTRY and conn, f"step 7: an UNCACHED name is answered by AdGuard Home whose only upstream is DoT; its own query log names the upstream {up} and it holds a connection to 127.0.0.1:8535")
+    q = via_dot("s7")
+    ok(bool(q.get("ok")), f"step 7: an UNCACHED name ({q.get('name')}) was answered (rcode {q.get('rcode')}) by AdGuard Home, whose query log names the upstream {(q.get('forwarded') or {}).get('upstream')}, and a connection to 127.0.0.1:8535 was seen: " + json.dumps(q.get("forwarded")) + " connection=" + str(q.get("connection")))
     E("agh_after_dot", agh("GET", "/control/dns_info")[1])
-    ok(up_view()["transport"] == "dot" and up_view()["mode"] == "replace", "step 7: the manager records transport dot")
+    v = up_view()
+    ok(v.get("transport") == "dot" and v.get("mode") == "replace", "step 7: the manager records transport dot: " + json.dumps({k_: v.get(k_) for k_ in ("transport", "mode")}))
 
+
+def step8():
     print("\n===== step 8: DoT cannot be switched off while AdGuard Home uses it, and nothing switches AdGuard Home by itself")
+    before = agh_list()
     good, d = refused_by(call("PUT", "/dot", {"enabled": False}), "still uses")
     ok(good and dot_view()["desired"]["enabled"] is True, "step 8: disabling is refused (409) and the wish is unchanged: " + d[:160])
-    E("note", "no write to AdGuard Home happened in this step; the next write is the approved restore in step 12")
+    R.claim(agh_list() == before == [ENTRY], "step_8_no_write", "no write to AdGuard Home happened in this step (its list is unchanged: " + json.dumps(before) + "); the next write is the approved restore in step 12")
 
+
+def step9():
     print("\n===== step 9: renewal (a new synthetic certificate): the listener serves it, AdGuard Home keeps working")
+    fp = state()["fp_good"]
     source("renewed60d")
     new_fp = fp_of(f"{PKI}/renewed60d/fullchain.pem")
-    st = converge(lambda s_: (s_.get("certificate") or {}).get("fingerprint") == new_fp, 240)
-    fp2, verified2 = served_fp()
-    ok(bool(st) and verified2 and fp2 == new_fp != fp, "step 9: the listener now serves the renewed certificate (verified chain and name): " + fp2)
-    ok(plain_ok(), "step 9: plain DNS still resolves")
-    answered, up, conn = via_dot("s9")
-    ok(answered and up == ENTRY and conn and fp2 == new_fp, f"step 9: after the renewal an UNCACHED name is answered through the DoT upstream (query log upstream {up}) while the listener serves the renewed certificate")
+    st = converge(lambda s_: (s_.get("certificate") or {}).get("fingerprint") == new_fp and s_.get("listening"), 300)
+    ok(bool(st), "step 9: the agent installed the renewed certificate: " + json.dumps({k_: (st or {}).get(k_) for k_ in ("state", "certificate", "message")}, default=str))
+    fp2, verified2 = ch.poll(lambda: (lambda r: r if r[1] and r[0] == new_fp else None)(served_fp()), 60, 3.0) or served_fp()
+    ok(verified2 and fp2 == new_fp != fp, "step 9: the listener now serves the renewed certificate (chain and name verified): " + fp2)
+    ok(bool(ch.poll(plain_ok, 30, 2.0)), "step 9: plain DNS still resolves")
+    q = via_dot("s9")
+    ok(bool(q.get("ok")) and fp2 == new_fp, f"step 9: after the renewal an UNCACHED name ({q.get('name')}) was forwarded by AdGuard Home to {(q.get('forwarded') or {}).get('upstream')} (its own query log), with a connection to 127.0.0.1:8535 seen, while the listener serves the renewed certificate")
     E("generations_kept", hx("ls /etc/unbound/adguard-admin-dot"))
     save(fp_renewed=fp2)
 
+
+def step10():
     print("\n===== step 10: restart recovery: the agent restarts, and then its record is lost; Unbound is not restarted by either")
     pid0 = unbound_pid()
+    ready = lambda s_: s_.get("state") in ("ready", "warning") and s_.get("listening")  # noqa: E731
+    a0 = hx("systemctl show -p MainPID --value adguard-admin-agent")
     hx("systemctl restart adguard-admin-agent")
-    time.sleep(8)
-    st = converge(lambda s_: s_.get("state") in ("ready", "warning") and s_.get("listening"), 150)
-    ok(bool(st) and unbound_pid() == pid0, "step 10: after an agent restart DoT is still ready and Unbound's process did not change (pid " + pid0 + ")")
-    hx(f"rm -f {DOTSTATE}/dot.json && systemctl restart adguard-admin-agent")
-    time.sleep(8)
-    st = converge(lambda s_: s_.get("state") in ("ready", "warning") and s_.get("listening"), 150)
-    ok(bool(st) and unbound_pid() == pid0 and exists(f"{DOTSTATE}/dot.json"), "step 10: with the record deleted it was rebuilt from the installed files and Unbound was not restarted")
+    a1 = hx("systemctl show -p MainPID --value adguard-admin-agent")
+    st = converge(ready, 240)
+    ok(a0 != a1 and bool(st) and unbound_pid() == pid0, "step 10: after an agent restart (agent pid " + a0 + " -> " + a1 + ") DoT is ready again and Unbound's process did not change (pid " + pid0 + "): " + json.dumps({k_: (st or {}).get(k_) for k_ in ("state", "message")}))
+    hx(f"rm -f {DOTSTATE}/dot.json")
+    ok(not exists(f"{DOTSTATE}/dot.json"), "step 10: the record is deleted")
+    hx("systemctl restart adguard-admin-agent")
+    st = converge(lambda s_: ready(s_) and exists(f"{DOTSTATE}/dot.json"), 240)
+    ok(bool(st) and unbound_pid() == pid0 and exists(f"{DOTSTATE}/dot.json"), "step 10: with the record deleted it was rebuilt from the installed files and Unbound was not restarted (pid " + unbound_pid() + ")")
+    ok(not closed() and served_fp()[1], "step 10: the listener still serves a verified certificate")
 
+
+def step11():
     print("\n===== step 11: the certificate store is missing: the installed certificate keeps serving, honestly reported")
-    certs_spec(False)
-    time.sleep(12)
+    h = certs_spec(False).get("hash")
+    ch.poll(lambda: agent(lambda c: c.info()).get("desired_hashes", {}).get("certificates") == h, 30, 1.0)
     hx(f"mv {STORE} {STORE}.away")
-    st = converge(lambda s_: s_.get("state") == "warning" and "store" in (s_.get("message") or "").lower(), 120)
+    reappeared = ch.poll(lambda: exists(STORE), 20, 2.0)        # bounded observation: with the certificates role disabled nothing may recreate the store
+    ok(not reappeared, "step 11: with the certificates role disabled nothing recreated the store while it was away")
+    if reappeared:
+        hx(f"rm -rf {STORE}")
+    st = converge(lambda s_: s_.get("state") == "warning" and "store" in (s_.get("message") or "").lower(), 150)
     ok(bool(st) and not closed() and served_fp()[1], "step 11: store missing -> state warning, the listener still serves a verified certificate: " + json.dumps({k_: (st or {}).get(k_) for k_ in ("state", "message")}))
-    hx(f"mv {STORE}.away {STORE}")
+    hx(f"rm -rf {STORE}; mv {STORE}.away {STORE}" if reappeared else f"mv {STORE}.away {STORE}")
     certs_spec(True)
+    st = converge(lambda s_: s_.get("state") in ("ready", "warning", "critical") and s_.get("listening") and "store is missing" not in (s_.get("message") or ""), 240)
+    ok(bool(st), "step 11: with the store back DoT reports normally again: " + json.dumps({k_: (st or {}).get(k_) for k_ in ("state", "message")}))
 
+
+def step12():
+    initial = state()["agh_initial"]
     print("\n===== step 12: coordinated withdrawal: restore the upstream (previewed, approved), THEN switch DoT off; closure and plain DNS are proved")
     c, pv = call("POST", "/upstream/preview", {"action": "restore"})
-    ok(c == 200 and pv["after"] == initial, "step 12: the restore preview brings back the operator list: " + json.dumps(pv.get("after")))
-    c, out = call("POST", "/upstream/apply", {"preview_hash": pv["hash"]})
-    ok(c == 200 and out["applied"] and agh_list() == initial, "step 12: AdGuard Home's list is the operator list again: " + json.dumps(agh_list()))
+    ok(c == 200 and pv.get("after") == initial, "step 12: the restore preview brings back the operator list: " + json.dumps(pv.get("after")))
+    c, out = call("POST", "/upstream/apply", {"preview_hash": pv.get("hash")})
+    ok(c == 200 and out.get("applied") and agh_list() == initial, "step 12: AdGuard Home's list is the operator list again: " + json.dumps(agh_list()))
     ok(call("PUT", "/dot", {"enabled": False})[0] == 200, "step 12: only now is DoT switched off")
-    st = converge(lambda s_: s_.get("enabled") is False and s_.get("listener_closed") is True, 150)
-    ok(bool(st) and closed() and not exists(f"{DROPIN}") and not exists("/etc/unbound/adguard-admin-dot") and plain_ok(),
+    st = converge(lambda s_: s_.get("enabled") is False and s_.get("state") == "off" and s_.get("listener_closed") is True, 240)
+    ok(bool(st) and closed() and not exists(DROPIN) and not exists("/etc/unbound/adguard-admin-dot") and plain_ok(),
        "step 12: the agent PROVED withdrawal: drop-in and copies gone, 8535 refuses connections, plain DNS resolves: " + json.dumps({k_: (st or {}).get(k_) for k_ in ("state", "listener_closed", "plain_dns_ok")}))
     rc, n = dns("example.org")
     ok(rc == 0 and n > 0, "step 12: AdGuard Home answers through its restored upstreams")
 
-    print("\n===== step 13: the grant expires: DoT is withdrawn and the wish survives (no new grant is issued; the row of this throwaway database is shortened)")
+
+def step13():
+    print("\n===== step 13: the grant expires: the AGENT withdraws DoT by itself, before the manager sends anything; the wish survives (no new grant; the throwaway row is shortened, then put back to its approved expiry)")
     ok(call("PUT", "/dot", {"enabled": True, "tls_name": NAME, "min_remaining_hours": 1})[0] == 200, "step 13: DoT enabled again under the live grant")
-    st = converge(lambda s_: s_.get("state") in ("ready", "warning") and s_.get("listening"), 240)
-    ok(bool(st), "step 13: DoT is ready again")
+    st = converge(lambda s_: s_.get("state") in ("ready", "warning", "critical") and s_.get("listening"), 300)
+    ok(bool(st), "step 13: DoT is ready again: " + json.dumps({k_: (st or {}).get(k_) for k_ in ("state", "message")}))
+    expiry = time.time() + 150
     with Session(engine) as s:
         row = s.exec(select(EncryptedActivation).where(EncryptedActivation.protocol == "dot")).first()
         row.expires_at = (utcnow() + timedelta(seconds=150)).replace(tzinfo=None)
         s.add(row)
         s.commit()
     push_activation()
-    E("shortened_grant", "expires in 150 s (throwaway database row edited by the harness)")
-    time.sleep(165)
-    # AUTONOMOUS withdrawal: the manager sends NOTHING from here until the agent has acted on its own clock. The agent's own pass is only asked to run now.
+    E("shortened_grant", {"expires_in_seconds": 150, "note": "throwaway database row edited by the harness; restored to the approved expiry below"})
     held_before = agent(lambda c: c.info()).get("desired_hashes", {}).get("unbound_dot")
-    retry()
-    st = wait(lambda: (lambda x: x if x.get("authorized") is False and closed() else None)(agent_dot()), 120)
+    # From here until the agent has acted, THIS HARNESS SENDS NOTHING (no push, no retry, no activation): SENT must not move.
+    res = ch.autonomous_withdrawal(agent_dot, lambda: closed() and agent_dot().get("state") == "withdrawn", lambda: SENT["n"], expiry, 180)
     held_after = agent(lambda c: c.info()).get("desired_hashes", {}).get("unbound_dot")
-    ok(bool(st) and closed() and held_before == held_after, "step 13: the AGENT withdrew DoT by itself after its grant expired, before the manager sent anything (the agent's desired hash for unbound_dot did not change: " + str(held_after) + "): " + json.dumps({k_: (st or {}).get(k_) for k_ in ("state", "authorized", "message")}))
+    st = res["status"] or {}
+    ok(res["withdrawn"] and res["quiet"] and held_before == held_after,
+       "step 13: the AGENT withdrew DoT by itself " + str(res["seconds_after_expiry"]) + " s after its grant expired; the manager side sent nothing meanwhile (requests sent: unchanged=" + str(res["quiet"]) + "); the agent's desired hash for unbound_dot did not change (" + str(held_after) + "): " + json.dumps({k_: st.get(k_) for k_ in ("state", "authorized", "message")}))
+    ok(closed() and ch.poll(plain_ok, 30, 2.0) and not exists(DROPIN) and not exists("/etc/unbound/adguard-admin-dot"), "step 13: with the grant gone 8535 is closed, plain DNS resolves and the drop-in and copies are removed")
     push()                       # only now does the manager send enabled=false (its grant is no longer live)
-    ok(bool(st) and closed() and plain_ok() and not exists(f"{DROPIN}"), "step 13: with the grant gone the agent withdrew DoT: 8535 closed, plain DNS resolves, drop-in removed: " + json.dumps({k_: (st or {}).get(k_) for k_ in ("state", "authorized", "message")}))
-    ok(dot_view()["desired"]["enabled"] is True and dot_view()["authorization"]["active"] is False, "step 13: the operator's wish is kept; the view says not authorized")
-    with Session(engine) as s:     # put the throwaway row back to its one-day life: the same grant, not a new one
+    st2 = ch.poll(lambda: (lambda s_: s_ if s_.get("enabled") is False else None)(agent_dot()), 60, 2.0)
+    ok(bool(st2), "step 13: only after that did the manager's enabled=false arrive: " + json.dumps({k_: (st2 or {}).get(k_) for k_ in ("state", "enabled")}))
+    v = dot_view()
+    ok(v["desired"]["enabled"] is True and v["authorization"]["active"] is False, "step 13: the operator's wish is kept; the view says not authorized")
+    with Session(engine) as s:     # put the throwaway row back to its approved life: the same grant, exactly its original expiry, not a new one
         row = s.exec(select(EncryptedActivation).where(EncryptedActivation.protocol == "dot")).first()
-        row.expires_at = ORIGINAL_EXPIRY                     # exactly the approved expiry recorded in step 2; nothing longer
+        row.expires_at = ORIGINAL_EXPIRY
         s.add(row)
         s.commit()
+    ok(dot_view()["authorization"]["active"] is True and dot_view()["authorization"]["expires_at"].startswith(state()["grant_expires"][:19]), "step 13: the grant is back at exactly the approved expiry " + state()["grant_expires"])
     push_activation()
-    certs_spec(True)
-    st = converge(lambda s_: s_.get("state") in ("ready", "warning") and s_.get("listening"), 240)
-    ok(bool(st), "step 13: the same grant extended again: DoT comes back by itself from the stored wish")
+    st = converge(lambda s_: s_.get("state") in ("ready", "warning", "critical") and s_.get("listening"), 300)
+    ok(bool(st), "step 13: the same grant extended again: DoT comes back by itself from the stored wish: " + json.dumps({k_: (st or {}).get(k_) for k_ in ("state", "message")}))
 
+
+def step14():
     print("\n===== step 14: certificate expiry with a 65-minute leaf (a 30-minute leaf cannot pass the one-hour minimum: refused in step 3)")
     subprocess.run(["python3", str(Path(__file__).with_name("c6_pki.py")), "leaf", str(PKI), "long65", "65"], check=True)
     t_issue = time.time()
     source("long65")
     long_fp = fp_of(f"{PKI}/long65/fullchain.pem")
-    st = converge(lambda s_: (s_.get("certificate") or {}).get("fingerprint") == long_fp and s_.get("listening"), 240)
+    st = converge(lambda s_: (s_.get("certificate") or {}).get("fingerprint") == long_fp and s_.get("listening"), 300)
     ok(bool(st), "step 14: the 65-minute leaf passed the one-hour minimum and was installed: " + json.dumps({k_: (st or {}).get(k_) for k_ in ("state", "certificate")}, default=str))
-    ok(st and st["state"] == "critical", "step 14: with about an hour left the state is CRITICAL (<= 5 days), which is shown, and the listener serves: " + str((st or {}).get("state")))
+    ok(bool(st) and st["state"] == "critical", "step 14: with about an hour left the state is CRITICAL (<= 5 days), which is shown, and the listener serves: " + str((st or {}).get("state")))
     ok(served_fp()[1], "step 14: the chain and name still verify")
     E("leaf_expiry", hx(f"openssl x509 -in {PKI}/long65/fullchain.pem -noout -enddate"))
+    if not st:
+        print("   (the leaf was not installed, so there is no expiry to wait for; the remaining step 14 checks are not run)")
+        return
     expire_at = t_issue + 65 * 60
     while time.time() < expire_at - 120:
         time.sleep(60)
         print("   ... waiting for the synthetic leaf to expire:", int((expire_at - time.time()) / 60), "min left", flush=True)
-    still = served_fp()[1]
-    ok(still, "step 14: two minutes before expiry the listener still serves a verified certificate")
-    time.sleep(max(0, expire_at - time.time()) + 20)
-    push()
-    retry()
-    st = wait(lambda: (lambda x: x if closed() else None)(agent_dot()), 180)
+    ok(served_fp()[1], "step 14: two minutes before expiry the listener still serves a verified certificate")
+    # the leaf's own clock, then the agent's own periodic pass (every 30 s): this harness sends nothing and triggers nothing
+    res = ch.autonomous_withdrawal(agent_dot, lambda: closed() and agent_dot().get("state") == "withdrawn", lambda: SENT["n"], expire_at + 1, 240)
     st = agent_dot()
-    ok(closed() and not exists(f"{DROPIN}") and plain_ok(), "step 14: the certificate expired: the agent withdrew DoT, 8535 is closed, plain DNS resolves: " + json.dumps({k_: st.get(k_) for k_ in ("state", "message", "listener_closed")}))
+    ok(res["withdrawn"] or (closed() and st.get("state") == "withdrawn"), "step 14: the certificate expired and the AGENT withdrew DoT by itself " + str(res["seconds_after_expiry"]) + " s later (nothing was sent: " + str(res["quiet"]) + "): " + json.dumps({k_: st.get(k_) for k_ in ("state", "message", "listener_closed")}))
+    ok(closed() and not exists(DROPIN) and not exists("/etc/unbound/adguard-admin-dot") and ch.poll(plain_ok, 30, 2.0), "step 14: 8535 is closed, the drop-in and copies are gone and plain DNS resolves")
     ok(call("POST", "/upstream/preview", {"action": "add", "transport": "dot"})[0] == 409, "step 14: a DoT upstream preview is refused now")
 
+
+def step15():
+    initial = state()["agh_initial"]
     print("\n===== step 15: what was never touched")
     ok(agh_list() == initial, "step 15: AdGuard Home's final list is the operator list: " + json.dumps(agh_list()))
     ok(not exists("/etc/adguardhome/certs"), "step 15: the NPMplus receiver directory was never created or written (/etc/adguardhome/certs absent)")
     ok(hx("md5sum /etc/hosts") == state()["hosts_md5"], "step 15: the hosts file is still byte-identical to the harness setup")
-    ok(hx("grep -c control-enable /etc/unbound/unbound.conf.d/remote-control.conf >/dev/null; grep -h 'control-enable' /etc/unbound/unbound.conf.d/remote-control.conf | tr -d ' '") == "control-enable:no", "step 15: the distribution remote-control file is exactly as the disposable-VM operator step left it (not changed by the product)")
-    print(f"\nRESULT: {passes} PASS, {len(failures)} FAIL")
-    for f in failures:
+    rc, line = sh("grep -h 'control-enable' /etc/unbound/unbound.conf.d/remote-control.conf | tr -d ' '")
+    ok(line == "control-enable:no", "step 15: the distribution remote-control file is exactly as the disposable-VM operator step left it (not changed by the product): " + repr(line))
+
+
+STEPS = [("0", step0), ("1", step1), ("2", step2), ("3", step3), ("4", step4), ("5", step5), ("6", step6), ("7", step7), ("8", step8), ("9", step9),
+         ("10", step10), ("11", step11), ("12", step12), ("13", step13), ("14", step14), ("15", step15)]
+
+
+def steps():
+    for n, fn in STEPS:
+        try:
+            fn()
+        except BaseException as exc:  # noqa: BLE001  (SystemExit from hx() included)
+            if isinstance(exc, KeyboardInterrupt):
+                raise
+            R.ok(False, f"step {n}: the step stopped on an unexpected error and its remaining checks did not run: {type(exc).__name__}: {str(exc)[:400]}")
+    print(f"\nRESULT: {R.passes} PASS, {len(R.failures)} FAIL")
+    for f in R.failures:
         print("FAILED:", f)
-    return 1 if failures else 0
+    return 1 if R.failures else 0
 
 
 if __name__ == "__main__":
     if PHASE == "prepare":
         prepare()
-        sys.exit(1 if failures else 0)
+        sys.exit(1 if R.failures else 0)
     sys.exit(steps())
