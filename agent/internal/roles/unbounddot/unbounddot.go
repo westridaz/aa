@@ -195,6 +195,8 @@ type statusBody struct {
 	Message     string     `json:"message,omitempty"`
 	RolledBack  bool       `json:"rolled_back,omitempty"`
 	CheckedAt   time.Time  `json:"checked_at,omitempty"`
+	Live        bool       `json:"live,omitempty"` // set only by Check: every field below was measured just now, not remembered
+	Problems    []string   `json:"problems,omitempty"`
 	Grant       *grantBody `json:"grant,omitempty"`
 }
 
@@ -455,8 +457,14 @@ func (r *Role) apply(ctx context.Context, s *Spec, report roles.Reporter) (roles
 	if e1 != nil || e2 != nil {
 		return r.fail(s, errors.New("the stored certificate generation cannot be read"), roles.ClassCertificate)
 	}
+	// The minimum remaining validity decides whether a NEW certificate may be installed. The one already installed is judged by its own expiry
+	// (withdrawn when it has passed), so a certificate that was acceptable at install does not turn into an error while it is still valid.
+	minRemaining := time.Duration(s.MinRemainingH) * time.Hour
+	if cand, serr := certstore.Structural(certPEM, keyPEM); serr == nil && inst != nil && inst.Info.Fingerprint == cand.Fingerprint {
+		minRemaining = time.Second // not zero: zero means the default of one hour
+	}
 	_, info, reason, verr := certstore.Validate(certPEM, keyPEM, certstore.Policy{
-		Name: s.TLSName, Roots: e.Roots, Now: now, MinRemaining: time.Duration(s.MinRemainingH) * time.Hour,
+		Name: s.TLSName, Roots: e.Roots, Now: now, MinRemaining: minRemaining,
 	})
 	if verr != nil {
 		// A bad or too-short certificate never replaces a good one that is still valid (an expired one was withdrawn above).

@@ -110,6 +110,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/unbound-dot", s.getRole("unbound_dot"))
 	mux.HandleFunc("POST /v1/unbound-dot/retry", s.retryRole("unbound_dot"))
 	mux.HandleFunc("POST /v1/unbound-dot/resolution", s.dotResolution)
+	mux.HandleFunc("GET /v1/unbound-dot/check", s.dotCheck)
 	mux.HandleFunc("PUT /v1/ipvs-backend", s.putRole("ipvs_backend"))
 	mux.HandleFunc("GET /v1/ipvs-backend", s.getRole("ipvs_backend"))
 	// Encrypted-DNS roles (R6.1). Reachable, but each refuses to act until its protocol is
@@ -963,4 +964,17 @@ func (s *Server) dotResolution(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 40*time.Second)
 	defer cancel()
 	writeJSON(w, 200, dot.Resolve(ctx, req))
+}
+
+// dotCheck measures the DoT service now (read-only): certificate, strict handshake, plain DNS and the effective configuration.
+func (s *Server) dotCheck(w http.ResponseWriter, r *http.Request) {
+	role, ok := s.Manager.Role("unbound_dot")
+	dot, isDot := role.(*unbounddot.Role)
+	if !ok || !isDot {
+		writeErr(w, 404, errors.New("the DoT role is not available"))
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
+	defer cancel()
+	writeJSON(w, 200, dot.Check(ctx))
 }

@@ -322,3 +322,78 @@ func TestResolutionNeverWritesHostsOrSystemTrust(t *testing.T) {
 		t.Fatal("the hosts file changed")
 	}
 }
+
+// ---- the live check the manager asks for ----
+func TestCheckMeasuresNowAndChangesNothing(t *testing.T) {
+	r := newRig(t)
+	r.installOK(t)
+	restarts, dropin := r.restarts, r.read(DropIn)
+	c := r.role.Check(context.Background())
+	if !c.Live || len(c.Problems) != 0 || !c.Listening || !c.PlainOK || !c.EffectiveOK || c.Cert == nil || c.PlainPort != 5335 || c.TLSName != dotName {
+		t.Fatalf("%+v", c)
+	}
+	if r.restarts != restarts || r.read(DropIn) != dropin {
+		t.Fatal("the check changed something")
+	}
+	// the listener stops: the remembered status says ready, the check does not
+	r.listening = false
+	c = r.role.Check(context.Background())
+	if c.Listening || len(c.Problems) == 0 {
+		t.Fatalf("a closed listener passed the check: %+v", c)
+	}
+	// a certificate that expired on the host
+	r.listening = true
+	r.now = r.now.Add(90 * 24 * time.Hour)
+	c = r.role.Check(context.Background())
+	if len(c.Problems) == 0 || c.Cert == nil || c.Cert.DaysLeft >= 0 {
+		t.Fatalf("an expired certificate passed: %+v", c)
+	}
+	// plain DNS that does not resolve
+	r.now = r.now.Add(-90 * 24 * time.Hour)
+	r.plainDown = true
+	if c = r.role.Check(context.Background()); c.PlainOK || len(c.Problems) == 0 {
+		t.Fatalf("%+v", c)
+	}
+}
+
+func TestCheckWithNothingInstalledReportsItAndIsNeverReady(t *testing.T) {
+	r := newRig(t)
+	c := r.role.Check(context.Background())
+	if len(c.Problems) == 0 || c.Listening || c.State == "ready" {
+		t.Fatalf("%+v", c)
+	}
+}
+
+// A certificate that passed the minimum at install keeps serving, without turning into an error, until its own expiry; a NEW one with the same
+// short life is still refused.
+func TestAnInstalledCertificateIsJudgedByItsOwnExpiryNotByTheInstallMinimum(t *testing.T) {
+	r := newRig(t)
+	r.grant("dot", 29*24*time.Hour)
+	r.promote([]string{dotName}, r.now.Add(70*time.Minute))
+	s := r.spec()
+	s.MinRemainingH = 1
+	if _, err := r.converge(s); err != nil {
+		t.Fatal(err)
+	}
+	r.now = r.now.Add(30 * time.Minute) // 40 minutes left: under the install minimum, still valid
+	before := r.restarts
+	if _, err := r.converge(s); err != nil {
+		t.Fatalf("a valid installed certificate became an error: %v", err)
+	}
+	if st := r.status(); st.State == "error" || !r.exists(DropIn) || r.restarts != before {
+		t.Fatalf("%+v restarts %d->%d", st, before, r.restarts)
+	}
+	r.now = r.now.Add(41 * time.Minute) // past its expiry: withdrawn
+	if _, err := r.converge(s); err == nil || r.exists(DropIn) {
+		t.Fatalf("an expired certificate kept serving: %v", err)
+	}
+	// a different certificate with the same short life is a NEW candidate and is refused
+	r2 := newRig(t)
+	r2.grant("dot", 29*24*time.Hour)
+	r2.promote([]string{dotName}, r2.now.Add(40*time.Minute))
+	s2 := r2.spec()
+	s2.MinRemainingH = 1
+	if _, err := r2.converge(s2); err == nil || r2.exists(DropIn) {
+		t.Fatalf("a short-lived new certificate was installed: %v", err)
+	}
+}
