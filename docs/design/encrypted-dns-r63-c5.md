@@ -74,4 +74,20 @@ All ten production blockers remain open. `docs/release/finding-register.json` is
 
 ## 9. Qualification results
 
-Filled in after CI from the run logs; see the commit that records them.
+Implementation commits on `aa` branch `testing/c5-upstream`: `028ecef` (backend), `c2e9b0e` (frontend), `655b05feb55040882fcda1b073c53fb8146c46a1` (documentation; the head CI ran on). Parent: `701248275f507dc443fe5fe76081838e6d5c5bc4`.
+
+Local before push: backend 1,450 passed, ruff clean, unit 90, browser e2e 113 of 113 (run against this worktree's build).
+
+| Run | Workflow | Result |
+|---|---|---|
+| `50507606103` | CI | success, 8 of 8 jobs (frontend build, agent build amd64/arm64/arm, backend tests, real AdGuard Home integration, browser e2e, agent tests) |
+| `50507606142` | Build and publish image | success; image `ghcr.io/westridaz/aa@sha256:a972d9e92cce0277afeb2dea24a6b93b39ab17165892c4d3568893a61782e893` |
+| `50507606092` | Release security assessment | **failure, as expected**: FIXABLE 0, UNREVIEWED 2 (CVE-2026-154739, CVE-2026-154740, libsqlite3-0 3.46.1-7+deb13u2, no fix), RELEASE BLOCKERS 0 |
+
+Counts read from the CI logs: backend 1,450 passed, unit 90, browser e2e 113, Go 882 (`--- PASS` lines in the agent tests job, 0 `--- FAIL`). The "real AdGuard Home integration" CI job is an existing job; it was not extended for C5, so the upstream flow has not run against a real AdGuard Home there either.
+
+Regression accounting: the 2,524 baseline events (1,410 backend, 882 Go, 88 unit, 113 e2e, 31 self-tests) all still pass; the 31 self-tests were not re-counted in this run's logs. Added by C5: 40 backend and 2 unit tests, so 1,450 backend and 90 unit. The earlier 2,505-plus-19 reconciliation is unchanged.
+
+The C2 and C3 live reconcile workflows were not re-dispatched: C5 changes no agent code, no installation, adoption or configuration path.
+
+Release-security is not green, the register is unchanged, and no gate was bypassed.
