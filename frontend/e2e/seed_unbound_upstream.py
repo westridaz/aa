@@ -2,6 +2,7 @@
 
   python3 seed_unbound_upstream.py <zone_id> '<json>'     json keys: name, agent_port, adguard_port, variant
   variants: managed | adopted (an Unbound the manager did not install) | oldagent (the agent does not list the proof capability)
+            | dot (managed, DoT off, a synthetic TEST DoT authorization) | dotenabled (DoT on for the synthetic name) | dotintegrated (DoT on and used by AdGuard Home)
             | integrated (already added: mode add, entry 127.0.0.1:5335, previous = the operator list) | failedunbound (integrated, last report failing)
 Prints the new server id. The agent and AdGuard Home are the synthetic host in fake_upstream_host.py; nothing here is a measurement.
 """
@@ -13,6 +14,7 @@ import sys
 from sqlmodel import Session
 
 from app.database import engine
+from app import encrypted
 from app.models import Agent, InstallMethod, Server, SyncStatus, UnboundConfig, UnboundObservation, utcnow
 from app.security import encrypt_secret
 
@@ -20,9 +22,10 @@ spec = importlib.util.spec_from_file_location("seed_unbound", pathlib.Path(__fil
 seed_unbound = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(seed_unbound)
 
-CAPS = ["ipvs.services.v1", "resolver.unbound.discovery.v1", "resolver.unbound.adopt.v1", "resolver.unbound.config.v1", "resolver.unbound.upstream_proof.v1"]
+CAPS = ["ipvs.services.v1", "resolver.unbound.discovery.v1", "resolver.unbound.adopt.v1", "resolver.unbound.config.v1", "resolver.unbound.upstream_proof.v1", "resolver.unbound.dot.v1"]
 OPERATOR = ["https://dns.example.net/dns-query", "[/corp.lan/]10.0.0.53"]
 MINE = "127.0.0.1:5335"
+DOT_NAME = "unbound.c6.test"
 
 
 def main(zone_id, patch):
@@ -52,6 +55,15 @@ def main(zone_id, patch):
         if variant in ("integrated", "failedunbound"):
             cfg.upstream = {"mode": "add", "entries": [MINE], "previous": OPERATOR, "applied_list": OPERATOR + [MINE], "applied_at": utcnow().isoformat(),
                             "applied_by": "synthetic", "history": []}
+        if variant in ("dot", "dotenabled", "dotintegrated"):
+            if "dot" not in encrypted.active_grants(s):
+                encrypted.authorize(s, "dot", scope="test", days=1, by="synthetic")          # the operator's TEST grant: a synthetic row, not a real grant
+        if variant in ("dotenabled", "dotintegrated"):
+            cfg.dot = {"enabled": True, "tls_name": DOT_NAME, "min_remaining_hours": 24}
+        if variant == "dotintegrated":
+            entry = f"tls://{DOT_NAME}:8535"
+            cfg.upstream = {"mode": "add", "transport": "dot", "entries": [entry], "previous": OPERATOR, "applied_list": OPERATOR + [entry],
+                            "applied_at": utcnow().isoformat(), "applied_by": "synthetic", "history": []}
         s.add(cfg)
         s.commit()
         print(server.id)

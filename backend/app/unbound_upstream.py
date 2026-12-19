@@ -38,7 +38,7 @@ from urllib.parse import urlparse
 from sqlalchemy import update
 from sqlmodel import Session, select
 
-from . import unbound, unbound_install
+from . import unbound, unbound_dot, unbound_install
 from .adguard_client import AdGuardClient, AdGuardError
 from .agent_client import AgentClient, AgentError
 from .capabilities import agent_capabilities
@@ -51,6 +51,7 @@ logger = logging.getLogger("adguard_admin.unbound_upstream")
 
 CAP_PROOF = "resolver.unbound.upstream_proof.v1"
 ACTIONS = ("add", "replace", "restore")
+TRANSPORTS = ("plain", "dot")
 PREVIEW_TTL = timedelta(minutes=30)
 OP_LEASE_SECONDS = 120          # an operation younger than this may still be running; older ones are settled by reading
 PROOF_TIMEOUT = 100.0           # the agent runs a real resolution and a DNSSEC check
@@ -231,6 +232,19 @@ async def _read(client: AdGuardClient) -> tuple[list[str], str]:
     """(the upstream list, the upstream file if one is configured). A file means AdGuard Home does not use the list."""
     info = await client.dns_info()
     return _clean_list(info.get("upstream_dns")), str(info.get("upstream_dns_file") or "").strip()
+
+
+async def _prove_dot(session: Session, server: Server, bootstrap: list[str]) -> dict:
+    try:
+        return await unbound_dot.prove(session, server, bootstrap)
+    except unbound_dot.Invalid as exc:
+        raise Invalid(str(exc)) from exc
+
+
+async def _bootstrap(client: AdGuardClient) -> list[str]:
+    """AdGuard Home's own bootstrap servers: what it uses to find the address of a hostname upstream (read from AdGuard Home, never assumed)."""
+    info = await client.dns_info()
+    return _clean_list(info.get("bootstrap_dns"))
 
 
 FILE_BASED = ("AdGuard Home takes its upstreams from a file ({file}), so the list this change would write is not the one it uses. "
@@ -470,12 +484,13 @@ def _close(state: dict, op: dict, outcome: str, observed: list[str] | None, acto
     if outcome in ("applied", "applied_unverified"):
         if op["action"] == "restore":
             state.update(mode="off", entries=[], previous=None, applied_list=None, applied_at=utcnow().isoformat(), applied_by=op["by"])
+            state.pop("transport", None)
             for r in state.get("recovery") or []:
                 if not r.get("resolved_at"):
                     r["resolved_at"] = utcnow().isoformat()
         else:
             state.update(mode=op["action"], entries=op["entries"], applied_list=observed if outcome == "applied_unverified" else op["after"],
-                         applied_at=utcnow().isoformat(), applied_by=op["by"], previous=op["previous_after"])
+                         applied_at=utcnow().isoformat(), applied_by=op["by"], previous=op["previous_after"], transport=op.get("transport") or "plain")
     elif outcome == "diverged":
         _recovery(state, op, "incomplete_restore" if op["action"] == "restore" else "diverged", observed, note)
     elif outcome == "failed" and op.get("late_write_possible"):
@@ -569,7 +584,7 @@ async def view(session: Session, server: Server) -> dict:
         "server_id": server.id, "available": why is None,
         "refusal": {"code": why, "text": REFUSAL_TEXT[why]} if why else None,
         "can_add": why_add is None, "can_restore": mode != "off" and why_restore is None,
-        "mode": mode, "entries": state.get("entries") or [], "previous": state.get("previous"),
+        "mode": mode, "transport": state.get("transport") or "plain" if mode != "off" else None, "entries": state.get("entries") or [], "previous": state.get("previous"),
         "applied_at": state.get("applied_at"), "applied_by": state.get("applied_by"),
         "readiness": cached_readiness(session, server, cfg), "targets": _targets(session, server, cfg),
         "preview": ({k: v for k, v in state["preview"].items() if k != "_body"} if state.get("preview") else None),
@@ -599,6 +614,12 @@ async def view(session: Session, server: Server) -> dict:
             obs.append({"code": "entries_missing", "text": "AdGuard Home's upstream list no longer contains the entry AdGuard Admin added. Nothing was changed; withdraw the integration to clear the record, or add it again on purpose."})
         elif cur != state.get("applied_list"):
             obs.append({"code": "edited_since", "text": "The upstream list was edited after AdGuard Admin changed it. Those edits are kept; a restore will not discard them."})
+        if state.get("transport") == "dot":
+            dv = (cfg.dot or {}) if cfg else {}
+            st = dv.get("status") or {}
+            if not st.get("listening") or st.get("problems") or not (st.get("certificate") or {}).get("fingerprint"):
+                obs.append({"code": "dot_unavailable", "text": "The DoT listener is not verified right now. AdGuard Home's upstreams were NOT changed; AdGuard Admin never switches them by itself. "
+                            "Withdraw the integration (previewed and approved by you) to return AdGuard Home to its previous list."})
         if not out["readiness"]["ready"]:
             obs.append({"code": "unbound_not_ready", "text": "Unbound is not verified ready right now. AdGuard Home's upstreams were NOT changed; AdGuard Admin never switches them by itself. You can withdraw the integration at any time."})
     return out
@@ -632,14 +653,19 @@ async def _late_landing(session: Session, server: Server, state: dict, cur: list
 # --------------------------------------------------------------------------- #
 # preview
 # --------------------------------------------------------------------------- #
-def validate_request(action: str, port: int | None, ipv6: bool, confirm_replace: bool) -> dict:
+def validate_request(action: str, port: int | None, ipv6: bool, confirm_replace: bool, transport: str = "plain") -> dict:
     if action not in ACTIONS:
         raise Invalid(f"action must be one of {', '.join(ACTIONS)}")
-    if action != "restore":
-        if port is None or not 1024 <= int(port) <= 65535:
-            raise Invalid("Choose the loopback port Unbound answers on (1024 to 65535).")
-    return {"action": action, "port": int(port) if port is not None else None, "ipv6": bool(ipv6) and action != "restore",
-            "confirm_replace": bool(confirm_replace) and action == "replace"}
+    if transport not in TRANSPORTS:
+        raise Invalid(f"transport must be one of {', '.join(TRANSPORTS)}")
+    if action == "restore":
+        return {"action": action, "port": None, "ipv6": False, "confirm_replace": False}
+    if transport == "dot":
+        # DoT has one fixed loopback port and one name; neither is chosen per request.
+        return {"action": action, "port": unbound_dot.DOT_PORT, "ipv6": False, "confirm_replace": bool(confirm_replace) and action == "replace", "transport": "dot"}
+    if port is None or not 1024 <= int(port) <= 65535:
+        raise Invalid("Choose the loopback port Unbound answers on (1024 to 65535).")
+    return {"action": action, "port": int(port), "ipv6": bool(ipv6), "confirm_replace": bool(confirm_replace) and action == "replace"}   # transport appears only for DoT
 
 
 def _build_restore(state: dict, current: list[str]) -> tuple[list[str], list[str]]:
@@ -680,12 +706,15 @@ async def preview(session: Session, server: Server, req: dict, actor: str) -> di
         try:
             current, file = await _read(client)
             status = await client.status()
+            bootstrap = await _bootstrap(client) if req.get("transport") == "dot" else []
         except AdGuardError as exc:
             raise Invalid(f"AdGuard Home could not be read: {exc}. Nothing was changed.") from exc
     finally:
         await client.aclose()
     _no_file(file)
     own_addrs, own_port = _own_addresses(status, server)
+    transport = req.get("transport") or "plain"
+    dot_ev: dict[str, Any] | None = None
 
     proof_info: dict[str, Any] = {}
     noop = False
@@ -701,15 +730,28 @@ async def preview(session: Session, server: Server, req: dict, actor: str) -> di
         previous_after = None
     else:
         port = req["port"]
-        if _own_listener(own_addrs, own_port, port):
+        if transport == "dot":
+            # DoT first: fresh listener, certificate, hostname and loopback-resolution evidence. Then the ordinary plain-DNS proof, on the plain
+            # port the host itself reported, because the DoT upstream is only as good as the Unbound behind it.
+            dot_ev = await _prove_dot(session, server, bootstrap)
+            if own_port == unbound_dot.DOT_PORT and (not own_addrs or own_addrs & {"127.0.0.1", "::1", "0.0.0.0", "::"}):
+                raise Invalid("AdGuard Home itself listens on the DoT port; pointing it there would be a loop.")
+            plain_port = int(dot_ev["plain_port"] or 0)
+            if not 1024 <= plain_port <= 65535 or _own_listener(own_addrs, own_port, plain_port):
+                raise Invalid("The host did not report a usable plain DNS port for Unbound. Nothing is changed.")
+        elif _own_listener(own_addrs, own_port, port):
             raise Invalid("That address is AdGuard Home's own DNS listener: pointing AdGuard Home at itself would be a loop.")
         proof = await fetch_proof(session, server)
-        ev = evaluate_proof(session, server, proof, port=port, ipv6=req["ipv6"], own_addrs=own_addrs, own_port=own_port)
+        ev = evaluate_proof(session, server, proof, port=int(dot_ev["plain_port"]) if dot_ev else port, ipv6=req["ipv6"], own_addrs=own_addrs, own_port=own_port)
         if not ev["ready"]:
             raise Invalid("Unbound is not proved ready and loop-free right now: " + " ".join(ev["reasons"][:6]) + " Nothing is changed.")
         proof_info = {"checked_at": ev["checked_at"], "config_sha256": ev["config_sha256"], "forwarding": ev["forwarding"], "auth_zones": ev["auth_zones"],
                       "checks": ev["checks"]}
-        entries = entries_for(port, req["ipv6"])
+        if dot_ev:
+            proof_info["dot"] = {k: dot_ev[k] for k in ("tls_name", "fingerprint", "not_after", "addresses", "bootstrap", "plain_port", "checked_at")}
+            entries = [dot_ev["entry"]]
+        else:
+            entries = entries_for(port, req["ipv6"])
         if mode != "off" and action == "add":
             raise Invalid("Unbound is already integrated with AdGuard Home on this server. Restore first, or choose replace.")
         if mode == "replace":
@@ -733,9 +775,10 @@ async def preview(session: Session, server: Server, req: dict, actor: str) -> di
     added = [x for x in after if x not in current]
     body = {"server_id": server.id, "action": action, "before": current, "after": after, "entries": entries, "noop": noop,
             "confirm_replace": req["confirm_replace"], "mode_before": mode, "previous_after": previous_after,
-            "proof_config_sha256": proof_info.get("config_sha256")}
+            "proof_config_sha256": proof_info.get("config_sha256"), "transport": "plain" if action == "restore" else transport,
+            "dot": ({k: proof_info["dot"][k] for k in ("tls_name", "fingerprint", "addresses")} if proof_info.get("dot") else None)}
     pv = {"hash": _hash(body), "action": action, "before": current, "after": after, "added": added, "removed": removed, "entries": entries,
-          "port": req.get("port"), "ipv6": req["ipv6"], "confirm_replace": req["confirm_replace"], "mode_before": mode,
+          "port": req.get("port"), "ipv6": req["ipv6"], "transport": "plain" if action == "restore" else transport, "confirm_replace": req["confirm_replace"], "mode_before": mode,
           "mode_after": "off" if action == "restore" else action, "warnings": warnings, "noop": noop, "proof": proof_info or None,
           "created_at": utcnow().isoformat(), "by": actor, "_body": body}
     state["preview"] = pv
@@ -787,6 +830,7 @@ async def apply(session: Session, server: Server, preview_hash: str, actor: str)
     action, before, after, entries = pv["action"], pv["before"], pv["after"], pv["entries"]
 
     # 1. fresh proof from the host, judged now. It must describe the configuration the preview was made from.
+    dot_now: dict | None = None
     if action != "restore":
         read_client = _client(server)
         try:
@@ -797,8 +841,24 @@ async def apply(session: Session, server: Server, preview_hash: str, actor: str)
         finally:
             await read_client.aclose()
         own_addrs, own_port = _own_addresses(status, server)
+        if body.get("transport") == "dot":
+            bclient = _client(server)
+            try:
+                try:
+                    boot = await _bootstrap(bclient)
+                except AdGuardError as exc:
+                    raise Invalid(f"AdGuard Home could not be read: {exc}. Nothing was changed.") from exc
+            finally:
+                await bclient.aclose()
+            dot_now = await _prove_dot(session, server, boot)         # fresh again: the preview's evidence is not reused
+            was = body.get("dot") or {}
+            if dot_now["fingerprint"] != was.get("fingerprint") or dot_now["tls_name"] != was.get("tls_name") or dot_now["addresses"] != was.get("addresses"):
+                raise Stale("The DoT certificate, name or the addresses it resolves to changed after the preview was made. Preview again; nothing was changed.")
+            pv_port = int(dot_now["plain_port"] or 0)
+        else:
+            pv_port = pv["port"]
         proof = await fetch_proof(session, server)
-        ev = evaluate_proof(session, server, proof, port=pv["port"], ipv6=pv["ipv6"], own_addrs=own_addrs, own_port=own_port)
+        ev = evaluate_proof(session, server, proof, port=pv_port, ipv6=pv["ipv6"], own_addrs=own_addrs, own_port=own_port)
         if not ev["ready"]:
             raise Invalid("Unbound is no longer proved ready and loop-free: " + " ".join(ev["reasons"][:6]) + " Nothing was changed.")
         if ev["config_sha256"] != body.get("proof_config_sha256"):
@@ -808,6 +868,7 @@ async def apply(session: Session, server: Server, preview_hash: str, actor: str)
     #    apply that arrives now finds nothing to act on, and the compare-and-set (on the revision read above) makes any other claim lose.
     op = {"id": str(uuid.uuid4()), "action": action, "preview_hash": preview_hash, "state": "started", "before": before, "after": after,
           "entries": entries, "mode_before": pv["mode_before"], "previous_after": body.get("previous_after"), "noop": bool(pv.get("noop")),
+          "transport": body.get("transport") or "plain", "bootstrap": list(dot_now["bootstrap"]) if dot_now else [],
           "by": actor, "started_at": utcnow().isoformat(), "updated_at": utcnow().isoformat(), "observed": None, "note": ""}
     state.pop("preview", None)
     state["operation"] = op
@@ -834,7 +895,8 @@ async def apply(session: Session, server: Server, preview_hash: str, actor: str)
 
         if action != "restore":
             try:
-                res = await client.test_upstream_dns(entries)
+                boot = doc.state["operation"].get("bootstrap") or []
+                res = await client.test_upstream_dns(entries, boot) if boot else await client.test_upstream_dns(entries)   # a plain upstream is tested exactly as before
             except AdGuardError as exc:
                 fail(f"upstream test not possible: {exc}")
                 raise Invalid(f"AdGuard Home could not test the new upstream: {exc}. Nothing was changed.") from exc

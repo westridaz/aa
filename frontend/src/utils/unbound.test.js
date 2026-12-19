@@ -387,3 +387,71 @@ test('C5-R2: recovery records are named by what happened, and an unknown kind st
   for (const k of ['diverged', 'incomplete_restore', 'late_write_possible']) assert.ok(UP_RECOVERY[k] && upRecoveryText(k) === UP_RECOVERY[k])
   assert.equal(upRecoveryText('something_new'), 'something_new')
 })
+
+// ---- R6.3 C6: the local DNS-over-TLS listener ----
+import { dotState, dotHealthRows, dotFingerprint, dotRequest, dotNameProblem, dotCanDisable, DOT_FLOOR_HOURS } from './unbound.js'
+
+const dotView = (over = {}) => ({
+  desired: { enabled: true, tls_name: 'unbound.c6.test', min_remaining_hours: 24 }, authorization: { active: true, scope: 'test', expires_at: '2026-12-20T00:00:00Z' },
+  status: { enabled: true, state: 'ready', listening: true, plain_dns_ok: true, plain_port: 5335, effective_config_ok: true, problems: [], certificate: { fingerprint: 'ab'.repeat(32), not_after: '2027-01-01T00:00:00Z', days_left: 12 } },
+  status_stale: false, port: 8535, can_disable: true, refusal: null, ...over,
+})
+
+test('DoT is Off by default and every state is its own statement', () => {
+  assert.deepEqual(dotState({ desired: { enabled: false }, authorization: { active: false } }), ['Off', 'neutral'])
+  assert.deepEqual(dotState(null), ['Not loaded', 'neutral'])
+  assert.deepEqual(dotState(dotView({ refusal: 'x' })), ['Not available', 'neutral'])
+  assert.deepEqual(dotState(dotView({ authorization: { active: false } })), ['Waiting for the authorization', 'warn'])
+  assert.deepEqual(dotState(dotView({ status_stale: true })), ['Waiting for the host', 'warn'])
+  assert.deepEqual(dotState(dotView()), ['Ready', 'ok'])
+})
+
+test('a listener that is down or a problem list is never shown as ready, and expiry states are separate', () => {
+  const st = (o) => dotView({ status: { ...dotView().status, ...o } })
+  assert.equal(dotState(st({ listening: false }))[1], 'bad')
+  assert.equal(dotState(st({ problems: ['x'] }))[1], 'bad')
+  assert.equal(dotState(st({ state: 'warning' }))[0], 'Ready, certificate expires soon')
+  assert.equal(dotState(st({ state: 'critical' }))[1], 'bad')
+  assert.equal(dotState(st({ state: 'withdrawn', enabled: true }))[0], 'Not running')
+})
+
+test('the health rows are independent and an old report is Unknown, not a pass', () => {
+  const ok = dotHealthRows(dotView())
+  assert.deepEqual(ok.map((r) => [r.key, r.ok]), [['authorization', true], ['listener', true], ['plain_dns', true], ['effective_config', true], ['certificate', true]])
+  const part = dotHealthRows(dotView({ status: { ...dotView().status, plain_dns_ok: false } }))
+  assert.equal(part.find((r) => r.key === 'plain_dns').ok, false)
+  assert.equal(part.find((r) => r.key === 'listener').ok, true)
+  const stale = dotHealthRows(dotView({ status_stale: true }))
+  assert.ok(stale.filter((r) => r.key !== 'authorization').every((r) => !r.ok && !r.known))
+  const expired = dotHealthRows(dotView({ status: { ...dotView().status, certificate: { fingerprint: 'ab'.repeat(32), days_left: -1 } } }))
+  assert.equal(expired.find((r) => r.key === 'certificate').ok, false)
+})
+
+test('the fingerprint is shown in groups and the full value stays available', () => {
+  assert.equal(dotFingerprint('AB'.repeat(32)), 'ab:ab:ab:ab:ab:ab:ab:ab…')
+  assert.equal(dotFingerprint(''), '')
+})
+
+test('the request never carries a validity below the floor and never a blank name as a value', () => {
+  assert.deepEqual(dotRequest({ enabled: true, tls_name: ' Unbound.C6.test ', min_remaining_hours: 24 }), { enabled: true, tls_name: 'unbound.c6.test', min_remaining_hours: 24 })
+  assert.equal(dotRequest({ enabled: true, tls_name: 'a.test', min_remaining_hours: 0 }).min_remaining_hours, undefined)
+  assert.equal(DOT_FLOOR_HOURS, 1)
+  assert.deepEqual(dotRequest({ enabled: false, tls_name: '' }), { enabled: false, tls_name: null })
+})
+
+test('names that cannot be verified are refused before anything is sent', () => {
+  for (const bad of ['', '10.0.0.1', '*.c6.test', 'a b.test', 'localhost', '[::1]', 'x..test']) assert.notEqual(dotNameProblem(bad), '', bad)
+  assert.equal(dotNameProblem('unbound.c6.test'), '')
+})
+
+test('turning DoT off is not offered while AdGuard Home uses it', () => {
+  assert.equal(dotCanDisable(dotView()), true)
+  assert.equal(dotCanDisable(dotView({ can_disable: false })), false)
+  assert.equal(dotCanDisable({ desired: { enabled: false } }), false)
+})
+
+test('the upstream request carries the DoT transport and no port or IPv6 choice', () => {
+  assert.deepEqual(upRequest({ action: 'add', transport: 'dot', port: 5335, ipv6: true }), { action: 'add', transport: 'dot', confirm_replace: false })
+  assert.deepEqual(upRequest({ action: 'add', port: 5335, ipv6: false }), { action: 'add', port: 5335, ipv6: false, confirm_replace: false })
+  assert.deepEqual(upRequest({ action: 'restore', transport: 'dot' }), { action: 'restore' })
+})

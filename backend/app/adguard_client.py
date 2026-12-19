@@ -191,11 +191,11 @@ class AdGuardClient:
         """Partial update of DNS config (only the keys provided)."""
         await self._request("POST", "/control/dns_config", json=config)
 
-    async def test_upstream_dns(self, upstreams: list[str]) -> dict:
+    async def test_upstream_dns(self, upstreams: list[str], bootstrap: list[str] | None = None) -> dict:
         """POST /control/test_upstream_dns — AdGuard Home resolves through each given upstream and answers {upstream: "OK" | error}.
 
         Nothing is saved by this call; it only asks AdGuard Home whether the address works from where AdGuard Home runs."""
-        return (await self._request("POST", "/control/test_upstream_dns", json={"upstream_dns": upstreams, "bootstrap_dns": [], "private_upstream": []})).json() or {}
+        return (await self._request("POST", "/control/test_upstream_dns", json={"upstream_dns": upstreams, "bootstrap_dns": list(bootstrap or []), "private_upstream": []})).json() or {}
 
     async def list_rewrites(self) -> list[Rewrite]:
         data = (await self._request("GET", "/control/rewrite/list")).json() or []

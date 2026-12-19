@@ -33,6 +33,9 @@ S = {
     "zones": [], "zones_complete": True, "config_hash": "a" * 64, "views": 0, "listeners_port": 5335,
     "log": [], "proofs": 0,
     "read_down_after_write": False,   # AdGuard Home stops answering reads once a write was received (a lost answer that cannot be settled yet)
+    # R6.3 C6: what the synthetic agent says about the DoT listener and where the DoT name leads
+    "dot_listening": True, "dot_plain_ok": True, "dot_fp": "ab" * 32, "dot_days": 30, "dot_addrs": ["127.0.0.1"], "dot_name": "unbound.c6.test",
+    "dot_log": [],
 }
 
 
@@ -66,8 +69,39 @@ class Quiet(BaseHTTPRequestHandler):
         return json.loads(self.rfile.read(n) or b"{}") if n else {}
 
 
+def dot_check():
+    from datetime import timedelta
+    na = (datetime.now(timezone.utc) + timedelta(days=S["dot_days"])).strftime("%Y-%m-%dT%H:%M:%SZ")
+    problems = [] if S["dot_listening"] else ["nothing listens on 127.0.0.1:8535"]
+    return {"state": "ready" if not problems else "error", "enabled": True, "authorized": True, "doh_authorized": False, "doq_authorized": False,
+            "tls_name": S["dot_name"], "port": 8535, "listening": S["dot_listening"], "plain_dns_ok": S["dot_plain_ok"], "plain_port": 5335,
+            "effective_config_ok": True, "checked_at": now(), "live": True, "problems": problems,
+            "certificate": {"fingerprint": S["dot_fp"], "not_after": na, "days_left": S["dot_days"]}}
+
+
 class Agent(Quiet):
+    def do_PUT(self):
+        req = self.body()
+        with LOCK:
+            if self.path == "/v1/unbound-dot":
+                S["dot_log"].append(["put", req])
+                return self.send_json(200, {})
+        self.send_json(404, {"error": "synthetic agent: not implemented"})
+
+    def do_POST(self):
+        req = self.body()
+        with LOCK:
+            if self.path == "/v1/unbound-dot/resolution":
+                addrs = S["dot_addrs"]
+                ok = bool(addrs) and all(a.startswith("127.") or a == "::1" for a in addrs)
+                return self.send_json(200, {"name": req.get("name"), "ok": ok, "addresses": addrs, "sources": [{"kind": "hosts", "addresses": addrs}],
+                                            "reasons": [] if ok else [f"the name leads to {addrs[0]}, which is not loopback"]})
+        self.send_json(404, {"error": "synthetic agent: not implemented"})
+
     def do_GET(self):
+        if self.path in ("/v1/unbound-dot/check", "/v1/unbound-dot"):
+            with LOCK:
+                return self.send_json(200, dot_check())
         if self.path == "/v1/unbound/upstream-proof":
             with LOCK:
                 S["proofs"] += 1
@@ -122,7 +156,8 @@ class Ctl(Quiet):
             for k, v in req.items():
                 if k == "reset":
                     S.update(list=list(OPERATOR), file="", test="ok", write="ok", failing_check="", proof="ok", zones=[], zones_complete=True, views=0,
-                             config_hash="a" * 64, dns_addresses=["10.9.9.9"], dns_port=53, log=[], proofs=0, read_down_after_write=False)
+                             config_hash="a" * 64, dns_addresses=["10.9.9.9"], dns_port=53, log=[], proofs=0, read_down_after_write=False,
+                             dot_listening=True, dot_plain_ok=True, dot_fp="ab" * 32, dot_days=30, dot_addrs=["127.0.0.1"], dot_log=[])
                 else:
                     S[k] = v
         self.send_json(200, {"ok": True})

@@ -11,7 +11,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 from sqlmodel import select
 
-from .. import audit, unbound, unbound_adopt, unbound_config, unbound_install, unbound_upstream
+from .. import audit, unbound, unbound_adopt, unbound_config, unbound_dot, unbound_install, unbound_upstream
 from ..capabilities import agent_capabilities
 from ..deps import CurrentUser, RequireAdmin, SessionDep, cap_dep
 from ..models import Agent, Server, UnboundObservation
@@ -334,6 +334,7 @@ class UpstreamPreviewRequest(BaseModel):
     port: Optional[int] = None
     ipv6: bool = False
     confirm_replace: bool = False
+    transport: str = "plain"
 
 
 def _upstream_fail(exc: unbound_upstream.Invalid) -> HTTPException:
@@ -350,7 +351,7 @@ async def upstream_read(server_id: int, _: CurrentUser, session: SessionDep):
 async def upstream_preview(server_id: int, body: UpstreamPreviewRequest, user: RequireAdmin, session: SessionDep, request: Request):
     server = _server(session, server_id)
     try:
-        req = unbound_upstream.validate_request(body.action, body.port, body.ipv6, body.confirm_replace)
+        req = unbound_upstream.validate_request(body.action, body.port, body.ipv6, body.confirm_replace, body.transport)
         out = await unbound_upstream.preview(session, server, req, user.username)
     except unbound_upstream.Invalid as exc:
         audit.record(user.username, "unbound.upstream.refused", server.name, f"preview {body.action}: {str(exc)[:160]}", request)
@@ -382,3 +383,33 @@ async def upstream_apply(server_id: int, body: ConfigApplyRequest, user: Require
     audit.record(user.username, f"unbound.upstream.{out['action']}", server.name,
                  f"mode={out['mode']} entries_before={len(out['before'])} entries_after={len(out['after'])} preview={body.preview_hash[:12]}", request)
     return out
+
+
+# --------------------------------------------------------------------------- #
+# R6.3 C6: the local DNS-over-TLS listener (off by default; needs the operator's DoT authorization; never switches an AdGuard upstream)
+# --------------------------------------------------------------------------- #
+class DotRequest(BaseModel):
+    enabled: bool
+    tls_name: Optional[str] = None
+    min_remaining_hours: Optional[int] = None
+
+
+@router.get("/dot")
+async def dot_read(server_id: int, _: CurrentUser, session: SessionDep, live: bool = False):
+    """The wish, the authorization, the last status and (with live=true) a measurement taken now. Reads only."""
+    return await unbound_dot.view(session, _server(session, server_id), live=live)
+
+
+@router.put("/dot")
+async def dot_set(server_id: int, body: DotRequest, user: RequireAdmin, session: SessionDep, request: Request):
+    """Turn the DoT listener on or off. Turning it off is refused while AdGuard Home uses it; the agent does the work on its next pass."""
+    server = _server(session, server_id)
+    try:
+        out = unbound_dot.set_desired(session, server, enabled=body.enabled, tls_name=body.tls_name,
+                                      min_remaining_hours=body.min_remaining_hours, actor=user.username)
+    except unbound_dot.Invalid as exc:
+        audit.record(user.username, "unbound.dot.refused", server.name, f"enabled={body.enabled}: {str(exc)[:160]}", request)
+        raise HTTPException(status_code=409, detail=str(exc))
+    audit.record(user.username, "unbound.dot.enable" if body.enabled else "unbound.dot.disable", server.name,
+                 f"name={(body.tls_name or '')[:80]} changed={out['changed']}", request)
+    return await unbound_dot.view(session, server)

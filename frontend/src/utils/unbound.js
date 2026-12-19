@@ -485,6 +485,7 @@ export function upReadinessRows(r) {
 export function upRequest(form) {
   const action = form.action
   if (action === 'restore') return { action }
+  if (form.transport === 'dot') return { action, transport: 'dot', confirm_replace: action === 'replace' && !!form.confirm_replace }
   return { action, port: Number(form.port) || null, ipv6: !!form.ipv6, confirm_replace: action === 'replace' && !!form.confirm_replace }
 }
 // Operation states, in words an operator can act on. "ambiguous" means the answer was lost and the manager is settling it by reading.
@@ -516,3 +517,60 @@ export function upCanApply(view, busy) {
   return !(p.action === 'replace' && !p.confirm_replace)
 }
 export const upVerdictTone = (v) => (v === 'ok' ? 'ok' : 'bad')
+
+// ---------------------------------------------------------------------------------------------------------------------------------------
+// R6.3 C6: the local DNS-over-TLS listener. Off by default. Every row is a separate statement: authorization, listener, plain DNS, effective
+// configuration and certificate each pass or fail on their own, and none of them is inferred from another.
+// ---------------------------------------------------------------------------------------------------------------------------------------
+export const DOT_FLOOR_HOURS = 1
+export function dotStatus(view) {
+  const st = view?.status
+  if (!st || view.status_stale) return null
+  return st
+}
+// [label, tone]
+export function dotState(view, stOverride) {
+  if (!view) return ['Not loaded', 'neutral']
+  if (view.refusal) return ['Not available', 'neutral']
+  if (!view.desired?.enabled) return ['Off', 'neutral']
+  if (!view.authorization?.active) return ['Waiting for the authorization', 'warn']
+  const st = stOverride || dotStatus(view)
+  if (!st) return ['Waiting for the host', 'warn']
+  if (!st.enabled || st.state === 'off' || st.state === 'withdrawn') return ['Not running', 'warn']
+  if (!st.listening || (st.problems || []).length || st.state === 'error') return ['Not healthy', 'bad']
+  if (st.state === 'critical') return ['Ready, certificate expires very soon', 'bad']
+  if (st.state === 'warning') return ['Ready, certificate expires soon', 'warn']
+  return ['Ready', 'ok']
+}
+export function dotHealthRows(view, stOverride) {
+  const st = stOverride || dotStatus(view)
+  const known = !!st
+  const auth = view?.authorization
+  return [
+    { key: 'authorization', ok: !!auth?.active, known: true, detail: auth?.active ? (auth.scope + (auth.expires_at ? ' · ' + auth.expires_at : '')) : '' },
+    { key: 'listener', ok: known && !!st.listening, known, detail: known && st.listening ? '127.0.0.1:' + (view.port || 8535) : '' },
+    { key: 'plain_dns', ok: known && !!st.plain_dns_ok, known, detail: known && st.plain_port ? '127.0.0.1:' + st.plain_port : '' },
+    { key: 'effective_config', ok: known && !!st.effective_config_ok, known, detail: '' },
+    { key: 'certificate', ok: known && !!st.certificate && (st.certificate.days_left ?? -1) >= 0, known, detail: known && st.certificate ? String(st.certificate.days_left) : '' },
+  ]
+}
+export function dotFingerprint(fp) {
+  const f = String(fp || '').toLowerCase().replace(/[^0-9a-f]/g, '')
+  return f.length >= 16 ? f.match(/.{1,2}/g).slice(0, 8).join(':') + '…' : f
+}
+export function dotRequest(form) {
+  const hours = Number(form.min_remaining_hours)
+  const out = { enabled: !!form.enabled, tls_name: String(form.tls_name || '').trim().toLowerCase() || null }
+  if (out.enabled && Number.isInteger(hours) && hours >= DOT_FLOOR_HOURS) out.min_remaining_hours = hours
+  return out
+}
+export const dotNameProblem = (name) => {
+  const n = String(name || '').trim().toLowerCase()
+  if (!n) return 'Enter the DNS name AdGuard Home will dial.'
+  if (n.includes('*')) return 'The name cannot be a wildcard.'
+  if (/^[0-9.]+$/.test(n) || n.includes(':')) return 'Use a DNS name, not an IP address.'
+  if (!/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/.test(n)) return 'That is not a valid DNS name.'
+  return ''
+}
+// A DoT integration may only be withdrawn by the operator, in this order: first the upstream (restore), then DoT.
+export const dotCanDisable = (view) => !!view?.desired?.enabled && view.can_disable !== false

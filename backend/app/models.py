@@ -581,6 +581,9 @@ class UnboundConfig(SQLModel, table=True):
     # R6.3 C5-R2: the revision of the `upstream` document. Every change of it is a compare-and-set on this number, which only that document
     # moves (discovery and the other Unbound features touch `updated_at` all the time and must not look like a conflict).
     upstream_rev: int = Field(default=0)
+    # R6.3 C6: the operator's wish for the local DNS-over-TLS listener of this Unbound (see app.unbound_dot): enabled (default False), the name
+    # AdGuard Home will dial, and the last status the agent gave. Null means "never asked": DoT stays off.
+    dot: Optional[dict] = Field(default=None, sa_type=JSON)
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
 

@@ -306,7 +306,11 @@ def test_no_route_can_change_unbound_configuration(client, admin_headers, host):
                # R6.3 C5 (modified historical assertion): the explicit, previewed, hash-bound AdGuard Home upstream integration. These routes
                # write only AdGuard Home's upstream_dns list (never Unbound, a listener, a certificate or the resolver), are admin-only and
                # audited, and a read is a GET. See tests/test_c5_unbound_upstream.py.
-               ("GET", "/upstream"), ("POST", "/upstream/preview"), ("POST", "/upstream/preview/cancel"), ("POST", "/upstream/apply")}
+               ("GET", "/upstream"), ("POST", "/upstream/preview"), ("POST", "/upstream/preview/cancel"), ("POST", "/upstream/apply"),
+               # R6.3 C6 (modified historical assertion): the local DoT listener's wish and status. PUT only records the operator's wish (off by
+               # default, needs a live DoT authorization, refused while AdGuard Home uses it); the agent does the work. No route takes a path
+               # or a command. See tests/test_c6_unbound_dot.py.
+               ("GET", "/dot"), ("PUT", "/dot")}
     from app.main import app
     routes = {(m, r.path.removeprefix("/api/servers/{server_id}/unbound")) for r in app.routes if getattr(r, "path", "").startswith("/api/servers/{server_id}/unbound") for m in r.methods}
     assert routes == allowed

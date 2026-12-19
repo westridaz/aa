@@ -4,17 +4,23 @@
 // when Unbound fails.
 import { ref, computed, onMounted, watch } from 'vue'
 import { useUnboundUpstream } from '../utils/useUnboundUpstream'
+import { useUnboundDot } from '../utils/useUnboundDot'
 import { useAuth } from '../stores/auth'
 import { fmtDateTime } from '../format'
 import { t } from '../i18n'
-import { upModeFact, upRequest, upCanApply, upReadinessRows, upReasonText, upOpFact, upOpOpen, upActions, upVerdictTone, upRecoveryText, shortHash } from '../utils/unbound'
+import { dotFingerprint, upModeFact, upRequest, upCanApply, upReadinessRows, upReasonText, upOpFact, upOpOpen, upActions, upVerdictTone, upRecoveryText, shortHash } from '../utils/unbound'
 
 const props = defineProps({ serverId: { type: [Number, String], required: true } })
+const emit = defineEmits(['changed'])
 const auth = useAuth()
 const { view, error, busy, loaded, load, preview, cancel, apply } = useUnboundUpstream(props.serverId)
+const dot = useUnboundDot(props.serverId)
 const isAdmin = computed(() => auth.can('servers'))
-const form = ref({ action: 'add', port: '', ipv6: false, confirm_replace: false })
-onMounted(async () => { await load(); if (view.value?.targets?.default_port) form.value.port = view.value.targets.default_port })
+const form = ref({ action: 'add', port: '', ipv6: false, confirm_replace: false, transport: 'plain' })
+// DoT is offered only when the operator turned it on; the choice never changes by itself
+const dotOffered = computed(() => !!dot.view.value?.desired?.enabled && !dot.view.value?.refusal)
+const isDot = computed(() => form.value.action !== 'restore' && form.value.transport === 'dot' && dotOffered.value)
+onMounted(async () => { await dot.load(); await load(); if (view.value?.targets?.default_port) form.value.port = view.value.targets.default_port })
 const actions = computed(() => upActions(view.value))
 // the form follows what the manager offers: add or replace while off, only a withdrawal once integrated
 watch(actions, (a) => { if (a.length && !a.includes(form.value.action)) form.value.action = a[0] }, { immediate: true })
@@ -26,11 +32,14 @@ const mode = computed(() => upModeFact(view.value?.mode))
 const rows = computed(() => upReadinessRows(view.value?.readiness))
 const pv = computed(() => view.value?.preview || null)
 const integrated = computed(() => (view.value?.mode || 'off') !== 'off')
+const integratedDot = computed(() => integrated.value && view.value?.transport === 'dot')
 const showUnbound = computed(() => !!view.value?.can_add)
 const ipv6Ok = computed(() => (view.value?.targets?.ipv6_ports || []).includes(Number(form.value.port)))
-const canPreview = computed(() => isAdmin.value && !busy.value && !opBlocks.value && actions.value.includes(form.value.action) && (form.value.action === 'restore' || !!Number(form.value.port)))
-const makePreview = () => preview(upRequest(form.value))
-const doApply = async () => { await apply(); if (!error.value) form.value.confirm_replace = false }
+const canPreview = computed(() => isAdmin.value && !busy.value && !opBlocks.value && actions.value.includes(form.value.action) && (form.value.action === 'restore' || isDot.value || !!Number(form.value.port)))
+const makePreview = () => preview(upRequest({ ...form.value, transport: isDot.value ? 'dot' : 'plain' }))
+const doApply = async () => { await apply(); if (!error.value) form.value.confirm_replace = false; await dot.load(); emit('changed') }
+const doCancel = async () => { await cancel(); emit('changed') }
+defineExpose({ reloadDot: () => dot.load() })
 </script>
 
 <template>
@@ -67,7 +76,7 @@ const doApply = async () => { await apply(); if (!error.value) form.value.confir
         <p v-if="view.adguard.error" class="up-alert warn" data-testid="up-adguard-error">{{ view.adguard.error }}</p>
         <ul v-else class="mono up-list" data-testid="up-current"><li v-for="u in view.adguard.upstreams" :key="u">{{ u }}</li><li v-if="!(view.adguard.upstreams || []).length" class="hint">{{ t('None') }}</li></ul>
         <p v-for="o in view.observations" :key="o.code" class="up-alert warn" :data-testid="`up-obs-${o.code}`">{{ t(o.text) }}</p>
-        <p v-if="integrated" class="hint" data-testid="up-entries">{{ t('Added by AdGuard Admin') }}: <span class="mono">{{ view.entries.join(', ') }}</span> · {{ fmtDateTime(view.applied_at) }}</p>
+        <p v-if="integrated" class="hint" data-testid="up-entries">{{ t('Added by AdGuard Admin') }}: <span class="mono">{{ view.entries.join(', ') }}</span> · {{ fmtDateTime(view.applied_at) }}<span v-if="integratedDot" data-testid="up-transport-dot"> · {{ t('DNS-over-TLS') }}</span></p>
 
         <div v-if="isAdmin && actions.length" class="up-form" data-testid="up-form">
           <label>{{ t('Action') }}
@@ -79,12 +88,22 @@ const doApply = async () => { await apply(); if (!error.value) form.value.confir
           </label>
           <p v-if="form.action === 'restore'" class="hint" data-testid="up-restore-note">{{ t('Withdrawing does not need Unbound. Your own later edits to the list are kept.') }}</p>
           <template v-if="form.action !== 'restore'">
+            <label v-if="dotOffered">{{ t('How AdGuard Home reaches Unbound') }}
+              <select v-model="form.transport" data-testid="up-transport" :disabled="busy">
+                <option value="plain">{{ t('Plain DNS on 127.0.0.1') }}</option>
+                <option value="dot">{{ t('DNS-over-TLS (verified certificate and name)') }}</option>
+              </select>
+            </label>
+            <p v-if="isDot" class="hint" data-testid="up-dot-note">{{ t('AdGuard Home will dial') }} <span class="mono">{{ dot.view.value.entry }}</span>. {{ t('Before this is offered, the host proves right now: the listener answers with a verified certificate for that name, plain DNS resolves, and the name leads only to loopback from AdGuard Home (its hosts file and its bootstrap servers).') }}</p>
+          </template>
+          <template v-if="form.action !== 'restore' && !isDot">
             <label>{{ t('Unbound port on 127.0.0.1') }}
               <select v-model="form.port" data-testid="up-port" :disabled="busy"><option v-for="p in view.targets.candidates" :key="p" :value="p">{{ p }}</option></select>
             </label>
             <label class="up-check" v-if="ipv6Ok"><input type="checkbox" v-model="form.ipv6" data-testid="up-ipv6" /> {{ t('Also add [::1]') }}</label>
             <label class="up-check" v-if="form.action === 'replace'"><input type="checkbox" v-model="form.confirm_replace" data-testid="up-confirm-replace" /> {{ t('Replacing removes every current upstream, including per-domain rules. They are kept so you can restore them.') }}</label>
           </template>
+          <label class="up-check" v-if="isDot && form.action === 'replace'"><input type="checkbox" v-model="form.confirm_replace" data-testid="up-confirm-replace" /> {{ t('Replacing removes every current upstream, including per-domain rules. They are kept so you can restore them.') }}</label>
           <button class="btn btn-sm" type="button" :disabled="!canPreview" data-testid="up-preview" @click="makePreview">{{ t('Preview') }}</button>
         </div>
 
@@ -93,6 +112,15 @@ const doApply = async () => { await apply(); if (!error.value) form.value.confir
           <div class="up-cols">
             <div><strong>{{ t('Before') }}</strong><ul class="mono"><li v-for="u in pv.before" :key="u" :class="{ gone: pv.removed.includes(u) }">{{ u }}</li></ul></div>
             <div><strong>{{ t('After') }}</strong><ul class="mono"><li v-for="u in pv.after" :key="u" :class="{ added: pv.added.includes(u) }">{{ u }}</li></ul></div>
+          </div>
+          <div v-if="pv.proof && pv.proof.dot" data-testid="up-dot-proof">
+            <p class="hint">{{ t('DNS-over-TLS proved by the host just now') }}: {{ pv.proof.dot.checked_at }}</p>
+            <ul class="up-list">
+              <li>{{ t('Name') }}: <span class="mono" data-testid="up-dot-name">{{ pv.proof.dot.tls_name }}</span></li>
+              <li>{{ t('Certificate fingerprint (SHA-256)') }}: <span class="mono" data-testid="up-dot-fp" :title="pv.proof.dot.fingerprint">{{ dotFingerprint(pv.proof.dot.fingerprint) }}</span></li>
+              <li>{{ t('Expires') }}: {{ fmtDateTime(pv.proof.dot.not_after) }}</li>
+              <li>{{ t('The name leads only to') }}: <span class="mono" data-testid="up-dot-addrs">{{ pv.proof.dot.addresses.join(', ') }}</span> ({{ t('checked against') }} {{ pv.proof.dot.bootstrap.length ? pv.proof.dot.bootstrap.join(', ') : t('the system resolver') }})</li>
+            </ul>
           </div>
           <div v-if="pv.proof" data-testid="up-proof">
             <p class="hint">{{ t('Proved by the host just now') }}: {{ pv.proof.checked_at }}</p>
@@ -105,7 +133,7 @@ const doApply = async () => { await apply(); if (!error.value) form.value.confir
           <p class="hint">{{ t('Approving asks the host again, checks that AdGuard Home accepts every new upstream, reads the list once more, writes it, and reads it back. If the answer is lost, AdGuard Admin settles it by reading and never sends it again.') }}</p>
           <div class="up-bar">
             <button class="btn btn-sm primary" type="button" :disabled="!upCanApply(view, busy)" data-testid="up-apply" @click="doApply">{{ busy ? t('Working…') : t('Approve and apply') }}</button>
-            <button class="btn btn-sm" type="button" :disabled="busy" data-testid="up-cancel" @click="cancel">{{ t('Discard preview') }}</button>
+            <button class="btn btn-sm" type="button" :disabled="busy" data-testid="up-cancel" @click="doCancel">{{ t('Discard preview') }}</button>
           </div>
         </div>
 

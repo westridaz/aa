@@ -88,6 +88,14 @@ class AgentClient:
         NOW (configuration, sockets, recursive resolution, DNSSEC) and every forward-zone and stub-zone of the configuration. Takes no input."""
         return await self._request("GET", "/v1/unbound/upstream-proof")
 
+    async def unbound_dot_check(self) -> dict:
+        """The DoT service measured NOW on the host (read-only): installed certificate, strict handshake, plain DNS, effective configuration (R6.3 C6)."""
+        return await self._request("GET", "/v1/unbound-dot/check")
+
+    async def unbound_dot_resolution(self, name: str, bootstrap: list[str]) -> dict:
+        """Where `name` leads from AdGuard Home's point of view: the hosts file and each bootstrap server it is configured with (read-only)."""
+        return await self._request("POST", "/v1/unbound-dot/resolution", json={"name": name, "bootstrap": bootstrap})
+
     async def unbound_adopt(self, action: str, body: dict | None = None) -> dict:
         """An explicit action on an existing Unbound (R6.3 C3): status | preview | apply | rollback | release. Never reached by convergence."""
         if action == "status":
