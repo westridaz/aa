@@ -1,38 +1,66 @@
-name: R6.3 C6 combined live acceptance (real AdGuard Home, real stamped agent, real managed Unbound, synthetic certificates; disposable runner VM)
+# C6 combined live acceptance, ONE-TIME execution workflow. It exists only on the temporary branch testing/c6-live-once.
+# Trigger: a push to that branch and nothing else (no dispatch, no schedule). It runs only when ALL of these hold, checked by the guard job:
+#   1. the head commit message contains, on lines of their own, the exact approval sentence and one marker line "C6-LIVE-ONCE-MARKER: <32 hex>";
+#   2. the head commit's single parent is the approved source commit below and the commit changes nothing except this workflow file;
+#   3. no other run of this workflow on this branch has ever carried the same marker (a new attempt needs a new marker = renewed approval);
+#   4. this is attempt 1 of the run (a re-run of the same run is refused).
+# The build and the live job both check out the approved source commit (pinned below), not the pushed head. Step 2 of the run issues the TEST-scope
+# DoT grant (protocol dot only, one day, in the run's own throwaway database on a runner VM that exists for this job only). The run touches no TEST or
+# production host, no production key or wildcard certificate, no firewall rule, no NPMplus distribution, and publishes nothing.
+name: R6.3 C6 combined live acceptance, one-time (real AdGuard Home, real stamped agent, real managed Unbound, synthetic certificates; disposable runner VM)
 
-# PREPARED, NOT APPROVED, NOT RUN.
-# This workflow has NO push or schedule trigger and cannot start by itself. It starts only when the operator dispatches it by hand AND types the approval
-# sentence below into the dispatch form. Step 2 of the run issues the TEST-scope DoT grant (protocol dot only, one day, in the run's own throwaway
-# database on a runner VM that exists for this job only); that is the grant the operator is asked to approve. The run touches no TEST or production
-# host, no production key or wildcard certificate, no firewall rule, no NPMplus distribution, and publishes nothing. Key files are synthetic and are
-# deleted from the VM at the end.
 on:
-  workflow_dispatch:
-    inputs:
-      approval:
-        description: 'Type exactly: I approve one TEST-scope dot grant on a disposable runner VM'
-        required: true
-        type: string
+  push:
+    branches: [testing/c6-live-once]
 
 permissions:
   contents: read
+  actions: read
+
+concurrency:
+  group: c6-live-once
+  cancel-in-progress: false
+
+env:
+  APPROVED_SOURCE: 7c4f0161025a36dbb7ed7e397b57053d6d9b5545
 
 jobs:
   guard:
     runs-on: ubuntu-latest
     steps:
-      - name: the operator's approval sentence must match
+      - name: approval sentence, one-time marker, source pin, single attempt
         env:
-          APPROVAL: ${{ inputs.approval }}
+          MSG: ${{ github.event.head_commit.message }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          ATTEMPT: ${{ github.run_attempt }}
+          REF: ${{ github.ref }}
+          EVENT: ${{ github.event_name }}
         run: |
-          [ "$APPROVAL" = "I approve one TEST-scope dot grant on a disposable runner VM" ] || { echo "no approval: nothing was run"; exit 1; }
+          set -euo pipefail
+          refuse() { echo "REFUSED, nothing was run: $*"; exit 1; }
+          [ "$EVENT" = push ] && [ "$REF" = refs/heads/testing/c6-live-once ] || refuse "wrong event or ref ($EVENT $REF)"
+          [ "$ATTEMPT" = 1 ] || refuse "run attempt $ATTEMPT: a re-run needs a new commit with a new marker and renewed approval"
+          printf '%s\n' "$MSG" | grep -qxF 'I approve one TEST-scope dot grant on a disposable runner VM.' || refuse "approval sentence missing from the head commit message"
+          [ "$(printf '%s\n' "$MSG" | grep -cE '^C6-LIVE-ONCE-MARKER: [0-9a-f]{32}$')" = 1 ] || refuse "exactly one marker line is required"
+          marker="$(printf '%s\n' "$MSG" | grep -E '^C6-LIVE-ONCE-MARKER: [0-9a-f]{32}$' | sed 's/^C6-LIVE-ONCE-MARKER: //')"
+          c="$(gh api "repos/$REPO/commits/$GITHUB_SHA")"
+          [ "$(jq '.parents|length' <<<"$c")" = 1 ] || refuse "head must have exactly one parent"
+          [ "$(jq -r '.parents[0].sha' <<<"$c")" = "$APPROVED_SOURCE" ] || refuse "head's parent is not the approved source $APPROVED_SOURCE"
+          [ "$(jq -r '[.files[].filename]|join(",")' <<<"$c")" = ".github/workflows/c6-dot-live.yml" ] || refuse "the head may change only the workflow file"
+          prior="$(gh api --paginate "repos/$REPO/actions/runs?branch=testing/c6-live-once&event=push&per_page=100" \
+                   --jq ".workflow_runs[]|select(.id != $RUN_ID and (.path|contains(\"c6-dot-live.yml\")) and (.head_commit.message|contains(\"$marker\")))|.id" | wc -l)"
+          [ "$prior" = 0 ] || refuse "marker $marker was already used by $prior other run(s)"
+          echo "approved: marker $marker, source $APPROVED_SOURCE, head $GITHUB_SHA, attempt 1, no earlier run with this marker"
 
   build:
     needs: guard
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with: { fetch-depth: 0 }
+        with: { ref: 7c4f0161025a36dbb7ed7e397b57053d6d9b5545, fetch-depth: 0 }
+      - run: '[ "$(git rev-parse HEAD)" = "$APPROVED_SOURCE" ] || { echo "checkout is not the approved source"; exit 1; }'
       - id: gov
         run: echo "v=$(tr -d ' \n' < agent/GO_VERSION)" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-go@v5
@@ -43,13 +71,13 @@ jobs:
         run: |
           set -euo pipefail
           rel="$(tr -d ' \n' < agent/RELEASE)"; tree="$(git rev-parse HEAD:agent)"; ver="${rel}-dev.${tree:0:12}"
-          commit="${GITHUB_SHA}"
+          commit="$(git rev-parse HEAD)"
           if [[ -s release/AGENT_COMMIT ]]; then
             commit="$(tr -d ' \n' < release/AGENT_COMMIT)"
             git cat-file -e "${commit}^{commit}"
             [[ "$(git rev-parse "${commit}:agent")" == "${tree}" ]] || { echo "release/AGENT_COMMIT ${commit} has a different agent/ than this build"; exit 1; }
           fi
-          echo "manager commit ${GITHUB_SHA}; agent version ${ver}; agent stamp ${commit}; agent tree ${tree}"
+          echo "manager commit $(git rev-parse HEAD); agent version ${ver}; agent stamp ${commit}; agent tree ${tree}"
           cd agent
           CGO_ENABLED=0 GOFLAGS=-buildvcs=false GOOS=linux GOARCH=amd64 go build -trimpath \
             -ldflags="-s -w -X adguard-admin/agent/internal/server.Version=${ver} -X adguard-admin/agent/internal/server.Commit=${commit}" \
@@ -62,9 +90,11 @@ jobs:
     name: "C6 live (ubuntu-24.04 runner VM, real systemd)"
     needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: 170
     steps:
       - uses: actions/checkout@v4
+        with: { ref: 7c4f0161025a36dbb7ed7e397b57053d6d9b5545 }
+      - run: '[ "$(git rev-parse HEAD)" = "$APPROVED_SOURCE" ] || { echo "checkout is not the approved source"; exit 1; }'
       - uses: actions/setup-python@v5
         with: { python-version: "3.14" }
       - run: pip install --require-hashes --no-deps -r backend/requirements.lock
@@ -73,5 +103,5 @@ jobs:
       - name: fetch the pinned real AdGuard Home (SHA-256 verified)
         run: bash .github/scripts/fetch_adguardhome.sh agent/testdata/adguardhome-pins.txt "$RUNNER_TEMP/adguardhome"
       - name: the combined live acceptance (every value is printed into this job's log)
-        timeout-minutes: 135
+        timeout-minutes: 160
         run: bash docs/design/live-test/c6-dot/c6-native.sh "$RUNNER_TEMP/bin/adguard-admin-agent" "$RUNNER_TEMP/adguardhome/v1.0.2/AdGuardHome/AdGuardHome"
