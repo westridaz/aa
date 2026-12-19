@@ -12,6 +12,9 @@ from app.database import engine
 from app.models import Role, Server, User
 from app.security import encrypt_secret
 from tests.conftest import make_user
+import hashlib as _hashlib
+import sqlite3 as _sqlite3
+from pathlib import Path as _Path
 
 
 @pytest.fixture(autouse=True)
@@ -210,3 +213,195 @@ def test_a_file_that_declares_a_virtual_table_is_refused_before_anything_touches
     c.close()
     with pytest.raises(backup.BackupError, match="not a backup made by this app"):
         backup._check_sqlite(plain)
+
+
+# ---------------------------------------------------------------------------------------------------------------------------
+# C4-R1-S1: the stored schema is validated from its text before anything that could start a virtual-table module.
+# ---------------------------------------------------------------------------------------------------------------------------
+# The four spellings of a virtual-table declaration that the first guard (LIKE 'CREATE VIRTUAL TABLE%') did not catch, and that the
+# SQLite library still loads as a live virtual table (measured with a benign table). Plus the exact spelling the first guard did catch.
+_VIRTUAL_SPELLINGS = {
+    "exact": "CREATE VIRTUAL TABLE docs USING fts5(body)",
+    "double-space": "CREATE  VIRTUAL TABLE docs USING fts5(body)",
+    "tab": "CREATE\tVIRTUAL TABLE docs USING fts5(body)",
+    "newline": "CREATE\nVIRTUAL TABLE docs USING fts5(body)",
+    "inline-comment": "CREATE /**/VIRTUAL TABLE docs USING fts5(body)",
+    "lowercase": "create virtual table docs using fts5(body)",
+    "leading-space": " CREATE VIRTUAL TABLE docs USING fts5(body)",
+}
+
+
+def _live_schema_copy(dest: _Path) -> None:
+    """A real database written by this app: a snapshot of the live test database, schema and all."""
+    src = _sqlite3.connect(str(backup._require_supported()))
+    try:
+        out = _sqlite3.connect(str(dest))
+        try:
+            src.backup(out)
+        finally:
+            out.close()
+    finally:
+        src.close()
+
+
+def _with_replaced_schema_sql(path: _Path, name: str, new_sql: str, kind: str = "table") -> None:
+    """Write one stored schema entry by hand, the way a hostile file would carry it."""
+    c = _sqlite3.connect(str(path))
+    c.execute("PRAGMA writable_schema=ON")
+    c.execute("INSERT INTO sqlite_master(type, name, tbl_name, rootpage, sql) VALUES (?, ?, ?, ?, ?)",
+              (kind, name, name, 0 if kind == "table" and "irtual" in new_sql.lower() else 2, new_sql))
+    c.commit()
+    c.close()
+
+
+def _evil(tmp_path, spelling: str, name: str = "docs") -> _Path:
+    """A working FTS5 table (benign: no payload) whose stored declaration text is then rewritten to the given spelling, so the library
+    still loads it as a live virtual table. This is what a hostile file would look like."""
+    p = tmp_path / f"evil-{abs(hash(spelling))}.db"
+    _live_schema_copy(p)
+    c = _sqlite3.connect(str(p))
+    c.execute("CREATE VIRTUAL TABLE docs USING fts5(body)")
+    c.execute("INSERT INTO docs(body) VALUES ('benign')")
+    c.execute("PRAGMA writable_schema=ON")
+    c.execute("UPDATE sqlite_master SET sql=? WHERE name='docs'", (spelling,))
+    c.commit()
+    c.close()
+    return p
+
+
+@pytest.mark.parametrize("label", sorted(_VIRTUAL_SPELLINGS))
+def test_every_spelling_of_a_virtual_table_is_refused_before_the_integrity_check(label, session, tmp_path, monkeypatch):
+    """Not only the exact text the first guard looked for: a double space, a tab, a newline, a comment and a lower-case spelling are
+    refused too, and the refusal comes from the schema text alone, before PRAGMA integrity_check, table_list or any table query."""
+    path = _evil(tmp_path, _VIRTUAL_SPELLINGS[label])
+    statements: list[str] = []
+    real_connect = _sqlite3.connect
+
+    def spying_connect(*a, **kw):
+        conn = real_connect(*a, **kw)
+        conn.set_trace_callback(statements.append)
+        return conn
+
+    monkeypatch.setattr(backup.sqlite3, "connect", spying_connect)
+    with pytest.raises(backup.BackupError):
+        backup._check_sqlite(path)
+    text = "\n".join(statements).lower()
+    assert "integrity_check" not in text and "table_list" not in text and "table_info" not in text
+    assert "from docs" not in text and 'from "docs"' not in text
+    # the only statements that ran: the read-only settings and the one schema read
+    assert all(("sqlite_master" in s.lower()) or s.lower().startswith("pragma trusted_schema") for s in statements), statements
+
+
+def test_an_exactly_spelled_declaration_still_says_why(tmp_path, session):
+    with pytest.raises(backup.BackupError, match="virtual table"):
+        backup._check_sqlite(_evil(tmp_path, _VIRTUAL_SPELLINGS["exact"]))
+    with pytest.raises(backup.BackupError, match="virtual table"):
+        backup._check_sqlite(_evil(tmp_path, _VIRTUAL_SPELLINGS["tab"]))
+
+
+@pytest.mark.parametrize("label,sql,kind", [
+    ("view", "CREATE VIEW docs AS SELECT 1 AS x", "view"),
+    ("trigger", "CREATE TRIGGER docs AFTER INSERT ON server BEGIN SELECT 1; END", "trigger"),
+    ("second statement", "CREATE TABLE docs(a); CREATE TABLE other(b)", "table"),
+    ("lower-case create table", "create table docs(a)", "table"),
+    ("comment before create", "/* x */ CREATE TABLE docs(a)", "table"),
+    ("nul byte", "CREATE TABLE docs(a)\x00", "table"),
+    ("unknown kind", "CREATE TABLE docs(a)", "something"),
+])
+def test_anything_the_app_does_not_write_is_refused_whatever_it_is(label, sql, kind, session, tmp_path):
+    p = tmp_path / "odd.db"
+    _live_schema_copy(p)
+    _with_replaced_schema_sql(p, "docs", sql, kind)
+    with pytest.raises(backup.BackupError):
+        backup._check_sqlite(p)
+
+
+def test_a_refused_file_never_reaches_the_safety_copy_or_the_replacement(session, tmp_path, monkeypatch):
+    """Through restore_from: the live database is byte-for-byte what it was, no safety copy is taken, and the database is never opened for
+    writing, for every spelling."""
+    make_user(session, "keep", Role.admin)
+    live = backup._require_supported()
+    before = _hashlib.sha256(_Path(live).read_bytes()).hexdigest()
+    calls: list[str] = []
+    monkeypatch.setattr(backup, "create_backup", lambda *a, **k: calls.append("create_backup") or {"name": "x"})
+    monkeypatch.setattr(backup, "_same_key_check", lambda *a, **k: calls.append("same_key_check"))
+    for label, sql in _VIRTUAL_SPELLINGS.items():
+        gz = tmp_path / f"{label}.gz"
+        gz.write_bytes(gzip.compress(_evil(tmp_path, sql).read_bytes()))
+        with pytest.raises(backup.BackupError):
+            backup.restore_from(gz)
+    assert calls == []
+    assert _hashlib.sha256(_Path(live).read_bytes()).hexdigest() == before
+    with Session(engine) as s:
+        assert {u.username for u in s.exec(select(User)).all()} == {"keep"}
+
+
+def test_the_saved_and_the_uploaded_restore_paths_refuse_it_and_change_nothing(client, admin_headers, session, tmp_path):
+    make_user(session, "keep2", Role.admin)
+    live = backup._require_supported()
+    before = _hashlib.sha256(_Path(live).read_bytes()).hexdigest()
+    payload = gzip.compress(_evil(tmp_path, _VIRTUAL_SPELLINGS["double-space"]).read_bytes())
+    # saved: a file that sits in the backups folder under one of our names
+    name = "adguard-admin-20260101-000000-manual.db.gz"
+    (backup.backup_dir() / name).write_bytes(payload)
+    r = client.post(f"/api/backups/{name}/restore", json={"confirm": "restore"}, headers=admin_headers)
+    assert 400 <= r.status_code < 500, r.text
+    # uploaded
+    r = client.post("/api/backups/restore-upload", data={"confirm": "restore"}, files={"file": ("x.db.gz", payload, "application/gzip")}, headers=admin_headers)
+    assert 400 <= r.status_code < 500, r.text
+    assert _hashlib.sha256(_Path(live).read_bytes()).hexdigest() == before
+    assert not any("pre-restore" in b["kind"] for b in backup.list_backups())
+
+
+def test_only_the_saved_and_the_uploaded_paths_restore_and_the_offsite_code_has_no_restore_path():
+    """The set of ways untrusted database bytes reach SQLite is pinned: restore_from has two callers, _check_sqlite is used only inside
+    backup.py, and the offsite module only writes backups out; it never reads one back."""
+    app = _Path(backup.__file__).parent
+    callers = sorted(str(p.relative_to(app)) for p in app.rglob("*.py") for line in p.read_text().splitlines()
+                     if "restore_from(" in line and "def restore_from" not in line and p.name != "backup.py")
+    assert callers == ["routers/backups.py", "routers/backups.py"]
+    users = sorted(str(p.relative_to(app)) for p in app.rglob("*.py") if "_check_sqlite" in p.read_text())
+    assert users == ["backup.py"]
+    offsite = (app / "backup_offsite.py").read_text()
+    assert "restore_from" not in offsite and "_unpack" not in offsite and "sqlite3" not in offsite and "gzip" not in offsite
+
+
+def test_a_legitimate_current_and_a_historical_backup_still_restore(session, tmp_path):
+    """The preflight must not turn away what this app really wrote: the current schema, and an older one (a column added since, AUTOINCREMENT's
+    sqlite_sequence, ANALYZE's sqlite_stat1, a unique and a plain index, an extra table)."""
+    make_user(session, "alpha", Role.admin)
+    made = backup.create_backup("manual")
+    with Session(engine) as s:
+        s.add(User(username="beta", role=Role.viewer, is_active=True))
+        s.commit()
+    backup.restore_from(backup.path_of(made["name"]))
+    with Session(engine) as s:
+        assert {u.username for u in s.exec(select(User)).all()} == {"alpha"}
+
+    old = tmp_path / "historical.db"
+    _live_schema_copy(old)
+    c = _sqlite3.connect(str(old))
+    cols = [r for r in c.execute("PRAGMA table_info(server)")]
+    droppable = [r[1] for r in cols if not r[5] and not r[3] and r[4] is None][-1]        # an optional column an older version did not have
+    c.execute(f'ALTER TABLE server DROP COLUMN "{droppable}"')
+    c.execute("CREATE TABLE legacy_note (id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT)")
+    c.execute("INSERT INTO legacy_note(body) VALUES ('x')")
+    c.execute("CREATE INDEX ix_legacy_body ON legacy_note (body)")
+    c.execute("CREATE UNIQUE INDEX ux_legacy_id ON legacy_note (id, body)")
+    c.execute("ALTER TABLE legacy_note ADD COLUMN added TEXT")
+    c.execute("ANALYZE")
+    c.commit()
+    names = {r[0] for r in c.execute("SELECT name FROM sqlite_master")}
+    c.close()
+    assert {"sqlite_sequence", "sqlite_stat1", "ix_legacy_body", "ux_legacy_id"} <= names
+    gz = tmp_path / "historical.gz"
+    gz.write_bytes(gzip.compress(old.read_bytes()))
+    result = backup.restore_from(gz)
+    assert result["safety_copy"].endswith("-pre-restore.db.gz")
+    with Session(engine) as s:
+        assert s.exec(select(User)).all() is not None
+    live = _sqlite3.connect(str(backup._require_supported()))
+    try:
+        assert droppable in [r[1] for r in live.execute("PRAGMA table_info(server)")]      # init_db brought the column back
+    finally:
+        live.close()

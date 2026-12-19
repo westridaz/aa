@@ -184,3 +184,27 @@ CI #105 (run `50489548088`, head `606d4160`) found one failure: the historical r
 
 Release security (run `50489548089`, head `606d4160`) fails its gate on two unreviewed HIGH findings in the image's base layer, `libsqlite3-0 3.46.1-7+deb13u2`: CVE-2026-154739 and CVE-2026-154740 (SQLite heap buffer overflow in FTS5 NEAR queries; status affected, no fixed version, FIXABLE 0, RELEASE BLOCKERS 0). They are **not** accepted, not registered and not waived; the gate stays failed until the operator decides. The existing acceptances (49) and the two 2027-01-15 expiries are untouched.
 
+
+## 17. C4-R1-S1: SQLite backup-restore hardening
+
+Scope: `backend/app/backup.py`, its tests, and one read-only evidence step in `release-security.yml`. No change under `agent/`, none to `docs/release/finding-register.json`, no vulnerability accepted.
+
+### 17.1 What was wrong
+
+`_check_sqlite` refused a virtual table with `SELECT name FROM sqlite_master WHERE sql LIKE 'CREATE VIRTUAL TABLE%'`. SQLite loads a stored declaration that has a double space, a tab, a newline or an inline `/**/` comment between `CREATE` and `VIRTUAL` as a live virtual table, and the `LIKE` pattern did not match any of them (measured with a benign FTS5 table whose stored text was rewritten; a leading space is rejected by the library as a malformed schema). Run against the previous guard, the four new variant tests fail; against the new guard they pass.
+
+### 17.2 Source review (SQLite 3.46.1)
+
+`PRAGMA table_list` (`src/pragma.c`, `PragTyp_TABLE_LIST`) prepares `SELECT*FROM "<name>"` for every table with no columns, i.e. every virtual table. That goes through `sqlite3ViewGetColumnNames` (`build.c`) to `sqlite3VtabCallConnect` (`vtab.c`), which calls the module's `xConnect`. So `table_list` starts the module's code and is not used as a preflight. Reading a stored schema (`db->init.busy`) only registers a virtual table; it does not connect it. `integrity_check` and any statement naming the table do connect it.
+
+### 17.3 Preflight
+
+Order in `_check_sqlite`: magic header, read-only open, `PRAGMA trusted_schema=OFF`, an authorizer limited to `SELECT` and `READ` of `sqlite_master`, one `SELECT type, name, tbl_name, rootpage, sql FROM sqlite_master`, authorizer removed, validation of the rows in Python, and only then `PRAGMA integrity_check`. Validation is fail-closed: only `table` and `index` entries; exact `CREATE TABLE ` / `CREATE INDEX ` / `CREATE UNIQUE INDEX ` prefixes (SQLite normalises these when it writes the schema); no `;`, NUL, or `VIRTUAL`/`USING` word; tables need `rootpage > 0` and `name == tbl_name` and must be unique; `sqlite_*` names limited to `sqlite_sequence` and `sqlite_stat1-4`; indexes must belong to a known table; at most 500 objects and 64 KiB of schema text. Views and triggers are refused. Anything unexpected is refused, not skipped.
+
+### 17.4 Restore paths
+
+`restore_from` is called by the saved-backup route and the upload route (both `RequireAdmin`); `create_backup` checks its own snapshot with the same function. Offsite backup is upload-only: `backup_offsite.py` has no restore or download code, so that path is not applicable (a test pins this). A refused file is shown not to reach `integrity_check`, `table_list`, a query on the table, the pre-restore safety copy, or the replacement.
+
+### 17.5 Counts
+
+Backend 1,410 (1,391 plus 19 new); Go 882, unit 88, browser e2e 113, self-tests 31 are unchanged. Final measured results are recorded in the CI section of the report.

@@ -214,6 +214,67 @@ def path_of(name: str) -> Path:
     return p
 
 
+# What a database written by this app can contain in its schema. SQLite itself writes the stored text of a table as "CREATE TABLE <name> ..." and of an index
+# as "CREATE [UNIQUE] INDEX <name> ..." whatever the original spelling was, so an exact, case-sensitive prefix is a property of every honest file.
+# Anything else (a virtual table, a view, a trigger, a different spelling of CREATE, a comment, a second statement) is not something this app made.
+_TABLE_PREFIX = "CREATE TABLE "
+_INDEX_PREFIXES = ("CREATE INDEX ", "CREATE UNIQUE INDEX ")
+_VIRTUAL_WORD = re.compile(r"\bVIRTUAL\b|\bUSING\b", re.IGNORECASE)
+_INTERNAL_TABLES = {"sqlite_sequence", "sqlite_stat1", "sqlite_stat2", "sqlite_stat3", "sqlite_stat4"}
+_MAX_SCHEMA_OBJECTS = 500
+_MAX_SCHEMA_SQL = 64 * 1024
+
+
+def _schema_preflight(rows: list[tuple]) -> set[str]:
+    """Decide from the stored schema text alone whether this file may be examined any further. Fail closed: the first thing
+    this app did not produce refuses the file. Returns the table names.
+
+    It runs on the rows of one `SELECT ... FROM sqlite_master` and on nothing else. That statement reads the schema table;
+    SQLite parses each stored entry but connects a virtual table's module only when a statement refers to that table
+    (sqlite3VtabCallConnect, reached from sqlite3LocateTable and from PRAGMAs such as table_list, table_info and
+    integrity_check). So nothing here can start FTS5 code, and nothing that can (integrity_check, table_list, a query on an
+    application table) is allowed to run before this has accepted the file."""
+    if len(rows) > _MAX_SCHEMA_OBJECTS:
+        raise BackupError("That file is not a backup made by this app (its schema is too large).")
+    tables: set[str] = set()
+    indexed: list[str] = []
+    for row in rows:
+        if len(row) != 5:
+            raise BackupError("That file is not a backup made by this app.")
+        kind, name, tbl_name, rootpage, sql = row
+        if not (isinstance(kind, str) and isinstance(name, str) and isinstance(tbl_name, str) and isinstance(rootpage, int)):
+            raise BackupError("That file is not a backup made by this app.")
+        if sql is not None:
+            if not isinstance(sql, str) or len(sql) > _MAX_SCHEMA_SQL or "\x00" in sql or ";" in sql:
+                raise BackupError("That file is not a backup made by this app (its schema holds something this app does not write).")
+        if kind == "table":
+            if sql is None or not sql.startswith(_TABLE_PREFIX):
+                if sql is not None and _VIRTUAL_WORD.search(sql):
+                    raise BackupError("That file is not a backup made by this app (it declares a virtual table).")
+                raise BackupError("That file is not a backup made by this app (its schema holds something this app does not write).")
+            if _VIRTUAL_WORD.search(sql):
+                raise BackupError("That file is not a backup made by this app (it declares a virtual table).")
+            if rootpage <= 0 or name != tbl_name or name in tables:
+                raise BackupError("That file is not a backup made by this app (its schema is inconsistent).")
+            if name.lower().startswith("sqlite_") and name.lower() not in _INTERNAL_TABLES:
+                raise BackupError("That file is not a backup made by this app (its schema is inconsistent).")
+            tables.add(name)
+        elif kind == "index":
+            if rootpage <= 0:
+                raise BackupError("That file is not a backup made by this app (its schema is inconsistent).")
+            if sql is None:
+                if not name.startswith("sqlite_autoindex_"):
+                    raise BackupError("That file is not a backup made by this app (its schema holds something this app does not write).")
+            elif not sql.startswith(_INDEX_PREFIXES) or _VIRTUAL_WORD.search(sql):
+                raise BackupError("That file is not a backup made by this app (its schema holds something this app does not write).")
+            indexed.append(tbl_name)
+        else:                                       # a view, a trigger or anything else: this app writes none
+            raise BackupError("That file is not a backup made by this app (its schema holds something this app does not write).")
+    if any(t not in tables for t in indexed):
+        raise BackupError("That file is not a backup made by this app (its schema is inconsistent).")
+    return tables
+
+
 def _check_sqlite(path: Path) -> sqlite3.Connection:
     """Open a candidate database read-only and make sure it is whole and is ours."""
     with open(path, "rb") as fh:
@@ -222,17 +283,19 @@ def _check_sqlite(path: Path) -> sqlite3.Connection:
     conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
     try:
         try:
-            # An uploaded file is untrusted input to the system SQLite library, which has unfixed FTS5 and
-            # session-changeset flaws in Debian 13 (CVE-2026-119373/119374/119379; see
-            # docs/release/finding-register.json). Our schema has no virtual table, so a file that declares
-            # one is refused BEFORE any statement that could touch it (the integrity check does), and the
-            # schema is not trusted to run functions.
+            # An uploaded file is untrusted input to the system SQLite library, which has unfixed FTS5 flaws in Debian 13
+            # (docs/release/finding-register.json). This app has no virtual table, so the stored schema is validated first, from
+            # its text alone, and anything this app did not write refuses the file BEFORE any statement that could connect a
+            # virtual table or parse an index (the integrity check does, PRAGMA table_list does too). The schema is also not
+            # trusted to run functions. While the schema is read, an authorizer lets the connection read the schema table only.
             conn.execute("PRAGMA trusted_schema=OFF")
-            virtual = conn.execute("SELECT name FROM sqlite_master WHERE sql LIKE 'CREATE VIRTUAL TABLE%' COLLATE NOCASE LIMIT 1").fetchone()
-            if virtual is not None:
-                raise BackupError("That file is not a backup made by this app (it declares a virtual table).")
+            conn.set_authorizer(_schema_only)
+            try:
+                rows = conn.execute("SELECT type, name, tbl_name, rootpage, sql FROM sqlite_master").fetchall()
+            finally:
+                conn.set_authorizer(None)
+            tables = _schema_preflight(rows)
             ok = conn.execute("PRAGMA integrity_check").fetchone()[0]
-            tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         except sqlite3.DatabaseError as exc:
             raise BackupError("That file is damaged and cannot be read.") from exc
         if ok != "ok":
@@ -243,6 +306,15 @@ def _check_sqlite(path: Path) -> sqlite3.Connection:
         conn.close()
         raise
     return conn
+
+
+def _schema_only(action, arg1, arg2, dbname, source):
+    """Authorizer for the schema read: a SELECT of the columns of sqlite_master and nothing else."""
+    if action == sqlite3.SQLITE_SELECT:
+        return sqlite3.SQLITE_OK
+    if action == sqlite3.SQLITE_READ and arg1 in ("sqlite_master", "sqlite_schema"):
+        return sqlite3.SQLITE_OK
+    return sqlite3.SQLITE_DENY
 
 
 def create_backup(kind: str = "manual") -> dict:

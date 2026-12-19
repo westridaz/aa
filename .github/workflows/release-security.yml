@@ -340,6 +340,44 @@ jobs:
           print('manifest served: version', m.get('version'), 'files', sorted((m.get('files') or {}).keys()), 'rejected', m.get('rejected'))
           assert m.get('files') and not m.get('rejected')"
           docker rm -f app >/dev/null
+      - name: SQLite in the image - version, FTS5 and what the restore guard does with a virtual table (read-only evidence, C4-R1-S1)
+        run: |
+          set -euo pipefail
+          # What the image's own libsqlite3 can do, measured in the image with networking off and nothing mounted.
+          docker run --rm --network none --entrypoint python "${{ steps.ref.outputs.image }}" -I -c "
+          import sqlite3
+          print('sqlite_version', sqlite3.sqlite_version)
+          opts = [r[0] for r in sqlite3.connect(':memory:').execute('PRAGMA compile_options')]
+          print('compile_options with FTS:', [o for o in opts if 'FTS' in o])
+          c = sqlite3.connect(':memory:')
+          try:
+              c.execute('CREATE VIRTUAL TABLE t USING fts5(body)'); print('FTS5 module: available')
+          except sqlite3.Error as e:
+              print('FTS5 module: NOT available:', e)"
+          docker run --rm --network none --entrypoint sh "${{ steps.ref.outputs.image }}" -c "dpkg-query -W -f='libsqlite3-0 \${Version}\n' libsqlite3-0"
+          # The shipped restore guard, run on the image's own code and library: a benign FTS5 table, each declaration spelling.
+          docker run --rm --network none --entrypoint python -e DATABASE_URL=sqlite:////tmp/x.db -w /app "${{ steps.ref.outputs.image }}" -c "
+          import sqlite3, tempfile, os
+          from pathlib import Path
+          from app import backup
+          spell = {'exact': 'CREATE VIRTUAL TABLE docs USING fts5(body)', 'double-space': 'CREATE  VIRTUAL TABLE docs USING fts5(body)',
+                   'tab': 'CREATE\tVIRTUAL TABLE docs USING fts5(body)', 'newline': 'CREATE\nVIRTUAL TABLE docs USING fts5(body)',
+                   'inline-comment': 'CREATE /**/VIRTUAL TABLE docs USING fts5(body)'}
+          bad = 0
+          for label, sql in spell.items():
+              d = tempfile.mkdtemp(); p = os.path.join(d, 'a.db')
+              c = sqlite3.connect(p)
+              c.execute('CREATE TABLE user(id INTEGER PRIMARY KEY)'); c.execute('CREATE TABLE server(id INTEGER PRIMARY KEY)'); c.execute('CREATE TABLE appsetting(id INTEGER PRIMARY KEY)')
+              c.execute('CREATE VIRTUAL TABLE docs USING fts5(body)'); c.execute('PRAGMA writable_schema=ON')
+              c.execute('UPDATE sqlite_master SET sql=? WHERE name=?', (sql, 'docs')); c.commit(); c.close()
+              live = sqlite3.connect('file:' + p + '?mode=ro', uri=True)
+              loads = live.execute(\"select count(*) from pragma_table_xinfo('docs')\").fetchone()[0] > 0; live.close()
+              try:
+                  backup._check_sqlite(Path(p)); verdict = 'ACCEPTED'; bad += 1
+              except backup.BackupError as e:
+                  verdict = 'refused: ' + str(e)
+              print(label, '| library loads it as a live virtual table:', loads, '|', verdict)
+          assert bad == 0, 'a virtual-table spelling was accepted'"
       - name: the image carries no private keys or credentials files
         run: |
           set -euo pipefail
