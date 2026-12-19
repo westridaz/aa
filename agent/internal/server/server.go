@@ -29,6 +29,7 @@ import (
 	"adguard-admin/agent/internal/roles/adguard"
 	"adguard-admin/agent/internal/roles/dnsdist"
 	"adguard-admin/agent/internal/roles/keepalived"
+	"adguard-admin/agent/internal/roles/unbound"
 	"adguard-admin/agent/internal/selfupdate"
 	"adguard-admin/agent/internal/services"
 	"adguard-admin/agent/internal/sysinfo"
@@ -77,6 +78,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/unbound/adopt/apply", s.adoptAction("apply"))
 	mux.HandleFunc("POST /v1/unbound/adopt/rollback", s.adoptAction("rollback"))
 	mux.HandleFunc("POST /v1/unbound/adopt/release", s.adoptAction("release"))
+	mux.HandleFunc("GET /v1/unbound/upstream-proof", s.unboundUpstreamProof)
 	mux.HandleFunc("GET /v1/unbound/config", s.cfgView)
 	mux.HandleFunc("POST /v1/unbound/config/preview", s.cfgPreview)
 	mux.HandleFunc("POST /v1/unbound/config/apply", s.cfgApply)
@@ -706,6 +708,40 @@ func (s *Server) unboundDiscovery(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, 200, run(r.Context()))
+}
+
+// unboundUpstreamProof is the fresh, read-only proof asked for before AdGuard Home is pointed at the managed Unbound (R6.3 C5-R1). No input:
+// the request carries no path, command or option. One Unbound action runs at a time on the host; a second request is refused, never queued.
+func (s *Server) unboundUpstreamProof(w http.ResponseWriter, r *http.Request) {
+	if r.URL.RawQuery != "" {
+		writeErr(w, http.StatusBadRequest, errors.New("this endpoint takes no parameters"))
+		return
+	}
+	if !s.unboundMu.TryLock() {
+		writeErr(w, http.StatusTooManyRequests, errors.New("another Unbound action is already running"))
+		return
+	}
+	defer s.unboundMu.Unlock()
+	role, _ := s.Manager.Role("unbound")
+	ur, _ := role.(*unbound.Role)
+	spec, _ := s.Manager.Spec("unbound").(*unbound.Spec)
+	if ur == nil || spec == nil {
+		writeErr(w, http.StatusConflict, unbound.ErrNotInstalled)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+	defer cancel()
+	probe, err := ur.Probe(ctx, spec)
+	switch {
+	case errors.Is(err, unbound.ErrNotInstalled):
+		writeErr(w, http.StatusConflict, err)
+		return
+	case err != nil:
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	zones := unbounddisc.Zones(ctx, unbounddisc.Env{Run: unbounddisc.Checked{Inner: s.Host.R}, Arch: runtime.GOARCH})
+	writeJSON(w, 200, map[string]any{"checked_at": time.Now().UTC().Format(time.RFC3339), "verification": probe.Report, "listeners": probe.Listeners, "zones": zones})
 }
 
 // adoptEnv is the adoption environment of this agent.

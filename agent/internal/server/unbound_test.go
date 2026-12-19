@@ -219,3 +219,48 @@ func TestAdoptActionsShareTheOneAtATimeLockWithDiscovery(t *testing.T) {
 	close(release)
 	<-done
 }
+
+// ---- R6.3 C5-R1: the upstream proof -------------------------------------------------------------------------------------- //
+
+func proofStatus(t *testing.T, f *fixture, path string) int {
+	t.Helper()
+	r, err := f.good(t).Get(f.srv.URL + path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Body.Close()
+	return r.StatusCode
+}
+
+func TestUpstreamProofIsReadOnlyTakesNoInputAndNeedsAManagedUnbound(t *testing.T) {
+	f := newFixture(t, nil)
+	if c := proofStatus(t, f, "/v1/unbound/upstream-proof?path=/etc/shadow"); c != http.StatusBadRequest {
+		t.Fatalf("a query string was accepted: %d", c)
+	}
+	if c := proofStatus(t, f, "/v1/unbound/upstream-proof"); c != http.StatusConflict {
+		t.Fatalf("without a managed Unbound: %d", c)
+	}
+	if anon, err := (&http.Client{}).Get(f.srv.URL + "/v1/unbound/upstream-proof"); err == nil && anon.StatusCode == 200 {
+		t.Fatal("an anonymous client was answered")
+	}
+	for _, m := range []string{http.MethodPost, http.MethodPut, http.MethodDelete} {
+		req, _ := http.NewRequest(m, f.srv.URL+"/v1/unbound/upstream-proof", strings.NewReader("{}"))
+		r, err := f.good(t).Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Body.Close()
+		if r.StatusCode != http.StatusMethodNotAllowed && r.StatusCode != http.StatusNotFound {
+			t.Fatalf("%s answered %d", m, r.StatusCode)
+		}
+	}
+}
+
+func TestUpstreamProofIsRefusedWhileAnotherUnboundActionRuns(t *testing.T) {
+	f := newFixture(t, nil)
+	f.server.unboundMu.Lock()
+	defer f.server.unboundMu.Unlock()
+	if c := proofStatus(t, f, "/v1/unbound/upstream-proof"); c != http.StatusTooManyRequests {
+		t.Fatalf("%d", c)
+	}
+}

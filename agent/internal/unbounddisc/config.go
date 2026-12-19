@@ -22,7 +22,11 @@ const (
 
 // readConfig follows the include graph from the main file (bounded, inside /etc/unbound only), hashes the configuration files it
 // finds, validates the whole with unbound-checkconf and reads the allow-listed effective options. No file content is kept.
-func readConfig(ctx context.Context, env Env) Config {
+func readConfig(ctx context.Context, env Env) Config { return readConfigWith(ctx, env, nil, false) }
+
+// readConfigWith is readConfig with two additions used only by the upstream proof (R6.3 C5-R1): onText receives the text of every file
+// that was read (never a file with key material), and light skips the per-option effective-value queries. Both leave discovery as it was.
+func readConfigWith(ctx context.Context, env Env, onText func(path string, raw []byte), light bool) Config {
 	c := Config{Files: []File{}, Effective: map[string][]string{}, Validation: Validation{Errors: []string{}}, IncludeIssues: []string{}}
 	seen := map[string]bool{}
 	var walk func(path, kind string, depth int)
@@ -91,6 +95,9 @@ func readConfig(ctx context.Context, env Env) Config {
 		}
 		sum := sha256.Sum256(raw)
 		f.SHA256 = hex.EncodeToString(sum[:])
+		if onText != nil {
+			onText(path, raw)
+		}
 		c.Files = append(c.Files, f)
 		if depth >= maxIncludeDeep {
 			issue(path + ": include depth limit reached")
@@ -149,6 +156,9 @@ func readConfig(ctx context.Context, env Env) Config {
 		}
 	}
 	for _, opt := range Options {
+		if light {
+			break
+		}
 		if ctx.Err() != nil {
 			break
 		}

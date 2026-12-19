@@ -834,3 +834,68 @@ func TestContainerEvidenceCannotMakeAPlatformManaged(t *testing.T) {
 	}
 	t.Fatal("a container-tier row must still be refused")
 }
+
+// ---- R6.3 C5-R1: the fresh proof ------------------------------------------------------------------------------------- //
+
+func TestProbeRunsTheVerificationNowWithTheNetworkChecksAndChangesNothing(t *testing.T) {
+	withMatrix(t, supported())
+	h, r, s := newRole(t)
+	if _, err := converge(t, r, s); err != nil {
+		t.Fatal(err)
+	}
+	before := len(h.calls)
+	pr, err := r.Probe(context.Background(), s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !pr.Report.Ready || !pr.Report.DNS {
+		t.Fatalf("report: %+v", pr.Report)
+	}
+	for _, id := range []string{"config_valid", "sockets_expected", "resolution", "dnssec_valid", "dnssec_bogus"} {
+		if c, ok := pr.Report.Get(id); !ok || c.Status != Passed {
+			t.Errorf("%s: %+v", id, c)
+		}
+	}
+	if len(pr.Listeners) == 0 {
+		t.Fatal("no listeners reported")
+	}
+	for _, c := range h.calls[before:] {
+		for _, bad := range []string{"install", "restart", "reload", "-q update", "configure", "unpack"} {
+			if strings.Contains(c, bad) {
+				t.Fatalf("the probe ran %q", c)
+			}
+		}
+	}
+}
+
+func TestProbeRefusesWithoutAReadyManagedInstallation(t *testing.T) {
+	withMatrix(t, supported())
+	_, r, s := newRole(t)
+	if _, err := r.Probe(context.Background(), s); !errors.Is(err, ErrNotInstalled) {
+		t.Fatalf("no installation: %v", err)
+	}
+	if _, err := r.Probe(context.Background(), nil); !errors.Is(err, ErrNotInstalled) {
+		t.Fatalf("no spec: %v", err)
+	}
+}
+
+func TestProbeSeesAFailureThatAppearedAfterTheLastCachedReport(t *testing.T) {
+	withMatrix(t, supported())
+	h, r, s := newRole(t)
+	if _, err := converge(t, r, s); err != nil {
+		t.Fatal(err)
+	}
+	h.mu.Lock()
+	h.active = false
+	h.mu.Unlock()
+	pr, err := r.Probe(context.Background(), s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pr.Report.Ready {
+		t.Fatal("a stopped unbound was reported ready")
+	}
+	if c, _ := pr.Report.Get("process_running"); c.Status != Failed {
+		t.Fatalf("process_running: %+v", c)
+	}
+}

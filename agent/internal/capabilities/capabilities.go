@@ -62,11 +62,16 @@ const (
 	// document, previews, asynchronous approved changes and operation records under /v1/unbound/config. It never acts on its own and
 	// refuses anything that is not an agent-owned file, so it is always present and always listed.
 	ResolverUnboundConfigV1 = "resolver.unbound.config.v1"
+
+	// ResolverUnboundUpstreamProofV1 is the fresh, read-only proof asked for before AdGuard Home is pointed at a managed Unbound (R6.3 C5-R1):
+	// GET /v1/unbound/upstream-proof. It runs the installation's verification now (configuration, sockets, recursive resolution, DNSSEC)
+	// and lists every forward-zone and stub-zone of the configuration files. It changes nothing and takes no input.
+	ResolverUnboundUpstreamProofV1 = "resolver.unbound.upstream_proof.v1"
 )
 
 func init() {
 	RegisterDynamic(func() []string {
-		return []string{AdminAccessV1, AdminAccessV2, DoHProbeIdentityV1, ResolverUnboundDiscoveryV1, ResolverUnboundInstallV1, ResolverUnboundAdoptV1, ResolverUnboundConfigV1}
+		return []string{AdminAccessV1, AdminAccessV2, DoHProbeIdentityV1, ResolverUnboundDiscoveryV1, ResolverUnboundInstallV1, ResolverUnboundAdoptV1, ResolverUnboundConfigV1, ResolverUnboundUpstreamProofV1}
 	})
 }
 
@@ -94,7 +99,7 @@ func Has(name string) bool { return supported[name] }
 // whether an upgrade is needed; it is NOT what makes a spec acceptable (that is
 // Effective) and it never activates anything (R6.3).
 func Artifact() []string {
-	out := []string{IPVSServicesV1, IPVSDoTProbeV1, IPVSDoHV1, IPVSDoQV1, AdminAccessV1, ResolverUnboundDiscoveryV1, ResolverUnboundInstallV1, ResolverUnboundAdoptV1, ResolverUnboundConfigV1}
+	out := []string{IPVSServicesV1, IPVSDoTProbeV1, IPVSDoHV1, IPVSDoQV1, AdminAccessV1, ResolverUnboundDiscoveryV1, ResolverUnboundInstallV1, ResolverUnboundAdoptV1, ResolverUnboundConfigV1, ResolverUnboundUpstreamProofV1}
 	sort.Strings(out)
 	return out
 }
