@@ -1,93 +1,100 @@
 # R6.3 C5: AdGuard Home upstream integration
 
-Status: implemented on the manager only. Qualified by the automated suites and CI (section 9). **Not** accepted live against a real AdGuard Home and a real Unbound; that step has not been run.
+Status: implemented (manager and a read-only agent endpoint), corrected once in C5-R1. Qualified by the automated suites and CI (section 10). **Not** accepted live against a real AdGuard Home, a real agent and a real Unbound; the plan for that single focused run is `live-test/c5-upstream/ACCEPTANCE-PLAN.md`, and it has not been executed.
 
 ## 1. Scope (from the approved roadmap)
 
-C5 is "Upstream integration (AdGuard Home to Unbound)" in `r63-consolidated-roadmap.md`. There is no separate C5 acceptance-criteria document. The scope comes from `r63-managed-unbound-proposal.md` sections 9, 15 and 19, and the acceptance criteria below are **derived** from them; they are not a pre-approved checklist.
-
-Derived criteria:
+C5 is "Upstream integration (AdGuard Home to Unbound)" in `r63-consolidated-roadmap.md`. There is no separate C5 acceptance-criteria document. The scope comes from `r63-managed-unbound-proposal.md` sections 9, 15 and 19, and the criteria below are **derived** from them; they are not a pre-approved checklist.
 
 | # | Criterion | Where met |
 |---|---|---|
-| 1 | Mode `off` (default), `add`, `replace`; nothing changes unless the operator asks | `unbound_upstream.py`; tests "default is off", "view writes nothing" |
-| 2 | `add` appends `127.0.0.1:PORT` (and `[::1]:PORT` only where seen) after a preview | tests "add appends one tagged entry", "ipv6 only where seen" |
-| 3 | `replace` only with an explicit confirmation, shows full before/after, records the previous list | tests "replace needs confirmation", "replace then restore" |
-| 4 | The managed entry is identifiable and removed exactly; operator entries are never edited or taken over | tests "operator entry equal to the target is not taken over", "restore removes only our entry" |
-| 5 | Withdrawal restores the previous list and keeps later operator edits | tests "restore keeps edits ..." (after add and after replace) |
-| 6 | Configure the upstream only after Unbound is verified ready; re-proved at apply | tests "unverified managed Unbound is never ready", "readiness is proved again at apply time" |
-| 7 | If Unbound later fails, report it; never change AdGuard's upstreams silently; failover is not implied | test "when Unbound fails later ... changes nothing" |
-| 8 | Configuration validity, process, DNS resolution and DNSSEC reported separately | view `readiness`, UI rows |
-| 9 | AdGuard to Unbound to AdGuard loops detected | section 4 (partial, see limits) |
-| 10 | Loopback only; plain DNS on 5335 does not depend on C6 | targets are loopback plain UDP and TCP only |
-| 11 | TEST-DNS adoption stays `off` unless the operator chooses | default `off`; nothing runs automatically |
+| 1 | Mode `off` (default), `add`, `replace`; nothing changes unless the operator asks | `unbound_upstream.py` |
+| 2 | `add` appends `127.0.0.1:PORT` (and `[::1]:PORT` only where the host lists that socket) after a preview | preview, `evaluate_proof` |
+| 3 | `replace` only with an explicit confirmation, shows full before/after, records the previous list | preview body, `previous_after` |
+| 4 | The managed entry is identifiable and removed exactly; operator entries are never edited or taken over | clash refusal, `_build_restore` |
+| 5 | Withdrawal restores the previous list and keeps later operator edits, across add, replace and restore | `_build_restore`, `previous_after` |
+| 6 | Configure the upstream only after Unbound is proved ready, proved again at apply | `fetch_proof`, `evaluate_proof` (section 3) |
+| 7 | If Unbound later fails, report it; never change AdGuard's upstreams silently; failover is not implied | `view` observations |
+| 8 | Configuration validity, process, DNS resolution and DNSSEC reported separately and never merged | the agent's per-check report, judged check by check |
+| 9 | AdGuard to Unbound to AdGuard loops detected | forward-zone evidence (section 4) |
+| 10 | Loopback only; plain DNS on 5335 does not depend on C6 | targets are loopback; no certificate is involved |
+| 11 | TEST-DNS adoption stays `off` unless the operator chooses | default `off`; a non-managed Unbound is refused outright |
 
 ## 2. Design
 
-- State lives in a new nullable `UnboundConfig.upstream` JSON column (added to older databases by the existing migration dict). Nothing is stored until a preview is requested.
+- State lives in the nullable `UnboundConfig.upstream` JSON column. Nothing is stored until a preview is requested.
 - Routes under `/api/servers/{id}/unbound/upstream`: `GET`, `POST /preview`, `POST /preview/cancel`, `POST /apply`. Writes are admin-only and audited (`unbound.upstream.*`). Refusals map to HTTP 409.
-- A preview is hash-bound (sha256 of the canonical request, AdGuard's list at that moment, entries, confirmations). Apply needs that hash, a preview under 30 minutes old, readiness proved again now, and AdGuard's list unchanged since the preview.
-- Before writing, AdGuard Home is asked to test the new upstream (`/control/test_upstream_dns`); anything but "OK" refuses with no write. The write sends only `upstream_dns`. The list is read back; on a mismatch the previous list is written back and the failure reported.
-- Refused outright: load balancers, disabled servers, servers where the manager already owns the whole upstream list (`manage_upstreams`; a sync would overwrite the change), servers with no usable Unbound.
-- No agent change. The agent tree and `release/AGENT_COMMIT` are untouched, so no agent requalification applies.
-- UI: a card on the Resolver tab, Management section (`UnboundUpstream.vue`), with readiness facts shown separately, the current AdGuard list, the preview as before/after, the two acknowledgements, apply, discard and history. English and Dutch.
+- A preview is hash-bound (sha256 of the canonical request, AdGuard's list at that moment, the entries, the confirmation, the previous list that a later restore would use, and the SHA-256 of the Unbound configuration the proof was made from).
+- The whole document is changed only by **compare-and-set** on the row's `updated_at`. Preview, cancel and apply that race cannot both win; the loser changes nothing.
+- An apply first takes the preview (the claim also records the operation), so a cancel or a second apply that arrives later finds nothing to act on.
+- Refused outright: load balancers, disabled servers, servers where the manager already owns the upstream list (`manage_upstreams`), servers with no Unbound, **an Unbound the manager did not install** (it cannot be proved fresh from the host), and an agent that does not list `resolver.unbound.upstream_proof.v1`.
+- No change is ever made on a cached report. The page shows the host's last report for orientation only.
 
-## 3. Readiness gate
+## 3. Readiness is proved fresh (C5-R1 finding 1)
 
-- Managed (C2-installed) Unbound: install phase `ready`, and a verification that is fresh (at most 300 s), `ready`, `dns_checked` and not unsafe.
-- Non-managed Unbound: all five discovery checks must be `pass` and fresh. Discovery sends no DNS queries, so `dns_resolution` and `dnssec_validation` are always `not_checked`. **In practice, adopted, observed and discovered-unmanaged hosts are refused**, with the reason shown. C5 effectively supports managed Unbound. This is a deliberate fail-closed result, not a bug.
+The previous version judged a cached report. It now asks the host, at preview and again at apply, through a new read-only agent endpoint `GET /v1/unbound/upstream-proof` (capability `resolver.unbound.upstream_proof.v1`; no input, no query string, one Unbound action at a time, 429 otherwise, 409 when there is no ready managed installation). The agent runs the installation's own `Verify` with the network checks **on, now**: package, `unbound-checkconf` validity, the service state, the sockets actually bound (`ss`), no port 53, no non-loopback listener, trust anchor, a real recursive answer, a DNSSEC-signed name that must validate and a bogus name that must fail. It also lists Unbound's actual listeners.
 
-## 4. Limits stated plainly
+The manager requires, by name, that `config_valid`, `process_running`, `sockets_expected`, `no_port53`, `no_external_listener`, `trust_anchor`, `resolution`, `dnssec_valid` and `dnssec_bogus` all `passed`, that no other non-advisory check failed, that `ready` and `dns_checked` are true, that nothing is reported unsafe, that the proof's clock is within five minutes of the manager's, and that the chosen port is a **tcp and udp socket on 127.0.0.1** (and `[::1]` if asked) in the sockets list the host just reported. A missing, malformed or failing answer refuses; there is no fallback to a cached report. At apply the proof must also describe the **same configuration** (its SHA-256) as the preview, or the apply is Stale.
 
-- **Loops are only partly detectable.** The manager sees AdGuard's own listener and any visible `forward*` keys in Unbound's effective configuration, and refuses on either. It cannot see Unbound's forward-zones. The operator must therefore confirm that Unbound does not forward back to AdGuard Home; that confirmation is part of the hashed preview. It is an attestation, not a proof.
-- **No failover.** If Unbound fails after integration, the view reports it; nothing is changed. A DNS outage in that state is possible and is the operator's to resolve (restore, or fix Unbound).
-- Per-domain rules in AdGuard's list are plain strings to the manager; `replace` removes them (with a warning) and `restore` returns them.
-- AdGuard's own upstream test proves that AdGuard Home could resolve through the entry at that moment. It does not prove DNSSEC validation through that path.
-- Bootstrap, private-upstream and other AdGuard DNS settings are never read for change and never written.
+## 4. Loop prevention rests on evidence (C5-R1 finding 2)
 
-## 5. Tests
+The previous version could not see Unbound's forward-zones and relied on an operator acknowledgement. That acknowledgement is **removed**. The same agent endpoint reads every file of Unbound's include graph (bounded, inside `/etc/unbound`, no key material) with discovery's existing reader and lists each `forward-zone` and `stub-zone` with its addresses and host names, and counts `auth-zone` and `view` clauses. The manager refuses when:
 
-`backend/tests/test_c5_unbound_upstream.py`: 40 tests with a fake AdGuard Home (in memory, recording every write) against the real module, routes and database. Mutation check performed locally: with the apply-time readiness re-check and the list-changed-since-preview check disabled, exactly the two tests that target them fail; the code was then restored.
+- the evidence is not complete (a file listed but not read, an include that was not followed or does not exist, a relative include, a file too large or with key material, an invalid configuration, no answer);
+- a zone target is **a host name** (where it leads cannot be proved) or an address that cannot be read;
+- a target is loopback or unspecified on AdGuard Home's own DNS port, or equals the (address, DNS port) of **any server of the fleet** (the host of its URL or its agent address);
+- the configuration uses `view:` clauses.
 
-Modified historical assertion (disclosed): `test_no_route_can_change_unbound_configuration` in `test_c1_unbound.py` asserts an exact route set. The four C5 routes were added to that set, as was done for C2, C3, C4 and C4-R1, with a comment. The assertion remains an exact-set check.
+A forward to an ordinary resolver is allowed and shown in the preview (kind, zone, targets, verdict).
 
-Frontend: 2 new unit tests (88 to 90) for the pure helpers.
+Limits that remain, stated plainly: a target that reaches an AdGuard Home through an address the manager does not know (a VIP, NAT, a name behind DNS, another site) is not recognised; `auth-zone` clauses are counted but not interpreted; the files are read once per proof, so a configuration changed in the seconds between the proof and the write is covered only by the configuration hash comparison at apply, not by anything at the moment of the write.
 
-## 6. What C5 does not prove
+## 5. Operation record and failure handling (C5-R1 findings 3 and 4)
 
-- No real AdGuard Home was driven. `test_upstream_dns`'s response format and `set_dns_config` behaviour against a real AdGuard Home are assumptions taken from the existing client and AdGuard's API, not observed here.
-- No real Unbound was queried through AdGuard Home.
-- No browser e2e covers the new card; it is verified by unit tests of its helpers and a production build only (section 9 states the e2e baseline result).
+Before AdGuard Home is touched, the apply commits an operation record (`started`) that holds the id, action, before and after lists and entries. Immediately before the write it commits `writing`. The write is sent **once**.
+
+- A timeout, a lost answer or any error from the write makes the operation `ambiguous` and the manager **reads** AdGuard Home: the list equal to the intended one is `applied`; equal to the previous one is `failed` (the write did not take effect); anything else is `diverged` and is left as it is. Nothing is sent again.
+- If AdGuard Home cannot be read, the operation stays open, new changes wait, and the periodic pass after each agent reconcile (and every view, preview and apply) settles it by reading. A manager restart in the middle is the same case; an operation younger than 120 s is treated as possibly still running and is not touched.
+- The read-back is classified the same way. **There is no automatic rollback**: the previous list is never written back over whatever is there now. A list that keeps our entries but is not exactly the intended list is `applied_unverified` and shown as such.
+- The list is read again immediately before the write; a change since the preview is Stale. AdGuard Home has no compare-and-set API, so an edit that lands in the few milliseconds between that read and the write, or between the write and the read-back, cannot be prevented or detected beforehand; the read-back shows it afterwards.
+- AdGuard Home must answer `OK` **by name for every endpoint that is added** (a missing key, an empty answer, a non-object or any other value refuses); `upstream_dns_file` makes every action, including a restore, refuse because the list would not be the one AdGuard Home uses.
+
+## 6. Withdrawal and edits (C5-R1 finding 5)
+
+A restore needs neither a ready Unbound nor an Unbound nor an enabled server and never asks the host. It is refused only when the manager now owns the whole upstream list (`manage_upstreams`), because the next sync would replace it. It keeps edits made since: after an add the operator's later entries stay; after a replace the removed entries come back around whatever was added since; edits made between an add and a later replace are folded into the kept list, so a restore after that returns them too. When the operator already removed our entry, a restore only clears the record and writes nothing.
+
+## 7. The agent change
+
+`agent/` changed, so the agent tree changed: implementation commit `170cc688aec2200f494bb1888de9f80bf985300f`, stamped by `release/AGENT_COMMIT` in `efdff25`. Added: `roles/unbound/probe.go` (`Role.Probe`), `unbounddisc/zones.go` (`Zones`; discovery's reader gains an optional file callback and a `light` mode, discovery's own output is unchanged), the route, the capability constant and listing. Modified historical assertion: `server_test.go` lists nine capabilities instead of eight. The agent endpoint takes the Unbound lock, so it cannot run beside a configuration change.
+
+## 8. Tests
+
+- Backend `tests/test_c5_unbound_upstream.py`: 90 test events (the module was rewritten; see the accounting in section 10).
+- Agent: 7 zone-parser tests (clauses, comments, `#name` inside a value, every "not read" cause making evidence incomplete, invalid configuration, hash change with no write), 3 probe tests (fresh run with network checks and no mutating command, refusal without an installation, sees a failure newer than the last cached report), 2 route tests.
+- Frontend unit: helpers for modes, request, action gating and operation states.
+- Browser e2e `unbound-upstream.e2e.mjs`: 16 tests against a synthetic AdGuard Home and a synthetic mutual-TLS agent signed by the manager's own CA (so the manager really calls them): permissions (a viewer has no control and the API answers 403), preview, confirmation, cancel, apply, restore, five preview refusals, an approval-time refusal, a failing upstream test, a lost answer that landed, a write that did not land, an unsettled outcome that blocks changes and is settled by a later read, Unbound failing then withdrawal, an operator edit kept, the two refusals without a form, language and phone width in both themes.
+- Mutation checks performed locally: with the apply-time configuration-hash comparison, the pre-write re-read, the `writing` record, the completeness requirement and the own-listener rule each disabled in turn, exactly the tests aimed at them failed; the code was restored after each.
+
+Modified historical assertions (disclosed): `test_no_route_can_change_unbound_configuration` (C1) lists the four C5 routes (unchanged since C5); agent `server_test.go` capability list (C5-R1).
+
+## 9. What C5 does not prove
+
+- No real AdGuard Home was driven; `test_upstream_dns` and `dns_config` behaviour, and whether a real AdGuard Home normalises or reorders a written list, are assumptions until the live run.
+- No real agent served the proof and no real Unbound was queried. The Go tests use scripted hosts. In particular `unbound-checkconf` and the real `ss` output were not exercised by the new endpoint.
+- The browser test uses synthetic hosts; its screenshots are labelled synthetic.
+- The comment rule of the zone parser (a `#` starts a comment only at the start of a word) follows the documented `forward-addr` syntax and the discovery reader, and has not been checked against Unbound's lexer here.
 - Nothing was run on TEST-DNS, TEST-LB, TEST-UNBOUND, CLEAN-DNS, CLEAN-LB or NPMplus.
 
-## 7. Evidence retained from C4 (unchanged)
+## 10. Qualification
 
-- C4-R1-S1 candidate `9d7be7e8f612a51c57684079abf8b3c4f95f7a2c`, image `ghcr.io/westridaz/aa@sha256:beee9a1bce9eca56765fb4523c9f9a6fb61fee0894cf5c844ac4a6a2682eb24f`.
-- B1: 14 of 14 reconcile jobs (C3 run `50501954238`, C2 run `50501955961`), 2,828 live assertions, separate from the 2,524 regression events.
-- KMS Part A (operator-reported): 12/12 isolation, 22/22 backup acceptance, all five virtual-table spellings refused, checksum mismatch refused, wrong Fernet key refused, virtual-table refusal before the Fernet check, marker and safety-copy count preserved.
-- **The successful KMS Part A acceptance used the ChatGPT-corrected Part A operator bundle, not the original operator scripts committed under `docs/design/live-test/c4-r1-s1-test/`.**
-- Deferred B2: real-agent evidence is missing for findings 2, 6 (cancel), 7, 8 and 9; findings 3 and 4 were never viewed on a real screen; only the `none`-mode Compose file ran on KMS. No further C4 testing cycle was run for C5.
+See section 11 for the run records. Accounting of the regression events: the previous checkpoint's 2,566 events were backend 1,450, unit 90, browser e2e 113, Go 882 and 31 acceptance self-tests. Of the backend 1,450, 1,410 are not C5 tests and all still pass. The 40 events of the first C5 test module were **replaced** by the 90 of the rewritten module because their premises changed (an operator acknowledgement, readiness from a cached or discovery report, the acceptance of a non-managed Unbound, rolling back by writing the previous list over AdGuard Home); the intents that survive are covered under new names. The 2 unit tests of C5 were replaced by 4. The 113 browser tests all still pass. Totals are in section 11.
 
-## 8. Security and release status (unchanged)
+## 11. Retained evidence, security status
 
-All ten production blockers remain open. `docs/release/finding-register.json` is not modified; the 49 TEST-only acceptances stand; CVE-2026-91094 and CVE-2026-119586 still expire 2027-01-15; CVE-2026-154739 and CVE-2026-154740 are unreviewed, not accepted, not waived; the release-security gate still fails. Production stays blocked; nothing is merged to `main`, deployed or activated. C6 to C8 are not started.
+- C4-R1-S1 candidate `9d7be7e8f612a51c57684079abf8b3c4f95f7a2c`, image `ghcr.io/westridaz/aa@sha256:beee9a1bce9eca56765fb4523c9f9a6fb61fee0894cf5c844ac4a6a2682eb24f`; B1: 14 of 14 reconcile jobs (C3 run `50501954238`, C2 run `50501955961`), 2,828 live assertions; KMS Part A (operator-reported) 12/12 isolation and 22/22 backup acceptance. **The successful KMS Part A acceptance used the ChatGPT-corrected Part A operator bundle, not the original operator scripts committed under `docs/design/live-test/c4-r1-s1-test/`.** Deferred B2 gaps are unchanged. No further C4 testing cycle was run.
+- First C5 checkpoint: head `655b05feb55040882fcda1b073c53fb8146c46a1`, CI run `50507606103` 8 of 8, image run `50507606142`, release-security run `50507606092` failed on CVE-2026-154739 and CVE-2026-154740 as expected. Documentation commit `73f38c6186eb64b23cd3bb29fae4f6551ce9f56b`.
+- All ten production blockers remain open. `docs/release/finding-register.json` is not modified. The 49 TEST-only acceptances stand; CVE-2026-91094 and CVE-2026-119586 still expire 2027-01-15; CVE-2026-154739 and CVE-2026-154740 are unreviewed, not accepted, not waived; the release-security gate fails. Production stays blocked; nothing is merged to `main`, deployed or activated. C6 to C8 are not started.
 
-## 9. Qualification results
+### C5-R1 run records
 
-Implementation commits on `aa` branch `testing/c5-upstream`: `028ecef` (backend), `c2e9b0e` (frontend), `655b05feb55040882fcda1b073c53fb8146c46a1` (documentation; the head CI ran on). Parent: `701248275f507dc443fe5fe76081838e6d5c5bc4`.
-
-Local before push: backend 1,450 passed, ruff clean, unit 90, browser e2e 113 of 113 (run against this worktree's build).
-
-| Run | Workflow | Result |
-|---|---|---|
-| `50507606103` | CI | success, 8 of 8 jobs (frontend build, agent build amd64/arm64/arm, backend tests, real AdGuard Home integration, browser e2e, agent tests) |
-| `50507606142` | Build and publish image | success; image `ghcr.io/westridaz/aa@sha256:a972d9e92cce0277afeb2dea24a6b93b39ab17165892c4d3568893a61782e893` |
-| `50507606092` | Release security assessment | **failure, as expected**: FIXABLE 0, UNREVIEWED 2 (CVE-2026-154739, CVE-2026-154740, libsqlite3-0 3.46.1-7+deb13u2, no fix), RELEASE BLOCKERS 0 |
-
-Counts read from the CI logs: backend 1,450 passed, unit 90, browser e2e 113, Go 882 (`--- PASS` lines in the agent tests job, 0 `--- FAIL`). The "real AdGuard Home integration" CI job is an existing job; it was not extended for C5, so the upstream flow has not run against a real AdGuard Home there either.
-
-Regression accounting: the 2,524 baseline events (1,410 backend, 882 Go, 88 unit, 113 e2e, 31 self-tests) all still pass; the 31 self-tests were not re-counted in this run's logs. Added by C5: 40 backend and 2 unit tests, so 1,450 backend and 90 unit. The earlier 2,505-plus-19 reconciliation is unchanged.
-
-The C2 and C3 live reconcile workflows were not re-dispatched: C5 changes no agent code, no installation, adoption or configuration path.
-
-Release-security is not green, the register is unchanged, and no gate was bypassed.
+Filled in from the run logs after the push; see the commit that records them.
