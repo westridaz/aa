@@ -299,7 +299,10 @@ def test_no_route_can_change_unbound_configuration(client, admin_headers, host):
                # R6.3 C4 (modified historical assertion): the managed configuration. Previewed, approved against a hash and revision, run by the
                # agent and watched with GET requests; no route restarts Unbound, edits an operator file or accepts a path or command. See
                # tests/test_c4_unbound_config.py.
-               ("GET", "/config"), ("POST", "/config/refresh"), ("POST", "/config/preview"), ("POST", "/config/apply"), ("GET", "/config/operations/{op_id}")}
+               ("GET", "/config"), ("POST", "/config/refresh"), ("POST", "/config/preview"), ("POST", "/config/apply"), ("GET", "/config/operations/{op_id}"),
+               # R6.3 C4-R1 (modified historical assertion): withdraws a stored, not yet approved preview by its hash. Authenticated, manager-only,
+               # audited; it changes nothing on the host and accepts no path or command. See tests/test_c4_unbound_config.py.
+               ("POST", "/config/preview/cancel")}
     from app.main import app
     routes = {(m, r.path.removeprefix("/api/servers/{server_id}/unbound")) for r in app.routes if getattr(r, "path", "").startswith("/api/servers/{server_id}/unbound") for m in r.methods}
     assert routes == allowed
