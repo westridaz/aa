@@ -369,6 +369,10 @@ test('C4-R1: rollback preview gives a highlighted diff and cancel makes no mutat
     await page.getByTestId('cf-cancel-rollback').click()
     await page.getByTestId('cf-rollback-card').waitFor({ state: 'detached' })
     assert.equal(mutations, 0)
+    await page.reload()
+    await page.getByTestId('cf-hist').waitFor()
+    assert.equal(await page.getByTestId('cf-rollback-card').count(), 0, 'cancelled preview must stay cancelled after reload')
+    assert.equal((await api('GET', `/servers/${id}/unbound/config`)).json.preview, null)
     assert.deepEqual(errors, [])
   } finally { await ctx.close() }
 })

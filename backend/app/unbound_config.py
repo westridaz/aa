@@ -349,6 +349,23 @@ async def preview(session: Session, server: Server, req: dict, actor: str) -> di
     return view(session, server)
 
 
+def cancel_preview(session: Session, server: Server, preview_hash: str, actor: str) -> dict:
+    """Discard the exact unapproved preview on the manager. Never contact the agent."""
+    cfg = unbound.get_config(session, server.id)
+    if cfg is None:
+        raise Invalid("There is no preview to cancel.")
+    state = _state(cfg)
+    stored = state.get("preview")
+    if not stored:
+        raise Invalid("There is no preview to cancel.")
+    if not preview_hash or stored["response"]["preview_hash"] != preview_hash:
+        raise Stale("The preview changed; review the current preview before cancelling.")
+    state.pop("preview")
+    _note(state, "preview_cancel", "ok", actor, stored["request"]["kind"])
+    _save(session, cfg, state)
+    return view(session, server)
+
+
 def _merge(op: dict, rec: dict) -> dict:
     """Take what the agent reports. The four facts stay separate; the manager never derives one from another."""
     for k in ("phase", "target", "approval", "application", "verification", "outcome", "base_revision", "new_revision", "before_sha256",

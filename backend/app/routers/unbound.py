@@ -290,6 +290,17 @@ async def config_preview(server_id: int, body: ConfigPreviewRequest, user: Requi
     return out
 
 
+@router.post("/config/preview/cancel")
+async def config_cancel_preview(server_id: int, body: ConfigApplyRequest, user: RequireAdmin, session: SessionDep, request: Request):
+    server = _server(session, server_id)
+    try:
+        out = unbound_config.cancel_preview(session, server, body.preview_hash, user.username)
+    except unbound_config.Invalid as exc:
+        raise _config_fail(exc)
+    audit.record(user.username, "unbound.config.preview_cancel", server.name, f"preview={body.preview_hash[:12]}", request)
+    return out
+
+
 @router.post("/config/apply", status_code=202)
 async def config_apply(server_id: int, body: ConfigApplyRequest, user: RequireAdmin, session: SessionDep, request: Request):
     """202: the change is STARTED, not done. Read `open_operation` (or GET .../config/operations/{id}) for its outcome."""

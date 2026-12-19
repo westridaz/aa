@@ -92,8 +92,9 @@ Record every "before" value first (PID and ActiveEnterTimestamp of unbound, `ss 
 
 ## 11. Rollback instructions
 
-- Normal: Management tab, Roll back to the previous revision (preview, approve). The agent-owned file is restored from the rollback record and verified.
-- Manual (agent unavailable): delete only the agent-owned file (`90-adguard-admin.conf` for a managed install, `zz-adguard-admin-adopted.conf` for an adopted one, after checking its first line is the agent marker), run `unbound-checkconf`, then `systemctl reload unbound`. Never edit operator files for this.
+- Normal: Management tab, restore the previous revision (preview, approve). The agent-owned file is restored from the rollback record and verified. Cancelling the preview invalidates its exact hash on the manager and never contacts the agent.
+- Drift or missing ownership proof: the agent refuses every revision write, including rollback. Preserve the current file first; identify the exact last verified managed-file bytes and expected checksum from the trusted record/backup. Restore only that verified file with its recorded ownership and permissions, run `unbound-checkconf`, then check again from Configuration or Management. Do not delete the file, overwrite operator files, release ownership or blindly reload merely to clear the warning. If the verified bytes cannot be established or runtime still diverges, stop and investigate before any approved change.
+- Agent unavailable: recover connectivity and check again; do not assume the runtime or ownership state. No automatic repair is performed.
 
 ## 12. Test counts (reconciled against the C3 baseline of 2,398)
 
@@ -158,3 +159,19 @@ The operator accepted the successful managed lifecycle results as evidence and d
 **Counts** (same methods as section 12; C3 baseline 2,398 preserved; the C4 inventory of 2,492 preserved and extended): backend 1,386; Go 883 (+4 pass events: 3 new probe-classification tests, one of them with a sub-test; like-for-like script count 746 vs 742 at `627f3dd9`); frontend unit 86; browser e2e 111 (+1 acceptance screenshot test); self-tests 31. **Total 2,497** (+99 over C3). The live-tagged tests and harness phases are not in these counts.
 
 **Final candidate and evidence (recorded after the runs; this evidence-only commit changes no code, so the tested head is unchanged).** Candidate head `f99f8fc789ade4331ffc4777a42038342da18119`; agent implementation commit `063a294b3bb1bf2c0ee97ffb609e00cd3621d763` (`release/AGENT_COMMIT`; its `agent/` tree equals the head's: `cbd53f1c3fc1b2a2c8783817fb40cc84e643f348`); agent `0.6.0-rc1-dev.cbd53f1c3fc1`. CI `50266544995` 8/8; image `50266544988` success, digest `sha256:959bfb8e066c962b9a8c2aa8e95641b0da6b07be366e684d8753969d900e38d6`; release-security `50268214238` success (FIXABLE 0, UNREVIEWED 0, BLOCKERS 0). Agent checksums verified against the embedded manifest: linux/amd64 `64815110a56b46f8240410f1540a363ac480213e2f45aaa11751a8a298bf094b`, linux/arm `77a389c36fab2c37fce3db258c95ac22d665e1edb71c3ce6dc55b28f4f4f6c31`, linux/arm64 `4169325d42618821617b977b04d3ac2896f2c10ae4f85843d2975bacc5a1f288`. C2 live (managed) `50268090692`: 27 of 27 green. C3 live (adopted) `50268086352`: 15 of 15 green (native x2, QEMU Go live tests x5 with real reboot, reconcile native x2, reconcile QEMU x5). Retries and withdrawn heads in this checkpoint: runs `50253871496`/`50253876058` (cancelled, earlier agent build), `50255433626` (two in-guest Go live jobs failed on the IPv6 black hole; fixed in a script, not in `agent/`), `50264186959` (QEMU re-run, all green), measurement runs listed above. Every one of those is disclosed; none is called flaky.
+
+
+## 16. C4-R1 correction scope (pending CI qualification)
+
+The live DEV findings are addressed without changing the agent source tree, bypassing ownership, or starting C5:
+1. Drift blocks both change and rollback, with current/last-verified checksum evidence where present and manual verified-file recovery guidance.
+2. Installation phase identifies an ownership-only verification failure separately from syntax validity and other failures; it never grants readiness.
+3. Narrow layouts shrink and wrap, including long checksums and the side-by-side file preview.
+4. The site footer stays in normal document flow.
+5. The three cache-value columns and option preview display comparable binary units while preserving raw agent values.
+6. Both previews show line additions/removals; rollback shows the proposed values, new revision, approval and durable cancellation.
+7. The discovery and configuration verification times are separately labelled; current manager facts are read again after config changes and while the panel is open.
+8. The audit action distinguishes a rollback from a regular apply.
+9. Raw discovery classification is explicitly distinguished from recorded ownership.
+
+No production deployment, merge or C5 implementation. Browser fixtures are synthetic and the existing disposable-host live qualification is not a new live proof of C4-R1.

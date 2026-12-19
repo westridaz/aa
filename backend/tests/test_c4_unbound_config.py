@@ -186,7 +186,7 @@ def test_an_older_agent_and_a_load_balancer_are_never_called(client, admin_heade
     assert agent_calls() == []
 
 
-@pytest.mark.parametrize("path,body", [("/preview", {"set": {"prefetch": "yes"}}), ("/apply", {"preview_hash": "x"}), ("/refresh", None)])
+@pytest.mark.parametrize("path,body", [("/preview", {"set": {"prefetch": "yes"}}), ("/apply", {"preview_hash": "x"}), ("/refresh", None), ("/preview/cancel", {"preview_hash": "x"})])
 def test_only_an_administrator_can_act(client, viewer_headers, admin_headers, session, host, path, body):
     adopted(client, admin_headers, session, host)
     assert client.post(url(host, path), json=body, headers=viewer_headers).status_code == 403
@@ -387,3 +387,18 @@ def test_c4_r1_drift_after_preview_blocks_approval_without_an_agent_write(client
     assert v["status"]["state"] == "needs_attention"
     assert client.post(url(host, "/apply"), json={"preview_hash": h}, headers=admin_headers).status_code == 409
     assert posts() == []
+
+def test_c4_r1_cancel_exact_rollback_preview_persists_without_agent_request(client, admin_headers, session, host):
+    adopted(client, admin_headers, session, host)
+    r = client.post(url(host, "/preview"), json={"kind": "rollback"}, headers=admin_headers)
+    assert r.status_code == 200
+    h = r.json()["preview"]["response"]["preview_hash"]
+    W.calls.clear()
+    assert client.post(url(host, "/preview/cancel"), json={"preview_hash": "0" * 64}, headers=admin_headers).status_code == 409
+    assert client.get(url(host), headers=admin_headers).json()["preview"]["response"]["preview_hash"] == h
+    r = client.post(url(host, "/preview/cancel"), json={"preview_hash": h}, headers=admin_headers)
+    assert r.status_code == 200 and r.json()["preview"] is None
+    assert client.get(url(host), headers=admin_headers).json()["preview"] is None
+    assert client.post(url(host, "/apply"), json={"preview_hash": h}, headers=admin_headers).status_code == 409
+    assert agent_calls() == []
+    assert not cfg_of(session).config.get("operations")

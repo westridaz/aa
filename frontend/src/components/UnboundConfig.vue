@@ -12,13 +12,12 @@ import { cfgByGroup, cfgRequest, cfgHasEdits, cfgSource, opFacts, opOutcome, opO
 const props = defineProps({ serverId: { type: [Number, String], required: true }, part: { type: String, default: 'editor' } })
 const emit = defineEmits(['view'])
 const auth = useAuth()
-const { view, error, busy, loaded, load, refresh, preview, approve, stop } = useUnboundConfig(props.serverId)
+const { view, error, busy, loaded, load, refresh, preview, cancelPreview: cancelStoredPreview, approve, stop } = useUnboundConfig(props.serverId)
 const isAdmin = computed(() => auth.can('servers'))
 const edits = ref({})
 const override = ref({})
 const expand = ref({})
 const ackChange = ref(false)
-const dismissedPreview = ref(null)
 const open = ref({})
 
 onMounted(load)
@@ -28,14 +27,11 @@ watch(view, (v) => emit('view', v), { immediate: true })
 const doc = computed(() => view.value?.document || null)
 const writable = computed(() => !!doc.value?.writable && !!view.value?.available)
 const groups = computed(() => cfgByGroup(doc.value?.options))
-const pv = computed(() => {
-  const response = view.value?.preview?.response
-  return response && response.preview_hash !== dismissedPreview.value ? response : null
-})
+const pv = computed(() => view.value?.preview?.response || null)
 const diff = computed(() => cfgDiffRows(pv.value?.before, pv.value?.after))
 const recovery = computed(() => !!doc.value?.target && doc.value.writable === false && !!view.value?.available)
 const verifiedHash = computed(() => (view.value?.operations || []).find(o => o.outcome === 'committed' && o.new_revision === doc.value?.revision)?.after_sha256 || '')
-function cancelPreview() { dismissedPreview.value = pv.value?.preview_hash; ackChange.value = false }
+async function cancelPreview() { await cancelStoredPreview(pv.value?.preview_hash); if (!error.value) ackChange.value = false }
 
 const op = computed(() => view.value?.open_operation || null)
 const last = computed(() => (view.value?.operations || [])[0] || null)
@@ -54,10 +50,10 @@ function start(o) { edits.value = { ...edits.value, [o.name]: o.desired || o.eff
 function remove(o) { edits.value = { ...edits.value, [o.name]: null } }
 function cancel(o) { const e = { ...edits.value }; delete e[o.name]; edits.value = e }
 function request() { return cfgRequest(edits.value, override.value, expand.value) }
-const makePreview = () => { dismissedPreview.value = null; ackChange.value = false; return preview(request()) }
+const makePreview = () => { ackChange.value = false; return preview(request()) }
 function discard() { edits.value = {}; override.value = {}; expand.value = {}; ackChange.value = false }
 async function doApprove() { await approve(); if (!error.value) discard() }
-function rollbackPreview() { dismissedPreview.value = null; ackChange.value = false; return preview({ kind: 'rollback', set: {}, unset: [], override: {}, expand: [] }) }
+function rollbackPreview() { ackChange.value = false; return preview({ kind: 'rollback', set: {}, unset: [], override: {}, expand: [] }) }
 const sourceView = (s) => { const [a, b] = cfgSource(s); return [t(a), b] }
 const factsOf = (o) => opFacts(o).map((f) => ({ ...f, label: t(f.label), text: t(f.text) }))
 const outcomeOf = (o) => { const [a, b] = opOutcome(o); return [t(a), b] }
