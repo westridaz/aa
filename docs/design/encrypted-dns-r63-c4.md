@@ -228,6 +228,8 @@ Hosts: ubuntu 22.04 and 24.04 runner VMs; QEMU guests ubuntu 22.04, 24.04, 26.04
 - Backup acceptance (`partA_accept.py`): 22 of 22 checks passed. All five virtual-table spellings (exact, double space, tab, newline, inline comment) were refused; a checksum differing by one valid hex digit was refused as changed since it was made; a backup re-encrypted under another Fernet key was refused with the key message; the virtual-table refusal came before the Fernet check; the database marker and the safety-copy count were unchanged after every refusal; an uploaded backup without a checksum file restored.
 - Before this run the same script was validated only against the same backend code on a local manager (SQLite 3.53.1).
 
+**Which operator scripts produced the Part A result.** The successful KMS acceptance used the ChatGPT-corrected Part A operator bundle, not the original operator scripts committed under `docs/design/live-test/c4-r1-s1-test/` (commit `701248275f50`). The committed scripts were therefore not themselves the run that passed; the corrected bundle is the evidence for the Part A numbers above, and the corrections are not reproduced in this repository. The corrected bundle and the raw `partA-result.txt` were not given to the author of this section.
+
 **What this does not establish.** It does not close any production blocker, does not change CVE-2026-154739 or CVE-2026-154740 (unreviewed, not accepted, not waived; release-security still fails its gate), and does not change the register. Part A tested the restore path, not the C4-R1 interface findings.
 
 ### 17.7 Deferred B2 and remaining real-agent evidence gaps
@@ -249,4 +251,4 @@ Also not done: the CA-fingerprint comparison with the DEV manager (it needs a DE
 
 ### 17.8 Status
 
-C4-R1-S1 qualification checkpoint documented. Production remains blocked (ten blockers open); the finding register is unchanged; `main`, `testing/encrypted-dns` and DEV are untouched; no C5 work until the closure review is complete.
+C4-R1-S1 qualification checkpoint documented. Production remains blocked (ten blockers open); the finding register is unchanged; `main`, `testing/encrypted-dns` and DEV are untouched; the closure review has since approved this checkpoint, and C5 is documented in `encrypted-dns-r63-c5.md`.
