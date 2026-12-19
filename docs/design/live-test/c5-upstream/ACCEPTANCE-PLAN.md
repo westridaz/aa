@@ -1,6 +1,6 @@
 # C5 live acceptance plan: one focused run on a disposable host
 
-Status: **a plan only. Nothing here has been run.** It is to be executed after the C5-R1 corrections pass CI and the operator approves it. It does not repeat any C4 testing and touches no existing environment.
+Status: updated for C5-R2 (candidate commit and stamped agent named in the run record). **Whether and how far it was run is recorded in the run record, never here.** It is to be executed after the C5-R1 corrections pass CI and the operator approves it. It does not repeat any C4 testing and touches no existing environment.
 
 ## Where it runs
 
@@ -33,7 +33,7 @@ Every value below is copied from the output that produced it. A retry is reporte
 | 9 | Preview an add and, **before approving**, add a new upstream to the list in AdGuard Home's own UI. Approve | Stale: "changed after the preview"; nothing written; the operator's new upstream is untouched | list |
 | 10 | Preview an add; approve; then, while it is applied, add an upstream in AdGuard Home's UI; preview and approve a **replace** (confirm); then restore | the replacement previews with the added upstream in the removed list; after restore the original list **and** the added upstream are present | lists at each step |
 | 11 | Preview an add and stop AdGuard Home's HTTP service just before approving (`systemctl stop AdGuardHome`) | refused: AdGuard Home could not be read; no operation left open; start it again | text, history |
-| 12 | Lost answer: put a one-line TCP proxy in front of AdGuard Home's HTTP port **inside the guest** that forwards the request and drops the response of `POST /control/dns_config`; point the manager's server URL at it; preview and approve an add | the operation ends `applied` (settled by reading) or `failed`, never repeated: count the `POST /control/dns_config` requests in the proxy log, which must be exactly 1 | proxy log, operation record |
+| 12 | Lost answer: put a one-line TCP proxy in front of AdGuard Home's HTTP port **inside the guest** that forwards the request and drops the response of `POST /control/dns_config`; point the manager's server URL at it; preview and approve an add | the operation ends `applied` (the request reached AdGuard Home; settled by reading) or, if it did not, **stays `ambiguous`** (a lost write may still arrive) and is only recorded as `failed` with `late_write_possible` after at least 300 s and two reads 60 s apart; never repeated: count the `POST /control/dns_config` requests in the proxy log, which must be exactly 1 | proxy log, operation record |
 | 13 | Restart the manager container while an operation is `writing` (pause AdGuard Home's HTTP service during the write, restart the manager, resume AdGuard Home) | after the restart the operation is settled by a read within one reconcile interval and nothing is sent again | operation record |
 | 14 | Withdraw and confirm the guest's list is the original | byte-identical to step 1 | file diff |
 
