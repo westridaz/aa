@@ -329,3 +329,28 @@ test('C4-R1: equivalent cache sizes, raw evidence and line-level diff are preser
   assert.deepEqual(rows.after.map(r => r.changed), [false, true, false])
   assert.match(cfgRecoveryText('drift; Roll back or release on the Management tab'), /blocked until the last verified/)
 })
+
+import { upModeFact, upRequest, upCanApply, upReadinessRows, upReasonText } from './unbound.js'
+
+test('C5: upstream modes, request shape and the apply gate', () => {
+  assert.equal(upModeFact('off')[1], 'neutral')
+  assert.equal(upModeFact('replace')[1], 'warn')
+  assert.equal(upModeFact('nope')[0], 'Off')
+  assert.deepEqual(upRequest({ action: 'restore', port: 5335, ipv6: true }), { action: 'restore' })
+  assert.deepEqual(upRequest({ action: 'add', port: '5335', ipv6: 1, confirm_replace: true, acknowledge_loop_check: true }),
+    { action: 'add', port: 5335, ipv6: true, confirm_replace: false, acknowledge_loop_check: true })
+  assert.equal(upRequest({ action: 'replace', port: 5335, confirm_replace: true }).confirm_replace, true)
+  assert.equal(upCanApply({ available: true, preview: null }, false), false)
+  assert.equal(upCanApply({ available: true, preview: { action: 'add' } }, true), false)
+  assert.equal(upCanApply({ available: true, preview: { action: 'replace', confirm_replace: false } }, false), false)
+  assert.equal(upCanApply({ available: true, preview: { action: 'add' } }, false), true)
+})
+
+test('C5: readiness is several facts, and unknown reasons stay readable', () => {
+  const rows = upReadinessRows({ checks: { install_phase: 'ready', verification_ready: true, dns_checked: false, unsafe: false }, fresh: true })
+  assert.equal(rows.find(r => r.key === 'dns_checked').ok, false)
+  assert.equal(rows.find(r => r.key === 'verification_ready').ok, true)
+  assert.match(upReasonText('dns_resolution_not_checked'), /sends no DNS queries/)
+  assert.equal(upReasonText('some_new_code'), 'some new code')
+  assert.deepEqual(upReadinessRows(null), [])
+})

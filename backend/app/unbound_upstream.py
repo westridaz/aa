@@ -267,7 +267,7 @@ async def view(session: Session, server: Server) -> dict:
         "applied_at": state.get("applied_at"), "applied_by": state.get("applied_by"),
         "readiness": ready, "targets": targets,
         "forward_options_visible": _forward_visible(session, server),
-        "preview": state.get("preview"), "history": list(reversed(state.get("history") or [])),
+        "preview": ({k: v for k, v in state["preview"].items() if k != "_body"} if state.get("preview") else None), "history": list(reversed(state.get("history") or [])),
         "never": NEVER,
         "adguard": {"reachable": None, "upstreams": None, "error": None},
         "observations": [],

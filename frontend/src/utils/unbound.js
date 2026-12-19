@@ -462,3 +462,38 @@ export function cfgDiffRows(before, after) {
 export function cfgRecoveryText(reason) {
   return String(reason || '').replace('Roll back or release on the Management tab', 'Changes and rollback are blocked until the last verified owned file is restored and checked again.').replace('until it is restored or the adoption is rolled back', 'until the last verified owned file is restored and checked again')
 }
+
+// R6.3 C5: AdGuard Home upstream integration. Pure helpers; the page only reads and asks, the manager decides.
+export const UP_MODE = { off: ['Off', 'neutral'], add: ['Added next to your upstreams', 'ok'], replace: ['Replaces your upstreams', 'warn'] }
+export const upModeFact = (mode) => UP_MODE[mode] || UP_MODE.off
+export const UP_REASON = {
+  no_unbound: 'No Unbound is known on this server.',
+  install_not_ready: 'The installation is not finished.',
+  verification_stale: 'The last verification is older than five minutes.',
+  verification_failed: 'The last verification did not pass, or did not resolve DNS.',
+  never_discovered: 'Unbound has not been discovered yet.',
+  discovery_stale: 'The last discovery is older than five minutes.',
+  dns_resolution_not_checked: 'DNS resolution was not checked; discovery sends no DNS queries.',
+  dnssec_validation_not_checked: 'DNSSEC validation was not checked; discovery sends no DNS queries.',
+}
+export const upReasonText = (code) => UP_REASON[code] || String(code).replace(/_/g, ' ')
+// Readiness is shown as separate facts. One passing never stands in for the others.
+export function upReadinessRows(r) {
+  if (!r) return []
+  const c = r.checks || {}
+  const rows = []
+  for (const [k, v] of Object.entries(c)) rows.push({ key: k, ok: v === true || v === 'pass' || v === 'ready', value: v })
+  rows.push({ key: 'fresh', ok: !!r.fresh, value: r.fresh })
+  return rows
+}
+export function upRequest(form) {
+  const action = form.action
+  if (action === 'restore') return { action }
+  return { action, port: Number(form.port) || null, ipv6: !!form.ipv6, confirm_replace: action === 'replace' && !!form.confirm_replace, acknowledge_loop_check: !!form.acknowledge_loop_check }
+}
+// The apply button needs a stored preview that is not past its time limit, and for replace the explicit confirmation.
+export function upCanApply(view, busy) {
+  const p = view?.preview
+  if (!p || busy || !view.available) return false
+  return !(p.action === 'replace' && !p.confirm_replace)
+}

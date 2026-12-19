@@ -7,6 +7,7 @@ import { useRoute, useRouter } from 'vue-router'
 import UnboundInstall from './UnboundInstall.vue'
 import UnboundAdopt from './UnboundAdopt.vue'
 import UnboundConfig from './UnboundConfig.vue'
+import UnboundUpstream from './UnboundUpstream.vue'
 import api from '../api'
 import { fmtDateTime } from '../format'
 import { useAuth } from '../stores/auth'
@@ -154,6 +155,8 @@ const short = shortHash
     </div>
 
     <UnboundConfig v-if="sub === 'configuration' && data?.agent_managed" :server-id="serverId" part="editor" @view="configChanged" />
+    <!-- R6.3 C5: connecting AdGuard Home to this Unbound. Off by default; a separate, previewed, approved action. -->
+    <UnboundUpstream v-if="sub === 'management' && data?.agent_managed" :server-id="serverId" />
 
     <template v-if="o">
       <!-- six separate statements: one passing says nothing about the others -->
