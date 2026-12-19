@@ -2,28 +2,35 @@
 // R6.3 C5: connect AdGuard Home to this server's Unbound. Off by default. Nothing is changed until the operator has seen the exact
 // before/after list and approved that preview; the page never switches AdGuard Home's upstreams by itself and never moves them back
 // when Unbound fails.
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { useUnboundUpstream } from '../utils/useUnboundUpstream'
 import { useAuth } from '../stores/auth'
 import { fmtDateTime } from '../format'
 import { t } from '../i18n'
-import { upModeFact, upRequest, upCanApply, upReadinessRows, upReasonText, shortHash } from '../utils/unbound'
+import { upModeFact, upRequest, upCanApply, upReadinessRows, upReasonText, upOpFact, upOpOpen, upActions, upVerdictTone, shortHash } from '../utils/unbound'
 
 const props = defineProps({ serverId: { type: [Number, String], required: true } })
 const auth = useAuth()
 const { view, error, busy, loaded, load, preview, cancel, apply } = useUnboundUpstream(props.serverId)
 const isAdmin = computed(() => auth.can('servers'))
-const form = ref({ action: 'add', port: '', ipv6: false, confirm_replace: false, acknowledge_loop_check: false })
+const form = ref({ action: 'add', port: '', ipv6: false, confirm_replace: false })
 onMounted(async () => { await load(); if (view.value?.targets?.default_port) form.value.port = view.value.targets.default_port })
+const actions = computed(() => upActions(view.value))
+// the form follows what the manager offers: add or replace while off, only a withdrawal once integrated
+watch(actions, (a) => { if (a.length && !a.includes(form.value.action)) form.value.action = a[0] }, { immediate: true })
+const op = computed(() => view.value?.operation || null)
+const opFact = computed(() => upOpFact(op.value))
+const opBlocks = computed(() => upOpOpen(op.value))
 
 const mode = computed(() => upModeFact(view.value?.mode))
 const rows = computed(() => upReadinessRows(view.value?.readiness))
 const pv = computed(() => view.value?.preview || null)
 const integrated = computed(() => (view.value?.mode || 'off') !== 'off')
+const showUnbound = computed(() => !!view.value?.can_add)
 const ipv6Ok = computed(() => (view.value?.targets?.ipv6_ports || []).includes(Number(form.value.port)))
-const canPreview = computed(() => isAdmin.value && !busy.value && view.value?.available && (form.value.action === 'restore' || !!Number(form.value.port)))
+const canPreview = computed(() => isAdmin.value && !busy.value && !opBlocks.value && actions.value.includes(form.value.action) && (form.value.action === 'restore' || !!Number(form.value.port)))
 const makePreview = () => preview(upRequest(form.value))
-const doApply = async () => { await apply(); if (!error.value) form.value.acknowledge_loop_check = form.value.confirm_replace = false }
+const doApply = async () => { await apply(); if (!error.value) form.value.confirm_replace = false }
 </script>
 
 <template>
@@ -37,15 +44,24 @@ const doApply = async () => { await apply(); if (!error.value) form.value.acknow
         <span :class="['pill', mode[1]]" data-testid="up-mode">{{ t(mode[0]) }}</span>
       </div>
       <div v-if="error" class="up-alert bad" role="alert" data-testid="up-error">{{ error }}</div>
-      <div v-if="loaded && view && !view.available" class="up-alert info" data-testid="up-refused">{{ t(view.refusal.text) }}</div>
+      <div v-if="loaded && view && view.refusal" class="up-alert info" data-testid="up-refused">{{ t(view.refusal.text) }}</div>
 
-      <template v-if="view && view.available">
-        <h4>{{ t('Is Unbound ready?') }}</h4>
-        <ul class="up-ready" data-testid="up-readiness">
-          <li v-for="r in rows" :key="r.key" :data-testid="`up-ready-${r.key}`"><span :class="['pill', r.ok ? 'ok' : 'warn']">{{ r.ok ? t('Yes') : t('No') }}</span> {{ r.key.replace(/_/g, ' ') }}</li>
-        </ul>
-        <ul v-if="!view.readiness.ready" class="up-reasons" data-testid="up-reasons"><li v-for="c in view.readiness.reasons" :key="c">{{ t(upReasonText(c)) }}</li></ul>
-        <p class="hint">{{ t('Configuration, a running process, a real DNS answer and DNSSEC validation are separate facts. An Unbound that was not verified is never connected.') }}</p>
+      <template v-if="view">
+        <div v-if="op" class="up-op" :data-testid="`up-op`" :data-state="op.state">
+          <span :class="['pill', opFact[1]]" data-testid="up-op-state">{{ t(opFact[0]) }}</span>
+          <span class="hint">{{ op.action }} · {{ fmtDateTime(op.started_at) }}</span>
+          <p v-if="op.note" class="hint" data-testid="up-op-note">{{ op.note }}</p>
+          <p v-if="opBlocks" class="up-alert warn" data-testid="up-op-open">{{ t('The outcome of this change is not known yet. AdGuard Admin settles it by reading AdGuard Home, never by sending it again. New changes wait until then.') }}</p>
+        </div>
+
+        <template v-if="showUnbound">
+          <h4>{{ t('Last report from the host') }}</h4>
+          <ul class="up-ready" data-testid="up-readiness">
+            <li v-for="r in rows" :key="r.key" :data-testid="`up-ready-${r.key}`"><span :class="['pill', r.ok ? 'ok' : 'warn']">{{ r.ok ? t('Yes') : t('No') }}</span> {{ r.key.replace(/_/g, ' ') }}</li>
+          </ul>
+          <ul v-if="!view.readiness.ready" class="up-reasons" data-testid="up-reasons"><li v-for="c in view.readiness.reasons" :key="c">{{ t(upReasonText(c)) }}</li></ul>
+          <p class="hint">{{ t('This is only the last report. Every change asks the host again, right then: configuration, the sockets Unbound really listens on, a real DNS answer, DNSSEC validation, and every forward-zone of its configuration. Nothing is connected unless all of it passes.') }}</p>
+        </template>
 
         <h4>{{ t('AdGuard Home upstreams now') }}</h4>
         <p v-if="view.adguard.error" class="up-alert warn" data-testid="up-adguard-error">{{ view.adguard.error }}</p>
@@ -53,20 +69,20 @@ const doApply = async () => { await apply(); if (!error.value) form.value.acknow
         <p v-for="o in view.observations" :key="o.code" class="up-alert warn" :data-testid="`up-obs-${o.code}`">{{ t(o.text) }}</p>
         <p v-if="integrated" class="hint" data-testid="up-entries">{{ t('Added by AdGuard Admin') }}: <span class="mono">{{ view.entries.join(', ') }}</span> · {{ fmtDateTime(view.applied_at) }}</p>
 
-        <div v-if="isAdmin" class="up-form" data-testid="up-form">
+        <div v-if="isAdmin && actions.length" class="up-form" data-testid="up-form">
           <label>{{ t('Action') }}
-            <select v-model="form.action" data-testid="up-action">
-              <option v-if="!integrated" value="add">{{ t('Add next to the current upstreams') }}</option>
-              <option v-if="!integrated" value="replace">{{ t('Replace the current upstreams') }}</option>
-              <option v-if="integrated" value="restore">{{ t('Restore the previous list') }}</option>
+            <select v-model="form.action" data-testid="up-action" :disabled="busy || opBlocks">
+              <option v-if="actions.includes('add')" value="add">{{ t('Add next to the current upstreams') }}</option>
+              <option v-if="actions.includes('replace')" value="replace">{{ t('Replace the current upstreams') }}</option>
+              <option v-if="actions.includes('restore')" value="restore">{{ t('Restore the previous list') }}</option>
             </select>
           </label>
+          <p v-if="form.action === 'restore'" class="hint" data-testid="up-restore-note">{{ t('Withdrawing does not need Unbound. Your own later edits to the list are kept.') }}</p>
           <template v-if="form.action !== 'restore'">
             <label>{{ t('Unbound port on 127.0.0.1') }}
-              <select v-model="form.port" data-testid="up-port"><option v-for="p in view.targets.candidates" :key="p" :value="p">{{ p }}</option></select>
+              <select v-model="form.port" data-testid="up-port" :disabled="busy"><option v-for="p in view.targets.candidates" :key="p" :value="p">{{ p }}</option></select>
             </label>
             <label class="up-check" v-if="ipv6Ok"><input type="checkbox" v-model="form.ipv6" data-testid="up-ipv6" /> {{ t('Also add [::1]') }}</label>
-            <label class="up-check"><input type="checkbox" v-model="form.acknowledge_loop_check" data-testid="up-ack" /> {{ t('I checked that this Unbound does not forward queries back to AdGuard Home. AdGuard Admin cannot see that.') }}</label>
             <label class="up-check" v-if="form.action === 'replace'"><input type="checkbox" v-model="form.confirm_replace" data-testid="up-confirm-replace" /> {{ t('Replacing removes every current upstream, including per-domain rules. They are kept so you can restore them.') }}</label>
           </template>
           <button class="btn btn-sm" type="button" :disabled="!canPreview" data-testid="up-preview" @click="makePreview">{{ t('Preview') }}</button>
@@ -78,10 +94,17 @@ const doApply = async () => { await apply(); if (!error.value) form.value.acknow
             <div><strong>{{ t('Before') }}</strong><ul class="mono"><li v-for="u in pv.before" :key="u" :class="{ gone: pv.removed.includes(u) }">{{ u }}</li></ul></div>
             <div><strong>{{ t('After') }}</strong><ul class="mono"><li v-for="u in pv.after" :key="u" :class="{ added: pv.added.includes(u) }">{{ u }}</li></ul></div>
           </div>
+          <div v-if="pv.proof" data-testid="up-proof">
+            <p class="hint">{{ t('Proved by the host just now') }}: {{ pv.proof.checked_at }}</p>
+            <ul class="up-list" data-testid="up-forwarding">
+              <li v-if="!pv.proof.forwarding.length" data-testid="up-no-forward">{{ t('Unbound forwards nowhere: no forward-zone or stub-zone in its configuration.') }}</li>
+              <li v-for="(z, i) in pv.proof.forwarding" :key="i"><span :class="['pill', upVerdictTone(z.verdict)]">{{ z.verdict }}</span> {{ z.kind }} "{{ z.name }}" → <span class="mono">{{ z.targets.join(', ') }}</span></li>
+            </ul>
+          </div>
           <p v-for="w in pv.warnings" :key="w" class="up-alert warn">{{ t(w) }}</p>
-          <p class="hint">{{ t('AdGuard Home tests the new upstream first. If it cannot resolve, nothing is written. The result is read back and checked.') }}</p>
+          <p class="hint">{{ t('Approving asks the host again, checks that AdGuard Home accepts every new upstream, reads the list once more, writes it, and reads it back. If the answer is lost, AdGuard Admin settles it by reading and never sends it again.') }}</p>
           <div class="up-bar">
-            <button class="btn btn-sm primary" type="button" :disabled="!upCanApply(view, busy)" data-testid="up-apply" @click="doApply">{{ t('Approve and apply') }}</button>
+            <button class="btn btn-sm primary" type="button" :disabled="!upCanApply(view, busy)" data-testid="up-apply" @click="doApply">{{ busy ? t('Working…') : t('Approve and apply') }}</button>
             <button class="btn btn-sm" type="button" :disabled="busy" data-testid="up-cancel" @click="cancel">{{ t('Discard preview') }}</button>
           </div>
         </div>
@@ -113,4 +136,6 @@ const doApply = async () => { await apply(); if (!error.value) form.value.acknow
 .gone { text-decoration: line-through; color: var(--red); }
 .added { color: var(--green, inherit); font-weight: 600; }
 .up-bar { display: flex; gap: 8px; }
+.up-op { display: flex; flex-direction: column; gap: 4px; }
+.up-op p { margin: 0; }
 </style>

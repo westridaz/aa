@@ -330,27 +330,54 @@ test('C4-R1: equivalent cache sizes, raw evidence and line-level diff are preser
   assert.match(cfgRecoveryText('drift; Roll back or release on the Management tab'), /blocked until the last verified/)
 })
 
-import { upModeFact, upRequest, upCanApply, upReadinessRows, upReasonText } from './unbound.js'
+import { upModeFact, upRequest, upCanApply, upReadinessRows, upReasonText, upOpFact, upOpOpen, upActions, upVerdictTone } from './unbound.js'
 
-test('C5: upstream modes, request shape and the apply gate', () => {
+test('C5: upstream modes and the request shape', () => {
   assert.equal(upModeFact('off')[1], 'neutral')
   assert.equal(upModeFact('replace')[1], 'warn')
   assert.equal(upModeFact('nope')[0], 'Off')
   assert.deepEqual(upRequest({ action: 'restore', port: 5335, ipv6: true }), { action: 'restore' })
-  assert.deepEqual(upRequest({ action: 'add', port: '5335', ipv6: 1, confirm_replace: true, acknowledge_loop_check: true }),
-    { action: 'add', port: 5335, ipv6: true, confirm_replace: false, acknowledge_loop_check: true })
+  assert.deepEqual(upRequest({ action: 'add', port: '5335', ipv6: 1, confirm_replace: true }), { action: 'add', port: 5335, ipv6: true, confirm_replace: false })
   assert.equal(upRequest({ action: 'replace', port: 5335, confirm_replace: true }).confirm_replace, true)
-  assert.equal(upCanApply({ available: true, preview: null }, false), false)
-  assert.equal(upCanApply({ available: true, preview: { action: 'add' } }, true), false)
-  assert.equal(upCanApply({ available: true, preview: { action: 'replace', confirm_replace: false } }, false), false)
-  assert.equal(upCanApply({ available: true, preview: { action: 'add' } }, false), true)
 })
 
-test('C5: readiness is several facts, and unknown reasons stay readable', () => {
+test('C5-R1: which actions are offered and when approving is allowed', () => {
+  assert.deepEqual(upActions(null), [])
+  assert.deepEqual(upActions({ mode: 'off', can_add: true }), ['add', 'replace'])
+  assert.deepEqual(upActions({ mode: 'off', can_add: false }), [])
+  // a withdrawal stays offered when adding is refused (Unbound failed or gone)
+  assert.deepEqual(upActions({ mode: 'add', can_add: false, can_restore: true }), ['restore'])
+  assert.deepEqual(upActions({ mode: 'add', can_add: true, can_restore: false }), [])
+  const base = { can_add: true, can_restore: true, preview: { action: 'add' }, operation: null }
+  assert.equal(upCanApply(base, false), true)
+  assert.equal(upCanApply({ ...base, preview: null }, false), false)
+  assert.equal(upCanApply(base, true), false)
+  assert.equal(upCanApply({ ...base, operation: { state: 'ambiguous' } }, false), false)
+  assert.equal(upCanApply({ ...base, operation: { state: 'applied' } }, false), true)
+  assert.equal(upCanApply({ ...base, preview: { action: 'replace', confirm_replace: false } }, false), false)
+  assert.equal(upCanApply({ ...base, can_add: false }, false), false)
+  assert.equal(upCanApply({ ...base, can_add: false, preview: { action: 'restore' } }, false), true)
+  assert.equal(upCanApply({ ...base, can_restore: false, preview: { action: 'restore' } }, false), false)
+})
+
+test('C5-R1: operation states are worded and open ones are known', () => {
+  assert.equal(upOpFact(null), null)
+  assert.deepEqual(upOpFact({ state: 'ambiguous' }), ['Outcome not confirmed yet', 'warn'])
+  assert.equal(upOpFact({ state: 'applied' })[1], 'ok')
+  assert.equal(upOpFact({ state: 'failed' })[1], 'bad')
+  assert.equal(upOpFact({ state: 'new_state' })[0], 'new_state')
+  for (const s of ['started', 'writing', 'ambiguous']) assert.equal(upOpOpen({ state: s }), true)
+  for (const s of ['applied', 'applied_unverified', 'failed', 'diverged']) assert.equal(upOpOpen({ state: s }), false)
+  assert.equal(upOpOpen(null), false)
+  assert.equal(upVerdictTone('ok'), 'ok')
+  assert.equal(upVerdictTone('loop'), 'bad')
+})
+
+test('C5: readiness from the last report is several facts and unknown reasons stay readable', () => {
   const rows = upReadinessRows({ checks: { install_phase: 'ready', verification_ready: true, dns_checked: false, unsafe: false }, fresh: true })
   assert.equal(rows.find(r => r.key === 'dns_checked').ok, false)
   assert.equal(rows.find(r => r.key === 'verification_ready').ok, true)
-  assert.match(upReasonText('dns_resolution_not_checked'), /sends no DNS queries/)
+  assert.match(upReasonText('not_managed'), /not installed by AdGuard Admin/)
   assert.equal(upReasonText('some_new_code'), 'some new code')
   assert.deepEqual(upReadinessRows(null), [])
 })

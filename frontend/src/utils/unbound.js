@@ -466,34 +466,46 @@ export function cfgRecoveryText(reason) {
 // R6.3 C5: AdGuard Home upstream integration. Pure helpers; the page only reads and asks, the manager decides.
 export const UP_MODE = { off: ['Off', 'neutral'], add: ['Added next to your upstreams', 'ok'], replace: ['Replaces your upstreams', 'warn'] }
 export const upModeFact = (mode) => UP_MODE[mode] || UP_MODE.off
+// Readiness shown from the host's last report is orientation only: a change always asks the host again, at preview and at approval.
 export const UP_REASON = {
   no_unbound: 'No Unbound is known on this server.',
+  not_managed: 'This Unbound was not installed by AdGuard Admin.',
   install_not_ready: 'The installation is not finished.',
-  verification_stale: 'The last verification is older than five minutes.',
-  verification_failed: 'The last verification did not pass, or did not resolve DNS.',
-  never_discovered: 'Unbound has not been discovered yet.',
-  discovery_stale: 'The last discovery is older than five minutes.',
-  dns_resolution_not_checked: 'DNS resolution was not checked; discovery sends no DNS queries.',
-  dnssec_validation_not_checked: 'DNSSEC validation was not checked; discovery sends no DNS queries.',
+  verification_stale: 'The last report from the host is older than five minutes.',
+  verification_failed: 'The last report from the host did not pass, or did not resolve DNS.',
 }
 export const upReasonText = (code) => UP_REASON[code] || String(code).replace(/_/g, ' ')
-// Readiness is shown as separate facts. One passing never stands in for the others.
 export function upReadinessRows(r) {
   if (!r) return []
-  const c = r.checks || {}
   const rows = []
-  for (const [k, v] of Object.entries(c)) rows.push({ key: k, ok: v === true || v === 'pass' || v === 'ready', value: v })
+  for (const [k, v] of Object.entries(r.checks || {})) rows.push({ key: k, ok: v === true || v === 'ready', value: v })
   rows.push({ key: 'fresh', ok: !!r.fresh, value: r.fresh })
   return rows
 }
 export function upRequest(form) {
   const action = form.action
   if (action === 'restore') return { action }
-  return { action, port: Number(form.port) || null, ipv6: !!form.ipv6, confirm_replace: action === 'replace' && !!form.confirm_replace, acknowledge_loop_check: !!form.acknowledge_loop_check }
+  return { action, port: Number(form.port) || null, ipv6: !!form.ipv6, confirm_replace: action === 'replace' && !!form.confirm_replace }
 }
-// The apply button needs a stored preview that is not past its time limit, and for replace the explicit confirmation.
+// Operation states, in words an operator can act on. "ambiguous" means the answer was lost and the manager is settling it by reading.
+export const UP_OP = {
+  started: ['Started', 'neutral'], writing: ['Writing to AdGuard Home', 'neutral'], ambiguous: ['Outcome not confirmed yet', 'warn'],
+  applied: ['Applied and read back', 'ok'], applied_unverified: ['Applied; the list differs slightly', 'warn'],
+  failed: ['Not applied', 'bad'], diverged: ['AdGuard Home has a different list', 'warn'],
+}
+export const upOpFact = (op) => (op ? UP_OP[op.state] || [op.state, 'neutral'] : null)
+export const upOpOpen = (op) => !!op && ['started', 'writing', 'ambiguous'].includes(op.state)
+// Which actions the form offers: add or replace while off, a withdrawal while integrated and only if the manager allows it.
+export function upActions(view) {
+  if (!view) return []
+  if ((view.mode || 'off') !== 'off') return view.can_restore ? ['restore'] : []
+  return view.can_add ? ['add', 'replace'] : []
+}
+// The approve button needs a stored preview, no open operation, an available action, and for a replacement its confirmation.
 export function upCanApply(view, busy) {
   const p = view?.preview
-  if (!p || busy || !view.available) return false
+  if (!p || busy || upOpOpen(view.operation)) return false
+  if (p.action === 'restore' ? !view.can_restore : !view.can_add) return false
   return !(p.action === 'replace' && !p.confirm_replace)
 }
+export const upVerdictTone = (v) => (v === 'ok' ? 'ok' : 'bad')
