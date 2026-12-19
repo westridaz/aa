@@ -172,13 +172,29 @@ def agh_list():
     return agh("GET", "/control/dns_info")[1]["upstream_dns"]
 
 
+def wait_agh(seconds=90):
+    """Wait for the real AdGuard Home to answer after a restart; show its journal if it never does."""
+    for _ in range(seconds):
+        try:
+            agh("GET", "/control/status")
+            return True
+        except Exception:  # noqa: BLE001
+            time.sleep(1)
+    print("EVIDENCE agh_journal_when_not_answering:", hx("journalctl -u c5-agh --no-pager | tail -25", check=False)[-3000:])
+    return False
+
+
 def agh_yaml():
     return (AGH / "AdGuardHome.yaml").read_bytes().decode()
 
 
 def yaml_upstreams():
     m = re.search(r"^  upstream_dns:\n((?:    - .*\n)+)", agh_yaml(), re.M)
-    return [l.strip()[2:] for l in m.group(1).splitlines()] if m else []
+    out = []
+    for l in (m.group(1).splitlines() if m else []):
+        v = l.strip()[2:]
+        out.append(v[1:-1] if len(v) > 1 and v[0] == v[-1] and v[0] in "'\"" else v)  # YAML quoting is not part of the value
+    return out
 
 
 def yaml_sha():
@@ -376,7 +392,7 @@ def steps():
     unbound("restart")
     proof_direct()
     c, pv = preview()
-    ok(c == 200 and pv["proof"]["forwarding"], "step 7: preview allowed and lists the zone: " + json.dumps(pv.get("proof", {}).get("forwarding")))
+    ok(c == 200 and pv["proof"]["forwarding"], f"step 7: preview allowed and lists the zone: {c} " + (json.dumps(pv.get("proof", {}).get("forwarding")) if c == 200 else str(pv)[:500]))
     if c == 200:
         cancel(pv["hash"])
     ok(yaml_upstreams() == initial_list and not [x for x in posts()][1:], "step 7: nothing was applied")
@@ -407,13 +423,13 @@ def steps():
     y = agh_yaml()
     (AGH / "AdGuardHome.yaml").write_text(y.replace("  upstream_mode: load_balance\n", "  upstream_mode: load_balance\n  upstream_dns_file: /etc/c5/upstreams.txt\n", 1))
     hx("systemctl restart c5-agh")
-    time.sleep(5)
+    E("agh_back_after_file_setting", wait_agh())
     c, j = preview()
     r_ok, d = refused((c, j), "file")
     ok(r_ok, "step 8: refused, AdGuard Home takes its upstreams from a file: " + str(d)[:300])
     (AGH / "AdGuardHome.yaml").write_text(y)
     hx("systemctl restart c5-agh")
-    time.sleep(5)
+    wait_agh()
     ok(agh_list() == initial_list, "step 8: AdGuard Home is back to its own list")
 
     print("\n===== step 9: the list changes between preview and approval")

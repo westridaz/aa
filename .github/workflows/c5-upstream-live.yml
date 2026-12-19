@@ -1,4 +1,4 @@
-# (re-run 3: the operator step now runs after the installation phase)
+# (re-run 4: harness fixes after run 3: yaml quoting, wait for AdGuard Home, more evidence in the log)
 name: R6.3 C5 live upstream acceptance (real AdGuard Home, real stamped agent, real managed Unbound; disposable runner VM)
 
 # Runs on a GitHub-hosted runner VM that exists for this job only. It touches no TEST or production host, changes no firewall rule and publishes

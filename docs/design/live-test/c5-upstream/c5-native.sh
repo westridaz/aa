@@ -47,6 +47,9 @@ sudo cp "$C5/proxy.log" "$C5/agh/AdGuardHome.yaml" "$T/recon/state.json" "$C5/" 
 sudo journalctl -u adguard-admin-agent --no-pager > "$C5/agent.journal" 2>&1
 sudo journalctl -u unbound --no-pager > "$C5/unbound.journal" 2>&1
 sudo journalctl -u c5-agh --no-pager > "$C5/agh.journal" 2>&1
+echo "---- agent journal (tail)"; tail -n 25 "$C5/agent.journal" | cut -c1-300
+echo "---- AdGuard Home journal (tail)"; tail -n 25 "$C5/agh.journal" | cut -c1-300
+echo "---- proxy log: every dns_config request (time, mode, relayed, status)"; grep '/control/dns_config' "$C5/proxy.log" | python3 -c "import sys,json;[print(json.dumps({k:d.get(k) for k in ('t','method','mode','relayed','status')})) for d in map(json.loads,sys.stdin)]"
 sudo chmod -R a+r "$C5" 2>/dev/null
 echo "proxy.log: $(wc -l < "$C5/proxy.log") requests, $(grep -c '/control/dns_config' "$C5/proxy.log") to /control/dns_config"
 exit $rc
