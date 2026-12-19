@@ -282,6 +282,73 @@ test('an outcome that cannot be read yet blocks new changes, and a later look se
   } finally { await ctx.close() }
 })
 
+const age = (id, secs) => execFileSync(PY, [path.join(HERE, 'age_upstream_op.py'), String(id), String(secs)], { cwd: BACKEND, env: { ...process.env, PYTHONPATH: BACKEND }, stdio: 'pipe' })
+
+test('a lost answer with an unchanged list is not called a failure: it stays open through a quiet period, then is recorded as not applied with a recovery record, and a late arrival is noticed', async () => {
+  const id = await fresh()
+  await ctl({ write: 'lostdrop' })
+  const { ctx, page } = await open(id)
+  try {
+    await T(page, 'up-preview').click()
+    await T(page, 'up-preview-box').waitFor()
+    await T(page, 'up-apply').click()
+    await page.waitForFunction(() => document.querySelector('[data-testid="up-op-state"]')?.textContent.includes('Outcome not confirmed'))
+    assert.match(await text(page, 'up-op-note'), /may still arrive/)
+    assert.equal(await T(page, 'up-preview').isDisabled(), true)
+    await page.reload()                                                   // a second read straight away: still open
+    await T(page, 'up-op-state').waitFor()
+    assert.match(await text(page, 'up-op-state'), /Outcome not confirmed/)
+    assert.equal((await writes()).length, 1)
+    // AdGuard Home is switched to a file: its list says nothing about the outcome, and nothing is counted
+    await ctl({ file: '/etc/agh/upstreams.txt' })
+    age(id, 4000)
+    await page.reload()
+    await T(page, 'up-op-note').waitFor()
+    assert.match(await text(page, 'up-op-note'), /from a file/)
+    assert.match(await text(page, 'up-op-state'), /Outcome not confirmed/)
+    await ctl({ file: '' })
+    age(id, 400)
+    await page.reload()                                                   // quiet for long enough on several reads: now it is recorded
+    await page.waitForFunction(() => document.querySelector('[data-testid="up-op-state"]')?.textContent.includes('Not applied'))
+    assert.equal(await T(page, 'up-recovery-item').getAttribute('data-kind'), 'late_write_possible')
+    assert.equal(await T(page, 'up-recovery-item').getAttribute('data-resolved'), 'no')
+    assert.match(await text(page, 'up-mode'), /Off/)
+    assert.equal((await writes()).length, 1, 'never sent again')
+    // the delayed write finally arrives
+    await ctl({ list: [...OPERATOR, MINE] })
+    await page.reload()
+    await page.waitForFunction(() => document.querySelector('[data-testid="up-mode"]')?.textContent.includes('Added next to'))
+    assert.equal(await T(page, 'up-recovery-item').getAttribute('data-resolved'), 'yes')
+    assert.deepEqual(await current(page), [...OPERATOR, MINE])
+    assert.equal((await writes()).length, 1)
+  } finally { await ctx.close() }
+})
+
+test('a list that ends up neither old nor intended is left alone and kept as a recovery record, and a later change does not remove it', async () => {
+  const id = await fresh()
+  await ctl({ write: 'divergent' })
+  const { ctx, page } = await open(id)
+  try {
+    await T(page, 'up-preview').click()
+    await T(page, 'up-preview-box').waitFor()
+    await T(page, 'up-apply').click()
+    await page.waitForFunction(() => document.querySelector('[data-testid="up-op-state"]')?.textContent.includes('AdGuard Home has a different list'))
+    assert.equal(await T(page, 'up-recovery-item').getAttribute('data-kind'), 'diverged')
+    assert.deepEqual(await current(page), ['tls://someone-else.example.net'], 'never written over')
+    assert.equal((await writes()).length, 1)
+    await T(page, 'up-recovery-item').locator('summary').click()
+    assert.match(await text(page, 'up-recovery-item'), /127\.0\.0\.1:5335/)
+    // the operator puts the list right; a later add goes through and the record stays
+    await ctl({ write: 'ok', list: OPERATOR })
+    await page.reload()
+    await T(page, 'up-preview').click()
+    await T(page, 'up-preview-box').waitFor()
+    await T(page, 'up-apply').click()
+    await page.waitForFunction(() => document.querySelector('[data-testid="up-mode"]')?.textContent.includes('Added next to'))
+    assert.equal(await T(page, 'up-recovery-item').count(), 1)
+  } finally { await ctx.close() }
+})
+
 test('Unbound failing later changes nothing, is reported, and the integration can still be withdrawn without Unbound', async () => {
   const id = await fresh({ variant: 'failedunbound' })
   await ctl({ list: [...OPERATOR, MINE], proof: 'down' })

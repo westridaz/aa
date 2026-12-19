@@ -381,3 +381,9 @@ test('C5: readiness from the last report is several facts and unknown reasons st
   assert.equal(upReasonText('some_new_code'), 'some new code')
   assert.deepEqual(upReadinessRows(null), [])
 })
+
+test('C5-R2: recovery records are named by what happened, and an unknown kind stays readable', async () => {
+  const { upRecoveryText, UP_RECOVERY } = await import('./unbound.js')
+  for (const k of ['diverged', 'incomplete_restore', 'late_write_possible']) assert.ok(UP_RECOVERY[k] && upRecoveryText(k) === UP_RECOVERY[k])
+  assert.equal(upRecoveryText('something_new'), 'something_new')
+})

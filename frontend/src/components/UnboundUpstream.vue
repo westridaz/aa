@@ -7,7 +7,7 @@ import { useUnboundUpstream } from '../utils/useUnboundUpstream'
 import { useAuth } from '../stores/auth'
 import { fmtDateTime } from '../format'
 import { t } from '../i18n'
-import { upModeFact, upRequest, upCanApply, upReadinessRows, upReasonText, upOpFact, upOpOpen, upActions, upVerdictTone, shortHash } from '../utils/unbound'
+import { upModeFact, upRequest, upCanApply, upReadinessRows, upReasonText, upOpFact, upOpOpen, upActions, upVerdictTone, upRecoveryText, shortHash } from '../utils/unbound'
 
 const props = defineProps({ serverId: { type: [Number, String], required: true } })
 const auth = useAuth()
@@ -109,6 +109,24 @@ const doApply = async () => { await apply(); if (!error.value) form.value.confir
           </div>
         </div>
 
+        <div v-if="(view.recovery || []).length" data-testid="up-recovery">
+          <h4>{{ t('Recovery records') }}</h4>
+          <p class="hint">{{ t('Kept so the lists can be put right by hand. Later changes do not remove them; completing a withdrawal marks them resolved.') }}</p>
+          <ul class="up-rec">
+            <li v-for="r in view.recovery" :key="r.id" data-testid="up-recovery-item" :data-kind="r.kind" :data-resolved="r.resolved_at ? 'yes' : 'no'">
+              <strong>{{ t(upRecoveryText(r.kind)) }}</strong> · {{ fmtDateTime(r.at) }}<span v-if="r.resolved_at"> · {{ t('resolved') }} {{ fmtDateTime(r.resolved_at) }}</span>
+              <p v-if="r.note" class="hint">{{ r.note }}</p>
+              <details>
+                <summary>{{ t('Lists') }}</summary>
+                <div class="hint">{{ t('Before') }}</div><ul class="mono"><li v-for="u in r.before || []" :key="'b' + u">{{ u }}</li></ul>
+                <div class="hint">{{ t('Intended') }}</div><ul class="mono"><li v-for="u in r.after || []" :key="'a' + u">{{ u }}</li></ul>
+                <div class="hint">{{ t('Seen last') }}</div><ul class="mono"><li v-for="u in r.observed || []" :key="'o' + u">{{ u }}</li></ul>
+                <div v-if="r.previous" class="hint">{{ t('A withdrawal brings back') }}</div><ul v-if="r.previous" class="mono"><li v-for="u in r.previous" :key="'p' + u">{{ u }}</li></ul>
+              </details>
+            </li>
+          </ul>
+        </div>
+
         <div v-if="view.history.length" data-testid="up-history">
           <h4>{{ t('History') }}</h4>
           <ul class="hint"><li v-for="(h, i) in view.history" :key="i">{{ fmtDateTime(h.at) }} · {{ h.by }} · {{ h.action }} · {{ h.result }}</li></ul>
@@ -122,6 +140,8 @@ const doApply = async () => { await apply(); if (!error.value) form.value.confir
 .up { min-width: 0; overflow-wrap: anywhere; }
 .up-card { border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 16px; display: flex; flex-direction: column; gap: 8px; }
 .up-card h3 { font-size: 14px; margin: 0 0 4px; }
+.up-rec { list-style: none; padding: 0; margin: 4px 0 0; display: flex; flex-direction: column; gap: 6px; }
+.up-rec details { margin-top: 2px; }
 .up-card h4 { font-size: 13px; margin: 6px 0 0; }
 .up-head { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .up-alert { border-radius: var(--radius); padding: 8px 12px; font-size: 13.5px; border: 1px solid var(--border); background: var(--hover); margin: 0; }

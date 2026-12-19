@@ -493,6 +493,13 @@ export const UP_OP = {
   applied: ['Applied and read back', 'ok'], applied_unverified: ['Applied; the list differs slightly', 'warn'],
   failed: ['Not applied', 'bad'], diverged: ['AdGuard Home has a different list', 'warn'],
 }
+// R6.3 C5-R2: what a recovery record is about. They are kept until the integration is withdrawn, so the lists can be put right by hand.
+export const UP_RECOVERY = {
+  diverged: 'AdGuard Home ended with a list that is neither the old one nor the intended one',
+  incomplete_restore: 'A withdrawal did not complete: entries are still there or did not come back',
+  late_write_possible: 'A write whose answer was lost left the list unchanged, but it may still arrive',
+}
+export const upRecoveryText = (kind) => UP_RECOVERY[kind] || kind
 export const upOpFact = (op) => (op ? UP_OP[op.state] || [op.state, 'neutral'] : null)
 export const upOpOpen = (op) => !!op && ['started', 'writing', 'ambiguous'].includes(op.state)
 // Which actions the form offers: add or replace while off, a withdrawal while integrated and only if the manager allows it.

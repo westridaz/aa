@@ -2694,4 +2694,14 @@ export default {
   'AdGuard Admin now manages this server\'s whole upstream list (Settings > DNS), so the next sync replaces whatever is there. There is nothing to restore here; switch that off first if you want this record cleared.': 'AdGuard Admin beheert nu de hele upstreamlijst van deze server (Instellingen > DNS), dus de volgende synchronisatie vervangt wat er staat. Hier is niets terug te zetten; zet dat eerst uit als je dit record wilt wissen.',
   'AdGuard Home\'s upstream list no longer contains the entry AdGuard Admin added. Nothing was changed; withdraw the integration to clear the record, or add it again on purpose.': 'De upstreamlijst van AdGuard Home bevat de door AdGuard Admin toegevoegde regel niet meer. Er is niets gewijzigd; trek de integratie terug om het record te wissen, of voeg hem opnieuw toe als je dat wilt.',
   'Unbound is not verified ready right now. AdGuard Home\'s upstreams were NOT changed; AdGuard Admin never switches them by itself. You can withdraw the integration at any time.': 'Unbound is nu niet geverifieerd gereed. De upstreams van AdGuard Home zijn NIET gewijzigd; AdGuard Admin schakelt ze nooit uit zichzelf om. Je kunt de integratie op elk moment terugtrekken.',
+  // R6.3 C5-R2
+  'Recovery records': 'Herstelrecords',
+  'Kept so the lists can be put right by hand. Later changes do not remove them; completing a withdrawal marks them resolved.': 'Bewaard zodat de lijsten met de hand rechtgezet kunnen worden. Latere wijzigingen verwijderen ze niet; een voltooide terugtrekking markeert ze als opgelost.',
+  'AdGuard Home ended with a list that is neither the old one nor the intended one': 'AdGuard Home eindigde met een lijst die niet de oude en niet de bedoelde is',
+  'A withdrawal did not complete: entries are still there or did not come back': 'Een terugtrekking is niet voltooid: er staan nog regels of regels zijn niet teruggekomen',
+  'A write whose answer was lost left the list unchanged, but it may still arrive': 'Een schrijfactie waarvan het antwoord verloren ging liet de lijst ongewijzigd, maar kan nog aankomen',
+  'resolved': 'opgelost',
+  'Intended': 'Bedoeld',
+  'Seen last': 'Laatst gezien',
+  'A withdrawal brings back': 'Een terugtrekking brengt terug',
 }

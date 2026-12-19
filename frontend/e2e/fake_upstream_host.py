@@ -27,7 +27,7 @@ LOCK = threading.Lock()
 S = {
     "list": list(OPERATOR), "file": "", "dns_port": 53, "dns_addresses": ["10.9.9.9"],
     "test": "ok",              # ok | fail | missing (test answers nothing for the entry)
-    "write": "ok",             # ok | drop (answers 200, keeps nothing) | lost (keeps it, then closes the connection without an answer)
+    "write": "ok",             # ok | drop (answers 200, keeps nothing) | lost (keeps it, then closes the connection without an answer) | lostdrop (closes without an answer and keeps nothing)
     "failing_check": "",       # the id of a check the proof reports as failed
     "proof": "ok",             # ok | down (the agent answers 503)
     "zones": [], "zones_complete": True, "config_hash": "a" * 64, "views": 0, "listeners_port": 5335,
@@ -99,9 +99,11 @@ class AdGuard(Quiet):
                 return self.send_json(200, {u: ("OK" if S["test"] == "ok" else "dial udp 127.0.0.1:5335: i/o timeout") for u in ups})
             if self.path == "/control/dns_config":
                 S["log"].append(["write", req])
-                if S["write"] != "drop":
+                if S["write"] == "divergent":
+                    S["list"] = ["tls://someone-else.example.net"]      # somebody else's edit landed in the same instant
+                elif S["write"] not in ("drop", "lostdrop"):
                     S["list"] = list(req.get("upstream_dns", S["list"]))
-                if S["write"] == "lost":
+                if S["write"] in ("lost", "lostdrop"):
                     self.close_connection = True
                     self.connection.close()
                     return
