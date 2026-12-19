@@ -97,4 +97,14 @@ See section 11 for the run records. Accounting of the regression events: the pre
 
 ### C5-R1 run records
 
-Filled in from the run logs after the push; see the commit that records them.
+Branch `aa/testing/c5-r1`, head `94cb8e57873d6693cd6c8a3ea71aae0d5a6872e5` (commits: agent `170cc688aec2200f494bb1888de9f80bf985300f` and its stamp `efdff25`, both `[skip ci]`; manager `873e105`; frontend and e2e `5020cb8`; documentation `94cb8e5`, the head that ran CI). Counts are read from the job logs.
+
+| Run | Id | Result |
+|---|---|---|
+| CI | `50515924217` | success, 8 of 8 jobs |
+| Build and publish image | `50515924192` | success; image `ghcr.io/westridaz/aa@sha256:1473552496c94ef31eb30096d660e7f513feecb737ae610ef2a097420a773c34`; the build stamp read from `release/AGENT_COMMIT` was `170cc688aec2200f494bb1888de9f80bf985300f` and the workflow accepted it |
+| Release security assessment | `50515924211` | failure, as expected: FIXABLE 0, UNREVIEWED 2 (CVE-2026-154739, CVE-2026-154740), RELEASE BLOCKERS 0 |
+
+CI job counts: backend 1,500 passed; frontend unit 92 pass, 0 fail; browser e2e 129 pass, 0 fail; Go 898 `--- PASS` lines and 0 `--- FAIL` (the earlier 882 was counted from the same kind of log); real AdGuard Home integration job success; the three agent builds (amd64, arm64, arm) success. Acceptance self-tests (31) were not changed and were not re-counted separately in this run. Regression events: 2,566 before, minus the 40 replaced C5 events and the 2 replaced C5 unit tests, plus the 90, 4 and 16 new e2e events and the new Go tests; the unchanged part (backend 1,410, unit 88, e2e 113, Go 882, self-tests 31) all passes.
+
+Disclosures about the work: the local browser e2e needed four runs. The first two failures were wrong expectations in the new tests (the IPv6 case and a locator that matched more than the preview), the next two were wrong proof counts that assumed a refused preview does not ask the host (it does, once), and the last two were reading the card before its first answer had arrived. All were fixed in the tests; the card was not changed to make them pass. One earlier single local run of a Go server test failed with HTTP 429 and passed on three reruns; the cause was not investigated, the CI Go run shows no failure.
