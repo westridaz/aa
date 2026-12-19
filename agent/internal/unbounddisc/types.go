@@ -97,6 +97,8 @@ type File struct {
 	Symlink  bool   `json:"symlink"`
 	Followed bool   `json:"followed"`
 	Note     string `json:"note,omitempty"`
+
+	changed int64 // unix seconds of the last modification or status change; used by the upstream proof only, never reported
 }
 
 type Validation struct {
@@ -110,6 +112,8 @@ type Config struct {
 	Effective     map[string][]string `json:"effective"`
 	Validation    Validation          `json:"validation"`
 	IncludeIssues []string            `json:"include_issues"`
+
+	dirChanged map[string]int64 // include directories and when they last changed; used by the upstream proof only
 }
 
 // Settings is the part of the effective configuration the interface shows, in typed form.

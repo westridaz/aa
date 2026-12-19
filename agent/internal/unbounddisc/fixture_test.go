@@ -43,6 +43,8 @@ type fixture struct {
 	dpkgS     string
 	control   string
 	closeTLS  func()
+
+	keepControl bool // zones tests: leave the adopted host's control channel on
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -51,7 +53,7 @@ func newFixture(t *testing.T) *fixture {
 	old := account
 	account = func(name string) (string, []string, bool) { return "424242", []string{fmt.Sprint(os.Getgid())}, true }
 	t.Cleanup(func() { account = old })
-	f := &fixture{t: t, root: t.TempDir(), unitState: "ActiveState=active\nSubState=running\nUnitFileState=enabled\nMainPID=4064\nActiveEnterTimestamp=Thu 2026-12-10 11:02:13 CET\nFragmentPath=/usr/lib/systemd/system/unbound.service\nDropInPaths=\nUser=\n"}
+	f := &fixture{t: t, root: t.TempDir(), unitState: "ActiveState=active\nSubState=running\nUnitFileState=enabled\nMainPID=4064\nActiveEnterTimestamp=Thu 2026-12-10 11:02:13 CET\nExecMainStartTimestamp=@" + fmt.Sprint(time.Now().Add(time.Hour).Unix()) + "\nFragmentPath=/usr/lib/systemd/system/unbound.service\nDropInPaths=\nUser=\n"}
 	f.mk("/etc/os-release", "ID=ubuntu\nVERSION_ID=\"26.04\"\nVERSION_CODENAME=resolute\nPRETTY_NAME=\"Ubuntu 26.04.1 LTS\"\n", 0o644)
 	f.mkdir("/run/systemd/system")
 	f.mk("/usr/sbin/unbound", "#!/bin/sh\n", 0o755)
@@ -220,4 +222,16 @@ func (f *fixture) env() Env {
 		return d.DialContext(ctx, network, net.JoinHostPort("127.0.0.1", port))
 	}
 	return Env{Root: f.root, Run: Checked{Inner: f.fake}, Arch: "amd64", Now: func() time.Time { return time.Now() }, Dial: dial}
+}
+
+// startedAt scripts the time the running Unbound's main process started (unix seconds, as systemctl prints with --timestamp=unix).
+func (f *fixture) startedAt(t time.Time) {
+	var out []string
+	for _, l := range strings.Split(f.unitState, "\n") {
+		if strings.HasPrefix(l, "ExecMainStartTimestamp=") {
+			l = "ExecMainStartTimestamp=@" + fmt.Sprint(t.Unix())
+		}
+		out = append(out, l)
+	}
+	f.unitState = strings.Join(out, "\n")
 }

@@ -75,6 +75,7 @@ func readConfigWith(ctx context.Context, env Env, onText func(path string, raw [
 			return
 		}
 		f.Mode, f.Size = modeString(st.Mode()), st.Size()
+		f.changed = changedAt(st)
 		fillOwner(&f, st)
 		if st.Size() > maxFileBytes {
 			f.Note = "too_large_not_read"
@@ -114,7 +115,9 @@ func readConfigWith(ctx context.Context, env Env, onText func(path string, raw [
 				continue
 			}
 			sort.Strings(matches)
+			c.noteDir(filepath.Dir(env.fs(pat)), env)
 			for _, m := range matches {
+				c.noteDir(filepath.Dir(m), env)
 				rel := m
 				if env.Root != "" && env.Root != "/" {
 					rel = strings.TrimPrefix(m, filepath.Clean(env.Root))
@@ -179,6 +182,37 @@ func readConfigWith(ctx context.Context, env Env, onText func(path string, raw [
 		}
 	}
 	return c
+}
+
+// changedAt is the later of a file's modification and status-change time, in unix seconds. A status change catches an edit that kept the
+// old modification time (cp -p, rsync -t, touch -d).
+func changedAt(st os.FileInfo) int64 {
+	t := st.ModTime().Unix()
+	if s, ok := sysOf(st); ok {
+		if c := int64(s.Ctim.Sec); c > t {
+			t = c
+		}
+	}
+	return t
+}
+
+// noteDir records when a directory that an include pattern reads from last changed: a file added to or removed from it is not in any hash.
+func (c *Config) noteDir(dir string, env Env) {
+	if strings.ContainsAny(dir, "*?[") {
+		return
+	}
+	st, err := os.Stat(dir)
+	if err != nil {
+		return
+	}
+	if c.dirChanged == nil {
+		c.dirChanged = map[string]int64{}
+	}
+	rel := dir
+	if env.Root != "" && env.Root != "/" {
+		rel = strings.TrimPrefix(dir, filepath.Clean(env.Root))
+	}
+	c.dirChanged[rel] = changedAt(st)
 }
 
 func isMissing(err error) bool {

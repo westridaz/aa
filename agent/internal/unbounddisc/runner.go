@@ -57,7 +57,7 @@ var Options = []string{
 
 var systemctlProps = map[string]bool{
 	"ActiveState": true, "SubState": true, "UnitFileState": true, "MainPID": true, "ActiveEnterTimestamp": true,
-	"FragmentPath": true, "DropInPaths": true, "User": true,
+	"FragmentPath": true, "DropInPaths": true, "User": true, "ExecMainStartTimestamp": true,
 }
 
 var systemctlUnits = map[string]bool{"unbound": true, "unbound.service": true, "systemd-resolved": true, "systemd-resolved.service": true}
@@ -80,11 +80,14 @@ func allowed(name string, args []string) bool {
 		// dpkg -S <the unbound binary>: which package owns it
 		return len(args) == 2 && args[0] == "-S" && args[1] == "/usr/sbin/unbound"
 	case "systemctl":
-		// systemctl show <unit> -p A -p B ...
+		// systemctl show <unit> [--timestamp=unix] -p A -p B ...
 		if len(args) < 4 || args[0] != "show" || !systemctlUnits[args[1]] {
 			return false
 		}
 		rest := args[2:]
+		if rest[0] == "--timestamp=unix" {
+			rest = rest[1:]
+		}
 		if len(rest)%2 != 0 {
 			return false
 		}
