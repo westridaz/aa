@@ -1,3 +1,4 @@
+# (re-run after the first live run found a parser defect and a harness defect; see docs/design/encrypted-dns-r63-c5.md section 12.7)
 name: R6.3 C5 live upstream acceptance (real AdGuard Home, real stamped agent, real managed Unbound; disposable runner VM)
 
 # Runs on a GitHub-hosted runner VM that exists for this job only. It touches no TEST or production host, changes no firewall rule and publishes

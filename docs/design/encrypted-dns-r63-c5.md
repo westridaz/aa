@@ -179,3 +179,13 @@ Backend 1,515 tests (1,500 at C5-R1, minus 2 and plus 17 in the C5 module: 105 e
 ### 12.6 Limits that remain
 
 AdGuard Home still has no compare-and-set, so a change in the instant between the last read and the write cannot be prevented. The quiet period is a policy (300 s, two reads, 60 s apart), not a guarantee; a write delayed beyond it is noticed by a later view and recorded, but not prevented. An open operation on a host whose AdGuard Home is switched to a file stays open until that setting is removed; there is no route to abandon an operation. The runtime check cannot see a reload; it refuses instead.
+
+### 12.7 Live acceptance run record (C5-R2)
+
+Harness: `.github/workflows/c5-upstream-live.yml` + `docs/design/live-test/c5-upstream/` (real manager code in-process, the stamped agent built the way the image build stamps it, real systemd and the distribution's Unbound on a GitHub-hosted disposable runner VM, the pinned real AdGuard Home behind a logging proxy that can drop, swallow or delay the answer to one write). It is not a QEMU guest and the manager is not the container image; both are deviations from the plan's wording.
+
+**Run 1 (head 2913e92, workflow run 50521263578): FAILED, and the failure was informative.** Setup and the real installation passed. Step 0 reported incomplete evidence with two real causes that the unit fixtures had hidden:
+1. Defect in the C5-R2 parser: the managed file contains `access-control: 127.0.0.0/8 allow`, a server option with two values, and the parser called the second word stray text. Fixed in `3795f31` (a server-level option may take several values; clause options still may not) with a regression test using the real managed file's shape.
+2. The distribution's `remote-control.conf` is `control-enable: yes` and is read after the managed file, so the effective setting is yes. The agent refuses, as designed: forward zones could be changed through unbound-control and no file shows that. This is a finding, not a defect we hid: on a stock Debian/Ubuntu host the managed Unbound is not ready for upstream forwarding until control is disabled. The run therefore performs an operator step on the disposable VM (set `control-enable: no`, restart Unbound) and prints before and after. Whether the managed role should do this itself, or the agent should ask the running Unbound with `unbound-control list_forwards`, is left to the closure review.
+3. Harness defect: the throwaway AdGuard Home file stored the scoped upstream with literal quote characters; the scoped upstream is now set through AdGuard Home's API.
+The other FAIL lines of run 1 (steps 1, 2, 13) were consequences of the refused proof (no preview, so no hold-apply).

@@ -3,7 +3,7 @@
 throwaway configuration (owned by the run user, started as that user with only the capability to bind port 53): web 127.0.0.1:3000, DNS 127.0.0.1:53, two operator upstreams, no filter lists, query log on. Disposable hosts only.
   usage: agh-start.py <AdGuardHome binary> <workdir> <password>
 """
-import os
+import json, os
 import subprocess
 import sys
 import time
@@ -27,7 +27,6 @@ dns:
   port: 53
   upstream_dns:
     - 9.9.9.9
-    - '[/corp.lan/]10.0.0.53'
   bootstrap_dns:
     - 9.9.9.9
   ratelimit: 0
@@ -56,3 +55,8 @@ for _ in range(60):
         time.sleep(1)
 else:
     raise SystemExit("the real AdGuard Home did not answer")
+# The scoped upstream is set through AdGuard Home's own API (not the file), so what the manager reads back is exactly what AdGuard Home keeps.
+cfg = json.loads(urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:3000/control/dns_info", headers={"Authorization": auth}), timeout=5).read().decode())
+cfg["upstream_dns"] = ["9.9.9.9", "[/corp.lan/]10.0.0.53"]
+req = urllib.request.Request("http://127.0.0.1:3000/control/dns_config", data=json.dumps(cfg).encode(), method="POST", headers={"Authorization": auth, "Content-Type": "application/json"})
+print("setup write:", urllib.request.urlopen(req, timeout=10).status)

@@ -14,6 +14,12 @@ echo "== host: $(. /etc/os-release; echo "$PRETTY_NAME") $(uname -m), kernel $(u
 echo "== agent: $(/usr/local/bin/adguard-admin-agent version 2>&1 | head -2 | tr '\n' ' ') sha256 $(sha256sum /usr/local/bin/adguard-admin-agent | cut -c1-64)"
 echo "== AdGuard Home: $("$agh" --version 2>&1 | head -1) sha256 $(sha256sum "$agh" | cut -c1-64)"
 echo "== before: port 53 / 5335 listeners"; sudo ss -H -lntup | grep -E ':(53|5335|3000|3001) ' || echo "(none on 53 5335 3000 3001)"
+echo "== FINDING (first live run): the distribution's remote-control.conf says control-enable: yes and is read after the managed file, so the agent (correctly) refuses to call the forwarding evidence complete."
+echo "== before the operator step:"; sudo grep -rn "control-enable" /etc/unbound/ || true
+echo "== operator step on this disposable VM: control-enable: no in remote-control.conf, then restart Unbound (the process must be newer than the file)"
+sudo sed -i 's/^\([[:space:]]*control-enable:\).*/\1 no/' /etc/unbound/unbound.conf.d/remote-control.conf
+sudo systemctl restart unbound; sleep 2
+echo "== after:"; sudo grep -rn "control-enable" /etc/unbound/ || true; sudo unbound-checkconf >/dev/null && echo "unbound-checkconf: ok"
 python3 "$live/agh-start.py" "$agh" "$C5/agh" "c5-agh-Passw0rd-123" || exit 1
 echo '{"dns_config":"pass"}' > "$C5/proxy.ctl"; : > "$C5/proxy.log"
 nohup python3 "$live/proxy.py" 3001 3000 "$C5/proxy.ctl" "$C5/proxy.log" > "$C5/proxy.out" 2>&1 &
