@@ -388,7 +388,7 @@ def steps():
     clean_dropin()
 
     print("\n===== step 7: a forward to an ordinary upstream is allowed and shown")
-    dropin('forward-zone:\n  name: "."\n  forward-tls-upstream: yes\n  forward-addr: 9.9.9.9@853#dns.quad9.net')
+    dropin('forward-zone:\n  name: "."\n  forward-addr: 9.9.9.9')
     unbound("restart")
     proof_direct()
     c, pv = preview()
@@ -421,7 +421,11 @@ def steps():
     print("\n===== step 8: a file-based upstream configuration")
     hx("mkdir -p /etc/c5 && printf '9.9.9.9\\n' > /etc/c5/upstreams.txt")
     y = agh_yaml()
-    (AGH / "AdGuardHome.yaml").write_text(y.replace("  upstream_mode: load_balance\n", "  upstream_mode: load_balance\n  upstream_dns_file: /etc/c5/upstreams.txt\n", 1))
+    if re.search(r"^  upstream_dns_file:.*$", y, re.M):  # AdGuard Home rewrote its file and already has the key (run 4: a second one made it refuse to start)
+        y2 = re.sub(r"^  upstream_dns_file:.*$", "  upstream_dns_file: /etc/c5/upstreams.txt", y, count=1, flags=re.M)
+    else:
+        y2 = y.replace("  upstream_mode: load_balance\n", "  upstream_mode: load_balance\n  upstream_dns_file: /etc/c5/upstreams.txt\n", 1)
+    (AGH / "AdGuardHome.yaml").write_text(y2)
     hx("systemctl restart c5-agh")
     E("agh_back_after_file_setting", wait_agh())
     c, j = preview()
