@@ -35,6 +35,7 @@ import (
 	"adguard-admin/agent/internal/roles/ipvsbackend"
 	"adguard-admin/agent/internal/roles/keepalived"
 	unboundrole "adguard-admin/agent/internal/roles/unbound"
+	"adguard-admin/agent/internal/roles/unbounddot"
 	"adguard-admin/agent/internal/selfupdate"
 	"adguard-admin/agent/internal/server"
 	"adguard-admin/agent/internal/services"
@@ -214,6 +215,7 @@ func serve(d config.Dirs, logger *log.Logger) error {
 	adminSrv.Certs = mgmtCerts
 	var mgr *roles.Manager
 	ubRole := unboundrole.New(unboundrole.Env{Run: host.R, IsLoadBalancer: func() bool { return isLoadBalancer(mgr) }}, filepath.Join(d.State, "unbound"))
+	dotRole := unbounddot.New(unbounddot.Env{Run: host.R}, d, filepath.Join(d.State, "unbound-dot"))
 	mgr = roles.NewManager(d, logger,
 		adguard.New(host),
 		dnsdist.New(host, d, cfg.DnsdistAPIKey, cfg.DnsdistConsoleKey),
@@ -224,6 +226,7 @@ func serve(d config.Dirs, logger *log.Logger) error {
 		activ,
 		aaccess.New(adminSrv, d.Certs(), agentPort(cfg.Listen)),
 		ubRole,
+		dotRole, // off by default; refuses an enabled spec without the operator's "dot" grant
 	)
 	// The DoH gateway does not attempt activation while AdGuard Home's DoH policy is known to have
 	// failed: it could only fail too, and recreating it every 30 seconds helps nobody. It resumes by
@@ -251,7 +254,8 @@ func serve(d config.Dirs, logger *log.Logger) error {
 		Updater: &selfupdate.Updater{Version: server.Version, Logger: logger, StateDir: d.State,
 			Required: func() []string { return keepalived.ActiveRequires(keepalived.ConfPath) }},
 	}
-	ubRole.Guard = srv.TryHoldUnbound // the background installation check never runs beside a configuration change
+	ubRole.Guard = srv.TryHoldUnbound
+	dotRole.Guard = srv.TryHoldUnbound // the DoT change never runs beside an Unbound configuration change // the background installation check never runs beside a configuration change
 	srv.RecoverUnboundOperations(ctx) // a configuration change the agent was in the middle of is settled from the host, never repeated
 	return srv.ListenAndServe(ctx)
 }

@@ -131,3 +131,10 @@ func checkALPN(negotiated string) error {
 	}
 	return fmt.Errorf("server negotiated the incompatible ALPN protocol %q, not %q", negotiated, ALPNDoT)
 }
+
+// ProbeDoTVerified is ProbeDoT with the trust anchors chosen by the caller: nil means the system trust store. It exists so a test
+// can trust a synthetic CA; no production path passes anything but nil, and nothing in a spec can reach it. The certificate chain and
+// the host name are always verified.
+func ProbeDoTVerified(addr, tlsName, name string, timeout time.Duration, roots *x509.CertPool) error {
+	return probeDoT(addr, tlsName, name, timeout, nil, dotOptions{roots: roots})
+}
