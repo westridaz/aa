@@ -55,6 +55,10 @@ PREVIEW_TTL = timedelta(minutes=30)
 OP_LEASE_SECONDS = 120          # an operation younger than this may still be running; older ones are settled by reading
 PROOF_TIMEOUT = 100.0           # the agent runs a real resolution and a DNSSEC check
 PROOF_MAX_SKEW = 300            # the agent's clock and ours may differ by this much
+QUIET_SECONDS = 300             # a write whose answer was lost may still arrive; "unchanged" is not "failed" until this long after the attempt ...
+QUIET_MIN_READS = 2             # ... and only if the list was read unchanged at least this many times ...
+QUIET_SPREAD = 60               # ... the first and the last of them at least this many seconds apart
+MAX_RECOVERY = 10
 MAX_HISTORY = 30
 MAX_LIST = 200
 OPEN_OPS = ("started", "writing", "ambiguous")
@@ -89,7 +93,7 @@ NEVER = ["change anything on its own", "edit an operator upstream silently", "sw
 # state: one JSON document on the Unbound record, changed only by compare-and-set
 # --------------------------------------------------------------------------- #
 def _cfg(session: Session, server_id: int) -> UnboundConfig:
-    cfg = session.exec(select(UnboundConfig).where(UnboundConfig.server_id == server_id)).first()
+    cfg = session.exec(select(UnboundConfig).where(UnboundConfig.server_id == server_id).execution_options(populate_existing=True)).first()
     if cfg is None:
         cfg = UnboundConfig(server_id=server_id)
         session.add(cfg)
@@ -102,21 +106,33 @@ def _state(cfg: UnboundConfig | None) -> dict:
     return json.loads(json.dumps((cfg.upstream or {}) if cfg else {}))
 
 
-def _save(session: Session, cfg: UnboundConfig, state: dict) -> None:
-    """Replace the document only if nobody changed it since this request read it. Two requests that raced (preview against apply, cancel
-    against apply, two applies) cannot both win: the loser gets a refusal and changes nothing."""
-    old = cfg.updated_at
-    new = utcnow()
-    if old is not None and new.replace(tzinfo=None) <= old.replace(tzinfo=None):
-        new = new.replace(tzinfo=None) if new.tzinfo is None else new
-        new = (old.replace(tzinfo=new.tzinfo) if new.tzinfo else old) + timedelta(microseconds=1)
-    res = session.execute(update(UnboundConfig).where(UnboundConfig.id == cfg.id, UnboundConfig.updated_at == old)
-                          .values(upstream=state, updated_at=new))
-    if res.rowcount != 1:
-        session.rollback()
-        raise Invalid("Another upstream change was made at the same moment. Nothing was changed; look at the current state and try again.")
-    session.commit()
-    session.refresh(cfg)
+class Doc:
+    """The upstream document exactly as one request read it, with the revision it was read at. Every save is a compare-and-set against that
+    revision, which is taken BEFORE the request's first await (AdGuard Home, the agent). Whatever happened to the document while the request
+    waited (a cancel, another preview, an apply, a settlement) makes the save lose: nothing is changed and the request is refused. After a
+    successful save the revision moves on, so a request that saves several times (an apply) is only ever racing others, never itself."""
+
+    def __init__(self, session: Session, server_id: int):
+        self.session = session
+        cfg = _cfg(session, server_id)
+        self.id = cfg.id
+        self.rev = int(cfg.upstream_rev or 0)
+        self.state = _state(cfg)
+
+    def save(self) -> None:
+        res = self.session.execute(update(UnboundConfig).where(UnboundConfig.id == self.id, UnboundConfig.upstream_rev == self.rev)
+                                   .values(upstream=self.state, upstream_rev=self.rev + 1))
+        if res.rowcount != 1:
+            self.session.rollback()
+            raise Stale("Another upstream change was made at the same moment. Nothing was changed; look at the current state and try again.")
+        self.session.commit()
+        self.rev += 1
+
+    def step(self, **changes: Any) -> None:
+        op = dict(self.state["operation"])
+        op.update(changes, updated_at=utcnow().isoformat())
+        self.state["operation"] = op
+        self.save()
 
 
 def _note(state: dict, action: str, result: str, actor: str, detail: str = "") -> None:
@@ -418,13 +434,32 @@ def _classify(op: dict, back: list[str]) -> str:
     if back == op["after"]:
         return "applied"
     ours = op.get("entries") or []
-    if op["action"] != "restore" and ours and all(e in back for e in ours):
+    if op["action"] == "restore":
+        gone = not any(e in back for e in ours)
+        if gone and all(x in back for x in op["after"]) and back != op["before"]:
+            return "applied_unverified"      # our entries are gone and everything that was to come back is there; the operator added more
+        if back == op["before"]:
+            return "not_applied"
+        return "diverged"                    # some of our entries remain, or some of the previous list did not come back: an incomplete restore
+    if ours and all(e in back for e in ours):
         return "applied_unverified"          # AdGuard Home keeps our entries but not the list exactly as written (normalised or edited)
-    if op["action"] == "restore" and not any(e in back for e in ours) and back != op["before"]:
-        return "applied_unverified"
     if back == op["before"]:
         return "not_applied"
     return "diverged"
+
+
+def _recovery(state: dict, op: dict, kind: str, observed: list[str] | None, note: str) -> None:
+    """Keep what is needed to put things right by hand when an operation ended in a state nobody can finish automatically: what was
+    there before, what was meant, what was seen, and the list a withdrawal would bring back. Later operations never drop it; only a
+    completed withdrawal marks it resolved, and only the oldest resolved ones are dropped when there are too many."""
+    rec = {"id": op["id"], "at": utcnow().isoformat(), "kind": kind, "action": op["action"], "before": op.get("before"), "after": op.get("after"),
+           "observed": observed, "entries": op.get("entries") or [], "previous": state.get("previous"), "previous_after": op.get("previous_after"),
+           "note": note[:300], "resolved_at": None}
+    recs = [r for r in (state.get("recovery") or []) if r.get("id") != rec["id"]] + [rec]
+    while len(recs) > MAX_RECOVERY:
+        drop = next((i for i, r in enumerate(recs) if r.get("resolved_at")), 0)
+        recs.pop(drop)
+    state["recovery"] = recs
 
 
 def _close(state: dict, op: dict, outcome: str, observed: list[str] | None, actor: str, note: str) -> None:
@@ -435,17 +470,29 @@ def _close(state: dict, op: dict, outcome: str, observed: list[str] | None, acto
     if outcome in ("applied", "applied_unverified"):
         if op["action"] == "restore":
             state.update(mode="off", entries=[], previous=None, applied_list=None, applied_at=utcnow().isoformat(), applied_by=op["by"])
+            for r in state.get("recovery") or []:
+                if not r.get("resolved_at"):
+                    r["resolved_at"] = utcnow().isoformat()
         else:
             state.update(mode=op["action"], entries=op["entries"], applied_list=observed if outcome == "applied_unverified" else op["after"],
                          applied_at=utcnow().isoformat(), applied_by=op["by"], previous=op["previous_after"])
+    elif outcome == "diverged":
+        _recovery(state, op, "incomplete_restore" if op["action"] == "restore" else "diverged", observed, note)
+    elif outcome == "failed" and op.get("late_write_possible"):
+        _recovery(state, op, "late_write_possible", observed, note)
     _note(state, op["action"], outcome, actor, note)
 
 
 async def reconcile(session: Session, server: Server, actor: str = "reconcile") -> dict | None:
-    """Settle an open operation by reading AdGuard Home. Returns the operation when it is still open (younger than its lease, or AdGuard Home
-    cannot be read), None when there was nothing to settle or it is closed now. Never writes to AdGuard Home."""
-    cfg = _cfg(session, server.id)
-    state = _state(cfg)
+    """Settle an open operation by reading AdGuard Home. Returns the operation when it is still open (younger than its lease, AdGuard Home
+    cannot be read, its upstreams now come from a file, or an unanswered write has not been quiet for long enough), None when there was
+    nothing to settle or it is closed now. Never writes to AdGuard Home.
+
+    A list that is still the old one is NOT proof that a write whose answer was lost failed: the request may arrive late. Such an operation
+    stays open (and blocks new changes) until the list has been read unchanged on several occasions, a while after the attempt; it is then
+    closed as failed with the possibility of a late write recorded, never as a certain failure."""
+    doc = Doc(session, server.id)            # the revision is taken before AdGuard Home is asked anything
+    state = doc.state
     op = _open_op(state)
     if op is None:
         return None
@@ -454,21 +501,55 @@ async def reconcile(session: Session, server: Server, actor: str = "reconcile") 
         return op
     client = _client(server)
     try:
-        back, _file = await _read(client)
+        back, file = await _read(client)
     except (AdGuardError, Invalid):
         return op
     finally:
         await client.aclose()
+    if file:
+        # the list that was read is not the one AdGuard Home uses, so it says nothing about the outcome: wait, and say why
+        op = dict(op, state="ambiguous" if op["state"] != "started" else "started", updated_at=utcnow().isoformat(),
+                  note=("AdGuard Home now takes its upstreams from a file (" + file[:120] + "), so its list cannot show whether this change took effect. "
+                        "Remove that setting in AdGuard Home; the outcome is then settled by reading it. Nothing was sent again."))
+        state["operation"] = op
+        try:
+            doc.save()
+        except Invalid:
+            pass
+        return op
     verdict = _classify(op, back)
+    if verdict == "not_applied" and op["state"] != "started":
+        now = utcnow()
+        q = dict(op.get("quiet") or {})
+        q.setdefault("first", now.isoformat())
+        q["last"] = now.isoformat()
+        q["reads"] = int(q.get("reads") or 0) + 1
+        since = _age(op.get("write_at") or op.get("started_at"), now) or 0
+        spread = (_age(q["first"], now) or 0)
+        if since >= QUIET_SECONDS and q["reads"] >= QUIET_MIN_READS and spread >= QUIET_SPREAD:
+            op = dict(op, late_write_possible=True, quiet=q)
+            _close(state, op, "failed", back, actor,
+                   f"AdGuard Home's list was still the previous one on {q['reads']} reads over {int(spread)} s, the last {int(since)} s after the attempt. "
+                   "The write is recorded as not applied; a very late arrival cannot be excluded, and it will be noticed if it happens. Nothing was sent again.")
+        else:
+            op = dict(op, state="ambiguous", quiet=q, updated_at=now.isoformat(),
+                      note="AdGuard Home's list is still the previous one, but the write's answer was lost and it may still arrive. It is read again later; nothing was sent again.")
+            state["operation"] = op
+        try:
+            doc.save()
+        except Invalid:
+            return op
+        return None if state["operation"]["state"] not in OPEN_OPS else state["operation"]
     if op["state"] == "started" and verdict == "not_applied":
         _close(state, op, "failed", back, actor, "The change was started but never written; AdGuard Home still has the previous list.")
-    elif verdict == "not_applied":
-        _close(state, op, "failed", back, actor, "The write did not take effect; AdGuard Home still has the previous list. Nothing was sent again.")
     elif verdict == "diverged":
-        _close(state, op, "diverged", back, actor, "AdGuard Home's list is neither the one before nor the one after this change. It was left as it is; look at it and decide.")
+        _close(state, op, "diverged", back, actor, "AdGuard Home's list is neither the one before nor the one after this change. It was left as it is; the details are kept as a recovery record.")
     else:
         _close(state, op, verdict, back, actor, "Settled by reading AdGuard Home's list; nothing was sent again.")
-    _save(session, cfg, state)
+    try:
+        doc.save()
+    except Invalid:
+        return op
     return None
 
 
@@ -492,7 +573,8 @@ async def view(session: Session, server: Server) -> dict:
         "applied_at": state.get("applied_at"), "applied_by": state.get("applied_by"),
         "readiness": cached_readiness(session, server, cfg), "targets": _targets(session, server, cfg),
         "preview": ({k: v for k, v in state["preview"].items() if k != "_body"} if state.get("preview") else None),
-        "operation": state.get("operation"), "history": list(reversed(state.get("history") or [])),
+        "operation": state.get("operation"), "recovery": list(reversed(state.get("recovery") or [])),
+        "history": list(reversed(state.get("history") or [])),
         "never": NEVER, "adguard": {"reachable": None, "upstreams": None, "file": None, "error": None}, "observations": [],
     }
     if why_add and why_restore:
@@ -507,6 +589,8 @@ async def view(session: Session, server: Server) -> dict:
     finally:
         await client.aclose()
     obs = out["observations"]
+    if not file and await _late_landing(session, server, state, cur):
+        return await view(session, server)          # the record now matches what AdGuard Home has; show that
     if file:
         obs.append({"code": "file_based", "text": FILE_BASED.format(file=file[:120])})
     if mode != "off":
@@ -518,6 +602,31 @@ async def view(session: Session, server: Server) -> dict:
         if not out["readiness"]["ready"]:
             obs.append({"code": "unbound_not_ready", "text": "Unbound is not verified ready right now. AdGuard Home's upstreams were NOT changed; AdGuard Admin never switches them by itself. You can withdraw the integration at any time."})
     return out
+
+
+async def _late_landing(session: Session, server: Server, state: dict, cur: list[str]) -> bool:
+    """A write recorded as not applied (its answer was lost, and the list stayed unchanged long enough) arrived after all: AdGuard Home now has
+    exactly the list that change intended. The record is brought in line with what is there. This reads and records; it writes nothing to
+    AdGuard Home."""
+    op = state.get("operation") or {}
+    if op.get("state") != "failed" or not op.get("late_write_possible") or op.get("action") == "restore" or cur != op.get("after"):
+        return False
+    if (state.get("mode") or "off") != op.get("mode_before"):
+        return False
+    doc = Doc(session, server.id)
+    op = dict(doc.state.get("operation") or {})
+    if op.get("state") != "failed" or not op.get("late_write_possible"):
+        return False
+    _close(doc.state, dict(op, late_write_possible=False), "applied_unverified", cur, "reconcile",
+           "The write recorded as not applied arrived late: AdGuard Home now has the list it was meant to. The record now says so.")
+    for r in doc.state.get("recovery") or []:
+        if r.get("id") == op.get("id") and not r.get("resolved_at"):
+            r["resolved_at"] = utcnow().isoformat()
+    try:
+        doc.save()
+    except Invalid:
+        return False
+    return True
 
 
 # --------------------------------------------------------------------------- #
@@ -557,10 +666,10 @@ async def preview(session: Session, server: Server, req: dict, actor: str) -> di
     why = refusal(session, server, action)
     if why:
         raise Invalid(REFUSAL_TEXT[why])
-    if _open_op(_state(_cfg(session, server.id))):
+    if _open_op(Doc(session, server.id).state):
         await reconcile(session, server)
-    cfg = _cfg(session, server.id)
-    state = _state(cfg)
+    doc = Doc(session, server.id)        # the revision this preview is bound to: taken before AdGuard Home or the agent is asked anything
+    state = doc.state
     if _open_op(state):
         raise Invalid("An earlier change is still being settled (its outcome is not known yet). Wait for it, or look at AdGuard Home; nothing was changed.")
     mode = state.get("mode") or "off"
@@ -631,43 +740,35 @@ async def preview(session: Session, server: Server, req: dict, actor: str) -> di
           "created_at": utcnow().isoformat(), "by": actor, "_body": body}
     state["preview"] = pv
     _note(state, "preview", "created", actor, f"{action}: +{len(added)} -{len(removed)}")
-    _save(session, cfg, state)
+    doc.save()                           # loses if anything touched the document while this preview waited
     return {k: v for k, v in pv.items() if k != "_body"}
 
 
 def cancel_preview(session: Session, server: Server, preview_hash: str, actor: str) -> dict:
-    cfg = _cfg(session, server.id)
-    state = _state(cfg)
+    doc = Doc(session, server.id)
+    state = doc.state
     pv = state.get("preview")
     if not pv or pv.get("hash") != preview_hash:
         raise Invalid("That preview is not the current one (it may already be in use); nothing was cancelled.")
     state.pop("preview", None)
     _note(state, "preview", "cancelled", actor)
-    _save(session, cfg, state)
+    doc.save()
     return {"cancelled": True}
 
 
 # --------------------------------------------------------------------------- #
 # apply
 # --------------------------------------------------------------------------- #
-def _step(session: Session, cfg: UnboundConfig, doc: dict, **changes: Any) -> None:
-    op = dict(doc["operation"])
-    op.update(changes, updated_at=utcnow().isoformat())
-    doc["operation"] = op
-    state = doc
-    _save(session, cfg, state)
-
-
 async def apply(session: Session, server: Server, preview_hash: str, actor: str) -> dict:
-    cfg = _cfg(session, server.id)
-    state = _state(cfg)
-    pv = state.get("preview")
-    if _open_op(state):
+    doc = Doc(session, server.id)
+    if _open_op(doc.state):
         if await reconcile(session, server) is not None:
             raise Invalid("An earlier change is still being settled. Nothing was changed.")
-        cfg = _cfg(session, server.id)
-        state = _state(cfg)
-        pv = state.get("preview")
+        doc = Doc(session, server.id)
+    state = doc.state
+    pv = state.get("preview")
+    # Everything below is judged on this document at this revision. The claim that follows the proof (the first save) is a compare-and-set on
+    # it, so a cancel, another preview or another apply that happened while the host was being asked makes the claim lose, and nothing is sent.
     if not pv or pv.get("hash") != preview_hash:
         raise Stale("That preview is not the current one (it may have been cancelled or already used). Preview again; nothing was changed.")
     why = refusal(session, server, pv["action"])
@@ -676,7 +777,7 @@ async def apply(session: Session, server: Server, preview_hash: str, actor: str)
     created = _age(pv.get("created_at"))
     if created is None or created > PREVIEW_TTL.total_seconds():
         state.pop("preview", None)
-        _save(session, cfg, state)
+        doc.save()
         raise Stale("The preview is older than 30 minutes. Preview again; nothing was changed.")
     body = pv["_body"]
     if _hash(body) != preview_hash:
@@ -702,25 +803,20 @@ async def apply(session: Session, server: Server, preview_hash: str, actor: str)
             raise Invalid("Unbound is no longer proved ready and loop-free: " + " ".join(ev["reasons"][:6]) + " Nothing was changed.")
         if ev["config_sha256"] != body.get("proof_config_sha256"):
             raise Stale("Unbound's configuration changed after the preview was made. Preview again; nothing was changed.")
-        cfg = _cfg(session, server.id)
-        state = _state(cfg)
-        if state.get("preview") is None or state["preview"].get("hash") != preview_hash:
-            raise Stale("That preview is no longer the current one. Preview again; nothing was changed.")
 
     # 2. the operation record is committed BEFORE AdGuard Home is touched. This claim also takes the preview out, so a cancel or a second
-    #    apply that arrives now finds nothing to act on, and the compare-and-set makes a simultaneous second claim lose.
+    #    apply that arrives now finds nothing to act on, and the compare-and-set (on the revision read above) makes any other claim lose.
     op = {"id": str(uuid.uuid4()), "action": action, "preview_hash": preview_hash, "state": "started", "before": before, "after": after,
           "entries": entries, "mode_before": pv["mode_before"], "previous_after": body.get("previous_after"), "noop": bool(pv.get("noop")),
           "by": actor, "started_at": utcnow().isoformat(), "updated_at": utcnow().isoformat(), "observed": None, "note": ""}
     state.pop("preview", None)
     state["operation"] = op
     _note(state, action, "started", actor, f"+{len(pv['added'])} -{len(pv['removed'])}")
-    _save(session, cfg, state)
+    doc.save()
 
     def fail(note: str, outcome: str = "failed", observed: list[str] | None = None) -> None:
-        nonlocal state
-        _close(state, state["operation"], outcome, observed, actor, note)
-        _save(session, cfg, state)
+        _close(doc.state, doc.state["operation"], outcome, observed, actor, note)
+        doc.save()
 
     client = _client(server)
     try:
@@ -749,7 +845,7 @@ async def apply(session: Session, server: Server, preview_hash: str, actor: str)
                 fail("upstream test failed: " + detail)
                 raise Invalid("AdGuard Home did not answer OK for every new upstream (" + detail + "). Nothing was changed.")
 
-        if not state["operation"]["noop"]:
+        if not doc.state["operation"]["noop"]:
             # read once more immediately before the write; the gap that remains is AdGuard Home's missing compare-and-set
             try:
                 last, file2 = await _read(client)
@@ -759,44 +855,51 @@ async def apply(session: Session, server: Server, preview_hash: str, actor: str)
             if file2 or last != before:
                 fail("AdGuard Home changed just before the write")
                 raise Stale("AdGuard Home's upstream list changed just before the write. Preview again; nothing was changed.")
-            _step(session, cfg, state, state="writing")
+            doc.step(state="writing", write_at=utcnow().isoformat())
             try:
                 await client.set_dns_config({"upstream_dns": after})
             except Exception as exc:  # noqa: BLE001 - a lost response, a timeout or a refusal: the outcome is unknown until AdGuard Home is read
-                _step(session, cfg, state, state="ambiguous", note=f"the write's answer was not received: {str(exc)[:160]}")
+                doc.step(state="ambiguous", note=f"the write's answer was not received: {str(exc)[:160]}")
                 outcome = await reconcile(session, server, actor)
-                cfg = _cfg(session, server.id)
-                state = _state(cfg)
-                final = state.get("operation") or {}
+                final = Doc(session, server.id).state.get("operation") or {}
                 if outcome is not None or final.get("state") not in ("applied", "applied_unverified"):
                     raise Invalid("The change's outcome was not confirmed (" + str(final.get("state") or "unknown") + "): " + str(final.get("note") or "AdGuard Home could not be read") +
                                   " Nothing was sent again.") from exc
-                return {"applied": True, "action": action, "mode": state.get("mode"), "before": before, "after": after, "verified": final["state"] == "applied"}
+                return {"applied": True, "action": action, "mode": Doc(session, server.id).state.get("mode"), "before": before, "after": after, "verified": final["state"] == "applied"}
             try:
                 back, file3 = await _read(client)
             except (AdGuardError, Invalid) as exc:
-                _step(session, cfg, state, state="ambiguous", note=f"the read-back failed: {str(exc)[:160]}")
+                doc.step(state="ambiguous", note=f"the read-back failed: {str(exc)[:160]}")
                 raise Invalid("The change was sent but could not be read back; it will be settled by reading AdGuard Home. Nothing was sent again.") from exc
-            verdict = _classify(state["operation"], back)
+            if file3:
+                doc.step(state="ambiguous", note="AdGuard Home now takes its upstreams from a file, so its list cannot show the outcome; it is settled by reading once that setting is removed.")
+                raise Invalid("The change was sent, but AdGuard Home now takes its upstreams from a file, so the outcome cannot be read from the list. Nothing was sent again.")
+            verdict = _classify(doc.state["operation"], back)
             if verdict in ("applied", "applied_unverified"):
                 note = "verified by reading AdGuard Home back" if verdict == "applied" else "AdGuard Home keeps the entries but not the list exactly as written"
-                _close(state, state["operation"], verdict, back, actor, note)
-                _save(session, cfg, state)
+                _close(doc.state, doc.state["operation"], verdict, back, actor, note)
+                doc.save()
+            elif verdict == "not_applied":
+                # the write was answered and the list is still the old one: AdGuard Home refused or ignored it. The answer came back, so this is not the lost-answer case.
+                msg = "AdGuard Home answered the write but its list is still the previous one; the write did not take effect."
+                _close(doc.state, doc.state["operation"], "failed", back, actor, msg)
+                doc.save()
+                raise Invalid(msg)
             else:
-                msg = ("AdGuard Home still has the previous list; the write did not take effect." if verdict == "not_applied"
-                       else "AdGuard Home's list is now neither the previous one nor the intended one. It was left as it is (never written over); look at it.")
-                _close(state, state["operation"], "failed" if verdict == "not_applied" else "diverged", back, actor, msg)
-                _save(session, cfg, state)
+                msg = ("AdGuard Home's list is now neither the previous one nor the intended one. It was left as it is (never written over); "
+                       "the details are kept as a recovery record.")
+                _close(doc.state, doc.state["operation"], "diverged", back, actor, msg)
+                doc.save()
                 raise Invalid(msg)
         else:
-            _close(state, state["operation"], "applied", current, actor, "AdGuard Home had none of the entries; only the record was cleared")
-            _save(session, cfg, state)
+            _close(doc.state, doc.state["operation"], "applied", current, actor, "AdGuard Home had none of the entries; only the record was cleared")
+            doc.save()
     finally:
         await client.aclose()
 
     logger.warning("AdGuard upstream %s on %s by %s: +%d -%d", action, server.name, actor, len(pv["added"]), len(pv["removed"]))
-    final = state["operation"]
-    return {"applied": True, "action": action, "mode": state.get("mode"), "before": before, "after": after, "verified": final["state"] == "applied"}
+    final = doc.state["operation"]
+    return {"applied": True, "action": action, "mode": doc.state.get("mode"), "before": before, "after": after, "verified": final["state"] == "applied"}
 
 
 async def reconcile_agent(session: Session, agent_id: int) -> None:

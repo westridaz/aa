@@ -43,6 +43,7 @@ class FakeAG:
     on_write = None
     on_final_read = None
     after_write = None
+    on_status = None
 
     def __init__(self, server):
         self.sid = server.id
@@ -52,7 +53,7 @@ class FakeAG:
         cls.lists, cls.files, cls.writes, cls.tests, cls.reads = {}, {}, [], [], 0
         cls.test_answer, cls.keep_write, cls.write_error, cls.write_lands, cls.read_error = None, True, None, True, None
         cls.read_fail_after_writes = False
-        cls.on_first_read = cls.on_test = cls.on_write = cls.after_write = cls.on_final_read = None
+        cls.on_first_read = cls.on_test = cls.on_write = cls.after_write = cls.on_final_read = cls.on_status = None
         cls.status_answer = {"dns_port": 53, "dns_addresses": ["10.0.0.11"]}
 
     async def dns_info(self):
@@ -67,6 +68,8 @@ class FakeAG:
                 "bootstrap_dns": ["9.9.9.9"]}
 
     async def status(self):
+        if FakeAG.on_status:
+            FakeAG.on_status()
         return dict(FakeAG.status_answer)
 
     async def set_dns_config(self, cfg):
@@ -108,15 +111,18 @@ class Host:
     """The fake agent: what the next proof says, and how many were asked for."""
     proof: dict | Exception = {}
     calls = 0
+    on_call = None          # called while the host is being asked: the moment a request is waiting on the agent
 
 
 @pytest.fixture(autouse=True)
 def fakes(monkeypatch):
     FakeAG.reset()
-    Host.proof, Host.calls = good_proof(), 0
+    Host.proof, Host.calls, Host.on_call = good_proof(), 0, None
 
     async def fetch(session, server):
         Host.calls += 1
+        if Host.on_call:
+            Host.on_call()
         if isinstance(Host.proof, Exception):
             raise up.Invalid(f"The host could not prove Unbound ready right now ({Host.proof}). Nothing was changed.")
         import copy
@@ -603,7 +609,11 @@ def test_a_lost_answer_for_a_write_that_did_not_land_is_reported_and_never_sent_
         run(up.apply(session, box, pv["hash"], "t"))
     assert len(FakeAG.writes) == 1 and FakeAG.lists[box.id] == OPERATOR_LIST
     st = state(session, box)
-    assert st.get("mode", "off") == "off" and st["operation"]["state"] == "failed"
+    # C5-R2: an unchanged list after a lost answer is NOT proof that the write failed; the operation stays open
+    assert st.get("mode", "off") == "off" and st["operation"]["state"] == "ambiguous" and st["operation"]["quiet"]["reads"] == 1
+    with pytest.raises(up.Invalid, match="still being settled"):
+        do_preview(session, box)
+    assert len(FakeAG.writes) == 1
 
 
 def test_an_unreadable_adguard_home_after_a_lost_answer_leaves_the_operation_open_and_blocks_new_changes(session, box):
@@ -629,7 +639,7 @@ def old(session, box, seconds=600):
 
 
 @pytest.mark.parametrize("op_state", ["started", "writing"])
-@pytest.mark.parametrize("what,outcome,mode", [("after", "applied", "add"), ("before", "failed", "off"), ("other", "diverged", "off")])
+@pytest.mark.parametrize("what,outcome,mode", [("after", "applied", "add"), ("other", "diverged", "off")])
 def test_after_a_manager_restart_an_open_operation_is_settled_by_reading_only(session, box, op_state, what, outcome, mode):
     pv = do_preview(session, box)
     claimed = {}
@@ -647,6 +657,24 @@ def test_after_a_manager_restart_an_open_operation_is_settled_by_reading_only(se
     assert len(FakeAG.writes) == writes                                        # reading only
     assert FakeAG.lists[box.id] == {"after": OPERATOR_LIST + [MINE], "before": OPERATOR_LIST, "other": ["tls://x.example.net"]}[what]
     del claimed
+
+
+def test_after_a_restart_a_never_written_operation_fails_at_once_but_a_possibly_written_one_waits(session, box):
+    """C5-R2: `started` means nothing was ever sent, so an unchanged list is conclusive. `writing` means a request may be on its way."""
+    for op_state, expect_open in (("started", False), ("writing", True)):
+        FakeAG.reset()
+        set_state(session, box, mode="off", operation=None, preview=None)
+        pv = do_preview(session, box)
+        FakeAG.on_write = lambda: (_ for _ in ()).throw(SystemExit)
+        with pytest.raises(SystemExit):
+            run(up.apply(session, box, pv["hash"], "t"))
+        FakeAG.on_write = None
+        FakeAG.lists[box.id] = list(OPERATOR_LIST)
+        set_state(session, box, operation={**state(session, box)["operation"], "state": op_state})
+        old(session, box)
+        left = run(up.reconcile(session, box))
+        assert (left is not None) == expect_open and len(FakeAG.writes) == 1
+        assert state(session, box)["operation"]["state"] == ("ambiguous" if expect_open else "failed")
 
 
 def test_an_operation_younger_than_its_lease_is_left_alone_and_blocks_a_second_change(session, box):
@@ -738,11 +766,14 @@ def test_the_document_is_changed_only_by_compare_and_set(session, box):
     from app.database import engine
     do_preview(session, box)
     with Session(engine) as other:                                       # a second request, holding the same read
-        loser = other.exec(select(UnboundConfig).where(UnboundConfig.server_id == box.id)).one()
-        winner = unbound.get_config(session, box.id)
-        up._save(session, winner, {**winner.upstream, "history": []})    # one writer wins
-        with pytest.raises(up.Invalid, match="same moment"):
-            up._save(other, loser, {**loser.upstream, "mode": "replace"})   # the other loses and changes nothing
+        loser = up.Doc(other, box.id)
+        winner = up.Doc(session, box.id)
+        winner.state["history"] = []
+        winner.save()                                                    # one writer wins
+        assert winner.rev == loser.rev + 1
+        loser.state["mode"] = "replace"
+        with pytest.raises(up.Stale, match="same moment"):
+            loser.save()                                                 # the other loses and changes nothing
     assert state(session, box).get("mode") is None
 
 
@@ -869,3 +900,296 @@ def test_the_real_agent_call_maps_a_failure_to_a_refusal_and_never_asks_an_agent
     monkeypatch.setattr(AgentClient, "unbound_upstream_proof", never)
     with pytest.raises(up.Invalid, match="update the agent"):
         run(ORIGINAL_FETCH(session, s))
+
+
+# =========================================================================== C5-R2
+# Correction 3: the document is changed only by compare-and-set at the revision read BEFORE the first await. Two sessions on the same database,
+# the second running in its own thread with its own event loop, act while the first is waiting for AdGuard Home or the agent.
+import threading  # noqa: E402
+
+from sqlmodel import Session  # noqa: E402
+
+
+def concurrently(fn):
+    """Run fn(session, server) in another thread with its own session, as a second request of the manager would, and return its result or exception."""
+    from app.database import engine
+    out: dict = {}
+
+    def target():
+        try:
+            with Session(engine) as other:
+                srv = other.get(type(box_server[0]), box_server[0].id)
+                out["value"] = fn(other, srv)
+        except BaseException as exc:  # noqa: BLE001
+            out["error"] = exc
+    t = threading.Thread(target=target)
+    t.start()
+    t.join(30)
+    assert not t.is_alive(), "the competing request hung"
+    if "error" in out:
+        raise out["error"]
+    return out.get("value")
+
+
+box_server: list = []
+
+
+@pytest.fixture(autouse=True)
+def _remember_box(request):
+    box_server.clear()
+    if "box" in request.fixturenames:
+        box_server.append(request.getfixturevalue("box"))
+    yield
+
+
+def _other_call(coro_fn):
+    return lambda other, srv: asyncio.run(coro_fn(other, srv))
+
+
+def test_a_delayed_preview_loses_to_a_concurrent_preview(session, box):
+    seen = {}
+
+    def during():
+        FakeAG.on_status = None
+        seen["p2"] = concurrently(_other_call(lambda o, s: up.preview(o, s, req(action="replace", confirm=True), "other")))
+    FakeAG.on_status = during
+    with pytest.raises(up.Stale, match="same moment"):
+        do_preview(session, box)                                 # the first preview waited on AdGuard Home and the other one got in
+    st = state(session, box)
+    assert st["preview"]["hash"] == seen["p2"]["hash"] and st["preview"]["action"] == "replace"
+    assert FakeAG.writes == []
+
+
+def test_a_delayed_preview_cannot_resurrect_a_state_that_an_apply_already_moved_on(session, box):
+    pv = do_preview(session, box)
+    done = {}
+
+    def during():
+        Host.on_call = None
+        done["applied"] = concurrently(_other_call(lambda o, s: up.apply(o, s, pv["hash"], "other")))
+    Host.on_call = during                                        # a second preview waits for the agent; meanwhile the first one is applied
+    with pytest.raises(up.Invalid):
+        run(up.preview(session, box, req(action="add", port=5336), "t"))
+    assert done["applied"]["applied"] is True
+    st = state(session, box)
+    assert st["mode"] == "add" and st["operation"]["state"] == "applied" and st.get("preview") is None
+    assert len(FakeAG.writes) == 1
+
+
+def test_a_delayed_apply_loses_to_a_concurrent_cancel_and_sends_nothing(session, box):
+    pv = do_preview(session, box)
+    seen = {}
+
+    def during():
+        Host.on_call = None
+        seen["c"] = concurrently(lambda o, s: up.cancel_preview(o, s, pv["hash"], "other"))
+    Host.on_call = during
+    with pytest.raises(up.Stale, match="same moment"):
+        run(up.apply(session, box, pv["hash"], "t"))
+    assert seen["c"] == {"cancelled": True}
+    assert FakeAG.writes == [] and FakeAG.tests == []
+    st = state(session, box)
+    assert st.get("operation") is None and st.get("preview") is None and st.get("mode", "off") == "off"
+
+
+def test_two_concurrent_applies_of_one_preview_write_once(session, box):
+    pv = do_preview(session, box)
+    seen = {}
+
+    def during():
+        Host.on_call = None
+        seen["second"] = concurrently(_other_call(lambda o, s: up.apply(o, s, pv["hash"], "other")))
+    Host.on_call = during
+    with pytest.raises(up.Stale):
+        run(up.apply(session, box, pv["hash"], "t"))             # the first was waiting for the agent; the second finished meanwhile
+    assert seen["second"]["applied"] is True
+    assert len(FakeAG.writes) == 1 and state(session, box)["mode"] == "add"
+
+
+def test_a_delayed_cancel_cannot_erase_an_operation_record(session, box):
+    pv = do_preview(session, box)
+    real_save = up.Doc.save
+    armed = {"on": True}
+
+    def save(self):
+        if armed["on"]:
+            armed["on"] = False
+            concurrently(_other_call(lambda o, s: up.apply(o, s, pv["hash"], "other")))    # the apply wins while the cancel is between read and save
+        return real_save(self)
+    up.Doc.save = save
+    try:
+        with pytest.raises(up.Stale, match="same moment"):
+            up.cancel_preview(session, box, pv["hash"], "t")
+    finally:
+        up.Doc.save = real_save
+    st = state(session, box)
+    assert st["operation"]["state"] == "applied" and st["mode"] == "add"       # the cancel's stale copy (no operation) was not written
+
+
+def test_a_discovery_touching_the_row_is_not_a_conflict(session, box):
+    pv = do_preview(session, box)
+
+    def during():
+        Host.on_call = None
+        from app.database import engine
+        with Session(engine) as other:                           # what every discovery and the other Unbound features do
+            cfg = unbound.get_config(other, box.id)
+            cfg.updated_at = utcnow()
+            other.add(cfg)
+            other.commit()
+    Host.on_call = during
+    assert run(up.apply(session, box, pv["hash"], "t"))["applied"] is True
+
+
+def test_every_save_moves_the_revision_by_one_and_only_the_document_moves_it(session, box):
+    def rev():
+        session.expire_all()
+        return unbound.get_config(session, box.id).upstream_rev
+    r0 = rev()
+    pv = do_preview(session, box)
+    assert rev() == r0 + 1
+    up.cancel_preview(session, box, pv["hash"], "t")
+    assert rev() == r0 + 2
+    cfg = unbound.get_config(session, box.id)
+    cfg.updated_at = utcnow()
+    session.add(cfg)
+    session.commit()
+    assert rev() == r0 + 2
+
+
+# Correction 2: an unchanged list after a lost answer is not proof; recovery records survive; a file-based list settles nothing.
+def age_quiet(session, box, seconds=400):
+    st = state(session, box)
+    op = dict(st["operation"])
+    shift = (utcnow() - timedelta(seconds=seconds)).isoformat()
+    op["started_at"], op["write_at"] = shift, shift
+    q = dict(op.get("quiet") or {})
+    if q:
+        q["first"] = shift
+    op["quiet"] = q
+    op["updated_at"] = shift
+    set_state(session, box, operation=op)
+
+
+def lost_write(session, box, lands=False):
+    pv = do_preview(session, box)
+    FakeAG.write_error, FakeAG.write_lands = TimeoutError("read timed out"), lands
+    with pytest.raises(up.Invalid, match="not confirmed"):
+        run(up.apply(session, box, pv["hash"], "t"))
+    FakeAG.write_error = None
+    return pv
+
+
+def test_an_unchanged_list_is_only_settled_as_failed_after_a_quiet_period_on_several_reads(session, box):
+    lost_write(session, box)
+    assert run(up.reconcile(session, box)) is not None                      # a second read, immediately: still not enough
+    op = state(session, box)["operation"]
+    assert op["state"] == "ambiguous" and op["quiet"]["reads"] == 2
+    age_quiet(session, box, 400)                                            # long after the attempt and the reads are far apart
+    assert run(up.reconcile(session, box)) is None
+    st = state(session, box)
+    assert st["operation"]["state"] == "failed" and st["operation"]["late_write_possible"] is True
+    assert st["recovery"][-1]["kind"] == "late_write_possible" and st["recovery"][-1]["after"] == OPERATOR_LIST + [MINE]
+    assert len(FakeAG.writes) == 1                                          # never sent again
+
+
+def test_one_unchanged_read_long_after_the_attempt_is_still_not_enough(session, box):
+    lost_write(session, box)
+    age_quiet(session, box, 4000)
+    op = dict(state(session, box)["operation"])
+    op["quiet"] = {}
+    set_state(session, box, operation=op)
+    assert run(up.reconcile(session, box)) is not None                      # the first read of the quiet period: only one
+    assert state(session, box)["operation"]["state"] == "ambiguous"
+
+
+def test_a_write_that_arrives_while_the_list_was_unchanged_is_applied_not_failed(session, box):
+    lost_write(session, box)
+    FakeAG.lists[box.id] = OPERATOR_LIST + [MINE]                           # it arrived late, before the operation was given up on
+    assert run(up.reconcile(session, box)) is None
+    st = state(session, box)
+    assert st["operation"]["state"] == "applied" and st["mode"] == "add"
+
+
+def test_a_write_that_arrives_after_it_was_recorded_as_failed_is_noticed_and_the_record_follows(session, box):
+    lost_write(session, box)
+    run(up.reconcile(session, box))
+    age_quiet(session, box, 400)
+    assert run(up.reconcile(session, box)) is None and state(session, box)["operation"]["state"] == "failed"
+    FakeAG.lists[box.id] = OPERATOR_LIST + [MINE]                           # very late
+    v = run(up.view(session, box))
+    st = state(session, box)
+    assert v["mode"] == "add" and st["operation"]["state"] == "applied_unverified" and st["entries"] == [MINE]
+    assert st["previous"] == OPERATOR_LIST and all(r["resolved_at"] for r in st["recovery"])
+    assert len(FakeAG.writes) == 1
+
+
+def test_a_diverged_outcome_keeps_a_recovery_record_that_later_operations_do_not_drop(session, box):
+    pv = do_preview(session, box)
+    FakeAG.after_write = lambda sid: FakeAG.lists.__setitem__(sid, ["tls://someone-else.example.net"])       # the operator changed it at that moment
+    with pytest.raises(up.Invalid, match="recovery record"):
+        run(up.apply(session, box, pv["hash"], "t"))
+    FakeAG.after_write = None
+    rec = state(session, box)["recovery"][-1]
+    assert rec["kind"] == "diverged" and rec["before"] == OPERATOR_LIST and rec["after"] == OPERATOR_LIST + [MINE]
+    assert rec["observed"] == ["tls://someone-else.example.net"] and rec["resolved_at"] is None
+    FakeAG.lists[box.id] = list(OPERATOR_LIST)
+    preview_apply(session, box)                                              # later operations replace the operation record ...
+    st = state(session, box)
+    assert st["operation"]["state"] == "applied" and [r["kind"] for r in st["recovery"]] == ["diverged"]      # ... but not the recovery one
+    assert run(up.view(session, box))["recovery"][0]["kind"] == "diverged"
+
+
+def test_an_incomplete_restore_is_kept_with_the_list_that_should_have_come_back(session, box):
+    preview_apply(session, box, action="replace", confirm=True)
+    pv = do_preview(session, box, action="restore")
+    FakeAG.after_write = lambda sid: FakeAG.lists.__setitem__(sid, [OPERATOR_LIST[0]])                    # one previous entry did not come back
+    with pytest.raises(up.Invalid):
+        run(up.apply(session, box, pv["hash"], "t"))
+    FakeAG.after_write = None
+    st = state(session, box)
+    rec = st["recovery"][-1]
+    assert st["operation"]["state"] == "diverged" and rec["kind"] == "incomplete_restore"
+    assert rec["previous"] == OPERATOR_LIST and st["mode"] == "replace"       # the integration is still recorded: the restore can be tried again
+    assert rec["after"] == OPERATOR_LIST and rec["observed"] == [OPERATOR_LIST[0]]
+    FakeAG.lists[box.id] = [MINE]                                            # the withdrawal that finishes the job resolves it
+    preview_apply(session, box, action="restore")
+    st = state(session, box)
+    assert st["mode"] == "off" and st["recovery"][-1]["resolved_at"]
+
+
+def test_a_restore_that_leaves_one_of_our_entries_behind_is_incomplete(session, box):
+    Host.proof = good_proof(ipv6=True)
+    pv = do_preview(session, box, ipv6=True)
+    run(up.apply(session, box, pv["hash"], "t"))
+    pv = do_preview(session, box, action="restore")
+    FakeAG.after_write = lambda sid: FakeAG.lists.__setitem__(sid, OPERATOR_LIST + ["[::1]:5335"])
+    with pytest.raises(up.Invalid):
+        run(up.apply(session, box, pv["hash"], "t"))
+    FakeAG.after_write = None
+    assert state(session, box)["recovery"][-1]["kind"] == "incomplete_restore"
+
+
+def test_reconciliation_rechecks_file_based_upstreams_and_settles_nothing_from_the_list(session, box):
+    lost_write(session, box, lands=False)
+    reads_before = state(session, box)["operation"]["quiet"]["reads"]
+    FakeAG.files[box.id] = "/etc/agh/upstreams.txt"                         # AdGuard Home was switched to a file after the write
+    age_quiet(session, box, 4000)
+    assert run(up.reconcile(session, box)) is not None                      # an unchanged list would otherwise start settling it as failed
+    st = state(session, box)
+    assert st["operation"]["state"] == "ambiguous" and "file" in st["operation"]["note"] and st.get("mode", "off") == "off"
+    with pytest.raises(up.Invalid, match="still being settled"):
+        do_preview(session, box)
+    assert st["operation"]["quiet"]["reads"] == reads_before                 # a read of a list AdGuard Home does not use counts for nothing
+    FakeAG.files[box.id] = ""                                                # the setting is removed ...
+    FakeAG.lists[box.id] = OPERATOR_LIST + [MINE]                            # ... and the delayed write has arrived: the next read settles it
+    assert run(up.reconcile(session, box)) is None
+    assert state(session, box)["operation"]["state"] == "applied"
+
+
+def test_a_file_that_appears_between_the_write_and_the_read_back_leaves_the_outcome_open(session, box):
+    pv = do_preview(session, box)
+    FakeAG.after_write = lambda sid: FakeAG.files.__setitem__(sid, "/etc/agh/upstreams.txt")
+    with pytest.raises(up.Invalid, match="from a file"):
+        run(up.apply(session, box, pv["hash"], "t"))
+    assert state(session, box)["operation"]["state"] == "ambiguous" and len(FakeAG.writes) == 1

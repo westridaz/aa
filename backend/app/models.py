@@ -578,6 +578,9 @@ class UnboundConfig(SQLModel, table=True):
     # R6.3 C5: the integration of this Unbound as an AdGuard Home upstream (see app.unbound_upstream): mode off|add|replace (default off), the
     # tagged entries it added, the operator's list from before (for restore), the last preview and the history. Null means "never integrated".
     upstream: Optional[dict] = Field(default=None, sa_type=JSON)
+    # R6.3 C5-R2: the revision of the `upstream` document. Every change of it is a compare-and-set on this number, which only that document
+    # moves (discovery and the other Unbound features touch `updated_at` all the time and must not look like a conflict).
+    upstream_rev: int = Field(default=0)
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
 
