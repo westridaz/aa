@@ -228,6 +228,21 @@ def dns(name, port=53, qtype=1, host="127.0.0.1"):
         s.close()
 
 
+def via_dot(tag):
+    """Resolve a name nobody has asked before (so no cache, in AdGuard Home or in Unbound, can answer) through AdGuard Home, then read AdGuard Home's OWN
+    query log for which upstream answered it, and look for AdGuard Home's established connection to the DoT port. Returns (answered, upstream, connection)."""
+    name = f"c6-{tag}-{os.urandom(5).hex()}.example.com"
+    rc, n = dns(name)
+    time.sleep(1)
+    conn = hx("ss -H -tnp state established '( dport = :8535 )' | grep -c -i adguardhome || true")
+    c, j = agh("GET", f"/control/querylog?search={name}&limit=5")
+    rows = [r for r in (j or {}).get("data", []) if r.get("question", {}).get("name", "").lower().rstrip(".") == name]
+    up = rows[0].get("upstream") if rows else None
+    E(f"uncached_query_{tag}", {"name": name, "rcode": rc, "answers": n, "querylog_upstream": up, "querylog_rows": len(rows), "agh_connections_to_8535": conn,
+                              "querylog_row": {k_: rows[0].get(k_) for k_ in ("upstream", "reason", "status", "elapsedMs", "cached")} if rows else None})
+    return rc in (0, 3), up, conn not in ("", "0")
+
+
 def plain_ok():
     rc, n = dns("a.root-servers.net", 5335)
     return rc == 0 and n > 0
@@ -292,6 +307,9 @@ def bootstrap(mode):
 
 
 # =========================================================================================================== prepare
+ORIGINAL_EXPIRY = None
+
+
 def prepare():
     with Session(engine) as s:
         sv = s.get(Server, sid())
@@ -313,6 +331,7 @@ def prepare():
 
 # =========================================================================================================== steps
 def steps():
+    global ORIGINAL_EXPIRY
     initial = state()["agh_initial"]
     print("\n===== step 0: where this run starts")
     info = agent(lambda c: c.info())
@@ -337,6 +356,9 @@ def steps():
     with Session(engine) as s:
         g = encrypted.authorize(s, "dot", scope="test", days=1, by="c6-live-run")
         gid, gexp = g.grant_id, g.expires_at.isoformat()
+    save(grant_expires=gexp)
+    from datetime import datetime
+    ORIGINAL_EXPIRY = datetime.fromisoformat(gexp).replace(tzinfo=None)
     E("grant", {"id": gid, "protocol": "dot", "scope": "test", "expires_at": gexp})
     spec = push_activation()
     E("activation_spec", spec)
@@ -420,8 +442,8 @@ def steps():
     ok(CALLS["check"] == k0 + 2, "step 7: the host was measured again at approval (the preview's evidence is not reused)")
     ok(agh_list() == [ENTRY], "step 7: AdGuard Home's real list is now exactly [" + ENTRY + "]: " + json.dumps(agh_list()))
     time.sleep(3)
-    rc, n = dns("example.org")
-    ok(rc == 0 and n > 0, f"step 7: a query to AdGuard Home on 127.0.0.1:53 is answered with its ONLY upstream being DoT (rcode {rc}, {n} answers)")
+    answered, up, conn = via_dot("s7")
+    ok(answered and up == ENTRY and conn, f"step 7: an UNCACHED name is answered by AdGuard Home whose only upstream is DoT; its own query log names the upstream {up} and it holds a connection to 127.0.0.1:8535")
     E("agh_after_dot", agh("GET", "/control/dns_info")[1])
     ok(up_view()["transport"] == "dot" and up_view()["mode"] == "replace", "step 7: the manager records transport dot")
 
@@ -437,8 +459,8 @@ def steps():
     fp2, verified2 = served_fp()
     ok(bool(st) and verified2 and fp2 == new_fp != fp, "step 9: the listener now serves the renewed certificate (verified chain and name): " + fp2)
     ok(plain_ok(), "step 9: plain DNS still resolves")
-    rc, n = dns("example.com")
-    ok(rc == 0 and n > 0, "step 9: AdGuard Home still answers through the DoT upstream with the renewed certificate")
+    answered, up, conn = via_dot("s9")
+    ok(answered and up == ENTRY and conn and fp2 == new_fp, f"step 9: after the renewal an UNCACHED name is answered through the DoT upstream (query log upstream {up}) while the listener serves the renewed certificate")
     E("generations_kept", hx("ls /etc/unbound/adguard-admin-dot"))
     save(fp_renewed=fp2)
 
@@ -486,14 +508,18 @@ def steps():
     push_activation()
     E("shortened_grant", "expires in 150 s (throwaway database row edited by the harness)")
     time.sleep(165)
-    push()                       # the manager now sends enabled=false (its grant is no longer live)
+    # AUTONOMOUS withdrawal: the manager sends NOTHING from here until the agent has acted on its own clock. The agent's own pass is only asked to run now.
+    held_before = agent(lambda c: c.info()).get("desired_hashes", {}).get("unbound_dot")
     retry()
     st = wait(lambda: (lambda x: x if x.get("authorized") is False and closed() else None)(agent_dot()), 120)
+    held_after = agent(lambda c: c.info()).get("desired_hashes", {}).get("unbound_dot")
+    ok(bool(st) and closed() and held_before == held_after, "step 13: the AGENT withdrew DoT by itself after its grant expired, before the manager sent anything (the agent's desired hash for unbound_dot did not change: " + str(held_after) + "): " + json.dumps({k_: (st or {}).get(k_) for k_ in ("state", "authorized", "message")}))
+    push()                       # only now does the manager send enabled=false (its grant is no longer live)
     ok(bool(st) and closed() and plain_ok() and not hx(f"ls {DROPIN} 2>/dev/null"), "step 13: with the grant gone the agent withdrew DoT: 8535 closed, plain DNS resolves, drop-in removed: " + json.dumps({k_: (st or {}).get(k_) for k_ in ("state", "authorized", "message")}))
     ok(dot_view()["desired"]["enabled"] is True and dot_view()["authorization"]["active"] is False, "step 13: the operator's wish is kept; the view says not authorized")
     with Session(engine) as s:     # put the throwaway row back to its one-day life: the same grant, not a new one
         row = s.exec(select(EncryptedActivation).where(EncryptedActivation.protocol == "dot")).first()
-        row.expires_at = (utcnow() + timedelta(days=1)).replace(tzinfo=None)
+        row.expires_at = ORIGINAL_EXPIRY                     # exactly the approved expiry recorded in step 2; nothing longer
         s.add(row)
         s.commit()
     push_activation()
