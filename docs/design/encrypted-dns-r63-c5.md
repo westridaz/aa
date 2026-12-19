@@ -209,3 +209,25 @@ Lost-response scenarios, from the proxy log (11 dns_config writes in the whole r
 Deviations and what this run does not show: a GitHub-hosted disposable runner VM, not a QEMU guest; the manager ran from the candidate source in-process (TestClient, no background loop), not from the container image; AdGuard Home is the pinned `v1.0.2`; the DoT-forwarder variant of step 7 failed in run 4 (cause not investigated) and was replaced by a plain forwarder, so no DoT forwarder was exercised live; a reload of Unbound is not visible to the agent's runtime check; the late arrival of a swallowed write after the quiet period was shown by the fake-host browser e2e and manager tests, not live. The `control-enable: yes` of the distribution's `remote-control.conf` needed an operator step on the VM (above); that decision is left to the closure review.
 
 CI on 8398150 (run 50529333730): 8/8 jobs success: backend 1,515 passed; frontend unit 93 pass, 0 fail; browser e2e 131 pass; Go tests 921 `--- PASS`, 0 `--- FAIL` in the agent job log; the image build run 50529333775 succeeded (its digest was not recorded here). Release-security (run 50522007411 on d714988, the last head it ran on) still fails as expected: BLOCKERS 0 with CVE-2026-154739 and CVE-2026-154740 UNREVIEWED; nothing was waived or accepted. The ten production blockers and 49 TEST-only acceptances are untouched; `docs/release/finding-register.json` was not modified.
+
+## 13. C5-R2 development qualification (closure record)
+
+Recorded at documentation head `b07b856bb03c93dee6840fadc4c2711c22870895`, based on the verified candidate `8398150f1ac4c0d8ea613cde54d6083e84946f29`. The figures below were independently verified by the reviewer and match section 12.7.
+
+| Item | Result |
+|---|---|
+| CI run 50529333730 | 8/8 jobs passed |
+| Regression events | 2,691 = 1,515 backend + 93 frontend unit + 131 browser E2E + 921 Go + 31 acceptance self-tests |
+| Live run 50529333699 | 73 PASS, 0 FAIL |
+| Image run 50529333775 | passed |
+| Published image digest | `sha256:940a69ebf5c43d98f5d17ab6d3ac0ff494b903986eac5d36161e8518c81636de` (supplied by the reviewer; I had not recorded it from the log) |
+
+**Development qualification is not production qualification.** C5-R2 is qualified for development: CI is green and the focused disposable-host live acceptance passed. It is not qualified for production. The ten production blockers and the 49 TEST-only acceptances stay open; CVE-2026-91094 and CVE-2026-119586 expire 2027-01-15; CVE-2026-154739 and CVE-2026-154740 stay unreviewed and the release-security gate stays failed; `finding-register.json` is unchanged. No merge, no DEV or production deployment, no waiver.
+
+**Limitations that stand (section 12.6 and 12.7):** AdGuard Home has no compare-and-set, and the quiet period is policy, not a guarantee; an open operation on a file-based AdGuard Home stays open until the setting is removed; the agent's runtime check proves files are not newer than the process, not what the process holds, and cannot see a reload (it refuses instead); the live run used a GitHub runner VM, not a QEMU guest, the manager ran from source and not from the image, AdGuard Home was the pinned `v1.0.2`, and no DNS-over-TLS forwarder was exercised live; the late arrival after the quiet period was shown only in fake-host e2e and manager tests.
+
+**Distribution-managed remote control (decision).** The stock `remote-control.conf` says `control-enable: yes`, and the agent safely refuses to call forwarding evidence complete. The product does not disable remote control and does not modify the distribution-managed file. The safe refusal is retained. The live run's operator step happened only on the disposable runner VM and is not a product behaviour.
+
+**Outstanding requirement before production qualification (OR-1): read-only runtime configuration verification.** The agent must be able to verify the active runtime forwarding configuration without changing it (for example a read-only query of the running Unbound's forwards through its control channel, with a strict allow-list, no state change, and a refusal when the channel is unavailable), so that `control-enable: yes` hosts can be assessed from what the process holds instead of being refused. It needs its own design, tests and live evidence. Until then a host with remote control enabled stays refused for upstream integration. C5 production qualification depends on OR-1.
+
+No C4 or C5 acceptance cycle was repeated for this closure.

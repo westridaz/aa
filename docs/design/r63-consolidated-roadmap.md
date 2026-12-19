@@ -11,8 +11,8 @@ Status of this document: **requirements only, except C3 and C4**. Nothing below 
 | C2 | Automated native installation on fresh hosts | Closed, live-accepted on TEST-UNBOUND (17 Dec 2026; `encrypted-dns-r63-c2.md` section 18) |
 | C3 | Adoption of an existing Unbound (observe, or one fragment file) | Implemented and qualified in CI; live acceptance on TEST-DNS pending (`encrypted-dns-r63-c3.md`) |
 | C4 | Managed Unbound configuration lifecycle | Implemented; disposable-host qualification in progress; operator review pending (`encrypted-dns-r63-c4.md`) |
-| C5 | Upstream integration (AdGuard Home to Unbound) | Implemented, corrected once (C5-R1: fresh proof, evidence-based loop check, operation record; manager plus one read-only agent endpoint); CI qualification only, no live acceptance, plan in `live-test/c5-upstream/ACCEPTANCE-PLAN.md` (`encrypted-dns-r63-c5.md`) |
-| C6 | DoT certificates for the local encrypted upstream | Not started |
+| C5 | Upstream integration (AdGuard Home to Unbound) | **Development-qualified (C5-R2)** at documentation head `b07b856`, candidate `8398150`; NOT production-qualified. See `encrypted-dns-r63-c5.md` sections 12 and 13 |
+| C6 | DoT certificates for the local encrypted upstream | **Blocked, not started**: the `certificates` role lock and the DoT activation grant are prerequisites (`encrypted-dns-r63-c6-prerequisites.md`) |
 | C7 | Update lifecycle | Not started |
 | C8 | Final qualification of the Unbound role | Not started |
 | R-UI | Resolver interface reorganization (section 2) | Requirement only |
