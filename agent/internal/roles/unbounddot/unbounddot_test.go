@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -86,6 +87,9 @@ type rig struct {
 	checks        int
 	failRestartAt map[int]bool // 1-based restart numbers that fail
 	plainDown     bool
+	listening     bool        // is the DoT port open: decided at each restart by whether our drop-in exists
+	stuckOpen     bool        // the DoT port stays open whatever the drop-in says (a closure that fails)
+	afterRestart  func(n int) // runs inside the Nth restart (to damage the effective configuration, say)
 	chowns        []string
 	now           time.Time
 	grants        *activation.Store
@@ -107,12 +111,19 @@ func newRig(t *testing.T) *rig {
 			if r.failRestartAt[r.restarts] {
 				return execx.Result{Err: errors.New("restart failed")}
 			}
+			_, err := os.Stat(filepath.Join(r.root, DropIn))
+			r.listening = err == nil
+			if r.afterRestart != nil {
+				r.afterRestart(r.restarts)
+			}
 		case name == "systemctl" && len(args) > 0 && args[0] == "is-active":
 			return execx.Result{Stdout: "active\n"}
 		case name == "unbound-checkconf":
+			if len(args) >= 3 && args[0] == "-o" {
+				return execx.Result{Stdout: r.emulate(args[2], args[1])}
+			}
 			r.checks++
-			b, _ := os.ReadFile(args[0])
-			if strings.Contains(string(b), "REFUSE") {
+			if r.confContains(args[0], "REFUSE") {
 				return execx.Result{Err: errors.New("bad option")}
 			}
 		}
@@ -127,19 +138,30 @@ func newRig(t *testing.T) *rig {
 	if err := os.WriteFile(filepath.Join(root, MainFrag), []byte("# managed\nserver:\n    interface: 127.0.0.1\n    port: 5335\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	mk(MainConf)
+	if err := os.WriteFile(filepath.Join(root, MainConf), []byte("server:\n    username: \"unbound\"\ninclude-toplevel: \""+ConfDir+"/*.conf\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	r.role = New(Env{
 		Root: root, Run: r.fake, Now: func() time.Time { return r.now }, Roots: r.ca.pool,
 		GID:   func() (int, error) { return 4242, nil },
 		Chown: func(p string, uid, gid int) error { r.chowns = append(r.chowns, p); return nil },
 		Dial: func(_ context.Context, addr string) error {
-			if addr == "127.0.0.1:5335" && r.plainDown {
+			if strings.HasSuffix(addr, ":8535") && !r.listening && !r.stuckOpen {
 				return errors.New("connection refused")
 			}
 			return nil
 		},
+		Query: func(_ context.Context, server, name string, qt uint16) (int, []net.IP, error) {
+			if r.plainDown {
+				return 0, nil, errors.New("no answer")
+			}
+			return 0, []net.IP{net.ParseIP("198.41.0.4")}, nil
+		},
 		Sleep: func(time.Duration) {},
 	}, r.dirs, filepath.Join(root, "state", "unbound-dot"))
 	r.role.Env.Handshake = r.handshake
+	r.listening = false
 	r.grants = &activation.Store{Path: filepath.Join(root, "activation.json"), Now: func() time.Time { return r.now }}
 	activation.Install(r.grants)
 	t.Cleanup(func() { activation.Install(&activation.Store{Path: filepath.Join(t.TempDir(), "x")}) })
@@ -226,6 +248,66 @@ func (r *rig) calls(sub string) int {
 		}
 	}
 	return n
+}
+
+// ---- a small emulator of `unbound-checkconf -o` over the files of the fake host ----
+func (r *rig) mapPath(p string) string {
+	if strings.HasPrefix(p, "/etc/unbound") {
+		return filepath.Join(r.root, p)
+	}
+	return p
+}
+
+func (r *rig) confFiles(main string) []string {
+	b, err := os.ReadFile(main)
+	if err != nil {
+		return nil
+	}
+	files := []string{main}
+	m := regexp.MustCompile(`include-toplevel:\s*"([^"]+)/\*\.conf"`).FindStringSubmatch(string(b))
+	if m != nil {
+		dir := r.mapPath(m[1])
+		ents, _ := os.ReadDir(dir)
+		var names []string
+		for _, e := range ents {
+			if strings.HasSuffix(e.Name(), ".conf") {
+				names = append(names, e.Name())
+			}
+		}
+		sort.Strings(names)
+		for _, n := range names {
+			files = append(files, filepath.Join(dir, n))
+		}
+	}
+	return files
+}
+
+func (r *rig) confContains(main, sub string) bool {
+	for _, f := range r.confFiles(r.mapPath(main)) {
+		if b, _ := os.ReadFile(f); strings.Contains(string(b), sub) {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *rig) emulate(main, opt string) string {
+	var vals []string
+	for _, f := range r.confFiles(r.mapPath(main)) {
+		b, _ := os.ReadFile(f)
+		for _, l := range strings.Split(string(b), "\n") {
+			l = strings.TrimSpace(l)
+			if strings.HasPrefix(l, opt+":") {
+				v := strings.TrimSpace(strings.TrimPrefix(l, opt+":"))
+				if opt == "interface" {
+					vals = append(vals, v)
+				} else {
+					vals = []string{v}
+				}
+			}
+		}
+	}
+	return strings.Join(vals, "\n") + "\n"
 }
 
 // ---------------------------------------------------------------------------------------------------------------- tests
@@ -317,7 +399,7 @@ func TestInstallStagesVerifiesAndOnlyBindsLoopback8535(t *testing.T) {
 	if len(r.chowns) == 0 {
 		t.Fatal("the copy was never given to the unbound group")
 	}
-	if r.checks != 1 || r.restarts != 1 {
+	if r.checks != 2 || r.restarts != 1 { // the staged effective configuration, then the running one
 		t.Fatalf("checkconf %d restarts %d", r.checks, r.restarts)
 	}
 	if len(r.handshakes) != 1 || r.handshakes[0] != "127.0.0.1:8535 "+dotName {
@@ -342,7 +424,7 @@ func TestInstallStagesVerifiesAndOnlyBindsLoopback8535(t *testing.T) {
 
 func TestIPv6LoopbackOnlyWhenTheManagedFragmentListensOnIt(t *testing.T) {
 	r := newRig(t)
-	if err := os.WriteFile(filepath.Join(r.root, MainFrag), []byte("server:\n    interface: 127.0.0.1\n    interface: ::1\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(r.root, MainFrag), []byte("server:\n    interface: 127.0.0.1\n    interface: ::1\n    port: 5335\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	r.grant("dot", time.Hour)
@@ -530,7 +612,7 @@ func TestWhenTheGrantExpiresTheListenerIsWithdrawn(t *testing.T) {
 	if _, err := r.converge(s); err != nil {
 		t.Fatal(err)
 	}
-	restartsBefore := r.restarts
+	restartsBefore, checksBefore := r.restarts, r.checks
 	r.now = r.now.Add(2 * time.Hour) // the grant is past its expiry
 	_, err := r.converge(s)
 	if err == nil {
@@ -542,7 +624,7 @@ func TestWhenTheGrantExpiresTheListenerIsWithdrawn(t *testing.T) {
 	if st := r.status(); st.State != "withdrawn" || st.Authorized {
 		t.Fatalf("status: %+v", st)
 	}
-	if r.calls("unbound-checkconf") != 1 {
+	if r.checks != checksBefore {
 		t.Fatal("withdrawal ran an unneeded check")
 	}
 }

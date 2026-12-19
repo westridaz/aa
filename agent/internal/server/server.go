@@ -30,6 +30,7 @@ import (
 	"adguard-admin/agent/internal/roles/dnsdist"
 	"adguard-admin/agent/internal/roles/keepalived"
 	"adguard-admin/agent/internal/roles/unbound"
+	"adguard-admin/agent/internal/roles/unbounddot"
 	"adguard-admin/agent/internal/selfupdate"
 	"adguard-admin/agent/internal/services"
 	"adguard-admin/agent/internal/sysinfo"
@@ -108,6 +109,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /v1/unbound-dot", s.putRole("unbound_dot"))
 	mux.HandleFunc("GET /v1/unbound-dot", s.getRole("unbound_dot"))
 	mux.HandleFunc("POST /v1/unbound-dot/retry", s.retryRole("unbound_dot"))
+	mux.HandleFunc("POST /v1/unbound-dot/resolution", s.dotResolution)
 	mux.HandleFunc("PUT /v1/ipvs-backend", s.putRole("ipvs_backend"))
 	mux.HandleFunc("GET /v1/ipvs-backend", s.getRole("ipvs_backend"))
 	// Encrypted-DNS roles (R6.1). Reachable, but each refuses to act until its protocol is
@@ -941,3 +943,24 @@ func (s *Server) RecoverUnboundOperations(ctx context.Context) {
 // LockForTest and UnlockForTest let tests hold the host the way a running action does.
 func (s *Server) LockForTest() bool { return s.unboundMu.TryLock() }
 func (s *Server) UnlockForTest()    { s.unboundMu.Unlock() }
+
+// dotResolution answers, read-only, where a name leads from AdGuard Home's point of view (hosts file and the bootstrap servers it is
+// configured with). It changes nothing and writes no hosts entry.
+func (s *Server) dotResolution(w http.ResponseWriter, r *http.Request) {
+	role, ok := s.Manager.Role("unbound_dot")
+	dot, isDot := role.(*unbounddot.Role)
+	if !ok || !isDot {
+		writeErr(w, 404, errors.New("the DoT role is not available"))
+		return
+	}
+	var req unbounddot.ResolveRequest
+	dec := json.NewDecoder(io.LimitReader(r.Body, 1<<16))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		writeErr(w, 400, err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 40*time.Second)
+	defer cancel()
+	writeJSON(w, 200, dot.Resolve(ctx, req))
+}

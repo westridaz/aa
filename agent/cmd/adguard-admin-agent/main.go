@@ -243,9 +243,11 @@ func serve(d config.Dirs, logger *log.Logger) error {
 		c := mgr.Common("adguard")
 		return fmt.Sprintf("adguard:%s/%s/%v", c.AppliedHash, c.State, c.Retry != nil)
 	}
+	dotRole.Restoring = true // the stored DoT spec is kept at start even if the grant is not loaded yet; every pass still enforces the grant
 	if err := mgr.Load(); err != nil {
 		return err
 	}
+	dotRole.Restoring = false
 	mgr.Start(ctx)
 	srv := &server.Server{
 		Dirs: d, Cfg: cfg, Host: host, Manager: mgr, Holder: holder, Logger: logger, MgmtCerts: mgmtCerts,
@@ -256,7 +258,7 @@ func serve(d config.Dirs, logger *log.Logger) error {
 	}
 	ubRole.Guard = srv.TryHoldUnbound
 	dotRole.Guard = srv.TryHoldUnbound // the DoT change never runs beside an Unbound configuration change // the background installation check never runs beside a configuration change
-	srv.RecoverUnboundOperations(ctx) // a configuration change the agent was in the middle of is settled from the host, never repeated
+	srv.RecoverUnboundOperations(ctx)  // a configuration change the agent was in the middle of is settled from the host, never repeated
 	return srv.ListenAndServe(ctx)
 }
 

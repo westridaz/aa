@@ -33,6 +33,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -47,16 +48,18 @@ import (
 	"adguard-admin/agent/internal/roles"
 )
 
-// Fixed by design: the DoT listener is loopback-only on this port, and plain DNS is on PlainPort.
+// Fixed by design: the DoT listener is loopback-only on this port. Plain DNS keeps whatever port the effective configuration says.
 const (
-	RoleName  = "unbound_dot"
-	Port      = 8535
-	PlainPort = 5335
+	RoleName         = "unbound_dot"
+	Port             = 8535
+	DefaultPlainPort = 5335 // what the managed fragment uses; the real value is read from the effective configuration
 
-	ConfDir  = "/etc/unbound/unbound.conf.d"
-	DropIn   = ConfDir + "/91-adguard-admin-dot.conf"
-	MainFrag = ConfDir + "/90-adguard-admin.conf"
-	CertDir  = "/etc/unbound/adguard-admin-dot"
+	ConfDir    = "/etc/unbound/unbound.conf.d"
+	DropIn     = ConfDir + "/91-adguard-admin-dot.conf"
+	MainConf   = "/etc/unbound/unbound.conf"
+	MainFrag   = ConfDir + "/90-adguard-admin.conf"
+	DropInName = "91-adguard-admin-dot.conf"
+	CertDir    = "/etc/unbound/adguard-admin-dot"
 
 	// Marker is the first line of the drop-in: the agent recognizes its own file by it and never overwrites any other.
 	Marker = "# Managed by adguard-admin-agent (R6.3 C6). Remove the unbound_dot role to remove this file."
@@ -88,6 +91,17 @@ type Env struct {
 	// Handshake does a DoT exchange with full chain and name verification.
 	Handshake func(addr, name string, roots *x509.CertPool) error
 	Sleep     func(time.Duration)
+	// Query asks one DNS server (host:port) a question over UDP and returns the response code and the addresses of the answer.
+	Query func(ctx context.Context, server, name string, qtype uint16) (int, []net.IP, error)
+	// SystemLookup resolves a name the way the host's resolver does (hosts file first).
+	SystemLookup func(ctx context.Context, name string) ([]net.IP, error)
+}
+
+func (e Env) query(ctx context.Context, server, name string, qtype uint16) (int, []net.IP, error) {
+	if e.Query != nil {
+		return e.Query(ctx, server, name, qtype)
+	}
+	return queryUDP(ctx, server, name, qtype)
 }
 
 func (e Env) path(p string) string { return filepath.Join(e.Root, p) }
@@ -156,26 +170,32 @@ type Role struct {
 	StateDir string
 	// Guard keeps this role away from an Unbound configuration change that is in flight (same contract as the unbound role).
 	Guard func() (func(), bool)
+	// Restoring is true only while the agent reloads its stored specs at start: the grant may not be loaded yet, so Decode must not
+	// throw the stored spec away. Converge still enforces the grant on every pass, so nothing runs on a stale spec.
+	Restoring bool
 
 	mu   sync.Mutex
 	last statusBody
 }
 
 type statusBody struct {
-	Authorized bool       `json:"authorized"` // the "dot" grant only; doh and doq are reported separately and never follow it
-	DoHGrant   bool       `json:"doh_authorized"`
-	DoQGrant   bool       `json:"doq_authorized"`
-	Enabled    bool       `json:"enabled"`
-	State      string     `json:"state"` // off, ready, warning, critical, withdrawn, error
-	Port       int        `json:"port"`
-	TLSName    string     `json:"tls_name,omitempty"`
-	Cert       *certBody  `json:"certificate,omitempty"`
-	Listening  bool       `json:"listening"`
-	PlainOK    bool       `json:"plain_dns_ok"`
-	Message    string     `json:"message,omitempty"`
-	RolledBack bool       `json:"rolled_back,omitempty"`
-	CheckedAt  time.Time  `json:"checked_at,omitempty"`
-	Grant      *grantBody `json:"grant,omitempty"`
+	Authorized  bool       `json:"authorized"` // the "dot" grant only; doh and doq are reported separately and never follow it
+	DoHGrant    bool       `json:"doh_authorized"`
+	DoQGrant    bool       `json:"doq_authorized"`
+	Enabled     bool       `json:"enabled"`
+	State       string     `json:"state"` // off, ready, warning, critical, withdrawn, error
+	Port        int        `json:"port"`
+	TLSName     string     `json:"tls_name,omitempty"`
+	Cert        *certBody  `json:"certificate,omitempty"`
+	Listening   bool       `json:"listening"`
+	PlainOK     bool       `json:"plain_dns_ok"`
+	PlainPort   int        `json:"plain_port,omitempty"`
+	EffectiveOK bool       `json:"effective_config_ok"`       // the whole effective Unbound configuration (not only our file) was validated
+	Closed      bool       `json:"listener_closed,omitempty"` // after a withdrawal: the DoT port was seen closed
+	Message     string     `json:"message,omitempty"`
+	RolledBack  bool       `json:"rolled_back,omitempty"`
+	CheckedAt   time.Time  `json:"checked_at,omitempty"`
+	Grant       *grantBody `json:"grant,omitempty"`
 }
 
 type certBody struct {
@@ -209,7 +229,7 @@ func (r *Role) Decode(raw []byte) (any, error) {
 	if !s.Enabled {
 		return &Spec{Enabled: false}, nil
 	}
-	if !activation.Authorized("dot") {
+	if !r.Restoring && !activation.Authorized("dot") {
 		return nil, errors.New("DNS-over-TLS is not authorized on this host: it needs the operator's \"dot\" grant (a grant for another protocol does not count)")
 	}
 	name, err := dnsprobe.ValidTLSName(s.TLSName)
@@ -234,6 +254,8 @@ func (r *Role) Decode(raw []byte) (any, error) {
 	}
 	return s, nil
 }
+
+func validName(n string) (string, error) { return dnsprobe.ValidTLSName(n) }
 
 func specHash(s *Spec) string {
 	b, _ := json.Marshal(s)
@@ -377,13 +399,55 @@ func (r *Role) lastVersion() string {
 }
 
 func (r *Role) apply(ctx context.Context, s *Spec, report roles.Reporter) (roles.Outcome, error) {
-	now := r.Env.now()
-	if !r.Env.exists(MainFrag) {
+	e := r.Env
+	now := e.now()
+	if !e.exists(MainFrag) {
 		return r.fail(s, errors.New("Unbound is not installed by this agent (the managed fragment is missing); install it first"), roles.ClassPrerequisite)
 	}
+	plain, perr := r.plainPort(ctx)
+	if perr != nil {
+		return r.fail(s, perr, roles.ClassPrerequisite)
+	}
+	rec, _ := r.loadRecord() // an unreadable record is rebuilt from the files below, never trusted and never a reason to stop
+	exists, ours, _ := r.dropInOurs()
+	inst := r.installed()
+	withdrew := false
+	if exists && ours && (inst == nil || !inst.Info.NotAfter.After(now)) {
+		// The certificate the running configuration names is unreadable or has expired: fail closed, then carry on as a fresh install if
+		// the store has a valid certificate.
+		why := "the installed certificate has expired"
+		if inst == nil {
+			why = "the installed certificate copy is missing or unreadable"
+		}
+		if werr := r.withdraw(ctx, why); werr != nil {
+			return roles.Outcome{}, werr
+		}
+		r.set(func(b *statusBody) {
+			b.Enabled, b.State, b.Listening, b.Cert, b.Message = true, "withdrawn", false, nil, "DoT was withdrawn: "+why
+		})
+		exists, ours, inst, rec, withdrew = false, false, nil, nil, true
+	}
 	st := &certstore.Store{Dir: r.Dirs.Certs()}
-	gen, err := st.Live()
-	if err != nil {
+	gen, gerr := st.Live()
+	if gerr != nil {
+		// The store is missing or unreadable. What is installed keeps serving only until its own expiry (checked above on every pass);
+		// nothing new is installed and nothing is guessed.
+		if inst != nil {
+			if rec == nil {
+				rec = &Record{Fingerprint: inst.Info.Fingerprint, GenDir: inst.GenDir, TLSName: s.TLSName, NotAfter: inst.Info.NotAfter, InstalledAt: now}
+				_ = r.saveRecord(rec)
+			}
+			if err := r.verify(ctx, s, plain); err != nil {
+				return r.fail(s, fmt.Errorf("the certificate store is unavailable and the DoT listener is not verified: %v", err), roles.ClassRejected)
+			}
+			days := int(inst.Info.NotAfter.Sub(now).Hours() / 24)
+			r.set(func(b *statusBody) {
+				b.Enabled, b.State, b.TLSName, b.Listening, b.PlainOK, b.PlainPort = true, "warning", s.TLSName, true, true, plain
+				b.Message = fmt.Sprintf("the certificate store is missing or unreadable; the installed certificate keeps serving until it expires on %s", inst.Info.NotAfter.UTC().Format(time.RFC3339))
+				b.Cert = &certBody{Fingerprint: inst.Info.Fingerprint, NotAfter: inst.Info.NotAfter, DaysLeft: days}
+			})
+			return roles.Outcome{Enabled: true, Version: specHash(s) + "-" + inst.Info.Fingerprint[:8]}, nil
+		}
 		return r.fail(s, errors.New("there is no valid certificate generation in the store; enable the certificates role and let it promote one first"), roles.ClassPrerequisite)
 	}
 	certPEM, e1 := os.ReadFile(gen.CertPath())
@@ -391,43 +455,39 @@ func (r *Role) apply(ctx context.Context, s *Spec, report roles.Reporter) (roles
 	if e1 != nil || e2 != nil {
 		return r.fail(s, errors.New("the stored certificate generation cannot be read"), roles.ClassCertificate)
 	}
-	rec, rerr := r.loadRecord()
-	if rerr != nil {
-		return r.fail(s, rerr, "")
-	}
 	_, info, reason, verr := certstore.Validate(certPEM, keyPEM, certstore.Policy{
-		Name: s.TLSName, Roots: r.Env.Roots, Now: now, MinRemaining: time.Duration(s.MinRemainingH) * time.Hour,
+		Name: s.TLSName, Roots: e.Roots, Now: now, MinRemaining: time.Duration(s.MinRemainingH) * time.Hour,
 	})
 	if verr != nil {
-		// A bad or too-short certificate never replaces a good one. But if what is installed has itself run out, withdraw.
-		if rec != nil && !rec.NotAfter.After(now) {
-			if werr := r.withdraw(ctx, "the installed certificate has expired and no valid replacement exists"); werr != nil {
-				return roles.Outcome{}, werr
-			}
+		// A bad or too-short certificate never replaces a good one that is still valid (an expired one was withdrawn above).
+		err := fmt.Errorf("the stored certificate is not acceptable for %s: %s: %v", s.TLSName, reason, verr)
+		if withdrew {
+			// DoT was just taken down because the installed certificate expired, and the store has nothing valid to put back
 			r.set(func(b *statusBody) {
-				b.Enabled, b.State, b.Listening, b.Cert = true, "withdrawn", false, nil
-				b.Message = "the certificate expired and no valid replacement is in the store (" + reason + "); the DoT listener was withdrawn, plain DNS is unchanged"
+				b.Enabled, b.State, b.Message = true, "withdrawn", "DoT was withdrawn: the installed certificate expired and the store has no valid replacement ("+err.Error()+")"
 			})
-			return roles.Outcome{}, roles.Deterministic(roles.ClassCertificate, "unbound_dot", fmt.Errorf("certificate: %s: %v; DoT is withdrawn", reason, verr))
+			return roles.Outcome{}, roles.Deterministic(roles.ClassCertificate, "unbound_dot", err)
 		}
-		return r.fail(s, fmt.Errorf("the stored certificate is not acceptable for %s: %s: %v", s.TLSName, reason, verr), roles.ClassCertificate)
+		return r.fail(s, err, roles.ClassCertificate)
 	}
-	gid, gerr := r.Env.gid()
-	if gerr != nil {
-		return r.fail(s, gerr, roles.ClassPrerequisite)
+	gid, gerr2 := e.gid()
+	if gerr2 != nil {
+		return r.fail(s, gerr2, roles.ClassPrerequisite)
 	}
-	fp12 := info.Fingerprint[:12]
-	genDir := CertDir + "/gen-" + fp12
+	genDir := CertDir + "/gen-" + info.Fingerprint[:12]
 	want := Generate(genDir, r.listenAddrs())
-	_, ours, sum := r.dropInOurs()
-	cur, _ := os.ReadFile(r.Env.path(DropIn))
-	steady := rec != nil && ours && string(cur) == want && rec.Fingerprint == info.Fingerprint && rec.TLSName == s.TLSName && r.filesIntact(genDir, certPEM, keyPEM)
+	cur, _ := os.ReadFile(e.path(DropIn))
+	if rec == nil && inst != nil {
+		rec = &Record{Fingerprint: inst.Info.Fingerprint, GenDir: inst.GenDir, TLSName: s.TLSName, NotAfter: inst.Info.NotAfter, InstalledAt: now}
+		_ = r.saveRecord(rec)
+	}
+	steady := ours && inst != nil && string(cur) == want && inst.Info.Fingerprint == info.Fingerprint && rec != nil && rec.TLSName == s.TLSName && r.filesIntact(genDir, certPEM, keyPEM)
 	if !steady {
 		report("configuring", "staging the DoT certificate and drop-in")
-		if err := r.change(ctx, s, rec, info, certPEM, keyPEM, genDir, want, gid, sum, ours); err != nil {
+		if err := r.change(ctx, s, rec, info, certPEM, keyPEM, genDir, want, gid, plain, exists && ours); err != nil {
 			return roles.Outcome{}, err
 		}
-	} else if err := r.verify(ctx, s); err != nil {
+	} else if err := r.verify(ctx, s, plain); err != nil {
 		// a steady pass verifies too: a listener that stopped, or a certificate that no longer verifies, is noticed here
 		return r.fail(s, fmt.Errorf("the DoT listener is not verified: %v", err), roles.ClassRejected)
 	}
@@ -440,7 +500,7 @@ func (r *Role) apply(ctx context.Context, s *Spec, report roles.Reporter) (roles
 		state, msg = "warning", fmt.Sprintf("the DoT certificate expires in %d days", days)
 	}
 	r.set(func(b *statusBody) {
-		b.Enabled, b.State, b.TLSName, b.Listening, b.PlainOK, b.Message, b.RolledBack = true, state, s.TLSName, true, true, msg, false
+		b.Enabled, b.State, b.TLSName, b.Listening, b.PlainOK, b.PlainPort, b.EffectiveOK, b.Message, b.RolledBack = true, state, s.TLSName, true, true, plain, true, msg, false
 		b.Cert = &certBody{Fingerprint: info.Fingerprint, NotAfter: info.NotAfter, DaysLeft: days}
 	})
 	return roles.Outcome{Enabled: true, Version: specHash(s) + "-" + info.Fingerprint[:8]}, nil
@@ -449,6 +509,36 @@ func (r *Role) apply(ctx context.Context, s *Spec, report roles.Reporter) (roles
 func (e Env) exists(p string) bool {
 	_, err := os.Lstat(e.path(p))
 	return err == nil
+}
+
+// installedCert is what the running configuration actually names: read from the drop-in and the files it points at, never from a record.
+type installedCert struct {
+	Info   certstore.Info
+	GenDir string
+}
+
+var pemRe = regexp.MustCompile(`(?m)^\s*tls-service-pem:\s*"([^"]+)"`)
+var keyRe = regexp.MustCompile(`(?m)^\s*tls-service-key:\s*"([^"]+)"`)
+
+func (r *Role) installed() *installedCert {
+	b, err := os.ReadFile(r.Env.path(DropIn))
+	if err != nil || !strings.HasPrefix(string(b), Marker) {
+		return nil
+	}
+	pm, km := pemRe.FindStringSubmatch(string(b)), keyRe.FindStringSubmatch(string(b))
+	if pm == nil || km == nil || !strings.HasPrefix(pm[1], CertDir+"/") || !strings.HasPrefix(km[1], CertDir+"/") {
+		return nil
+	}
+	c, e1 := os.ReadFile(r.Env.path(pm[1]))
+	k, e2 := os.ReadFile(r.Env.path(km[1]))
+	if e1 != nil || e2 != nil {
+		return nil
+	}
+	info, err := certstore.Structural(c, k)
+	if err != nil {
+		return nil
+	}
+	return &installedCert{Info: info, GenDir: filepath.Dir(pm[1])}
 }
 
 // filesIntact says whether the installed copy equals the validated generation (a changed or damaged copy is rewritten).
@@ -466,65 +556,195 @@ func (r *Role) fail(s *Spec, err error, class roles.FailureClass) (roles.Outcome
 	return roles.Outcome{}, err
 }
 
-// change stages, installs, restarts and verifies; on any failure it puts the previous state back.
-func (r *Role) change(ctx context.Context, s *Spec, rec *Record, info certstore.Info, certPEM, keyPEM []byte, genDir, want string, gid int, prevSum string, hadDropIn bool) error {
+// ---- the effective configuration -------------------------------------------------------------------------------------------
+
+func unquote(s string) string { return strings.Trim(strings.TrimSpace(s), `"'`) }
+
+// option asks unbound-checkconf for the effective value(s) of one option of the given main configuration.
+func (r *Role) option(ctx context.Context, main, name string) ([]string, error) {
+	out, _, err := r.Env.Run.Run(ctx, "unbound-checkconf", "-o", name, main)
+	if err != nil {
+		return nil, err
+	}
+	var vals []string
+	for _, l := range strings.Split(string(out), "\n") {
+		if l = unquote(l); l != "" {
+			vals = append(vals, l)
+		}
+	}
+	return vals, nil
+}
+
+// plainPort is the port the plain resolver really listens on, from the effective configuration. Port 53 (the default when nothing sets
+// a port) is refused: that would be AdGuard Home's port.
+func (r *Role) plainPort(ctx context.Context) (int, error) {
+	if !r.Env.exists(MainConf) {
+		return 0, errors.New("the main Unbound configuration is missing")
+	}
+	v, err := r.option(ctx, r.Env.path(MainConf), "port")
+	if err != nil || len(v) != 1 {
+		return 0, fmt.Errorf("the effective plain DNS port could not be read: %v", err)
+	}
+	n, err := strconv.Atoi(v[0])
+	if err != nil || n == 53 || n < 1024 || n > 65535 || n == Port {
+		return 0, fmt.Errorf("the effective plain DNS port %q is not acceptable for this role", v[0])
+	}
+	return n, nil
+}
+
+// effectiveCheck validates the WHOLE configuration Unbound would run with (every file the main configuration includes, not only ours) and
+// the options this role depends on: our certificate and key win over any other setting, TLS is on port 8535, every interface is loopback and
+// none is port 53, and the DoT interface is present.
+func (r *Role) effectiveCheck(ctx context.Context, main, pem, key string) error {
+	if _, _, err := r.Env.Run.Run(ctx, "unbound-checkconf", main); err != nil {
+		return fmt.Errorf("the effective configuration is not valid: %v", err)
+	}
+	one := func(name, want string) error {
+		v, err := r.option(ctx, main, name)
+		if err != nil {
+			return fmt.Errorf("%s could not be read: %v", name, err)
+		}
+		if len(v) != 1 || v[0] != want {
+			return fmt.Errorf("the effective %s is %v, not %q: another setting overrides the DoT file", name, v, want)
+		}
+		return nil
+	}
+	for _, c := range [][2]string{{"tls-port", strconv.Itoa(Port)}, {"tls-service-pem", pem}, {"tls-service-key", key}} {
+		if err := one(c[0], c[1]); err != nil {
+			return err
+		}
+	}
+	ifs, err := r.option(ctx, main, "interface")
+	if err != nil {
+		return err
+	}
+	found := false
+	for _, v := range ifs {
+		host, port := v, 0
+		if i := strings.LastIndex(v, "@"); i >= 0 {
+			host = v[:i]
+			port, _ = strconv.Atoi(v[i+1:])
+		}
+		if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() {
+			return fmt.Errorf("the effective configuration has a non-loopback interface %q", v)
+		}
+		if port == 53 {
+			return fmt.Errorf("the effective configuration has an interface on port 53 (%q)", v)
+		}
+		if port == Port {
+			found = true
+		}
+	}
+	if !found {
+		return fmt.Errorf("the effective configuration has no interface on port %d", Port)
+	}
+	return nil
+}
+
+// stagedMain builds a throw-away copy of the main configuration whose include directory holds the current conf.d files plus the staged DoT
+// file, so the check sees exactly the combination that would run.
+func (r *Role) stagedMain(dropIn, stagedGenDir, genDir string) (main string, cleanup func(), err error) {
+	e := r.Env
+	raw, err := os.ReadFile(e.path(MainConf))
+	if err != nil {
+		return "", nil, fmt.Errorf("the main Unbound configuration cannot be read: %v", err)
+	}
+	if !strings.Contains(string(raw), ConfDir) {
+		return "", nil, errors.New("the main Unbound configuration does not include the managed conf.d directory, so a DoT file there would not take effect")
+	}
+	tmp, err := os.MkdirTemp(r.StateDir, "dotcheck-")
+	if err != nil {
+		return "", nil, err
+	}
+	cleanup = func() { _ = os.RemoveAll(tmp) }
+	confd := filepath.Join(tmp, "conf.d")
+	if err := os.MkdirAll(confd, 0o700); err != nil {
+		cleanup()
+		return "", nil, err
+	}
+	ents, _ := os.ReadDir(e.path(ConfDir))
+	for _, de := range ents {
+		if de.IsDir() || de.Name() == DropInName || !strings.HasSuffix(de.Name(), ".conf") {
+			continue
+		}
+		b, rerr := os.ReadFile(filepath.Join(e.path(ConfDir), de.Name()))
+		if rerr != nil {
+			cleanup()
+			return "", nil, rerr
+		}
+		if werr := os.WriteFile(filepath.Join(confd, de.Name()), b, 0o600); werr != nil {
+			cleanup()
+			return "", nil, werr
+		}
+	}
+	if err := os.WriteFile(filepath.Join(confd, DropInName), []byte(strings.ReplaceAll(dropIn, genDir, stagedGenDir)), 0o600); err != nil {
+		cleanup()
+		return "", nil, err
+	}
+	main = filepath.Join(tmp, "unbound.conf")
+	if err := os.WriteFile(main, []byte(strings.ReplaceAll(string(raw), ConfDir, confd)), 0o600); err != nil {
+		cleanup()
+		return "", nil, err
+	}
+	return main, cleanup, nil
+}
+
+// ---- change, verify, rollback, withdraw ------------------------------------------------------------------------------------
+
+// change stages, installs, restarts and verifies; on any failure it puts the previous state back and proves it.
+func (r *Role) change(ctx context.Context, s *Spec, rec *Record, info certstore.Info, certPEM, keyPEM []byte, genDir, want string, gid, plain int, hadDropIn bool) error {
 	e := r.Env
 	var prevDrop []byte
 	if hadDropIn {
 		prevDrop, _ = os.ReadFile(e.path(DropIn))
 	}
-	// 1. the certificate copy, in its own generation directory: the running Unbound's files are never overwritten
 	dir := e.path(genDir)
 	made := false
 	if _, err := os.Lstat(dir); err != nil {
 		made = true
 	}
-	if err := writeGen(dir, certPEM, keyPEM, gid, e); err != nil {
+	cleanNew := func() {
 		if made {
 			_ = os.RemoveAll(dir)
 		}
+	}
+	if err := writeGen(dir, certPEM, keyPEM, gid, e); err != nil {
+		cleanNew()
 		return roles.Deterministic(roles.ClassCertificate, "unbound_dot", fmt.Errorf("the certificate copy could not be staged: %v", err))
 	}
-	// 2. check the drop-in on its own before anything live changes
-	if err := r.checkconf(ctx, want, dir, genDir); err != nil {
-		if made {
-			_ = os.RemoveAll(dir)
-		}
-		return roles.Deterministic(roles.ClassRejected, "unbound_dot", fmt.Errorf("unbound-checkconf refused the DoT configuration: %v", err))
+	// the effective configuration with our file in place, checked before anything live changes
+	main, cleanup, err := r.stagedMain(want, dir, genDir)
+	if err != nil {
+		cleanNew()
+		return roles.Deterministic(roles.ClassRejected, "unbound_dot", err)
 	}
-	// 3. publish and restart
+	cerr := r.effectiveCheck(ctx, main, dir+"/fullchain.pem", dir+"/privkey.pem")
+	cleanup()
+	if cerr != nil {
+		cleanNew()
+		return roles.Deterministic(roles.ClassRejected, "unbound_dot", fmt.Errorf("unbound-checkconf refused the effective configuration: %v", cerr))
+	}
 	if err := config.WriteFileAtomic(e.path(DropIn), []byte(want), 0o644); err != nil {
-		if made {
-			_ = os.RemoveAll(dir)
-		}
+		cleanNew()
 		return err
 	}
-	var ferr error
-	if ferr = r.restart(ctx); ferr == nil {
-		ferr = r.verify(ctx, s)
+	ferr := r.restart(ctx)
+	if ferr == nil {
+		ferr = r.verify(ctx, s, plain)
+	}
+	if ferr == nil {
+		// the configuration Unbound is now running with, checked again the same way
+		ferr = r.effectiveCheck(ctx, e.path(MainConf), genDir+"/fullchain.pem", genDir+"/privkey.pem")
 	}
 	if ferr != nil {
-		// rollback: the previous drop-in (or none), restart, and prove plain DNS is back
-		if hadDropIn {
-			_ = config.WriteFileAtomic(e.path(DropIn), prevDrop, 0o644)
-		} else {
-			_ = os.Remove(e.path(DropIn))
-		}
-		if made {
-			_ = os.RemoveAll(dir)
-		}
-		rbErr := r.restart(ctx)
-		if rbErr == nil {
-			rbErr = e.dial(ctx, "127.0.0.1:"+strconv.Itoa(PlainPort))
-		}
-		msg := fmt.Sprintf("the new DoT configuration failed (%v); the previous state was restored", ferr)
+		rbErr := r.rollback(ctx, rec, prevDrop, hadDropIn, dir, made, plain)
+		msg := fmt.Sprintf("the new DoT configuration failed (%v); the previous state was restored and verified", ferr)
 		if rbErr != nil {
 			msg = fmt.Sprintf("the new DoT configuration failed (%v) AND the rollback could not be verified (%v): check Unbound on this host now", ferr, rbErr)
 		}
 		r.set(func(b *statusBody) { b.Enabled, b.State, b.Message, b.RolledBack = true, "error", msg, rbErr == nil })
 		return roles.Deterministic(roles.ClassRejected, "unbound_dot", errors.New(msg))
 	}
-	// 4. record, keep the previous generation as last known good, prune the rest
 	nr := &Record{Fingerprint: info.Fingerprint, GenDir: genDir, TLSName: s.TLSName, NotAfter: info.NotAfter, InstalledAt: e.now()}
 	if rec != nil && rec.GenDir != genDir {
 		nr.Previous = rec.GenDir
@@ -538,6 +758,132 @@ func (r *Role) change(ctx context.Context, s *Spec, rec *Record, info certstore.
 	}
 	r.prune(nr)
 	return nil
+}
+
+// rollback puts the previous drop-in (or none) back, restarts, and PROVES it: what is on disk is what was there before, the new copy is gone,
+// plain DNS resolves, and the DoT port is closed (no previous DoT) or serves the previous certificate (a previous DoT).
+func (r *Role) rollback(ctx context.Context, rec *Record, prevDrop []byte, hadDropIn bool, newDir string, madeNew bool, plain int) error {
+	e := r.Env
+	if hadDropIn {
+		if err := config.WriteFileAtomic(e.path(DropIn), prevDrop, 0o644); err != nil {
+			return fmt.Errorf("the previous drop-in could not be written back: %v", err)
+		}
+	} else if err := os.Remove(e.path(DropIn)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("the new drop-in could not be removed: %v", err)
+	}
+	if madeNew {
+		_ = os.RemoveAll(newDir)
+	}
+	// read back what was written
+	now, rerr := os.ReadFile(e.path(DropIn))
+	switch {
+	case hadDropIn && (rerr != nil || string(now) != string(prevDrop)):
+		return errors.New("the drop-in on disk is not the previous one after the rollback")
+	case !hadDropIn && rerr == nil:
+		return errors.New("a DoT drop-in is still on disk after the rollback")
+	}
+	if madeNew {
+		if _, err := os.Lstat(newDir); err == nil {
+			return errors.New("the new certificate copy is still on disk after the rollback")
+		}
+	}
+	if err := r.restart(ctx); err != nil {
+		return fmt.Errorf("Unbound did not restart after the rollback: %v", err)
+	}
+	if err := r.plainResolves(ctx, plain); err != nil {
+		return err
+	}
+	if !hadDropIn {
+		return r.listenerClosed(ctx)
+	}
+	name := ""
+	if rec != nil {
+		name = rec.TLSName
+	}
+	if name == "" {
+		return errors.New("the previous DoT configuration cannot be verified: its name is not recorded")
+	}
+	return r.verifyDoT(ctx, &Spec{TLSName: name})
+}
+
+func (r *Role) restart(ctx context.Context) error {
+	if _, _, err := r.Env.Run.Run(ctx, "systemctl", "restart", "unbound"); err != nil {
+		return err
+	}
+	for i := 0; i < 15; i++ {
+		out, _, _ := r.Env.Run.Run(ctx, "systemctl", "is-active", "unbound")
+		if strings.TrimSpace(string(out)) == "active" {
+			return nil
+		}
+		r.Env.sleep(time.Second)
+	}
+	return errors.New("Unbound did not become active after the restart")
+}
+
+// plainResolves proves the plain resolver answers a real recursive question (a response with an address), not just an open port.
+func (r *Role) plainResolves(ctx context.Context, port int) error {
+	var last error
+	for i := 0; i < 4; i++ {
+		rc, ips, err := r.Env.query(ctx, "127.0.0.1:"+strconv.Itoa(port), "a.root-servers.net.", typeA)
+		if err == nil && rc == 0 && len(ips) > 0 {
+			return nil
+		}
+		if err == nil {
+			err = fmt.Errorf("response code %d with %d addresses", rc, len(ips))
+		}
+		last = err
+		r.Env.sleep(time.Second)
+	}
+	return fmt.Errorf("plain DNS on port %d does not resolve: %v", port, last)
+}
+
+// listenerClosed proves nothing accepts connections on the DoT port on any configured address.
+func (r *Role) listenerClosed(ctx context.Context) error {
+	for _, a := range r.listenAddrs() {
+		addr := net.JoinHostPort(a, strconv.Itoa(Port))
+		open := true
+		for i := 0; i < 4 && open; i++ {
+			if err := r.Env.dial(ctx, addr); err != nil {
+				open = false
+				break
+			}
+			r.Env.sleep(time.Second)
+		}
+		if open {
+			return fmt.Errorf("%s still accepts connections", addr)
+		}
+	}
+	return nil
+}
+
+func (r *Role) verifyDoT(ctx context.Context, s *Spec) error {
+	e := r.Env
+	for _, a := range r.listenAddrs() {
+		addr := net.JoinHostPort(a, strconv.Itoa(Port))
+		var err error
+		for i := 0; i < 5; i++ { // a restarting daemon needs a moment
+			if err = e.dial(ctx, addr); err == nil {
+				break
+			}
+			e.sleep(time.Second)
+		}
+		if err != nil {
+			return fmt.Errorf("nothing listens on %s: %v", addr, err)
+		}
+	}
+	if err := e.handshake("127.0.0.1:"+strconv.Itoa(Port), s.TLSName, e.Roots); err != nil {
+		return fmt.Errorf("the DoT handshake with certificate and name verification failed: %v", err)
+	}
+	return nil
+}
+
+// verify proves, in this order: plain DNS still resolves, the DoT port accepts connections on every configured loopback address, and a full
+// DNS-over-TLS exchange succeeds with the chain and the host name verified.
+func (r *Role) verify(ctx context.Context, s *Spec, plain int) error {
+	if err := r.plainResolves(ctx, plain); err != nil {
+		return err
+	}
+	return r.verifyDoT(ctx, s)
 }
 
 func writeGen(dir string, certPEM, keyPEM []byte, gid int, e Env) error {
@@ -571,66 +917,8 @@ func writeGen(dir string, certPEM, keyPEM []byte, gid int, e Env) error {
 	return nil
 }
 
-// checkconf checks the drop-in alone, in a standalone configuration that does not need the package's user or trust anchor.
-func (r *Role) checkconf(ctx context.Context, dropIn, dir, genDir string) error {
-	staged := "server:\n    username: \"\"\n    chroot: \"\"\n    directory: \"/\"\n    pidfile: \"\"\n" + strings.TrimPrefix(dropIn, Marker+"\nserver:\n")
-	// the file must be checked against the real copy: point the staged paths at the staging root
-	staged = strings.ReplaceAll(staged, genDir, dir)
-	tmp, err := os.MkdirTemp(r.StateDir, "dotcheck-")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(tmp)
-	p := filepath.Join(tmp, "staged.conf")
-	if err := os.WriteFile(p, []byte(staged), 0o600); err != nil {
-		return err
-	}
-	_, _, err = r.Env.Run.Run(ctx, "unbound-checkconf", p)
-	return err
-}
-
-func (r *Role) restart(ctx context.Context) error {
-	if _, _, err := r.Env.Run.Run(ctx, "systemctl", "restart", "unbound"); err != nil {
-		return err
-	}
-	for i := 0; i < 15; i++ {
-		out, _, _ := r.Env.Run.Run(ctx, "systemctl", "is-active", "unbound")
-		if strings.TrimSpace(string(out)) == "active" {
-			return nil
-		}
-		r.Env.sleep(time.Second)
-	}
-	return errors.New("Unbound did not become active after the restart")
-}
-
-// verify proves, in this order: plain DNS still accepts connections, the DoT port accepts connections on every configured loopback
-// address, and a full DNS-over-TLS exchange succeeds with the chain and the host name verified.
-func (r *Role) verify(ctx context.Context, s *Spec) error {
-	e := r.Env
-	if err := e.dial(ctx, "127.0.0.1:"+strconv.Itoa(PlainPort)); err != nil {
-		return fmt.Errorf("plain DNS on %d does not answer: %v", PlainPort, err)
-	}
-	for _, a := range r.listenAddrs() {
-		addr := net.JoinHostPort(a, strconv.Itoa(Port))
-		var err error
-		for i := 0; i < 5; i++ { // a restarting daemon needs a moment
-			if err = e.dial(ctx, addr); err == nil {
-				break
-			}
-			e.sleep(time.Second)
-		}
-		if err != nil {
-			return fmt.Errorf("nothing listens on %s: %v", addr, err)
-		}
-	}
-	if err := e.handshake("127.0.0.1:"+strconv.Itoa(Port), s.TLSName, e.Roots); err != nil {
-		return fmt.Errorf("the DoT handshake with certificate and name verification failed: %v", err)
-	}
-	return nil
-}
-
-// withdraw removes the DoT drop-in and its certificate copies and proves plain DNS afterwards. It does nothing when there is nothing
-// of ours to remove, so it can run on every pass.
+// withdraw removes the DoT drop-in and its certificate copies and PROVES the result: the file is gone, the DoT port is closed on every
+// address and plain DNS resolves. It does nothing when there is nothing of ours to remove, so it can run on every pass.
 func (r *Role) withdraw(ctx context.Context, why string) error {
 	rec, _ := r.loadRecord()
 	exists, ours, _ := r.dropInOurs()
@@ -646,12 +934,23 @@ func (r *Role) withdraw(ctx context.Context, why string) error {
 		if err := os.Remove(r.Env.path(DropIn)); err != nil {
 			return err
 		}
+		if _, err := os.Lstat(r.Env.path(DropIn)); err == nil {
+			return roles.Deterministic(roles.ClassRejected, "unbound_dot", fmt.Errorf("DoT was withdrawn (%s) but the drop-in is still on disk", why))
+		}
+		plain, perr := r.plainPort(ctx)
 		if err := r.restart(ctx); err != nil {
 			return roles.Deterministic(roles.ClassRejected, "unbound_dot", fmt.Errorf("DoT was withdrawn (%s) but Unbound did not restart cleanly: %v", why, err))
 		}
-		if err := r.Env.dial(ctx, "127.0.0.1:"+strconv.Itoa(PlainPort)); err != nil {
-			return roles.Deterministic(roles.ClassRejected, "unbound_dot", fmt.Errorf("DoT was withdrawn (%s) but plain DNS on %d does not answer: %v", why, PlainPort, err))
+		if perr != nil {
+			return roles.Deterministic(roles.ClassRejected, "unbound_dot", fmt.Errorf("DoT was withdrawn (%s) but plain DNS cannot be checked: %v", why, perr))
 		}
+		if err := r.plainResolves(ctx, plain); err != nil {
+			return roles.Deterministic(roles.ClassRejected, "unbound_dot", fmt.Errorf("DoT was withdrawn (%s) but %v", why, err))
+		}
+		if err := r.listenerClosed(ctx); err != nil {
+			return roles.Deterministic(roles.ClassRejected, "unbound_dot", fmt.Errorf("DoT was withdrawn (%s) but the listener is not closed: %v", why, err))
+		}
+		r.set(func(b *statusBody) { b.Closed, b.PlainPort, b.PlainOK = true, plain, true })
 	}
 	_ = os.RemoveAll(r.Env.path(CertDir))
 	return r.saveRecord(nil)
