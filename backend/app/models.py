@@ -575,6 +575,9 @@ class UnboundConfig(SQLModel, table=True):
     # R6.3 C4: the managed configuration of an Unbound this manager manages (see app.unbound_config): the last document the agent gave, the
     # last preview, the approval bound to it and the operation records (approval, application, verification, outcome kept apart).
     config: Optional[dict] = Field(default=None, sa_type=JSON)
+    # R6.3 C5: the integration of this Unbound as an AdGuard Home upstream (see app.unbound_upstream): mode off|add|replace (default off), the
+    # tagged entries it added, the operator's list from before (for restore), the last preview and the history. Null means "never integrated".
+    upstream: Optional[dict] = Field(default=None, sa_type=JSON)
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
 

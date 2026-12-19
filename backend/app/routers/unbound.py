@@ -11,7 +11,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 from sqlmodel import select
 
-from .. import audit, unbound, unbound_adopt, unbound_config, unbound_install
+from .. import audit, unbound, unbound_adopt, unbound_config, unbound_install, unbound_upstream
 from ..capabilities import agent_capabilities
 from ..deps import CurrentUser, RequireAdmin, SessionDep, cap_dep
 from ..models import Agent, Server, UnboundObservation
@@ -324,3 +324,62 @@ async def config_operation(server_id: int, op_id: str, _: CurrentUser, session: 
         return await unbound_config.reconcile_op(session, server, op_id)
     except unbound_config.Invalid as exc:
         raise HTTPException(status_code=404, detail=str(exc))
+
+
+# --------------------------------------------------------------------------- #
+# R6.3 C5: AdGuard Home upstream integration (off by default; every change is previewed, hash-bound and explicit)
+# --------------------------------------------------------------------------- #
+class UpstreamPreviewRequest(BaseModel):
+    action: str
+    port: Optional[int] = None
+    ipv6: bool = False
+    confirm_replace: bool = False
+    acknowledge_loop_check: bool = False
+
+
+def _upstream_fail(exc: unbound_upstream.Invalid) -> HTTPException:
+    return HTTPException(status_code=409, detail=str(exc))
+
+
+@router.get("/upstream")
+async def upstream_read(server_id: int, _: CurrentUser, session: SessionDep):
+    """Read-only. It reads AdGuard Home's current list and changes nothing."""
+    return await unbound_upstream.view(session, _server(session, server_id))
+
+
+@router.post("/upstream/preview")
+async def upstream_preview(server_id: int, body: UpstreamPreviewRequest, user: RequireAdmin, session: SessionDep, request: Request):
+    server = _server(session, server_id)
+    try:
+        req = unbound_upstream.validate_request(body.action, body.port, body.ipv6, body.confirm_replace, body.acknowledge_loop_check)
+        out = await unbound_upstream.preview(session, server, req, user.username)
+    except unbound_upstream.Invalid as exc:
+        audit.record(user.username, "unbound.upstream.refused", server.name, f"preview {body.action}: {str(exc)[:160]}", request)
+        raise _upstream_fail(exc)
+    audit.record(user.username, "unbound.upstream.preview", server.name, f"action={req['action']} +{len(out['added'])} -{len(out['removed'])}", request)
+    return out
+
+
+@router.post("/upstream/preview/cancel")
+async def upstream_cancel(server_id: int, body: ConfigApplyRequest, user: RequireAdmin, session: SessionDep, request: Request):
+    server = _server(session, server_id)
+    try:
+        out = unbound_upstream.cancel_preview(session, server, body.preview_hash, user.username)
+    except unbound_upstream.Invalid as exc:
+        raise _upstream_fail(exc)
+    audit.record(user.username, "unbound.upstream.preview_cancel", server.name, f"preview={body.preview_hash[:12]}", request)
+    return out
+
+
+@router.post("/upstream/apply")
+async def upstream_apply(server_id: int, body: ConfigApplyRequest, user: RequireAdmin, session: SessionDep, request: Request):
+    """Writes only AdGuard Home's upstream_dns list, reads it back, and says what it did. Synchronous: AdGuard Home answers in seconds."""
+    server = _server(session, server_id)
+    try:
+        out = await unbound_upstream.apply(session, server, body.preview_hash, user.username)
+    except unbound_upstream.Invalid as exc:
+        audit.record(user.username, "unbound.upstream.refused", server.name, str(exc)[:200], request)
+        raise _upstream_fail(exc)
+    audit.record(user.username, f"unbound.upstream.{out['action']}", server.name,
+                 f"mode={out['mode']} entries_before={len(out['before'])} entries_after={len(out['after'])} preview={body.preview_hash[:12]}", request)
+    return out

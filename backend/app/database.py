@@ -67,6 +67,7 @@ _ADDED_COLUMNS = {
         "install": "JSON",
         "adoption": "JSON",
         "config": "JSON",
+        "upstream": "JSON",
     },
     "server": {
         "tls_cert": "TEXT",
