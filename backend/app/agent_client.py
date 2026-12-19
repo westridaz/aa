@@ -83,6 +83,11 @@ class AgentClient:
         """The read-only observation of an existing Unbound (R6.3 C1). It takes no parameters; nothing here can select a path or a command."""
         return await self._request("GET", "/v1/resolver/unbound")
 
+    async def unbound_upstream_proof(self) -> dict:
+        """The fresh, read-only proof asked for before AdGuard Home is pointed at a managed Unbound (R6.3 C5-R1): the installation's verification run
+        NOW (configuration, sockets, recursive resolution, DNSSEC) and every forward-zone and stub-zone of the configuration. Takes no input."""
+        return await self._request("GET", "/v1/unbound/upstream-proof")
+
     async def unbound_adopt(self, action: str, body: dict | None = None) -> dict:
         """An explicit action on an existing Unbound (R6.3 C3): status | preview | apply | rollback | release. Never reached by convergence."""
         if action == "status":

@@ -334,7 +334,6 @@ class UpstreamPreviewRequest(BaseModel):
     port: Optional[int] = None
     ipv6: bool = False
     confirm_replace: bool = False
-    acknowledge_loop_check: bool = False
 
 
 def _upstream_fail(exc: unbound_upstream.Invalid) -> HTTPException:
@@ -351,7 +350,7 @@ async def upstream_read(server_id: int, _: CurrentUser, session: SessionDep):
 async def upstream_preview(server_id: int, body: UpstreamPreviewRequest, user: RequireAdmin, session: SessionDep, request: Request):
     server = _server(session, server_id)
     try:
-        req = unbound_upstream.validate_request(body.action, body.port, body.ipv6, body.confirm_replace, body.acknowledge_loop_check)
+        req = unbound_upstream.validate_request(body.action, body.port, body.ipv6, body.confirm_replace)
         out = await unbound_upstream.preview(session, server, req, user.username)
     except unbound_upstream.Invalid as exc:
         audit.record(user.username, "unbound.upstream.refused", server.name, f"preview {body.action}: {str(exc)[:160]}", request)
