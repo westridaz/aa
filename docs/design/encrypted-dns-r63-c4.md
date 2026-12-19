@@ -207,4 +207,46 @@ Order in `_check_sqlite`: magic header, read-only open, `PRAGMA trusted_schema=O
 
 ### 17.5 Counts
 
-Backend 1,410 (1,391 plus 19 new); Go 882, unit 88, browser e2e 113, self-tests 31 are unchanged. Final measured results are recorded in the CI section of the report.
+Backend 1,410 (1,391 plus 19 new); Go 882, unit 88, browser e2e 113, self-tests 31 are unchanged. Regression total **2,524** (2,505 baseline plus 19 S1 tests). Measured on the candidate: CI run `50493475428` (8 of 8 jobs, backend 1,410 passed), image run `50493475434`, release-security run `50493475478`.
+
+### 17.6 Qualification checkpoint (documentation only; no code changed after the candidate)
+
+Candidate commit: `9d7be7e8f612a51c57684079abf8b3c4f95f7a2c`. Image: `ghcr.io/westridaz/aa@sha256:beee9a1bce9eca56765fb4523c9f9a6fb61fee0894cf5c844ac4a6a2682eb24f`. SQLite in the image: 3.46.1 (`libsqlite3-0 3.46.1-7+deb13u2`, `ENABLE_FTS5`; CI evidence step of run `50493475478`). The qualification documentation commit that carries this section changes only files under `docs/`; it is not a new candidate and the agent tree and `release/AGENT_COMMIT` are untouched.
+
+**B1, live reconcile workflows on disposable machines (measured from the downloaded job logs).** Dispatched by hand with `jobs=reconcile` on `testing/c4-r1-s1`; every job fetched `9d7be7e8` exactly; nothing retried, no test edited.
+
+| Workflow | Run | Result | `PASS:` assertions | `FAIL` lines |
+|---|---|---|---|---|
+| C3 live adoption | `50501954238` | success, 7 of 7 reconcile jobs | 1,405 | 0 |
+| C2 live installation | `50501955961` | success, 7 of 7 reconcile jobs | 1,423 | 0 |
+| Total | | 14 of 14 jobs | **2,828** | 0 |
+
+Hosts: ubuntu 22.04 and 24.04 runner VMs; QEMU guests ubuntu 22.04, 24.04, 26.04, debian 12, debian 13 with a real reboot. These 2,828 live assertions are separate from, and not added to, the 2,524 regression events. The logs do not print the agent version string, so the agent build was not confirmed from them.
+
+**Part A, isolated manager on KMS (operator-run; the numbers below are the operator's report; the raw `partA-result.txt` was not given to the author of this section and is not reproduced here).** Exact candidate image digest above, `docker-compose.none.yml` (no network device), fresh volume and credentials, fresh synthetic data, SQLite 3.46.1.
+- Isolation: 12 of 12 checks passed.
+- Backup acceptance (`partA_accept.py`): 22 of 22 checks passed. All five virtual-table spellings (exact, double space, tab, newline, inline comment) were refused; a checksum differing by one valid hex digit was refused as changed since it was made; a backup re-encrypted under another Fernet key was refused with the key message; the virtual-table refusal came before the Fernet check; the database marker and the safety-copy count were unchanged after every refusal; an uploaded backup without a checksum file restored.
+- Before this run the same script was validated only against the same backend code on a local manager (SQLite 3.53.1).
+
+**What this does not establish.** It does not close any production blocker, does not change CVE-2026-154739 or CVE-2026-154740 (unreviewed, not accepted, not waived; release-security still fails its gate), and does not change the register. Part A tested the restore path, not the C4-R1 interface findings.
+
+### 17.7 Deferred B2 and remaining real-agent evidence gaps
+
+B2 (one disposable QEMU guest holding manager, agent and Unbound, with the interface reached on a real agent) is deferred and not written. A text search of `docs/design/live-test/reconcile/recon_live.py` (not a line-by-line audit) found no mention of "cancel", "audit" or "ownership-only" and none of the verification-time labels. Therefore the following C4-R1 findings have **no live evidence on a real agent**; their evidence is the backend tests and the browser e2e (synthetic fixtures, 113 passed) already counted in section 17.5:
+
+| Finding | Live evidence on a real agent | Remaining gap |
+|---|---|---|
+| 1 drift blocks change and rollback, checksum evidence and guidance | B1 shows drift detection and explicit rollback on real hosts | the interface evidence and recovery text on a real agent |
+| 2 ownership-only verification failure labelled | none | all |
+| 3, 4 narrow layout and footer | none | never viewed on a real screen at this stage (no browser runner was used) |
+| 5 binary units for cache columns | real configuration changes exercised | unit display on a real agent |
+| 6 previews, rollback preview, durable cancel | previews and explicit rollback exercised | cancel |
+| 7 verification-time labels | none | all |
+| 8 rollback vs apply in the audit log | none | all |
+| 9 raw classification vs recorded ownership | none | all |
+
+Also not done: the CA-fingerprint comparison with the DEV manager (it needs a DEV value and DEV was deliberately not touched), and the isolated-gateway Compose file (`docker-compose.yml` in `docs/design/live-test/c4-r1-s1-test/`) was never run; only the `none` mode was.
+
+### 17.8 Status
+
+C4-R1-S1 qualification checkpoint documented. Production remains blocked (ten blockers open); the finding register is unchanged; `main`, `testing/encrypted-dns` and DEV are untouched; no C5 work until the closure review is complete.

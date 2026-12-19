@@ -1,0 +1,39 @@
+# FALLBACK ONLY (use if this Docker Engine refuses gateway_mode_ipv4=isolated): the container has no network device but loopback.
+# Acceptance is then `docker exec` only; there is no browser runner and no tunnel. Same project, volume and credentials.
+name: aa-c4r1s1-test
+services:
+  app:
+    image: ${AA_IMAGE:?pin the digest in .env}
+    container_name: aa-c4r1s1-test-manager
+    restart: "no"
+    environment:
+      DATABASE_URL: sqlite:////data/adguard_admin.db
+      SECRET_KEY: ${T_SECRET_KEY:?}
+      FERNET_KEY: ${T_FERNET_KEY:?}
+      ADMIN_USERNAME: ${T_ADMIN_USERNAME:-aa-c4r1s1-admin}
+      ADMIN_PASSWORD: ${T_ADMIN_PASSWORD:?}
+      PUBLIC_BASE_URL: ${T_PUBLIC_BASE_URL:?}
+      FRONTEND_URL: ${T_PUBLIC_BASE_URL}
+      CORS_ORIGINS: ${T_PUBLIC_BASE_URL}
+      TRUSTED_PROXIES: ""
+      AGENT_AUTO_UPDATE: "false"
+      AUTO_UPDATE_ENABLED: "false"
+      AUTO_UPDATE_DEFAULT: "false"
+      DEFAULT_PRUNE: "false"
+      UI_PROXY_ENABLED: "false"
+      LISTS_ALLOW_PRIVATE_SOURCES: "false"
+      SYNC_INTERVAL_SECONDS: "60"
+      OIDC_ENABLED: "false"
+      HA_COMPAT_ENABLED: "false"
+      METRICS_TOKEN: ""
+    volumes:
+      - aa_c4r1s1_test_data:/data
+    network_mode: none
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, FOWNER, DAC_OVERRIDE, SETUID, SETGID]
+    mem_limit: 1g
+    pids_limit: 256
+volumes:
+  aa_c4r1s1_test_data:
+    name: aa_c4r1s1_test_data

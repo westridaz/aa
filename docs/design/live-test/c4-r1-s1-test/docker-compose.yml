@@ -1,0 +1,57 @@
+# C4-R1-S1 isolated TEST manager, PHASE 1: no published port, no outbound network, and NO ADDRESS ON THE HOST SIDE OF THE BRIDGE.
+# Separate Compose project: own network, volume, credentials, database and therefore its own CA. Install at ~/docker/aa/c4-r1-s1-test on KMS (10.0.10.30).
+# No iptables/nftables/UniFi/firewall change is made or needed. Isolation comes from Docker network properties and is MEASURED by verify.sh:
+#   internal: true + gateway_mode_ipv4=isolated  -> no route out, and Docker assigns NO address to the bridge, so the container has no gateway
+#   address through which to reach host services (a plain internal network does keep one). Docker still adds/removes its own per-network rules.
+# Nothing is published: the host cannot reach the container either. Use `docker exec` or the browser runner (runner.sh). If this Docker Engine
+# refuses the gateway_mode option, use docker-compose.none.yml (no network at all). Do not weaken to a plain internal network.
+name: aa-c4r1s1-test
+services:
+  app:
+    image: ${AA_IMAGE:?pin the digest in .env}
+    container_name: aa-c4r1s1-test-manager
+    restart: "no"
+    environment:
+      DATABASE_URL: sqlite:////data/adguard_admin.db
+      SECRET_KEY: ${T_SECRET_KEY:?}
+      FERNET_KEY: ${T_FERNET_KEY:?}
+      ADMIN_USERNAME: ${T_ADMIN_USERNAME:-aa-c4r1s1-admin}
+      ADMIN_PASSWORD: ${T_ADMIN_PASSWORD:?}
+      PUBLIC_BASE_URL: ${T_PUBLIC_BASE_URL:?}
+      FRONTEND_URL: ${T_PUBLIC_BASE_URL}
+      CORS_ORIGINS: ${T_PUBLIC_BASE_URL}
+      TRUSTED_PROXIES: ""
+      AGENT_AUTO_UPDATE: "false"
+      AUTO_UPDATE_ENABLED: "false"
+      AUTO_UPDATE_DEFAULT: "false"
+      DEFAULT_PRUNE: "false"
+      UI_PROXY_ENABLED: "false"
+      LISTS_ALLOW_PRIVATE_SOURCES: "false"
+      SYNC_INTERVAL_SECONDS: "60"
+      OIDC_ENABLED: "false"
+      HA_COMPAT_ENABLED: "false"
+      METRICS_TOKEN: ""
+    volumes:
+      - aa_c4r1s1_test_data:/data
+    networks:
+      default:
+        ipv4_address: 172.30.83.10
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, FOWNER, DAC_OVERRIDE, SETUID, SETGID]
+    mem_limit: 1g
+    pids_limit: 256
+volumes:
+  aa_c4r1s1_test_data:
+    name: aa_c4r1s1_test_data
+networks:
+  default:
+    name: aa-c4r1s1-test-net
+    internal: true                        # no route out: no masquerade, no default gateway, no DNS to the outside
+    enable_ipv6: false
+    driver_opts:
+      com.docker.network.bridge.name: br-c4r1s1
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+    ipam:
+      config:
+        - subnet: 172.30.83.0/24
