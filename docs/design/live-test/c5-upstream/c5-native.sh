@@ -5,7 +5,7 @@
 set -uo pipefail
 bin=$(readlink -f "$1"); agh=$(readlink -f "$2"); repo=$PWD
 T=${RUNNER_TEMP:-/tmp}
-export RECON_DIR=$T/recon RECON_MODE=local RECON_AGENT_PORT=8443 RECON_ENROLL_HOST=127.0.0.1
+export C5_AGH_BIN="$agh" RECON_DIR=$T/recon RECON_MODE=local RECON_AGENT_PORT=8443 RECON_ENROLL_HOST=127.0.0.1
 C5=$T/c5; mkdir -p "$C5" "$RECON_DIR"
 live=$repo/docs/design/live-test/c5-upstream; recon=$repo/docs/design/live-test/reconcile
 sudo RECON_SCENARIO=install bash "$recon/recon-prep.sh"

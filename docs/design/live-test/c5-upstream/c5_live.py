@@ -391,11 +391,12 @@ def steps():
     dropin('forward-zone:\n  name: "."\n  forward-addr: 9.9.9.9')
     unbound("restart")
     proof_direct()
+    n7 = len(posts())
     c, pv = preview()
     ok(c == 200 and pv["proof"]["forwarding"], f"step 7: preview allowed and lists the zone: {c} " + (json.dumps(pv.get("proof", {}).get("forwarding")) if c == 200 else str(pv)[:500]))
     if c == 200:
         cancel(pv["hash"])
-    ok(yaml_upstreams() == initial_list and not [x for x in posts()][1:], "step 7: nothing was applied")
+    ok(yaml_upstreams() == initial_list and len(posts()) == n7, f"step 7: nothing was applied (dns_config writes before {n7}, after {len(posts())})")
     clean_dropin()
     proof_direct()
 
@@ -470,8 +471,10 @@ def steps():
     wn = len(posts())
     c, r = apply_(pv["hash"])
     ok(c == 409, "step 11: refused with AdGuard Home down: " + str(r.get("detail", ""))[:300])
-    hx("systemctl start c5-agh")
-    time.sleep(6)
+    # the unit is transient (--collect): once stopped it is gone, so it is started again the way agh-start.py started it
+    hx(f"systemd-run --uid={os.getuid()} --unit=c5-agh --collect --property=Restart=no --property=AmbientCapabilities=CAP_NET_BIND_SERVICE "
+       f"{os.environ['C5_AGH_BIN']} --no-check-update -c {AGH}/AdGuardHome.yaml -w {AGH}/work --no-permcheck")
+    wait_agh()
     d_ = doc()
     ok(len(posts()) == wn and (d_.get("operation") or {}).get("state") not in uu.OPEN_OPS, "step 11: nothing written and no operation left open: " + json.dumps((d_.get("operation") or {}).get("state")))
     c, v = api("GET", "")

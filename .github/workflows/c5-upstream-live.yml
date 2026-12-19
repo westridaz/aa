@@ -1,4 +1,4 @@
-# (re-run 5: harness fixes after run 4: duplicate upstream_dns_file key, plain forwarder in step 7)
+# (re-run 6: harness fixes after run 5: step 7 write count, restart of the transient AdGuard Home unit in step 11)
 name: R6.3 C5 live upstream acceptance (real AdGuard Home, real stamped agent, real managed Unbound; disposable runner VM)
 
 # Runs on a GitHub-hosted runner VM that exists for this job only. It touches no TEST or production host, changes no firewall rule and publishes
