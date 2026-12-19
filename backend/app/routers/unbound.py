@@ -300,7 +300,8 @@ async def config_apply(server_id: int, body: ConfigApplyRequest, user: RequireAd
         audit.record(user.username, "unbound.config.refused", server.name, str(exc)[:200], request)
         raise _config_fail(exc)
     op = (out.get("operations") or [{}])[0]
-    audit.record(user.username, "unbound.config.apply", server.name, f"preview={body.preview_hash[:12]} operation={op.get('id')}", request)
+    action = "unbound.config.rollback" if op.get("kind") == "rollback" else "unbound.config.apply"
+    audit.record(user.username, action, server.name, f"kind={op.get('kind')} preview={body.preview_hash[:12]} operation={op.get('id')}", request)
     return out
 
 

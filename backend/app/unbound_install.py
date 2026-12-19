@@ -36,7 +36,7 @@ DEFAULT_VERIFY = {"signed": "cloudflare.com", "bogus": "dnssec-failed.org"}
 
 # Phases the manager shows. "ready" is only ever copied from the agent's own proof.
 PHASES = ("off", "awaiting_capability", "refused", "awaiting_approval", "approval_stale", "installing", "not_verified", "retrying",
-          "failed", "ready")
+          "failed", "configuration_drift", "ready")
 
 
 class Invalid(ValueError):
@@ -241,7 +241,7 @@ def spec_for(cfg: UnboundConfig) -> dict | None:
 # What the agent said, in the manager's words
 # --------------------------------------------------------------------------- #
 REPORT_MAX_AGE_SECONDS = 300   # the agent re-verifies every converge pass (30 s); a report older than this is stale, not proof
-AFTER_APPROVAL = ("installing", "retrying", "not_verified", "failed", "blocked", "unavailable", "ready")
+AFTER_APPROVAL = ("installing", "retrying", "not_verified", "failed", "blocked", "unavailable", "configuration_drift", "ready")
 
 
 def _age_seconds(stamp: str | None, now: datetime | None = None) -> float | None:
@@ -268,6 +268,17 @@ def phase_of(agent_status: dict | None, approval: dict | None = None, want_hash:
     state = agent_status.get("state")
     msg = agent_status.get("message") or None
     inst = agent_status.get("install") or {}
+    if state in ("ready", "error") and inst.get("phase") == "ready":
+        # A completed installation is not an installation retry merely because its owned file drifted.
+        # Keep every proof requirement; never classify a mixed or unsafe failure as drift alone.
+        rep = agent_status.get("report") or {}
+        bad_checks = [c.get("id") for c in rep.get("checks") or [] if c.get("status") == "failed" and not c.get("advisory")]
+        age = _age_seconds(rep.get("checked_at"), now)
+        dh, ah = agent_status.get("desired_hash"), agent_status.get("applied_hash")
+        if (approval and inst.get("plan_hash") == approval.get("plan_hash") and dh and dh == ah
+                and (not want_hash or dh == want_hash) and age is not None and age <= REPORT_MAX_AGE_SECONDS
+                and not rep.get("unsafe") and not rep.get("ready") and bad_checks == ["configuration_ownership"]):
+            return "configuration_drift", "The installed configuration file no longer matches its recorded ownership checksum. Nothing is repaired automatically."
     if state == "ready" and inst.get("phase") == "ready":
         if not approval or inst.get("plan_hash") != approval.get("plan_hash"):
             return "not_verified", "The installation record on the host does not match the plan that was approved here; nothing is trusted until they match."
@@ -437,6 +448,9 @@ async def drive_agent(session: Session, agent_id: int) -> None:
 
 
 async def retry(session: Session, server: Server) -> dict:
+    cfg = session.exec(select(UnboundConfig).where(UnboundConfig.server_id == server.id)).first()
+    if cfg and (cfg.install or {}).get("phase") == "configuration_drift":
+        raise Invalid("Configuration drift is not an installation failure. Restore the verified owned file and check again.")
     agent = session.get(Agent, server.agent_id) if server.agent_id else None
     if agent is None or CAP_INSTALL not in agent_capabilities(agent.info or {}):
         raise Invalid("The agent does not support retrying an Unbound installation.")

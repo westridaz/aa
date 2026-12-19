@@ -329,3 +329,46 @@ test('acceptance screenshot set: managed and adopted, every state, Light and Dar
   }
   assert.equal(seen.length, states.length * MODES.length)
 })
+
+test('C4-R1: managed drift explains recovery, distinguishes syntax from integrity, and never offers a write', async () => {
+  const id = seed({ name: 'c4-r1-drift', variant: 'drifted_managed' })
+  for (const mode of MODES) {
+    const { ctx, page, errors } = await open(mgmtUrl(id), mode)
+    try {
+      await page.getByTestId('cf-recovery').waitFor()
+      assert.match(await page.getByTestId('cf-recovery').innerText(), /last verified managed file/)
+      assert.equal(await page.getByTestId('cf-rollback').count(), 0)
+      assert.equal(await page.getByTestId('ui-retry').count(), 0)
+      assert.match(await page.getByTestId('ui-phase').innerText(), /configuration drift/i)
+      assert.match(await page.getByTestId('ui-fact-config').innerText(), /Passed/)
+      assert.match(await page.getByTestId('ui-fact-ownership').innerText(), /Failed/)
+      assert.match(await page.getByTestId('ub-raw-classification').innerText(), /Not an ownership status/)
+      assert.equal(await page.getByTestId('ub-config-checked').count(), 1)
+      if (mode.mobile) assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'no horizontal viewport overflow')
+      await shot(page, 'c4-r1-drift-' + label(mode))
+      assert.deepEqual(errors, [])
+    } finally { await ctx.close() }
+  }
+})
+
+test('C4-R1: rollback preview gives a highlighted diff and cancel makes no mutation', async () => {
+  const id = seed({ name: 'c4-r1-cancel', variant: 'rollbackpreview', target: 'managed' })
+  const { ctx, page, errors } = await open(mgmtUrl(id), { mobile: true })
+  try {
+    await page.getByTestId('cf-rollback-card').waitFor()
+    assert.match(await page.getByTestId('cf-rollback-summary').innerText(), /MiB/)
+    assert.ok(await page.locator('.cf-removed').count() > 0)
+    assert.ok(await page.locator('.cf-added').count() > 0)
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1))
+    assert.ok(await page.evaluate(() => {
+      const footer = document.querySelector('.site-footer'), content = document.querySelector('.content')
+      return !footer || (getComputedStyle(footer).position !== 'sticky' && footer.getBoundingClientRect().top >= content.getBoundingClientRect().bottom - 1)
+    }), 'footer is in document flow after content')
+    let mutations = 0
+    page.on('request', r => { if (r.method() === 'POST' && r.url().endsWith('/unbound/config/apply')) mutations++ })
+    await page.getByTestId('cf-cancel-rollback').click()
+    await page.getByTestId('cf-rollback-card').waitFor({ state: 'detached' })
+    assert.equal(mutations, 0)
+    assert.deepEqual(errors, [])
+  } finally { await ctx.close() }
+})

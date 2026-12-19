@@ -1157,7 +1157,7 @@ button.chip.more:hover { color: var(--text); border-color: var(--text-muted); }
 .crumbs { flex: 1 1 auto; overflow: hidden; }
 .crumbs > * { flex: 0 0 auto; }
 .crumbs .crumb-current { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.site-footer { position: sticky; bottom: 0; z-index: 5; margin: auto 0 0; padding: 10px 28px; border-top: 1px solid var(--border); background: var(--bg); text-align: center; font-size: 13px; color: var(--text-muted); }
+.site-footer { position: static; margin: auto 0 0; padding: 10px 28px; border-top: 1px solid var(--border); background: var(--bg); text-align: center; font-size: 13px; color: var(--text-muted); }
 
 /* the footer sits at the bottom of the sign-in pages (not sticky) */
 .login-wrap { position: relative; }

@@ -305,3 +305,27 @@ test('sync is only claimed when the agent compared the runtime, and a change in 
   assert.deepEqual(ownershipFact('discovered_unmanaged', false), ['Operator-owned', 'neutral'])
   assert.equal(ownershipFact('managed', true)[0], 'Managed by AdGuard Admin')
 })
+
+import { cfgDisplayValue, cfgDiffRows, cfgRecoveryText } from './unbound.js'
+
+test('C4-R1: ownership drift never changes the independent syntax fact', () => {
+  const facts = installFacts({ checks: [
+    { id: 'config_valid', group: 'config', status: 'passed' },
+    { id: 'configuration_ownership', group: 'config', status: 'failed', detail: 'checksum mismatch' },
+  ] })
+  assert.equal(facts.find(f => f.key === 'config').status, 'pass')
+  assert.equal(facts.find(f => f.key === 'ownership').status, 'fail')
+  assert.equal(installPhase('configuration_drift')[1], 'warn')
+  assert.match(INSTALL_HELP.configuration_drift, /no automatic configuration repair/)
+})
+
+test('C4-R1: equivalent cache sizes, raw evidence and line-level diff are preserved', () => {
+  assert.equal(cfgDisplayValue('msg-cache-size', '33554432'), '32 MiB (33554432)')
+  assert.equal(cfgDisplayValue('msg-cache-size', '32m'), '32 MiB (32m)')
+  assert.equal(cfgDisplayValue('rrset-cache-size', '64m'), '64 MiB (64m)')
+  assert.equal(cfgDisplayValue('cache-max-ttl', '3600'), '3600')
+  const rows = cfgDiffRows('server:\n  msg-cache-size: 32m\n', 'server:\n  msg-cache-size: 48m\n')
+  assert.deepEqual(rows.before.map(r => r.changed), [false, true, false])
+  assert.deepEqual(rows.after.map(r => r.changed), [false, true, false])
+  assert.match(cfgRecoveryText('drift; Roll back or release on the Management tab'), /blocked until the last verified/)
+})

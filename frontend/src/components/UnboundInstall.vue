@@ -176,11 +176,11 @@ const STEP_TEXT = { done: 'Done', current: 'In progress', failed: 'Stopped', wai
 .ui-prereq li { margin: 3px 0; }
 .okc { color: var(--green-dark); }
 .badc { color: var(--red); }
-.ui-form { border: 1px solid var(--border); border-radius: var(--radius); margin: 0 0 10px; padding: 8px 12px 12px; display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; }
+.ui-form { min-width: 0; border: 1px solid var(--border); border-radius: var(--radius); margin: 0 0 10px; padding: 8px 12px 12px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 10px; }
 .ui-form legend { font-size: 13px; padding: 0 6px; color: var(--text-muted); }
 .ui-form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
 .ui-steps { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 6px; font-size: 13.5px; }
-.ui-checks { list-style: none; margin: 8px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 10px 16px; }
+.ui-checks { list-style: none; margin: 8px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 10px 16px; }
 .ui-checks li { display: flex; gap: 10px; align-items: flex-start; }
 .ui-checks .pill { flex: none; min-width: 86px; text-align: center; }
 .ui-actions { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -199,4 +199,5 @@ dd { margin: 0; overflow-wrap: anywhere; }
 @media (max-width: 720px) { dl { grid-template-columns: 1fr; gap: 0; } dt { margin-top: 6px; } }
 .ui-hist { display: flex; flex-direction: column; gap: 10px; }
 .ui-hist-sum { cursor: pointer; font-size: 13.5px; padding: 4px 0; }
+@media (max-width: 720px) { .ui-install { min-width: 0; overflow-wrap: anywhere; } .ui-install .pill { white-space: normal; } }
 </style>

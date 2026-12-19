@@ -332,6 +332,9 @@ def test_a_rollback_goes_through_the_same_transaction(client, admin_headers, ses
     h = r.json()["preview"]["response"]["preview_hash"]
     assert client.post(url(host, "/apply"), json={"preview_hash": h}, headers=admin_headers).status_code == 202
     assert [b for m, p, b in W.calls if p.endswith("/apply")][0]["kind"] == "rollback"
+    actions = [e.action for e in session.exec(select(AuditEntry)).all()]
+    assert "unbound.config.rollback" in actions
+    assert "unbound.config.apply" not in actions
 
 
 def test_the_reconcile_pass_settles_open_operations_and_refreshes_the_document(client, admin_headers, session, host):
@@ -369,3 +372,18 @@ def test_unknown_operations_are_not_found(client, admin_headers, session, host):
 def test_the_config_column_exists_after_a_migration(session):
     from sqlalchemy import inspect
     assert "config" in {c["name"] for c in inspect(session.get_bind()).get_columns("unboundconfig")}
+
+@pytest.mark.parametrize("kind", ["apply", "rollback"])
+def test_c4_r1_drift_after_preview_blocks_approval_without_an_agent_write(client, admin_headers, session, host, kind):
+    adopted(client, admin_headers, session, host)
+    req = {"kind": "rollback"} if kind == "rollback" else {"set": {"msg-cache-size": "96m"}}
+    r = client.post(url(host, "/preview"), json=req, headers=admin_headers)
+    assert r.status_code == 200
+    h = r.json()["preview"]["response"]["preview_hash"]
+    W.doc = {**W.doc, "writable": False, "in_sync": False, "why": "owned file drift"}
+    assert client.post(url(host, "/refresh"), headers=admin_headers).status_code == 200
+    v = client.get(url(host), headers=admin_headers).json()
+    assert v["preview_outdated"] is True
+    assert v["status"]["state"] == "needs_attention"
+    assert client.post(url(host, "/apply"), json={"preview_hash": h}, headers=admin_headers).status_code == 409
+    assert posts() == []

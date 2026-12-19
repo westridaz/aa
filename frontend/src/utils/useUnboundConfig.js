@@ -10,6 +10,7 @@ const POLL_MS = 2500
 function make(id) {
   const s = reactive({ view: null, error: '', busy: false, loaded: false })
   let timer = null
+  let active = false
   const base = `/servers/${id}/unbound/config`
   const fail = (e) => { s.error = e?.response?.data?.detail || String(e?.message || e) }
 
@@ -27,18 +28,18 @@ function make(id) {
   function schedule() {
     clearTimeout(timer)
     timer = null
-    if (opOpen(s.view?.open_operation)) timer = setTimeout(settle, POLL_MS)
+    if (active) timer = opOpen(s.view?.open_operation) ? setTimeout(settle, POLL_MS) : setTimeout(load, 30000)
   }
   async function act(fn) {
     s.busy = true
     try { const r = await fn(); if (r?.data?.server_id) s.view = r.data; s.error = ''; schedule() } catch (e) { fail(e); const keep = s.error; await load(); s.error = keep } finally { s.busy = false }
   }
   return {
-    state: s, load, settle,
+    state: s, load: () => { active = true; return load() }, settle,
     refresh: () => act(() => api.post(`${base}/refresh`)),
     preview: (req) => act(() => api.post(`${base}/preview`, req)),
     approve: () => act(() => api.post(`${base}/apply`, { preview_hash: s.view.preview.response.preview_hash })),
-    stop: () => { clearTimeout(timer); timer = null },
+    stop: () => { active = false; clearTimeout(timer); timer = null },
   }
 }
 

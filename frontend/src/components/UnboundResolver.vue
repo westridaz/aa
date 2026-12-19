@@ -44,6 +44,12 @@ const adopt = ref(null)
 const managed = computed(() => state.value === 'managed' || !!data.value?.config?.managed)
 // the managed configuration, as the Configuration tab last reported it (null until it has answered, and for a host that is not managed)
 const cfgView = ref(null)
+function configChanged(v) {
+  const previous = cfgView.value?.document?.at
+  cfgView.value = v
+  // The outcome refreshes discovery on the server. Read that fresh observation, without inventing a discovery time.
+  if (v?.document?.at && v.document.at !== previous) load()
+}
 const facts = computed(() => {
   const cv = cfgView.value
   return headerFacts({
@@ -95,8 +101,9 @@ const short = shortHash
         <h2>{{ t('Resolver (Unbound)') }}</h2>
         <div class="ub-state">
           <span v-if="data" :class="['pill', stateView[1]]" data-testid="ub-state">{{ stateView[0] }}</span>
-          <span class="muted" v-if="meta" data-testid="ub-observed">{{ t('Last observed {time}', { time: fmtDateTime(meta.observed_at) }) }}</span>
+          <span class="muted" v-if="meta" data-testid="ub-observed">{{ t('Last discovery {time}', { time: fmtDateTime(meta.observed_at) }) }}</span>
           <span class="muted" v-else>{{ t('Not observed yet') }}</span>
+          <span v-if="cfgView?.document?.at" class="muted" data-testid="ub-config-checked">{{ t('Configuration checked {time}', { time: fmtDateTime(cfgView.document.at) }) }}</span>
         </div>
       </div>
       <button v-if="auth.can('servers') && data?.actions?.discover" class="btn btn-primary" :disabled="busy" data-testid="ub-discover" @click="discover">
@@ -110,7 +117,8 @@ const short = shortHash
 
     <p class="hint" data-testid="ub-state-help">{{ t(stateHelp(state, adopt) || STATE_HELP[state] || STATE_HELP.unknown) }}</p>
     <div v-if="managed" class="ub-alert info" data-testid="ub-managed">
-      <strong>{{ t('Managed installation.') }}</strong> {{ t('Discovery below is read-only. Settings can be changed from the Configuration tab. Certificates, listeners and upstreams cannot be changed from here.') }}
+      <strong>{{ t('Managed installation.') }}</strong> {{ t('Discovery below is read-only. Its raw classification describes the package found on the host, not ownership. AdGuard Admin ownership is established separately by the installation record. Settings can be changed from the Configuration tab when ownership is verified. Certificates, listeners and upstreams cannot be changed from here.') }}
+      <p v-if="meta?.state" class="hint" data-testid="ub-raw-classification">{{ t('Raw discovery classification') }}: <span class="mono">{{ meta.state }}</span> · {{ t('Not an ownership status') }}</p>
     </div>
     <div v-else-if="['observed_only', 'adopted_fragment'].includes(state)" class="ub-alert info" data-testid="ub-adopted-note">
       <strong>{{ t('Adopted.') }}</strong> {{ t('Discovery below is still read-only: it looks at the host and changes nothing. What AdGuard Admin may change is limited to what the Adopted Unbound panel shows.') }}
@@ -136,7 +144,7 @@ const short = shortHash
     <div v-show="sub === 'management'" v-if="data?.agent_managed" data-testid="ub-management">
       <UnboundInstall :server-id="serverId" :discovery-state="state" @changed="load" @phase="instPhase = $event" />
       <UnboundAdopt :server-id="serverId" :settings="o ? o.settings : null" @changed="load" @view="adopt = $event" />
-      <UnboundConfig v-if="sub === 'management'" :server-id="serverId" part="history" />
+      <UnboundConfig v-if="sub === 'management'" :server-id="serverId" part="history" @view="configChanged" />
     </div>
     <div v-if="sub === 'management' && data && !data.agent_managed" class="ub-alert info" data-testid="ub-mgmt-none">{{ t('This server is not managed by an agent, so nothing can be installed, adopted or changed from here.') }}</div>
 
@@ -145,7 +153,7 @@ const short = shortHash
       <button class="btn btn-sm" type="button" data-testid="ub-open-management" @click="pickSub('management')">{{ t('Open Management') }}</button>
     </div>
 
-    <UnboundConfig v-if="sub === 'configuration' && data?.agent_managed" :server-id="serverId" part="editor" @view="cfgView = $event" />
+    <UnboundConfig v-if="sub === 'configuration' && data?.agent_managed" :server-id="serverId" part="editor" @view="configChanged" />
 
     <template v-if="o">
       <!-- six separate statements: one passing says nothing about the others -->
@@ -331,22 +339,22 @@ const short = shortHash
 
 <style scoped>
 .ub { display: flex; flex-direction: column; gap: 12px; }
-.ub-facts { list-style: none; margin: 0; padding: 0; display: flex; gap: 8px 18px; flex-wrap: wrap; font-size: 13px; }
-.ub-facts li { display: flex; gap: 6px; align-items: center; }
+.ub-facts { overflow-wrap: anywhere; list-style: none; margin: 0; padding: 0; display: flex; gap: 8px 18px; flex-wrap: wrap; font-size: 13px; }
+.ub-facts li { min-width: 0; display: flex; gap: 6px; align-items: center; }
 .ub-sections { align-self: flex-start; max-width: 100%; overflow-x: auto; }
 .ub-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
 .ub-head h2 { font-size: 18px; margin-bottom: 6px; }
 .ub-state { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.ub-card { border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 16px; background: var(--surface, transparent); }
+.ub-card { min-width: 0; overflow-wrap: anywhere; border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 16px; background: var(--surface, transparent); }
 .ub-card h3 { font-size: 14px; margin: 0 0 6px; }
-.ub-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px; }
-.ub-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.ub-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 12px; }
+.ub-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 12px; }
 dl { display: grid; grid-template-columns: minmax(130px, 38%) 1fr; gap: 5px 12px; margin: 6px 0; font-size: 13.5px; }
 dt { color: var(--text-muted); }
 dd { margin: 0; overflow-wrap: anywhere; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
 .ub-fp { font-size: 11.5px; }
-.ub-checks { list-style: none; margin: 8px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 10px 16px; }
+.ub-checks { list-style: none; margin: 8px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 10px 16px; }
 .ub-checks li { display: flex; gap: 10px; align-items: flex-start; }
 .ub-checks .pill { flex: none; min-width: 86px; text-align: center; }
 .ub-plain { margin: 6px 0 0; padding-left: 18px; font-size: 13.5px; }
@@ -371,4 +379,5 @@ dd { margin: 0; overflow-wrap: anywhere; }
   .ub-table td { border: 0; padding: 3px 4px; }
   .ub-table td::before { content: attr(data-label) ': '; color: var(--text-muted); font-size: 12px; }
 }
+@media (max-width: 720px) { .ub .pill { white-space: normal; } .ub { min-width: 0; overflow-wrap: anywhere; } }
 </style>

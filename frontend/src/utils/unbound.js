@@ -94,6 +94,7 @@ export const INSTALL_PHASE = {
   failed: ['Failed', 'bad'],
   blocked: ['Blocked by policy', 'bad'],
   unavailable: ['Agent unavailable', 'warn'],
+  configuration_drift: ['Installed — configuration drift', 'warn'],
   ready: ['Ready', 'ok'],
 }
 export function installPhase(phase) {
@@ -131,8 +132,9 @@ export const FACTS = [
 ]
 export function installFacts(report) {
   const checks = (report && report.checks) || []
-  return FACTS.map(([group, label]) => {
-    const mine = checks.filter((c) => c.group === group && !c.advisory)
+  const rows = checks.some((c) => c.id === 'configuration_ownership') ? [...FACTS, ['ownership', 'Managed file integrity']] : FACTS
+  return rows.map(([group, label]) => {
+    const mine = checks.filter((c) => !c.advisory && (group === 'ownership' ? c.id === 'configuration_ownership' : c.group === group && c.id !== 'configuration_ownership'))
     const status = mine.some((c) => c.status === 'failed') ? 'fail' : mine.length && mine.every((c) => c.status === 'passed') ? 'pass' : 'not_checked'
     const detail = (mine.find((c) => c.status === 'failed') || mine[0] || {}).detail || ''
     return { key: group, label, status, tone: checkTone(status), text: CHECK_LABEL[status], detail }
@@ -151,6 +153,7 @@ export const INSTALL_HELP = {
   failed: 'The installation failed and the agent restored the host to how it was. Read the reason, fix the cause, then retry.',
   blocked: 'The agent refuses this specification by policy and changed nothing on the host. Read the reason.',
   unavailable: 'The agent cannot be reached. The last facts it reported stay visible with their time; nothing is assumed about the host until it answers.',
+  configuration_drift: 'Unbound is installed. Its managed file differs from the verified copy; no automatic configuration repair or installation retry is performed. See Configuration for recovery.',
   ready: 'Unbound was installed by AdGuard Admin and every check passed.',
 }
 
@@ -426,4 +429,36 @@ export function ownershipFact(state, managed) {
   if (state === 'adopted_fragment') return ['Adopted: one fragment', 'ok']
   if (state === 'observed_only') return ['Adopted: observe only', 'neutral']
   return ['Operator-owned', 'neutral']
+}
+
+// C4-R1: display equivalent binary cache sizes without altering the raw request or agent evidence.
+export function cfgDisplayValue(name, raw) {
+  if (raw === null || raw === undefined || raw === '') return '—'
+  if (!['msg-cache-size', 'rrset-cache-size'].includes(name)) return String(raw)
+  const match = /^(\d+)([kmg]?)$/i.exec(String(raw))
+  if (!match) return String(raw)
+  const bytes = Number(match[1]) * ({ '': 1, k: 1024, m: 1048576, g: 1073741824 }[match[2].toLowerCase()])
+  if (!Number.isSafeInteger(bytes)) return String(raw)
+  const unit = bytes >= 1073741824 ? [1073741824, 'GiB'] : bytes >= 1048576 ? [1048576, 'MiB'] : bytes >= 1024 ? [1024, 'KiB'] : [1, 'B']
+  return `${bytes / unit[0]} ${unit[1]} (${raw})`
+}
+
+// Preserve exact text and distinguish added/removed lines, including repeated lines, in linear time.
+export function cfgDiffRows(before, after) {
+  const lines = (v) => String(v ?? '').split('\n')
+  const a = lines(before), b = lines(after)
+  function compare(source, other) {
+    const counts = new Map()
+    for (const line of other) counts.set(line, (counts.get(line) || 0) + 1)
+    return source.map((text) => {
+      const n = counts.get(text) || 0
+      if (n) counts.set(text, n - 1)
+      return { text, changed: !n }
+    })
+  }
+  return { before: compare(a, b), after: compare(b, a) }
+}
+
+export function cfgRecoveryText(reason) {
+  return String(reason || '').replace('Roll back or release on the Management tab', 'Changes and rollback are blocked until the last verified owned file is restored and checked again.').replace('until it is restored or the adoption is rolled back', 'until the last verified owned file is restored and checked again')
 }

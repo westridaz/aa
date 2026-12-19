@@ -382,6 +382,8 @@ async def apply(session: Session, server: Server, preview_hash: str, actor: str)
     doc = state.get("document") or {}
     if doc and doc.get("revision") is not None and doc["revision"] != pv["base_revision"]:
         raise Stale("The configuration revision changed since the preview; make a new one.")
+    if doc and doc.get("writable") is False:
+        raise Stale("The managed configuration is no longer writable; resolve the ownership problem and preview again.")
     req = stored["request"]
     op_id = str(uuid.uuid4())
     body = {"operation_id": op_id, "set": req["set"], "unset": req["unset"], "override": req["override"], "expand": req["expand"],
@@ -539,7 +541,7 @@ def view(session: Session, server: Server) -> dict:
         "document": doc,
         "status": state.get("status"),
         "preview": pv,
-        "preview_outdated": bool(pv and doc and doc.get("revision") is not None and doc["revision"] != pv["response"]["base_revision"]),
+        "preview_outdated": bool(pv and (pv.get("stale") or (doc and (doc.get("writable") is False or (doc.get("revision") is not None and doc["revision"] != pv["response"]["base_revision"]))))),
         "approval": state.get("approval"),
         "operations": ops,
         "open_operation": open_op,

@@ -338,3 +338,19 @@ def test_an_unqualified_platform_cannot_be_approved(client, admin_headers, sessi
     r = client.post(url(host, "/approve"), json={"plan_hash": GOLDEN_DEFAULT_HASH}, headers=admin_headers)
     assert r.status_code == 409 and "not qualified" in r.json()["detail"]
     assert FakeAgent.puts == []
+
+def test_c4_r1_installed_drift_is_not_a_retry_and_does_not_weaken_readiness():
+    report = fresh_report(False, checks=[
+        {"id": "config_valid", "status": "passed"},
+        {"id": "configuration_ownership", "status": "failed"},
+    ])
+    st = agent_status("error", "ready", desired_hash="spec", applied_hash="spec", report=report)
+    st["install"]["plan_hash"] = "plan"
+    approval = {"plan_hash": "plan"}
+    assert ui.phase_of(st, approval, "spec")[0] == "configuration_drift"
+    assert ui.phase_of(st, {"plan_hash": "other"}, "spec")[0] != "configuration_drift"
+    assert ui.phase_of(st, approval, "other")[0] != "configuration_drift"
+    assert ui.phase_of({**st, "report": {**report, "unsafe": "unexpected socket"}}, approval, "spec")[0] != "configuration_drift"
+    mixed = {**report, "checks": [*report["checks"], {"id": "config_valid", "status": "failed"}]}
+    assert ui.phase_of({**st, "report": mixed}, approval, "spec")[0] != "configuration_drift"
+    assert ui.phase_of({**st, "report": {**report, "checked_at": "2000-01-01T00:00:00Z"}}, approval, "spec")[0] != "configuration_drift"

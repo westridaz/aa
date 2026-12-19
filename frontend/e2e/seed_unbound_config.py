@@ -58,7 +58,7 @@ def main(zone_id, patch):
         if variant == "observed":
             cfg.state = "observed_only"
         elif variant not in ("unmanaged", "old_agent"):
-            managed = variant == "managed" or patch.get("target") == "managed"
+            managed = variant in ("managed", "drifted_managed") or patch.get("target") == "managed"
             cfg.state, cfg.managed = ("managed" if managed else "adopted_fragment"), managed
             doc = golden("document")
             doc["revision"] = base
@@ -70,10 +70,17 @@ def main(zone_id, patch):
             doc["observed_hash"] = obs["discovery_hash"]
             if managed:
                 doc["target"], doc["target_path"] = "managed", "/etc/unbound/unbound.conf.d/90-adguard-admin.conf"
+            if variant == "drifted_managed":
+                doc.update(writable=False, in_sync=False, why=doc["target_path"] + " was changed after AdGuard Admin wrote it (drift); it is reported and never repaired. Roll back or release on the Management tab")
+                cfg.install = {"intent": {"enabled": True, "settings": {}}, "phase": "configuration_drift", "agent": {
+                    "install": {"phase": "ready"}, "report": {"ready": False, "checked_at": now, "checks": [
+                        {"id": "config_valid", "group": "config", "status": "passed"},
+                        {"id": "configuration_ownership", "group": "config", "status": "failed", "detail": "checksum mismatch"},
+                    ]}}}
             if variant == "unavailable":
                 state = {"document": {**doc, "at": now}, "status": {"state": "unavailable", "at": now, "reason": "The agent could not be asked: connection refused"}}
             else:
-                state = {"document": {**doc, "at": now}, "status": {"state": "in_sync", "at": now, "reason": ""}, "history": []}
+                state = {"document": {**doc, "at": now}, "status": {"state": "in_sync" if doc["in_sync"] else "needs_attention", "at": now, "reason": ""}, "history": []}
             if variant in ("previewed", "expansion", "opchanged", "conflict", "rollbackpreview"):
                 pv = golden("preview_expansion" if variant == "expansion" else "preview")
                 pv["observed_hash"] = obs["discovery_hash"]
