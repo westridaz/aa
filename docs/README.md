@@ -21,6 +21,7 @@ out to every server — and keep them that way.
 | [Provisioning](provisioning.md) | One-line install of a managed host running AdGuard Home and/or dnsdist |
 | [Hosts](hosts.md) | The host agent, its mutual-TLS security model, and the Hosts page |
 | [Load balancing](load-balancing.md) | dnsdist balancers per zone, virtual IPs, and the balancer stats |
+| [Managed Unbound](unbound.md) | The optional loopback Unbound beside AdGuard Home: install, adopt, configure, upstream, DoT, updates and removal (development-qualified) |
 | [Updates](updates.md) | Keeping the AdGuard Home containers and binaries themselves current |
 | [Dashboard, traffic & query log](dashboard-and-query-log.md) | The health view, traffic history and a combined, searchable query log |
 | [Observability](observability.md) | The sample store, retention, and scraping the fleet with Prometheus |

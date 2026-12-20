@@ -13,8 +13,8 @@ Status of this document: **requirements only, except C3 and C4**. Nothing below 
 | C4 | Managed Unbound configuration lifecycle | Implemented; disposable-host qualification in progress; operator review pending (`encrypted-dns-r63-c4.md`) |
 | C5 | Upstream integration (AdGuard Home to Unbound) | **Development-qualified (C5-R2)** at documentation head `b07b856`, candidate `8398150`; NOT production-qualified. See `encrypted-dns-r63-c5.md` sections 12 and 13 |
 | C6 | DoT certificates for the local encrypted upstream | **Development-qualified** (candidate `60fb6cb`, live run 50555111744: 79 PASS, 2 FAIL, both harness assertions; `encrypted-dns-r63-c6.md` section 11); NOT production-qualified |
-| C7 | Update lifecycle | Implemented on branch `testing/c7` (agent, manager, UI, tests; **no live acceptance**); record `encrypted-dns-r63-c7.md` |
-| C8 | Final qualification of the Unbound role | Not started |
+| C7 | Update lifecycle | **Development-qualified with a documented harness exception** at `dcbb6bf` (CI `029a413`, 2,909 events; live run `50644486169` 29 PASS/1 FAIL preserved); `encrypted-dns-r63-c7.md` sections 22-26; NOT production-qualified |
+| C8 | Final qualification of the Unbound role | Documentation checkpoint on `testing/c8` (`encrypted-dns-r63-c8.md`, `docs/unbound.md`); minimal live acceptance plan awaiting approval; nothing run |
 | R-UI | Resolver interface reorganization (section 2) | Requirement only |
 | R-CERT | NPMplus centralized certificate integration (section 3) | Requirement only; new formal checkpoint |
 | R-PROV | Improved fresh-host provisioning overview (section 4) | Requirement only |
