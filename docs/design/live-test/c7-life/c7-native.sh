@@ -29,7 +29,12 @@ if [ "$rc" = 0 ]; then
   sudo sed -i 's/^\([[:space:]]*control-enable:\).*/\1 no/' /etc/unbound/unbound.conf.d/remote-control.conf
   sudo systemctl restart unbound; sleep 2
   echo "=================== c7 prepare"; timeout -k 30 300 python3 "$live/c7_live.py" prepare || rc=1
-  echo "=================== c7 steps"; timeout -k 60 5400 python3 "$live/c7_live.py" steps || rc=1
+  if [ "${C7_MODE:-full}" = uninstall ]; then
+    echo "=================== c7 focused uninstall (mode uninstall: start health, AdGuard Home evidence and withdrawal, the uninstall, the never-touched checks)"
+    timeout -k 60 1800 python3 "$live/c7_live.py" uninstall || rc=1
+  else
+    echo "=================== c7 steps"; timeout -k 60 5400 python3 "$live/c7_live.py" steps || rc=1
+  fi
 fi
 echo "=================== evidence"
 sudo journalctl -u adguard-admin-agent --no-pager > "$C7/agent.journal" 2>&1

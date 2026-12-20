@@ -17,12 +17,13 @@ L = importlib.import_module("c7_live")
 
 BASE = {"unbound": "1.0", "unbound-anchor": "1.0", "libunbound8": "1.0", "dns-root-data": "2024071801~ubuntu0.24.04.1"}   # as on the runner: dns-root-data is in the family but has no variant
 UPDATED = ["libunbound8", "unbound", "unbound-anchor"]
+DEPS = {"libevent-2.1-7t64": "2.1.12-stable-9ubuntu2.3", "libhiredis1.1.0": "1.2.0-6ubuntu3"}   # recorded with the installation, not Unbound packages
 
 
 class World:
     def __init__(self, **flaws):
         self.f = flaws
-        self.fam = dict(BASE)
+        self.fam = dict(BASE, **DEPS)
         self.tag = None            # the tag the family was last moved to
         self.repo = ("", True)
         self.op = {}
@@ -45,10 +46,10 @@ class World:
         c = cmd
         if "dpkg -i" in c and "c7-originals" in c:                      # the repair
             if not self.f.get("repair_fails"):
-                self.fam = dict(BASE)
+                self.fam = dict(BASE, **DEPS)
             return 0, "", ""
         if "dpkg -i" in c and "c7-built" in c and "/0/" in c:
-            self.fam = {n: (v + "+c7.0" if n in UPDATED else v) for n, v in BASE.items()}
+            self.fam = {n: (v + "+c7.0" if n in UPDATED else v) for n, v in dict(BASE, **DEPS).items()}
             return 0, "", ""
         if c.startswith("cd $(mktemp -d) && apt-get download"):
             return (0, "", "") if self.f.get("previous_downloadable") else (100, "", "E: Can't find a source to download version")
@@ -67,10 +68,23 @@ class World:
             return 0, "", ""
         if c == "systemctl start c5-agh":
             return 5, "", "Failed to start c5-agh.service: Unit c5-agh.service not found."
+        if "install.json" in c and c.startswith("cat"):
+            inst = (["libevent-2.1-7t64", "libhiredis1.1.0"] if not self.f.get("record_without_deps") else []) + ["libunbound8", "unbound", "unbound-anchor"]
+            return 0, json.dumps({"installed": inst, "preexisting": ["dns-root-data"]}), ""
+        if c.startswith("sha256sum /etc/unbound/unbound.conf"):
+            return 0, "conf" + ("X" if self.f.get("conf_changed") and not self.fam.get("unbound") else ""), ""
+        if "find " in c and "/backups" in c:
+            return (0, "", "") if self.f.get("no_backup") else (0, "/var/lib/adguard-admin-agent/backups/op/etc/unbound/unbound.conf", "")
+        if c.startswith("ss -H"):
+            return 0, ("tcp LISTEN 127.0.0.1:5335 users:((\"unbound\"))" if (self.fam.get("unbound") or self.f.get("listener_after")) else ""), ""
+        if "dpkg-query -W -f '${db:Status-Abbrev}'" in c:
+            n = c.split("Abbrev}' ")[1].split(" ")[0]
+            return 0, ("ii " if self.fam.get(n) else "rc "), ""
         if "dpkg --audit" in c:
             return 0, "", ""
         if c.startswith("systemctl is-active"):
-            return (0, "active", "") if not self.f.get("unit_dead") else (3, "inactive", "")
+            up = bool(self.fam.get("unbound")) or self.f.get("service_after")
+            return (0, "active", "") if (not self.f.get("unit_dead") and up) else (3, "inactive", "")
         if c.startswith("dpkg --compare-versions"):
             return 0, "lower", ""
         if "apt-mark showhold" in c:
@@ -140,6 +154,7 @@ class World:
         if kind == "release" and not self.withdrawn:
             refusals.append("still managed")
         return {"allowed": not refusals and not mref, "refusals": refusals, "manager_refusals": mref, "packages": pk, "hash": "h", "remove": list(UPDATED) if kind == "uninstall" else None,
+                "retained_packages": ([] if self.f.get("no_retained_listed") else [{"name": n, "version": v, "why": "dependency"} for n, v in sorted(DEPS.items())]) if kind == "uninstall" else None,
                 "package_rollback": "x"}
 
     def rollback_avail(self):
@@ -175,7 +190,7 @@ class World:
             t = self.repo[0]
             cmd = "Commandline: apt-get install --only-upgrade --no-remove -y unbound=1\n"
             if t == "1":
-                self.fam = {n: (v + "+c7.1" if n in UPDATED else v) for n, v in BASE.items()}
+                self.fam = {n: (v + "+c7.1" if n in UPDATED else v) for n, v in dict(BASE, **DEPS).items()}
                 rec["outcome"] = "done"
             elif t == "1,2" or t == "2":
                 if self.rollback_avail():
@@ -191,10 +206,12 @@ class World:
                 rec["outcome"] = None
         elif kind == "uninstall":
             if self.ended is False:
-                self.hist += "Commandline: apt-get remove --no-remove -y unbound\n"
-                self.fam = {n: v for n, v in self.fam.items() if n not in UPDATED}
+                gone = set(UPDATED) | ({"libevent-2.1-7t64"} if self.f.get("removes_dependency") else set())
+                self.hist += "Commandline: apt-get remove -y --no-install-recommends " + " ".join(sorted(gone)) + "\n"
+                self.fam = {n: v for n, v in self.fam.items() if n not in gone}
                 self.ended = True
                 rec["outcome"] = None if self.f.get("no_outcome") else "done"
+                rec["detail"] = "removed ...; Kept installed, as approved and unchanged in the inventory: " + ", ".join(f"{n} {v}" for n, v in sorted(DEPS.items())) + "." if not self.f.get("no_kept_evidence") else "removed ..."
         self.op[self.cur] = rec
 
     def agh_call(self, method, path, body=None):
@@ -209,7 +226,7 @@ class World:
         return True
 
 
-def run_steps(**flaws):
+def run_steps(chosen=None, **flaws):
     w = World(**flaws)
     L.R = L.h.Report()
     L.ok, L.E = L.R.ok, L.R.evidence
@@ -232,7 +249,7 @@ def run_steps(**flaws):
     L.h.wait_outcome = lambda read_op, timeout, clock=None, every=3.0, log=None: (lambda r: r if r and r.get("outcome") else None)(read_op())
     L.time.sleep = lambda s: None
     try:
-        for fn in L.STEPS:
+        for fn in (chosen or L.STEPS):
             if w.f.get("agh_dead_before") and fn.__name__.startswith(w.f["agh_dead_before"]):
                 w.agh_dead = True
             try:
@@ -304,6 +321,27 @@ class Steps(unittest.TestCase):
         self.assertEqual(w.fam["dns-root-data"], BASE["dns-root-data"])      # checked: still there, clean, unchanged
         self.assertNotIn("dns-root-data", UPDATED)
         self.assertEqual(L.updated_names(), UPDATED)
+
+    def test_the_focused_uninstall_run_passes_in_a_correct_world_and_keeps_the_dependencies(self):
+        w, r = run_steps(chosen=L.UNINSTALL_STEPS)
+        self.assertEqual(r.failures, [], r.failures)
+        self.assertGreaterEqual(r.passes, 30)
+        self.assertIn("libevent-2.1-7t64", w.fam)
+        self.assertIn("libhiredis1.1.0", w.fam)
+        self.assertNotIn("unbound", w.fam)
+
+    def test_the_focused_uninstall_run_fails_for_each_wrong_outcome(self):
+        cases = {"removes_dependency": "exactly the recorded Unbound packages were removed",
+                 "no_retained_listed": "lists every recorded dependency",
+                 "no_kept_evidence": "evidence lists the dependencies that stayed",
+                 "record_without_deps": "would not exercise the corrected case",
+                 "no_backup": "configuration backup",
+                 "listener_after": "nothing listens on the managed Unbound's port 5335",
+                 "service_after": "service is not active after the uninstall",
+                 "no_outcome": "must end with an outcome"}
+        for flaw, needle in cases.items():
+            w, r = run_steps(chosen=L.UNINSTALL_STEPS, **{flaw: True})
+            self.assertTrue(any(needle in f for f in r.failures), (flaw, r.failures))
 
     def test_the_local_repository_holding_the_installed_version_is_caught(self):
         w, r = run_steps(local_in_repo=True)

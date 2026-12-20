@@ -43,6 +43,6 @@ else echo "(skipped: the Unbound packages are not installed on this machine)"; f
 echo "== 4. the real lifecycle code against real apt and dpkg (Go test, build tag c7real)"
 if [ -n "${C7_RUN_REAL:-}" ]; then
   export C7_REPO_DIR=$R C7_BUILT=$B C7_ORIG=$O
-  ( cd "$repo/agent" && ${C7_GO_WRAPPER:-} go test -tags c7real -count=1 -run TestRealHost ./internal/unboundlife/ 2>&1 | tail -n 5 ) || fail "real-host test"
+  ( cd "$repo/agent" && ${C7_GO_WRAPPER:-} go test -tags c7real -count=1 -v -run "TestRealHost|TestRealUninstallKeepsDependencies" ./internal/unboundlife/ 2>&1 | grep -E "^(--- |PASS|FAIL|ok)|final states|inventory changes|dpkg status|Kept installed|panic" | cut -c1-300 ) || fail "real-host test"
 else echo "(skipped: set C7_RUN_REAL=1 on a disposable machine)"; fi
 echo "PREFLIGHT OK ($W)"

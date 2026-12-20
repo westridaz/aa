@@ -499,22 +499,63 @@ def step9_interrupted_update():
     repair_fixture()
 
 
+AGENT_STATE = "/var/lib/adguard-admin-agent"
+
+
+def listener_5335():
+    return sh("ss -H -lntup | grep -E ':5335 ' || true")[1]
+
+
 def step10_uninstall():
     need_fixture()
     need_agh()
     prereq(agh_set(OPERATOR), "AdGuard Home must have the operator's list")
     before = inventory()
+    record = json.loads(hx(f"cat {AGENT_STATE}/install.json"))
+    recorded = list(record.get("installed") or [])
+    deps = sorted(n for n in recorded if not h.is_family(n))
+    E("installation_record", {"installed": recorded, "preexisting": record.get("preexisting")})
+    prereq(bool(deps), "the installation record must name at least one dependency outside the Unbound family, otherwise this run would not exercise the corrected case")
+    prereq(all(before.get(n) for n in deps), f"the recorded dependencies must be installed now: {deps}")
+    conf_before = hx("sha256sum /etc/unbound/unbound.conf | cut -d' ' -f1")
+    ok(listener_5335() != "", "before the uninstall the managed Unbound listens on port 5335")
     pv = preview("uninstall")
     prereq(pv["allowed"], "the uninstall preview must be allowed (withdrawn, DoT off, AdGuard Home does not use Unbound): " + "; ".join((pv.get("refusals") or []) + (pv.get("manager_refusals") or [])))
+    retained = pv.get("retained_packages") or []
     E("uninstall_remove_list", pv.get("remove"))
+    E("uninstall_retained_list", retained)
+    ok(sorted(pv.get("remove") or []) == sorted(n for n in recorded if h.is_family(n) and n in before and n not in (record.get("preexisting") or [])),
+       "the preview removes exactly the recorded, currently installed Unbound packages: " + ", ".join(pv.get("remove") or []))
+    rnames = sorted(r["name"] for r in retained)
+    ok(set(deps) <= set(rnames), f"the preview lists every recorded dependency as staying installed: {deps} in {rnames}")
+    ok(all(h.version_of(before.get(r["name"], "")) == r["version"] for r in retained), "every retained package is listed with the version installed now")
+    ok(not (set(rnames) & set(pv.get("remove") or [])), "no package is both removed and retained")
     c, rec = run_op("uninstall", confirm="uninstall unbound")
     E("uninstall_operation", {k: (rec or {}).get(k) for k in ("outcome", "detail")})
     prereq(outcome_of(rec) != "", "the uninstall must end with an outcome the agent reported")
     ok(outcome_of(rec) == "done", "the uninstall ended with the agent's outcome done")
+    ok("Kept installed" in ((rec or {}).get("detail") or "") and all(n in (rec or {}).get("detail", "") for n in deps), "the operation evidence lists the dependencies that stayed")
+    after = inventory()
     removed = {n: (before[n], "") for n in (pv.get("remove") or [])}
-    good, why = h.judge_update(before, inventory(), removed)
+    good, why = h.judge_update(before, after, removed)
     h.claim(R, good, "uninstall_inventory", why)
-    ok(good, "exactly the recorded packages were removed and nothing else changed: " + why)
+    ok(good, "exactly the recorded Unbound packages were removed and nothing else changed: " + why)
+    ok(all(after.get(r["name"]) == before.get(r["name"]) and after.get(r["name"]) for r in retained), "every retained package is still installed at the same version: " + ", ".join(rnames))
+    ok(after.get("dns-root-data") == before.get("dns-root-data"), "dns-root-data (on the host before the installation) is unchanged")
+    states = {n: hx(f"dpkg-query -W -f '${{db:Status-Abbrev}}' {n} 2>/dev/null || true").strip() for n in sorted(pv.get("remove") or [])}
+    E("removed_packages_dpkg_state", states)
+    ok(not any(v.startswith(("ii", "hi")) for v in states.values()), "the removed packages are no longer installed (removed, not purged; configuration files may remain as rc)")
+    ok(hx("sha256sum /etc/unbound/unbound.conf | cut -d' ' -f1") == conf_before, "the configuration file /etc/unbound/unbound.conf is still there, unchanged (not purged)")
+    backups = hx(f"find {AGENT_STATE}/backups -path '*/etc/unbound/unbound.conf' -newer {AGENT_STATE}/install.json 2>/dev/null | head -3; find {AGENT_STATE}/backups -path '*/etc/unbound/unbound.conf' | head -3")
+    ok("unbound.conf" in backups, "the configuration backup of the operation exists: " + backups.splitlines()[0] if backups else "the configuration backup of the operation exists")
+    hist = hx(f"tail -c +{int(baseline()['history_offset']) + 1} /var/log/apt/history.log")
+    removes = [c_ for c_ in h.commandlines(hist) if h.verb_of(c_) == "remove"]
+    E("remove_commandlines", removes)
+    ok(len(removes) == 1 and sorted(w for w in removes[0].split() if h.is_family(w)) == sorted(pv.get("remove") or []) and not any(d in removes[0] for d in deps)
+       and "autoremove" not in hist and "purge" not in hist.lower(), "apt ran exactly one remove naming exactly the recorded Unbound packages, no dependency, no autoremove, no purge")
+    rc, o, _ = sh("systemctl is-active unbound")
+    ok(o != "active", f"the Unbound service is not active after the uninstall ({o!r})")
+    ok(listener_5335() == "", "nothing listens on the managed Unbound's port 5335 after the uninstall: " + (listener_5335() or "no listener"))
     c, j = call("GET", "/lifecycle")
     ok(c == 200 and bool(j.get("ended")), "the manager's ownership ended only after the agent said done")
     code, dd = agh("GET", "/control/dns_info")
@@ -540,8 +581,11 @@ STEPS = [step0, step1_check_updates, step2_update_and_inventory, step3_failed_up
          step6_hold_refused, step7_adguard_evidence, step8_remove_config_refusals, step9_interrupted_update, step10_uninstall, step11_never_touched]
 
 
-def steps():
-    for fn in STEPS:
+UNINSTALL_STEPS = [step0, step7_adguard_evidence, step10_uninstall, step11_never_touched]   # the focused uninstall acceptance: the qualified setup, the AdGuard Home safety checks, the uninstall
+
+
+def steps(chosen=None, minimum=40):
+    for fn in (chosen or STEPS):
         print(f"\n=================== {fn.__name__}")
         t0 = time.time()
         try:
@@ -557,12 +601,14 @@ def steps():
     print(f"\nRESULT: {R.passes} PASS, {len(R.failures)} FAIL ({executed} checks)")
     for f in R.failures:
         print("  FAIL:", f)
-    sys.exit(1 if R.failures or R.passes < 40 else 0)
+    sys.exit(1 if R.failures or R.passes < minimum else 0)
 
 
 if __name__ == "__main__":
     if PHASE == "prepare":
         prepare()
+    elif PHASE == "uninstall":
+        steps(UNINSTALL_STEPS, 30)
     elif PHASE == "steps":
         steps()
     else:
