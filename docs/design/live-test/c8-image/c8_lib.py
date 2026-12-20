@@ -24,7 +24,7 @@ import c7_helpers as h7  # noqa: E402  (the qualified C7 package inventory, owne
 # Tables that change by themselves while a manager runs (journals, samples, observations): not part of the "preserved records" claim.
 VOLATILE_TABLES = {"auditentry", "metricsample", "unboundobservation", "listevent", "emailtoken"}
 # Columns that the running manager (or a login) rewrites by design; identity, ownership and configuration columns are NOT in this pattern.
-VOLATILE_COLUMNS = re.compile(r"(^|_)(last_|status|seen|checked|synced|updated|error|info|agent_state|runtime|health|token_version|in_sync)|_at$|^managed_state$")
+VOLATILE_COLUMNS = re.compile(r"(^|_)(last_|status|seen|checked|synced|updated|error|info|agent_state|runtime|health|token_version|in_sync)|_at$")      # `managed_state` is deliberately NOT here: it holds persistent ownership information and must survive the migration unchanged
 
 
 def sha256_file(path: str) -> str:
@@ -236,7 +236,7 @@ def judge_image_ref(inspect_json, pinned: str) -> tuple[bool, str]:
 # phase -> the least number of recorded checks that can honestly count as "the phase ran": fewer is a FAIL, never a pass.
 # phase -> the number of checks the phase records on its success path. It is EXACT, not a rough floor: test_c8_phases_sim.py drives every phase function through the real
 # wrapper and asserts equality, so a floor that could never be met (a phase that can never pass) or one that hides a check that stopped running cannot be committed.
-MIN_CHECKS = {"verify-images": 4, "gap3-seed": 1, "wait-provisioned": 9, "gap3-backup": 3, "gap3-verify": 5, "gap3-live": 19,
+MIN_CHECKS = {"verify-images": 4, "gap3-seed": 1, "wait-provisioned": 9, "gap3-backup": 3, "gap3-verify": 6, "gap3-live": 19,
               "chain-install": 16, "chain-config-and-stability": 7, "mark-reboot": 2, "chain-after-reboot": 10, "chain-uninstall": 24,
               "gap2-fixture": 4, "gap2": 22}
 MANDATORY = list(MIN_CHECKS)

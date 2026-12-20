@@ -139,6 +139,14 @@ class ShellSetup(unittest.TestCase):
         self.assertNotIn("SYNC_INTERVAL_SECONDS=0", SH)                                                    # background reconciliation stays on
         self.assertIn("HTTP 200", RUN); self.assertIn("self-update/confirm", RUN)
 
+    def test_the_candidates_own_migration_runs_before_any_manager(self):
+        i_mig, i_ver, i_start = SH.index('migrate_db "$NEW"'), SH.index("phase gap3-verify"), SH.index('start_mgr "$NEW"')
+        self.assertLess(i_mig, i_ver); self.assertLess(i_ver, i_start)
+        self.assertLess(i_start, SH.index("phase gap3-live"))
+        self.assertIn("app.database import init_db", SH); self.assertIn("--network none", SH)
+        self.assertRegex(SH, r'require gap3-verify && start_mgr "\$NEW"')                  # a failed migration verification never starts the candidate
+        self.assertIn("managed_state", RUN)
+
     def test_phase_simulation_is_part_of_the_self_tests(self):
         self.assertIn("test_c8_phases_sim", SH)
 

@@ -49,6 +49,15 @@ start_mgr() {   # $1 image
   for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health >/dev/null 2>&1 && return 0; sleep 2; done
   echo "FAIL: manager $1 did not become healthy"; docker logs c8mgr 2>&1 | tail -n 30; return 1
 }
+migrate_db() {   # $1 candidate image. The image's OWN database initialisation and migration (app.database.init_db: create_all, _ensure_columns, _backfill_zone_ids) run against the
+                 # disposable database with NO network and BEFORE any manager process, background reconciliation or sync exists; the result is then verified by gap3-verify.
+  docker rm -f c8mig >/dev/null 2>&1
+  docker run --rm --name c8mig --network none -v "$W/data:/data" --env-file "$W/keys.env" -e ADMIN_USERNAME=admin -e ADMIN_PASSWORD="$C8_ADMIN_PW" \
+    -e PUBLIC_BASE_URL=http://10.0.2.2:8000 "$1" python -c "from app.database import init_db; init_db(); print('init_db: migration complete')" 2>&1 | tail -n 5
+  local mrc=${PIPESTATUS[0]}
+  sudo chown -R "$(id -u):$(id -g)" "$W/data"
+  [ "$mrc" = 0 ] || { echo "FAIL: the candidate image's database initialisation exited $mrc"; return 1; }
+}
 stop_mgr() { docker stop -t 30 c8mgr >/dev/null 2>&1; sudo chown -R "$(id -u):$(id -g)" "$W/data"; }
 phase() {       # $1 name; records the result, never aborts the run silently. The python side refuses to run (and changes nothing) unless its prerequisite phases passed.
   echo "=================== phase $1"; timeout -k 30 "${2:-1800}" python3 "$live/c8_run.py" "$1" 2>&1; PH[$1]=$?; [ "${PH[$1]}" = 0 ] || rc=1
@@ -107,7 +116,11 @@ fi
 stop_mgr
 if require wait-provisioned; then phase gap3-backup 300; fi
 # ----------------------------------------------------------------------------------------------------------------- GAP-3 part 2: the CANDIDATE on the same data
-if require gap3-backup && start_mgr "$NEW"; then phase gap3-verify 300; phase gap3-live 1500; fi
+# the candidate's own migration runs first, with no manager running; gap3-verify judges the migrated database; only then is the candidate started normally
+if require gap3-backup && migrate_db "$NEW"; then
+  phase gap3-verify 300
+  if require gap3-verify && start_mgr "$NEW"; then phase gap3-live 1500; fi
+fi
 # ----------------------------------------------------------------------------------------------------------------- GAP-1: plain DNS lifecycle with the candidate image, background loop, real reboot
 # (the unbound remote-control configuration is NOT touched: OR-1 stays outstanding)
 if require gap3-verify gap3-live; then

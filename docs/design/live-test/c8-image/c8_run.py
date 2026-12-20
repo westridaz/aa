@@ -242,7 +242,10 @@ def gap3_verify():
     judged(L.integrity(after))
     old_sch = json.loads((D / "backup" / "schema.json").read_text()); new_sch = L.schema_of(after)
     judged(L.judge_additive(old_sch, new_sch))
-    judged(L.judge_rows_preserved(json.loads((D / "backup" / "fingerprints.json").read_text()), L.row_fingerprints(after, old_sch)))
+    fp_before = json.loads((D / "backup" / "fingerprints.json").read_text())
+    judged(L.judge_rows_preserved(fp_before, L.row_fingerprints(after, old_sch)))
+    ok("managed_state" in (fp_before.get("server") or {}).get("columns", []) and "managed_state" in (L.row_fingerprints(after, old_sch).get("server") or {}).get("columns", []),
+       "the compared server columns include managed_state (persistent ownership information is part of the preservation check)")
     cols = set(new_sch.get("unboundconfig", {})) - set(old_sch.get("unboundconfig", {}))
     ok({"upstream", "dot", "life"} <= cols, f"the migration added the C5, C6 and C7 columns to unboundconfig: {sorted(cols)}")
 

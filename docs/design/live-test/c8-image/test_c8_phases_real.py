@@ -32,6 +32,14 @@ class Phases(unittest.TestCase):
         r = subprocess.run([sys.executable, str(HERE / "c8_run.py"), name], env=env, capture_output=True, text=True, timeout=300)
         return r.returncode, r.stdout
 
+    def migrate(self, fer, sec):
+        """The candidate's OWN initialisation/migration (app.database.init_db), run alone against the database: no manager, no sync, no reconciliation (what c8-image.sh migrate_db does)."""
+        import subprocess
+        env = dict(os.environ, DATABASE_URL=f"sqlite:///{self.data}/manager.db", SECRET_KEY=sec, FERNET_KEY=fer, ADMIN_USERNAME="admin", ADMIN_PASSWORD=T.PW,
+                   PKI_DIR=f"{self.data}/pki", AGENT_BIN_DIR=f"{self.data}/agent-bin", PUBLIC_BASE_URL="http://127.0.0.1", PYTHONPATH=str(T.NEW))
+        r = subprocess.run([sys.executable, "-c", "from app.database import init_db; init_db(); print('init_db: migration complete')"], cwd=T.NEW, env=env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr[-400:]); self.assertIn("migration complete", r.stdout)
+
     def prepass(self, *phases):
         """Phases that need a guest (verify-images needs docker images, wait-provisioned needs the QEMU guest) are marked passed by the TEST only, so the three phases under
         test are allowed to run. The prerequisite gate itself is tested in test_c8_correction."""
@@ -60,13 +68,10 @@ class Phases(unittest.TestCase):
         os.symlink(db, f"{self.data}/adguard_admin.db")
         rc, out = self.phase("gap3-backup", 0); self.assertEqual(rc, 0, out)
         self.assertRegex(out, r"database backup preserved at .*pre-upgrade.db, sha256 [0-9a-f]{64}")
-        new = T.Backend(T.NEW, self.data, fer, sec)
-        try:
-            new.api.login()
-            rc, out = self.phase("gap3-verify", new.port)
-        finally:
-            new.stop()
+        self.migrate(fer, sec)
+        rc, out = self.phase("gap3-verify", 0)
         self.assertEqual(rc, 0, out)
+        self.assertIn("managed_state", out)
         for needle in ("byte-identical after the upgrade", "migration added the C5, C6 and C7 columns", "identical (stable columns)"):
             self.assertIn(needle, out)
 
@@ -84,12 +89,29 @@ class Phases(unittest.TestCase):
         insert_agent(db)
         self.assertEqual(self.phase("gap3-backup", 0)[0], 0)
         c = sqlite3.connect(db); c.execute("update zone set name='tampered' where id=1"); c.commit(); c.close()   # damage between backup and verification
-        new = T.Backend(T.NEW, self.data, fer, sec)
-        try:
-            rc, out = self.phase("gap3-verify", new.port)
-        finally:
-            new.stop()
+        self.migrate(fer, sec)
+        rc, out = self.phase("gap3-verify", 0)
         self.assertEqual(rc, 1, out); self.assertIn("FAIL: ", out); self.assertIn("changed:", out)
+
+    def test_a_changed_managed_state_is_a_recorded_failure_that_names_the_column_not_the_value(self):
+        from cryptography.fernet import Fernet
+        self.w = tempfile.mkdtemp(); self.data = f"{self.w}/data"; os.makedirs(self.data)
+        fer, sec = Fernet.generate_key().decode(), os.urandom(32).hex()
+        old = T.Backend(T.OLD, self.data, fer, sec)
+        self.prepass("verify-images", "wait-provisioned")
+        try:
+            self.assertEqual(self.phase("gap3-seed", old.port)[0], 0)
+        finally:
+            old.stop()
+        db = f"{self.data}/manager.db"; os.symlink(db, f"{self.data}/adguard_admin.db")
+        insert_agent(db)
+        c = sqlite3.connect(db); c.execute("update server set managed_state='{\"owner\": \"SECRET-A\"}' where id=(select min(id) from server)"); c.commit(); c.close()
+        self.assertEqual(self.phase("gap3-backup", 0)[0], 0)
+        c = sqlite3.connect(db); c.execute("update server set managed_state='{\"owner\": \"SECRET-B\"}' where id=(select min(id) from server)"); c.commit(); c.close()
+        self.migrate(fer, sec)
+        rc, out = self.phase("gap3-verify", 0)
+        self.assertEqual(rc, 1, out); self.assertIn("changed columns ['managed_state']", out)
+        self.assertNotIn("SECRET-A", out); self.assertNotIn("SECRET-B", out)
 
 
 if __name__ == "__main__":

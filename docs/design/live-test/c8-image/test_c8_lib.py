@@ -65,9 +65,14 @@ class RowsPreserved(unittest.TestCase):
         c.execute("insert into server values (1, ?, 'http://x', ?)", (name, managed_state)); c.commit(); c.close()
         return p, {"server": ["id", "name", "url", "managed_state"]}
 
-    def test_managed_state_is_manager_maintained_and_ignored(self):
+    def test_managed_state_is_ownership_information_and_is_compared(self):
         a, sch = self.mk('{"k": 1}'); b, _ = self.mk('{"k": 2}')
-        self.assertTrue(L.judge_rows_preserved(L.row_fingerprints(a, sch), L.row_fingerprints(b, sch))[0])
+        fa = L.row_fingerprints(a, sch)
+        self.assertIn("managed_state", fa["server"]["columns"])
+        ok, why = L.judge_rows_preserved(fa, L.row_fingerprints(b, sch))
+        self.assertFalse(ok); self.assertIn("changed columns ['managed_state']", why)
+        self.assertNotIn('"k"', why)                                                       # the diagnostics name columns, never values
+        self.assertTrue(L.judge_rows_preserved(fa, L.row_fingerprints(a, sch))[0])
 
     def test_a_real_change_fails_and_names_the_column(self):
         a, sch = self.mk("x", "n"); b, _ = self.mk("x", "other")
