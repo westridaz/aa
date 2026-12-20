@@ -79,7 +79,10 @@ class Gap2(unittest.TestCase):
         with mock.patch.object(R, "state", lambda: {"server_id": 1, "gap2_before": dict(SNAP)}), mock.patch.object(R, "api", lambda: api), \
                 mock.patch.object(R, "hx", h.hx), mock.patch.object(R, "asnap", h.asnap), mock.patch.object(R, "dns_ok", lambda *a, **k: True), \
                 mock.patch.object(R, "server_db_state", lambda: db), mock.patch.object(R.time, "sleep", lambda s: None):
-            R.gap2()
+            try:
+                R.gap2()
+            except R.HostError:
+                pass                                   # a failed mandatory precondition stops the phase before the next change
         return [m for c, m in R.RESULTS if not c], len(R.RESULTS), api
 
     def test_correct_behaviour_passes_with_the_c3_payloads(self):
@@ -169,7 +172,7 @@ class UninstallGate(unittest.TestCase):
         st = {"server_id": 1, "agh_before": {"upstreams": []}, "chain_off": 0}
         with mock.patch.object(R, "state", lambda: st), mock.patch.object(R, "api", lambda: A()), mock.patch.object(R, "hx", g.hx), \
                 mock.patch.object(R, "wait", lambda pred, seconds, every=5: pred() or None), mock.patch.object(R, "dns_ok", lambda *a, **k: True), \
-                mock.patch.object(R, "agh_config_facts", lambda: {"upstreams": [], "rewrites": [], "resolv": "r"}), mock.patch.object(R, "listeners", lambda p: []), \
+                mock.patch.object(R, "agh_config_facts", lambda: {"upstreams": [], "rewrites": [], "resolv": "r"}), mock.patch.object(R, "listeners", lambda p: [] if g.removed else [f"tcp LISTEN 0 256 127.0.0.1:{p} 0.0.0.0:*"]), \
                 mock.patch.object(R.time, "sleep", lambda s: None):
             try:
                 R.chain_uninstall()

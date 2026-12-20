@@ -1,0 +1,256 @@
+"""Every mandatory phase function, driven through the REAL phase wrapper (R.main: prerequisites, check floor, state record) against a simulated manager and guest.
+The number of checks a phase records on its success path must equal MIN_CHECKS exactly, so a floor that is too high (a phase that can never pass) or too low (a check
+that silently stopped running) is caught here, before any live run. No network, no sleeping."""
+import io
+import json
+import os
+import sys
+import tempfile
+import time
+import unittest
+from contextlib import redirect_stdout
+from datetime import datetime, timezone
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+os.environ.setdefault("C8_DIR", tempfile.mkdtemp())
+import c8_lib as L  # noqa: E402
+import c8_run as R  # noqa: E402
+import test_c8_flows as F  # noqa: E402
+
+INVENTORY, HISTORY_SIZE = R.inventory, R.history_size          # the real functions (they read the guest through hx), for the tests that simulate a package-level guest
+OLDV, NEWV = L.EXPECTED["old"]["agent_version"], L.EXPECTED["new"]["agent_version"]
+NOW = lambda: datetime.now(timezone.utc).isoformat()  # noqa: E731
+DIG_OK = "status: NOERROR\nflags: qr rd ra ad;\n;; ANSWER: 1\n"
+
+
+class World:
+    """A manager and a guest in one object; `flaw` names one thing that goes wrong."""
+    def __init__(self, flaw=None):
+        self.flaw, self.calls, self.n = flaw, [], 0
+        self.agent_version, self.phase, self.installed = OLDV, "none", False
+        self.boot, self.inv_id = "boot1", "inv1"
+        self.rewrites = ["c8-live.test=192.0.2.77"]
+
+    # ---- manager
+    def get(self, p, **k):
+        self.calls.append(("GET", p))
+        if p == "/api/health": return 200, {}
+        if p == "/api/zones": return 200, [{"id": 1}, {"id": 2}]
+        if p == "/api/records": return 200, [{"domain": d} for d in ("c8-one.test", "c8-two.test", "c8-three.test", "c8-live.test")]
+        if p == "/api/users": return 200, [{"username": "c8-editor"}, {"username": "admin"}]
+        if p == "/api/agents":
+            return 200, [{"id": 1, "name": R.SERVER, "port": L.AGENT_PORT, "version": self.agent_version, "status": "online", "last_seen": NOW()}]
+        if p == "/api/servers": return 200, [{"id": 1, "name": R.SERVER, "status": "online"}]
+        if p == "/api/encrypted-dns/operations":
+            return 200, {"operations": [{"type": "unbound_install"}] if self.phase == "installing" else []}
+        if p.endswith("/unbound/lifecycle"):
+            if self.installed: return 200, {"available": True, "ended": True, "withdrawn": True}
+            return 200, {"available": False, "refusal": "not_managed"}
+        if p.endswith("/unbound/install"):
+            if self.phase == "none": return 200, {"phase": "awaiting_approval", "plan": {"plan_hash": "ph"}}
+            if self.phase == "installing":
+                self.polls = getattr(self, "polls", 0) + 1
+                if self.polls == 1: return 200, {"phase": "installing", "managed": False}
+                self.phase = "ready"; self.installed = True
+            return 200, {"phase": self.phase, "managed": True, "verification": {"ready": True, "checked_at": NOW()}}
+        if p.endswith("/unbound"): return 200, {}
+        if "/config/operations/" in p: return 200, {"outcome": "committed", "verification": "passed"}
+        return 200, {}
+
+    def put(self, p, body=None, **k): return 200, {}
+
+    def post(self, p, body=None, **k):
+        self.calls.append(("POST", p, body))
+        self.n += 1
+        if p == "/api/provision/tokens": return 200, {"id": 1, "token": "tok-0123456789abcdef", "command": "curl x | sudo bash", "agent_port": L.AGENT_PORT}
+        if p.endswith("/install/approve"): self.phase = "installing"; return 200, {}
+        if p.endswith("/config/preview"): return 200, {"preview": {"response": {"refusals": [], "preview_hash": "h"}}}
+        if p.endswith("/config/apply"): return 202, {"operations": [{"id": "o1"}]}
+        if p.endswith("/check-updates"): return 200, {}
+        if p.startswith("/api/agents/") and p.endswith("/update"):
+            self.agent_version = NEWV; return 200, {}
+        if p == "/api/records": return 200, {"id": self.n}
+        return 200, {"id": self.n, "name": "x"}
+
+    # ---- guest
+    def hx(self, cmd, **k):
+        if cmd.startswith("ss -H -lnt") and "grep" not in cmd: return f"LISTEN 0 4096 0.0.0.0:{L.AGENT_PORT} 0.0.0.0:*"
+        if cmd.startswith("dig") or " dig " in cmd:
+            if "dnssec-failed" in cmd: return "status: SERVFAIL"
+            return DIG_OK
+        if "adguard-admin-agent version" in cmd: return NEWV if self.agent_version == NEWV else OLDV
+        if "is-active" in cmd: return "active"
+        if "is-enabled" in cmd: return "enabled"
+        if "msg-cache-size" in cmd: return "50331648"
+        if "random/boot_id" in cmd: return self.boot
+        if "systemctl show unbound" in cmd: return f"InvocationID={self.inv_id}\nActiveEnterTimestampMonotonic=20000000\nMainPID=5"
+        if "/proc/uptime" in cmd: return "60.5"
+        return ""
+
+    def agh(self):
+        return {"upstreams": ["9.9.9.9"], "rewrites": list(self.rewrites), "resolv": "r"}
+
+
+class Sim(unittest.TestCase):
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp()); self.stack = []
+        self.w = World()
+
+    def patch(self, w=None, **extra):
+        w = w or self.w
+        pats = [mock.patch.object(R, "D", self.d), mock.patch.object(R, "api", lambda: w), mock.patch.object(R, "hx", w.hx), mock.patch.object(R.time, "sleep", lambda s: None),
+                mock.patch.object(R, "wait", lambda pred, seconds, every=5: pred() or None), mock.patch.object(R, "agh_config_facts", w.agh),
+                mock.patch.object(R, "inventory", lambda: {"curl": "8"}), mock.patch.object(R, "history_size", lambda: 7),
+                mock.patch.object(R, "listeners", lambda port: [f"tcp LISTEN 0 256 127.0.0.1:{port} 0.0.0.0:*"] if port in (5335, 8535) else []),
+                mock.patch.object(R.L, "Api", lambda *a, **k: mock.Mock(login=lambda: None))]
+        for k, v in extra.items(): pats.append(mock.patch.object(R, k, v))
+        for p in pats: p.start(); self.addCleanup(p.stop)
+
+    def run_phase(self, name, passed=()):
+        st = R.state(); st["passed"] = {p: True for p in passed}; (self.d / "state.json").write_text(json.dumps(st))
+        with redirect_stdout(io.StringIO()) as o:
+            rc = R.main([name])
+        return rc, o.getvalue(), len(R.RESULTS)
+
+    def assert_exact(self, name, passed=()):
+        rc, out, n = self.run_phase(name, passed)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(n, L.MIN_CHECKS[name], f"{name}: {n} checks run, MIN_CHECKS says {L.MIN_CHECKS[name]}")
+        self.assertTrue(R.state()["passed"][name])
+
+    def pre(self, name):
+        return L.PREREQ.get(name, [])
+
+    def test_verify_images(self):
+        self.patch()
+        for k in ("old", "new"):
+            e = L.EXPECTED[k]
+            (self.d / f"inspect-{k}.json").write_text(json.dumps([{"RepoDigests": [e["image"]]}]))
+            (self.d / f"manifest-{k}.json").write_text(json.dumps({"version": e["agent_version"], "commit": e["agent_commit"], "files": {"linux/amd64": {"sha256": "b" * 64}}}))
+        self.assert_exact("verify-images")
+
+    def test_gap3_seed_and_wait_provisioned(self):
+        self.patch(); self.assert_exact("gap3-seed", self.pre("gap3-seed"))
+        self.assert_exact("wait-provisioned", self.pre("wait-provisioned"))
+        self.assertEqual(R.state()["agent_version_before"], OLDV)
+
+    def seeded(self):
+        R.D = self.d
+        (self.d / "state.json").write_text(json.dumps({"server_id": 1, "agent_id": 1, "agh_before": self.w.agh(), "apt_off_before_upgrade": 7, "token": "tok-0123456789abcdef"}))
+
+    def test_gap3_live(self):
+        self.patch(); self.seeded(); self.assert_exact("gap3-live", self.pre("gap3-live"))
+        self.assertEqual(self.w.agent_version, NEWV)
+
+    def test_gap3_live_failed_precondition_blocks_the_agent_update(self):
+        self.patch(); self.seeded()
+        self.w.rewrites = []                                     # the AdGuard Home configuration is not what it was before the upgrade
+        rc, out, _ = self.run_phase("gap3-live", self.pre("gap3-live"))
+        self.assertEqual(rc, 1)
+        self.assertFalse([c for c in self.w.calls if c[0] == "POST" and c[1].endswith("/update")], "the agent update must not be attempted")
+        self.assertEqual(self.w.agent_version, OLDV)
+
+    def test_chain_install(self):
+        self.patch(); self.seeded(); self.assert_exact("chain-install", self.pre("chain-install"))
+
+    def test_chain_install_with_unbound_already_present_is_never_approved(self):
+        self.patch(inventory=lambda: {"unbound": "1.19"}); self.seeded()
+        rc, _, _ = self.run_phase("chain-install", self.pre("chain-install"))
+        self.assertEqual(rc, 1); self.assertFalse([c for c in self.w.calls if "approve" in str(c)])
+
+    def test_chain_config_and_stability(self):
+        self.patch(); self.seeded(); R.save(chain_unbound={"invocation_id": self.w.inv_id})
+        self.assert_exact("chain-config-and-stability", self.pre("chain-config-and-stability"))
+
+    def test_a_refused_config_preview_is_never_applied(self):
+        self.patch(); self.seeded(); R.save(chain_unbound={"invocation_id": self.w.inv_id})
+        self.w.post_orig = self.w.post
+        def post(p, body=None, **k):
+            if p.endswith("/config/preview"): return 200, {"preview": {"response": {"refusals": ["no"], "preview_hash": "h"}}}
+            return self.w.post_orig(p, body, **k)
+        self.w.post = post
+        rc, _, _ = self.run_phase("chain-config-and-stability", self.pre("chain-config-and-stability"))
+        self.assertEqual(rc, 1); self.assertFalse([c for c in self.w.calls if c[1].endswith("/config/apply")])
+
+    def test_mark_reboot_and_after_reboot(self):
+        self.patch(); self.seeded(); self.w.phase, self.w.installed = "ready", True
+        self.assert_exact("mark-reboot", self.pre("mark-reboot"))
+        st = R.state(); self.assertEqual(st["pre_reboot"]["boot_id"], "boot1")
+        R.save(reboot_requested_at=time.time() - 200, pre_reboot_inventory={"curl": "8"}, pre_reboot_off=7)
+        self.w.boot, self.w.inv_id = "boot2", "inv2"                         # the guest rebooted: new boot, fresh activation, NO PID comparison
+        self.assert_exact("chain-after-reboot", self.pre("chain-after-reboot"))
+
+    def test_an_unrebooted_guest_fails_the_reboot_phase(self):
+        self.patch(); self.seeded(); self.assert_exact("mark-reboot", self.pre("mark-reboot"))
+        R.save(reboot_requested_at=time.time() - 200, pre_reboot_inventory={"curl": "8"}, pre_reboot_off=7)
+        rc, _, _ = self.run_phase("chain-after-reboot", self.pre("chain-after-reboot")); self.assertEqual(rc, 1)
+
+    def test_chain_uninstall_through_the_wrapper(self):
+        g = F.Guest(); u = F.UninstallGate(); R.RESULTS.clear()
+        applied = []
+
+        class A:
+            def get(s, p, **k):
+                if "/operations/" in p: return 200, {"outcome": "done", "detail": "Kept installed: libevent-2.1-7t64 libhiredis1.1.0", "backup_dir": "/var/lib/adguard-admin-agent/unbound/backups/op1"}
+                return 200, {"withdrawn": True, "ended": True}
+
+            def post(s, p, body=None, **k):
+                if p.endswith("/preview"):
+                    return 200, {"preview": {"response": {"allowed": True, "remove": u.EXP_REMOVE, "retained_packages": [{"name": n, "version": g.START[n]} for n in u.EXP_KEEP], "hash": "h", "refusals": []}}}
+                if p.endswith("/apply"): applied.append(1); g.applied(u.EXP_REMOVE); return 202, {"open_operation": {"id": "op1"}}
+                return 200, {}
+        self.patch(); self.seeded()
+        R.save(chain_off=0, agh_before={"upstreams": []})
+        with mock.patch.object(R, "api", lambda: A()), mock.patch.object(R, "hx", g.hx), mock.patch.object(R, "dns_ok", lambda *a, **k: True), \
+                mock.patch.object(R, "inventory", INVENTORY), mock.patch.object(R, "history_size", HISTORY_SIZE), \
+                mock.patch.object(R, "listeners", lambda port: [] if g.removed else [f"tcp LISTEN 0 256 127.0.0.1:{port} 0.0.0.0:*"]), \
+                mock.patch.object(R, "agh_config_facts", lambda: {"upstreams": [], "rewrites": [], "resolv": "r"}):
+            self.assert_exact("chain-uninstall", self.pre("chain-uninstall"))
+        self.assertEqual(len(applied), 1)
+
+    def test_gap2_fixture_and_gap2_through_the_wrapper(self):
+        h = F.Host(); api = F.FakeApi(h)
+        def hx(cmd, **k):
+            if "unbound-checkconf 2>&1" in cmd: return "unbound-checkconf: no errors in /etc/unbound/unbound.conf"
+            if "openssl s_client" in cmd: return "serial=01"
+            return h.hx(cmd, **k)
+        self.patch(); self.seeded()
+        with mock.patch.object(R, "hx", hx), mock.patch.object(R, "asnap", h.asnap):
+            self.assert_exact("gap2-fixture", self.pre("gap2-fixture"))
+        with mock.patch.object(R, "api", lambda: api), mock.patch.object(R, "hx", h.hx), mock.patch.object(R, "asnap", h.asnap), mock.patch.object(R, "dns_ok", lambda *a, **k: True), \
+                mock.patch.object(R, "server_db_state", lambda: ("adopted_fragment", 0)):
+            self.assert_exact("gap2", self.pre("gap2"))
+
+    def test_a_failed_lifecycle_refusal_stops_before_any_apply(self):
+        h = F.Host(("lifecycle_accepts",)); api = F.FakeApi(h, ("lifecycle_accepts",))
+        self.patch(); self.seeded()
+        with mock.patch.object(R, "api", lambda: api), mock.patch.object(R, "hx", h.hx), mock.patch.object(R, "asnap", h.asnap), mock.patch.object(R, "dns_ok", lambda *a, **k: True), \
+                mock.patch.object(R, "server_db_state", lambda: ("adopted_fragment", 0)):
+            rc, _, _ = self.run_phase("gap2", self.pre("gap2"))
+        self.assertEqual(rc, 1); self.assertFalse([c for c in api.calls if c[0] == "POST" and c[1].endswith(("/lifecycle/apply", "/lifecycle/withdraw", "/lifecycle/check-updates"))])
+
+    def test_a_failed_gap2_preview_is_never_adopted(self):
+        h = F.Host(); api = F.FakeApi(h)
+        orig = api.post
+        def post(p, body=None, **k):
+            if p.endswith("/adopt/preview") and (body or {}).get("override") == {"prefetch": True}: return 200, {"preview": {"response": {"refusals": ["x"], "preview_hash": "h"}}}
+            return orig(p, body, **k)
+        api.post = post
+        self.patch(); self.seeded()
+        with mock.patch.object(R, "api", lambda: api), mock.patch.object(R, "hx", h.hx), mock.patch.object(R, "asnap", h.asnap), mock.patch.object(R, "dns_ok", lambda *a, **k: True):
+            rc, _, _ = self.run_phase("gap2", self.pre("gap2"))
+        self.assertEqual(rc, 1); self.assertFalse([c for c in api.calls if c[1].endswith("/adopt/apply")])
+
+    def test_every_mandatory_phase_is_simulated_here(self):
+        src = Path(__file__).read_text()
+        for name in L.MANDATORY:
+            if name in ("gap3-backup", "gap3-verify"):
+                continue                                    # driven for real against two real backends in test_c8_phases_real.py
+            self.assertIn(f'"{name}"', src, name)
+
+
+if __name__ == "__main__":
+    unittest.main()

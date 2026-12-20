@@ -227,9 +227,11 @@ def judge_image_ref(inspect_json, pinned: str) -> tuple[bool, str]:
 
 # ------------------------------------------------------------------------------------------------------------------------------- fail closed
 # phase -> the least number of recorded checks that can honestly count as "the phase ran": fewer is a FAIL, never a pass.
-MIN_CHECKS = {"verify-images": 4, "gap3-seed": 1, "wait-provisioned": 6, "gap3-backup": 3, "gap3-verify": 5, "gap3-live": 14,
-              "chain-install": 14, "chain-config-and-stability": 9, "mark-reboot": 2, "chain-after-reboot": 11, "chain-uninstall": 18,
-              "gap2-fixture": 2, "gap2": 20}
+# phase -> the number of checks the phase records on its success path. It is EXACT, not a rough floor: test_c8_phases_sim.py drives every phase function through the real
+# wrapper and asserts equality, so a floor that could never be met (a phase that can never pass) or one that hides a check that stopped running cannot be committed.
+MIN_CHECKS = {"verify-images": 4, "gap3-seed": 1, "wait-provisioned": 9, "gap3-backup": 3, "gap3-verify": 5, "gap3-live": 17,
+              "chain-install": 16, "chain-config-and-stability": 7, "mark-reboot": 2, "chain-after-reboot": 10, "chain-uninstall": 24,
+              "gap2-fixture": 4, "gap2": 22}
 MANDATORY = list(MIN_CHECKS)
 PREREQ = {"gap3-seed": ["verify-images"], "wait-provisioned": ["gap3-seed"], "gap3-backup": ["wait-provisioned"], "gap3-verify": ["gap3-backup"],
           "gap3-live": ["gap3-verify"], "chain-install": ["gap3-live"], "chain-config-and-stability": ["chain-install"], "mark-reboot": ["chain-config-and-stability"],

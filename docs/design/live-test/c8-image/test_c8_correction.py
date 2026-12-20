@@ -113,6 +113,29 @@ class FailClosed(unittest.TestCase):
         self.assertNotRegex(SH, r"phase \S+ \d+ && phase")           # no && chains that skip silently
 
 
+class ShellSetup(unittest.TestCase):
+    def test_cryptography_is_verified_before_keys_are_generated(self):
+        i_verify, i_gen = SH.index('python3 -c "import cryptography.fernet" || die'), SH.index("from cryptography.fernet import Fernet")
+        self.assertLess(SH.index("pip install"), i_verify); self.assertLess(i_verify, i_gen)
+        self.assertLess(i_gen, SH.index("start_mgr() {"))
+        self.assertIn("keys.env does not hold", SH)
+
+    def test_setup_failures_are_blocking(self):
+        for step in ("docker pull", "docker image inspect", "apt-get update", "qemu-img create", "cloud-localds seed.img", "recon-prep.sh", "bind9-dnsutils", "docker cp"):
+            line = next(l for l in SH.splitlines() if step in l and not l.lstrip().startswith("#"))
+            tail = SH[SH.index(line):SH.index(line) + 700]
+            self.assertIn("die ", tail, step)
+        self.assertIn("did not accept ssh", SH); self.assertIn("cloud-init did not finish", SH)
+
+    def test_enrolment_failure_blocks_the_next_phase(self):
+        self.assertIn("enrol_rc", SH)
+        self.assertRegex(SH, r'if \[ "\$enrol_rc" = 0 \]; then phase wait-provisioned[^\n]*else[^\n]*rc=1')
+        self.assertNotRegex(SH, r"\| ssh_ 'bash -s' [^\n]*\| red \| tail")          # the old pipe hid the enrolment exit status behind tail
+
+    def test_phase_simulation_is_part_of_the_self_tests(self):
+        self.assertIn("test_c8_phases_sim", SH)
+
+
 class Packages(unittest.TestCase):
     B = {"unbound": "1.19.2-1ubuntu3", "unbound-anchor": "1.19.2-1ubuntu3", "dns-root-data": "2024071801", "libunbound8": "1.19.2-1ubuntu3", "libevent-2.1-7t64": "2.1.12", "libhiredis1.1.0": "1.2.0", "curl": "8"}
 
@@ -253,7 +276,8 @@ class Token(unittest.TestCase):
         self.assertNotIn("INSTALL_COMMAND", SH + RUN)
         self.assertIn("::add-mask::", SH)
         self.assertRegex(SH, r"docker logs c8mgr[^\n]*\| red")
-        self.assertRegex(SH, r"\| ssh_ 'bash -s' [^\n]*\| red")
+        self.assertRegex(SH, r"ssh_ 'bash -s' [^\n]*enrol\.log")
+        self.assertRegex(SH, r"red < \"\$W/enrol\.log\"")
         self.assertNotRegex(SH, r"ssh_ \"\$cmd\"")
 
     def test_out_redacts(self):

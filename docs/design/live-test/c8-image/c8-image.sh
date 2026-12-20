@@ -11,28 +11,34 @@ export C8_ADMIN_PW="C8-admin-Passw0rd-$(openssl rand -hex 4)"           # throwa
 rc=0; declare -A PH
 passed() { python3 -c "import json,sys;sys.exit(0 if json.load(open('$W/state.json')).get('passed',{}).get(sys.argv[1]) else 1)" "$1" 2>/dev/null; }
 red() { python3 "$live/c8_run.py" redact; }        # replaces the enrolment token (kept only in state.json) in anything printed
+die() { echo "FAIL (setup, blocking, nothing further was run): $*"; echo "RESULT: FAILED: setup: $*"; exit 1; }
 need() { [[ "$1" == *@sha256:* ]] || { echo "REFUSED: image must be pinned by digest: $1"; exit 2; }; }
 need "$OLD"; need "$NEW"
 
 echo "== harness self-tests (stdlib only; they must pass before anything runs)"
-( cd "$live" && python3 -m unittest -v test_c8_lib test_c8_correction test_c8_flows 2>&1 | tail -n 4 ) || { echo "harness self-tests FAILED: nothing was run"; exit 1; }
+( cd "$live" && python3 -m unittest -v test_c8_lib test_c8_correction test_c8_flows test_c8_phases_sim 2>&1 | tail -n 4 ) || { echo "harness self-tests FAILED: nothing was run"; exit 1; }
 
 echo "== images (pinned by digest; identities are judged by the verify-images phase, not just printed)"
-echo "$GITHUB_TOKEN" | docker login ghcr.io -u "${GITHUB_ACTOR:-runner}" --password-stdin >/dev/null 2>&1 || echo "(no registry login; pulling anonymously)"
+echo "$GITHUB_TOKEN" | docker login ghcr.io -u "${GITHUB_ACTOR:-runner}" --password-stdin >/dev/null 2>&1 || echo "(no registry login; pulling anonymously; a failed pull below is blocking)"
 for k in old new; do
   [ "$k" = old ] && img=$OLD || img=$NEW
-  docker pull -q "$img" >/dev/null || { echo "FAIL: cannot pull $img"; exit 1; }
-  docker image inspect "$img" > "$W/inspect-$k.json" || { echo "FAIL: cannot inspect $img"; exit 1; }
+  docker pull -q "$img" >/dev/null || die "cannot pull $img"
+  docker image inspect "$img" > "$W/inspect-$k.json" || die "cannot inspect $img"
   echo "image $k $img  id=$(docker image inspect --format '{{.Id}}' "$img")  created=$(docker image inspect --format '{{.Created}}' "$img")"
-  cid=$(docker create "$img"); docker cp "$cid:/app/agent-bin/manifest.json" "$W/manifest-$k.json" 2>/dev/null || echo "WARN: no agent manifest in the $k image (verify-images will fail)"; docker rm "$cid" >/dev/null
+  cid=$(docker create "$img") || die "cannot create a container from $img"
+  docker cp "$cid:/app/agent-bin/manifest.json" "$W/manifest-$k.json" || die "no agent manifest in the $k image"
+  docker rm "$cid" >/dev/null
 done
 
-python3 - <<'P' > "$W/keys.env"
+# cryptography is installed and VERIFIED before any key is generated (the earlier order generated keys first, with the library possibly missing)
+python3 -c "import cryptography.fernet" 2>/dev/null || pip install -q --break-system-packages cryptography >/dev/null 2>&1 || pip install -q cryptography >/dev/null 2>&1
+python3 -c "import cryptography.fernet" || die "the cryptography package is not importable (it is needed for the manager's Fernet key)"
+python3 - > "$W/keys.env" <<'P' || die "key generation failed"
 import os
 from cryptography.fernet import Fernet
 print("SECRET_KEY=" + os.urandom(32).hex()); print("FERNET_KEY=" + Fernet.generate_key().decode())
 P
-pip install -q cryptography >/dev/null 2>&1 || true
+grep -qE '^SECRET_KEY=[0-9a-f]{64}$' "$W/keys.env" && grep -qE '^FERNET_KEY=.{44}$' "$W/keys.env" || die "keys.env does not hold a SECRET_KEY and a FERNET_KEY"
 
 start_mgr() {   # $1 image
   docker rm -f c8mgr >/dev/null 2>&1
@@ -51,13 +57,16 @@ require() {     # a host or container mutation that sits between phases is SKIPP
 
 # ----------------------------------------------------------------------------------------------------------------- the guest (same recipe as recon-qemu.sh)
 cd "$W/vm"
-sudo apt-get update -q >/dev/null; sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils openssh-client >/dev/null
+sudo apt-get update -q >/dev/null || die "apt-get update failed on the runner"
+sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils openssh-client >/dev/null || die "cannot install the QEMU packages on the runner"
+command -v qemu-system-x86_64 >/dev/null && command -v qemu-img >/dev/null && command -v cloud-localds >/dev/null || die "QEMU tools are not present after installation"
 if [ -e /dev/kvm ]; then
   echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
   sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm || true; accel="-enable-kvm -cpu host"
 else accel="-cpu max"; echo "NO KVM: TCG emulation (slow)"; fi
-curl -fsSL --retry 3 -o base.img "$URL" && qemu-img create -f qcow2 -F qcow2 -b "$PWD/base.img" disk.qcow2 14G >/dev/null || { echo "FAIL: cloud image"; exit 1; }
-ssh-keygen -q -t ed25519 -N '' -f key
+curl -fsSL --retry 3 -o base.img "$URL" || die "cannot download the guest cloud image"
+qemu-img create -f qcow2 -F qcow2 -b "$PWD/base.img" disk.qcow2 14G >/dev/null || die "cannot create the guest disk"
+ssh-keygen -q -t ed25519 -N '' -f key || die "ssh-keygen failed"
 cat > user-data <<UD
 #cloud-config
 users:
@@ -67,17 +76,18 @@ users:
     ssh_authorized_keys: ["$(cat key.pub)"]
 ssh_pwauth: false
 UD
-echo "instance-id: c8" > meta-data; cloud-localds seed.img user-data meta-data
+echo "instance-id: c8" > meta-data; cloud-localds seed.img user-data meta-data || die "cannot build the cloud-init seed image"
 boot() { qemu-system-x86_64 $accel -m 3072 -smp 2 -daemonize -display none -serial file:"$W/vm/console.log" -pidfile "$W/vm/qemu.pid" \
   -drive file=disk.qcow2,if=virtio -drive file=seed.img,format=raw,if=virtio -netdev user,id=n0,hostfwd=tcp::2222-:22,hostfwd=tcp::18443-:18443 -device virtio-net-pci,netdev=n0; }
 SSHO="-i $W/vm/key -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 -o LogLevel=ERROR"
 ssh_() { ssh $SSHO tester@127.0.0.1 "$@"; }
 wait_ssh() { for i in $(seq 1 120); do ssh_ true 2>/dev/null && return 0; sleep 5; done; echo "guest did not come up"; tail -n 50 "$W/vm/console.log"; return 1; }
 export C8_SSH="ssh $SSHO tester@127.0.0.1"
-boot; wait_ssh || exit 1; ssh_ 'cloud-init status --wait >/dev/null 2>&1 || true'
+boot || die "QEMU did not start"; wait_ssh || die "the guest did not accept ssh"; ssh_ 'cloud-init status --wait >/dev/null 2>&1; cloud-init status | grep -qE "status: (degraded )?done"' || die "cloud-init did not finish cleanly on the guest"
 echo "== guest: $(ssh_ '. /etc/os-release; echo $PRETTY_NAME; uname -r; ps -p 1 -o comm=' | tr '\n' ' ')"
-ssh_ "sudo RECON_SCENARIO=install bash -s" < "$repo/docs/design/live-test/reconcile/recon-prep.sh"
-ssh_ "sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends bind9-dnsutils curl openssl >/dev/null"
+ssh_ "sudo RECON_SCENARIO=install bash -s" < "$repo/docs/design/live-test/reconcile/recon-prep.sh" || die "the guest preparation script (recon-prep.sh) failed"
+ssh_ "sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends bind9-dnsutils curl openssl >/dev/null" || die "cannot install the guest tools (dnsutils, curl, openssl)"
+ssh_ 'command -v dig && command -v curl && command -v openssl && command -v systemctl' >/dev/null || die "a guest tool is missing after installation"
 
 # ----------------------------------------------------------------------------------------------------------------- the images are what we think they are, before anything is mutated
 phase verify-images 120
@@ -87,8 +97,9 @@ if require verify-images && start_mgr "$OLD"; then
   if require gap3-seed; then
     tok=$(python3 -c "import json;print(json.load(open('$W/state.json'))['token'])"); echo "::add-mask::$tok"
     echo "== enrol the guest with the earlier manager's own one-line install command (the command and its token are not printed)"
-    python3 -c "import json;print(json.load(open('$W/state.json'))['command'])" | ssh_ 'bash -s' 2>&1 | red | tail -n 15
-    phase wait-provisioned 3000
+    python3 -c "import json;print(json.load(open('$W/state.json'))['command'])" | ssh_ 'bash -s' > "$W/enrol.log" 2>&1; enrol_rc=$?
+    red < "$W/enrol.log" | tail -n 15; rm -f "$W/enrol.log"
+    if [ "$enrol_rc" = 0 ]; then phase wait-provisioned 3000; else echo "FAIL: the enrolment command failed on the guest (exit $enrol_rc): nothing further is run"; rc=1; fi
   fi
 fi
 stop_mgr

@@ -252,15 +252,16 @@ def gap3_live():
     except RuntimeError as e:
         ok(False, f"an earlier synthetic user signs in: {e}")
     ag = wait(lambda: (lambda x: x if x and x.get("last_seen") and x.get("status") in ("online", "ok", "in_sync") else None)(mgr_agent(a, aid)), 300, 10)
-    ok(ag, "the candidate manager reaches the earlier agent over the existing mutual-TLS enrolment (no re-enrolment)")
+    mandatory = [ok(ag, "the candidate manager reaches the earlier agent over the existing mutual-TLS enrolment (no re-enrolment)")]
     ok((ag or {}).get("version") == L.EXPECTED["old"]["agent_version"], f"that agent is still the earlier build: {(ag or {}).get('version')}")
     code, _ = a.get(f"/api/servers/{sid}/unbound")
     ok(code == 200, f"the Unbound view for an earlier agent answers without error ({code})")
     code, lf = a.get(f"/api/servers/{sid}/unbound/lifecycle")
     ok(code == 200 and lf.get("available") is False, f"lifecycle is unavailable for the earlier agent: {lf.get('refusal')}")
-    ok(not [n for n in inventory() if h7.is_family(n)] and history_size() == st["apt_off_before_upgrade"], "nothing Unbound-related reached the earlier agent: no package, no apt transaction")
+    mandatory.append(ok(not [n for n in inventory() if h7.is_family(n)] and history_size() == st["apt_off_before_upgrade"], "nothing Unbound-related reached the earlier agent: no package, no apt transaction"))
     before = st["agh_before"]; after = agh_config_facts(); ev("agh_config_after_upgrade", after)
-    ok(after == before, "the existing AdGuard Home configuration is unchanged by the manager upgrade (upstreams, rewrites, resolv.conf)")
+    mandatory.append(ok(after == before, "the existing AdGuard Home configuration is unchanged by the manager upgrade (upstreams, rewrites, resolv.conf)"))
+    prereq(all(mandatory), "the candidate manager reaches the earlier agent, nothing Unbound-related happened and the AdGuard Home configuration is unchanged: only then is the agent updated")
     code, up = a.post(f"/api/agents/{aid}/update")
     ok(code == 200, f"the normal agent update path was used ({code})")
     new = wait(lambda: (lambda x: x if x and x.get("version") == L.EXPECTED["new"]["agent_version"] and x.get("status") in ("online", "ok", "in_sync") else None)(mgr_agent(a, aid)), 400, 10)
@@ -279,7 +280,7 @@ def chain_install():
     ok(code == 200, f"the operator asks for an installation (intent only): {code}")
     v = wait(lambda: (lambda x: x if x.get("phase") == "awaiting_approval" and x.get("plan") else None)(a.get(f"/api/servers/{sid}/unbound/install")[1] or {}), 300, 5)
     prereq(v, "the host's facts produce a plan (awaiting_approval)")
-    ok(not [n for n in inventory() if h7.is_family(n)], "seeing the plan installed nothing")
+    prereq(not [n for n in inventory() if h7.is_family(n)], "seeing the plan installed nothing")
     code, _ = a.post(f"/api/servers/{sid}/unbound/install/approve", {"plan_hash": v["plan"]["plan_hash"]})
     ok(code == 200, f"explicit approval bound to the plan hash: {code}")
     seen, active, end = [], False, time.time() + 1500   # NO manual drive: the manager's own background loop must carry it to Ready
@@ -311,7 +312,7 @@ def chain_config_and_stability():
     a = api(); st = state(); sid = st["server_id"]
     code, j = a.post(f"/api/servers/{sid}/unbound/config/preview", {"kind": "apply", "set": {"msg-cache-size": "48m"}, "unset": [], "override": {}, "expand": []})
     pv = ((j or {}).get("preview") or {}).get("response") or {}
-    ok(code == 200 and pv.get("refusals") == [], f"configuration preview accepted, no refusals: {code} {pv.get('refusals')}")
+    prereq(code == 200 and pv.get("refusals") == [] and pv.get("preview_hash"), f"configuration preview accepted, no refusals: {code} {pv.get('refusals')}")
     code, j = a.post(f"/api/servers/{sid}/unbound/config/apply", {"preview_hash": pv.get("preview_hash", "")})
     ok(code == 202, f"the apply is accepted as a start (202): {code}")
     op = ((j or {}).get("operations") or [{}])[0].get("id")
@@ -367,9 +368,11 @@ def chain_uninstall():
     prereq(bool(deps) and all(n in before for n in deps), f"the record names real non-family dependencies that are installed now: {deps}")
     prereq(bool(expected_remove), f"the record names Unbound packages this installation added: {expected_remove}")
     code, _ = a.post(f"{base}/withdraw")
-    ok(code == 200 and wait(lambda: a.get(base)[1].get("withdrawn"), 120, 3), f"withdraw requested and confirmed by the agent ({code})")
+    prereq(code == 200 and wait(lambda: a.get(base)[1].get("withdrawn"), 120, 3), f"withdraw requested and confirmed by the agent ({code})")
     conf_files = hx("ls /etc/unbound/unbound.conf /etc/unbound/unbound.conf.d/*.conf 2>/dev/null").split()
     before_sum = h7.parse_sha256sum(hx("sha256sum " + " ".join(conf_files)))
+    prereq(h7.CONFIG_MAIN in before_sum, f"{h7.CONFIG_MAIN} exists before the uninstall (its checksum is the backup reference)")
+    prereq(bool(listeners(5335)) and dns_ok(), "before the uninstall the managed Unbound listens on 5335 and AdGuard Home answers")
     code, j = a.post(f"{base}/preview", {"kind": "uninstall"})
     pv = ((j or {}).get("preview") or {}).get("response") or {}
     prereq(code == 200 and pv.get("allowed") is True, f"the uninstall preview is allowed: {code} {pv.get('refusals')}")
@@ -429,6 +432,9 @@ chown root:unbound local-dot.key && chmod 0640 local-dot.key && chmod 0644 local
 mkdir -p /var/lib/unbound && cp /usr/share/dns/root.key /var/lib/unbound/root.key && chown -R unbound:unbound /var/lib/unbound
 unbound-checkconf >/dev/null && systemctl enable unbound >/dev/null 2>&1; systemctl restart unbound; sleep 2""")
     ok(hx("systemctl is-active unbound", check=False) == "active", "the operator's own Unbound is running")
+    ok("no errors" in hx("unbound-checkconf 2>&1", check=False), "the operator's configuration is valid (unbound-checkconf)")
+    ok(bool(listeners(5335)) and bool(listeners(8535)), "the fixture listens on the plain DNS port 5335 and the DoT port 8535")
+    ok("serial=" in hx("echo | openssl s_client -connect 127.0.0.1:8535 -servername x 2>/dev/null | openssl x509 -noout -serial", check=False), "the operator's DoT certificate is served")
     snap = asnap(); save(gap2_before=snap); ev("operator_fixture", snap)
 
 
@@ -442,17 +448,18 @@ def gap2():
     frag_present = lambda: hx(f"test -e {FRAG} && echo yes || true")  # noqa: E731
     code, _ = a.post(f"{base}/discover"); time.sleep(4)
     v = a.get(f"{base}/adopt")[1] or {}
-    ok(code == 200 and v.get("state") == "discovered_unmanaged" and v.get("available") and (v.get("capability") or {}).get("listed"), f"discovered, unmanaged, adoption available: {v.get('state')} {v.get('refusal')}")
-    ok(asnap() == before, "discovery changed nothing on the host")
+    pre = [ok(code == 200 and v.get("state") == "discovered_unmanaged" and v.get("available") and (v.get("capability") or {}).get("listed"), f"discovered, unmanaged, adoption available: {v.get('state')} {v.get('refusal')}")]
+    pre.append(ok(asnap() == before, "discovery changed nothing on the host"))
     # the C3 fragment flow, payloads and responses as the qualified harness uses them
     opts = {"msg-cache-size": "64m", "hide-version": "yes", "prefetch": "yes"}
     r, j = apost(a, "preview", {"level": "fragment", "options": opts, "override": {}})
     pv = (((j or {}).get("preview") or {}).get("response") or {})
-    ok(r == 200 and pv.get("refusals"), f"prefetch conflicts with the operator's value and blocks without an override: {r} {pv.get('refusals')}")
+    pre.append(ok(r == 200 and pv.get("refusals"), f"prefetch conflicts with the operator's value and blocks without an override: {r} {pv.get('refusals')}"))
     r, j = apost(a, "preview", {"level": "fragment", "options": opts, "override": {"prefetch": True}})
     pv = (((j or {}).get("preview") or {}).get("response") or {})
-    ok(r == 200 and pv.get("refusals") == [] and "msg-cache-size: 64m" in (pv.get("fragment") or ""), "the exact fragment is shown (override accepted)")
-    ok(asnap() == before and not frag_present(), "the preview wrote nothing")
+    pre.append(ok(r == 200 and pv.get("refusals") == [] and "msg-cache-size: 64m" in (pv.get("fragment") or ""), "the exact fragment is shown (override accepted)"))
+    pre.append(ok(asnap() == before and not frag_present(), "the preview wrote nothing"))
+    prereq(all(pre), "discovery, the conflict refusal, the exact fragment preview and an untouched host: only then is the adoption applied")
     r, body = apost(a, "apply", {"preview_hash": pv.get("preview_hash", "")})
     ok(r == 200 and (body or {}).get("state") == "adopted_fragment" and not ((body or {}).get("result") or {}).get("problems"), f"fragment adoption (real reload): {r} {(body or {}).get('state')}")
     after = asnap(); adopted = {**after}
@@ -462,8 +469,10 @@ def gap2():
     # C7: every lifecycle request is REFUSED and the host is unchanged
     life = a.get(f"{base}/lifecycle")[1] or {}
     ok(life.get("available") is False and life.get("refusal") == "not_managed", f"lifecycle view: unavailable, refusal {life.get('refusal')!r}")
+    refused = []
     for kind in ("update", "uninstall", "release", "remove_config"):
-        b = asnap(); code, j = a.post(f"{base}/lifecycle/preview", {"kind": kind}); judged(L.judge_refused(code, j, host_before=b, host_after=asnap()))
+        b = asnap(); code, j = a.post(f"{base}/lifecycle/preview", {"kind": kind}); refused.append(judged(L.judge_refused(code, j, host_before=b, host_after=asnap())))
+    prereq(all(refused), "every lifecycle preview was refused with an unchanged host: only then is any lifecycle apply, check or withdrawal attempted")
     b = asnap(); code, j = a.post(f"{base}/lifecycle/apply", {"preview_hash": "0" * 64, "confirm": "uninstall unbound"}); judged(L.judge_refused(code, j, host_before=b, host_after=asnap()))
     b = asnap(); code, j = a.post(f"{base}/lifecycle/check-updates", {"refresh_index": False}); judged(L.judge_refused(code, j, host_before=b, host_after=asnap()))
     b = asnap(); code, j = a.post(f"{base}/lifecycle/withdraw"); judged(L.judge_refused(code, j, host_before=b, host_after=asnap()))
