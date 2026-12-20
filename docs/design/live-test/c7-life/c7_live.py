@@ -567,7 +567,12 @@ def step10_uninstall():
     h.claim(R, good, "uninstall_inventory", why)
     ok(good, "exactly the recorded Unbound packages were removed and nothing else changed: " + why)
     ok(all(after.get(r["name"]) == before.get(r["name"]) and after.get(r["name"]) for r in present), "every retained package that was installed before is still installed at the same version: " + ", ".join(r["name"] for r in present))
-    ok(after.get("dns-root-data") == before.get("dns-root-data"), "dns-root-data (on the host before the installation) is unchanged")
+    # dns-root-data is judged by the installation record's OWNERSHIP, not by an assumption: newly installed by the agent -> it must be gone; pre-existing (or not recorded) -> it must be exactly as before
+    drd = "dns-root-data"
+    if drd in recorded and drd not in (record.get("preexisting") or []):
+        ok(drd in (pv.get("remove") or []) and not after.get(drd), f"{drd} was installed by the agent (installation record) and is removed with the Unbound family: before {before.get(drd)!r}, after {after.get(drd)!r}")
+    else:
+        ok(after.get(drd) == before.get(drd), f"{drd} was on the host before the installation (pre-existing or not recorded) and is unchanged: before {before.get(drd)!r}, after {after.get(drd)!r}")
     states = {n: hx(f"dpkg-query -W -f '${{db:Status-Abbrev}}' {n} 2>/dev/null || true").strip() for n in sorted(pv.get("remove") or [])}
     E("removed_packages_dpkg_state", states)
     ok(not any(v.startswith(("ii", "hi")) for v in states.values()), "the removed packages are no longer installed (removed, not purged; configuration files may remain as rc)")

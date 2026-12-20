@@ -76,6 +76,8 @@ class World:
             if path != REAL_RECORD or self.f.get("record_missing"):
                 return 1, "", f"cat: {path}: No such file or directory"
             inst = (["libevent-2.1-7t64", "libhiredis1.1.0"] if not self.f.get("record_without_deps") else []) + ["libunbound8", "unbound", "unbound-anchor"]
+            if self.f.get("dns_newly_installed"):       # as on the real runner: the agent itself installed dns-root-data
+                return 0, json.dumps({"installed": inst + ["dns-root-data"], "preexisting": []}), ""
             return 0, json.dumps({"installed": inst, "preexisting": ["dns-root-data"]}), ""
         if c.startswith("ls /etc/unbound/unbound.conf"):
             return 0, "/etc/unbound/unbound.conf\n/etc/unbound/unbound.conf.d/90-adguard-admin.conf\n", ""
@@ -169,7 +171,7 @@ class World:
                 refusals.append("withdraw first")
         if kind == "release" and not self.withdrawn:
             refusals.append("still managed")
-        return {"allowed": not refusals and not mref, "refusals": refusals, "manager_refusals": mref, "packages": pk, "hash": "h", "remove": ((list(UPDATED) + (["dns-root-data"] if self.f.get("plan_removes_extra") else [])) if kind == "uninstall" else None),
+        return {"allowed": not refusals and not mref, "refusals": refusals, "manager_refusals": mref, "packages": pk, "hash": "h", "remove": ((list(UPDATED) + (["dns-root-data"] if self.f.get("plan_removes_extra") or self.f.get("dns_newly_installed") else [])) if kind == "uninstall" else None),
                 "retained_packages": self.retained(kind),
                 "_unused": ([] if self.f.get("no_retained_listed") else [{"name": n, "version": v, "why": "dependency"} for n, v in sorted(DEPS.items())]) if kind == "uninstall" else None,
                 "package_rollback": "x"}
@@ -239,7 +241,7 @@ class World:
                 rec["outcome"] = None
         elif kind == "uninstall":
             if self.ended is False:
-                gone = set(UPDATED) | ({"libevent-2.1-7t64"} if self.f.get("removes_dependency") else set())
+                gone = set(UPDATED) | ({"libevent-2.1-7t64"} if self.f.get("removes_dependency") else set()) | ({"dns-root-data"} if self.f.get("dns_newly_installed") or self.f.get("removes_dns_root") else set())
                 self.hist += "Commandline: apt-get remove -y --no-install-recommends " + " ".join(sorted(gone)) + "\n"
                 self.fam = {n: v for n, v in self.fam.items() if n not in gone}
                 self.ended = True
@@ -406,6 +408,23 @@ class Steps(unittest.TestCase):
             self.assertFalse(w.ended, flaw)
             self.assertIn("unbound", w.fam, flaw)
             self.assertEqual(code, 1, flaw)
+
+    def test_dns_root_data_is_judged_by_installation_record_ownership(self):
+        # newly installed by the agent (the real runner's record): eligible for removal, and its removal passes
+        w, r, out, code = self._focused(dns_newly_installed=True)
+        self.assertEqual(r.failures, [], r.failures)
+        self.assertEqual(code, 0)
+        self.assertNotIn("dns-root-data", w.fam)
+        self.assertIn("installed by the agent (installation record) and is removed", out)
+        # pre-existing: it must remain unchanged, and that passes
+        w, r, out, code = self._focused()
+        self.assertEqual(r.failures, [], r.failures)
+        self.assertIn("dns-root-data", w.fam)
+        self.assertIn("pre-existing or not recorded) and is unchanged", out)
+        # pre-existing but removed anyway: a recorded failure
+        w, r, out, code = self._focused(removes_dns_root=True)
+        self.assertTrue(any("dns-root-data was on the host before the installation" in f for f in r.failures), r.failures)
+        self.assertEqual(code, 1)
 
     def test_the_focused_uninstall_run_fails_for_each_wrong_outcome(self):
         cases = {"removes_dependency": "exactly the recorded Unbound packages were removed",
