@@ -96,8 +96,31 @@ class WireClient(AgentClient):
         self._client = httpx.AsyncClient(transport=httpx.MockTransport(W.route), base_url="http://agent")
 
 
+class AG:
+    """AdGuard Home as the manager reads it: whatever dns_info answers is set per test."""
+    info: object = {"upstream_dns": ["9.9.9.9"], "bootstrap_dns": ["9.9.9.10"]}
+    error: Exception | None = None
+    reads = 0
+
+    def __init__(self, server):
+        pass
+
+    async def dns_info(self):
+        AG.reads += 1
+        if AG.error:
+            raise AG.error
+        return AG.info
+
+    @staticmethod
+    def reset():
+        AG.info, AG.error, AG.reads = {"upstream_dns": ["9.9.9.9"], "bootstrap_dns": ["9.9.9.10"]}, None, 0
+
+
 @pytest.fixture(autouse=True)
 def wire(monkeypatch):
+    from app import unbound_upstream
+    AG.reset()
+    monkeypatch.setattr(unbound_upstream, "_client", lambda server: AG(server))
     for mod in (unbound, unbound_life, unbound_install):
         monkeypatch.setattr(mod, "AgentClient", WireClient)
     W.reset()
@@ -286,16 +309,98 @@ def test_one_action_at_a_time(client, admin_headers, session, host):
     assert len(applies()) == 1
 
 
-def test_an_unanswered_start_is_never_sent_again(client, admin_headers, session, host):
-    managed(client, admin_headers, session, host)
+class Clock:
+    """The manager's clock, moved by the test (the quiet window of C5 is 5 minutes)."""
+    t = None
+
+    @staticmethod
+    def install(monkeypatch):
+        import datetime as dt
+        Clock.t = dt.datetime(2026, 12, 20, 12, 0, tzinfo=dt.timezone.utc)
+        monkeypatch.setattr(unbound_life, "utcnow", lambda: Clock.t)
+        monkeypatch.setattr(unbound_life, "_now", lambda: Clock.t)
+
+    @staticmethod
+    def advance(seconds):
+        import datetime as dt
+        Clock.t = Clock.t + dt.timedelta(seconds=seconds)
+
+
+def lost_start(client, admin_headers, host):
     pv = preview(client, admin_headers, host, "update")
     W.fail["POST /v1/unbound/lifecycle/apply"] = (-1, "")
     r = apply_(client, admin_headers, host, pv["hash"])
     assert r.status_code == 202 and r.json()["open_operation"]["sent"] is True
-    op_id = r.json()["open_operation"]["id"]
     W.fail.clear()
-    got = client.get(url(host, f"/operations/{op_id}"), headers=admin_headers)
-    assert got.json()["outcome"] == "not_started" and "never began" in got.json()["detail"]
+    return r.json()["open_operation"]["id"]
+
+
+def test_an_unanswered_start_is_never_sent_again_and_a_premature_404_is_not_proof(client, admin_headers, session, host, monkeypatch):
+    Clock.install(monkeypatch)
+    managed(client, admin_headers, session, host)
+    op_id = lost_start(client, admin_headers, host)
+    got = client.get(url(host, f"/operations/{op_id}"), headers=admin_headers).json()
+    assert not got["outcome"] and "does not prove" in " ".join(got["notes"])
+    Clock.advance(30)
+    assert not client.get(url(host, f"/operations/{op_id}"), headers=admin_headers).json()["outcome"]
+    assert len(applies()) == 1
+
+
+def test_a_missing_record_closes_only_after_the_quiet_conditions_and_never_as_certain(client, admin_headers, session, host, monkeypatch):
+    Clock.install(monkeypatch)
+    managed(client, admin_headers, session, host)
+    op_id = lost_start(client, admin_headers, host)
+    for _ in range(3):
+        Clock.advance(120)
+        got = client.get(url(host, f"/operations/{op_id}"), headers=admin_headers).json()
+    assert got["outcome"] == "not_started" and got["late_start_possible"] is True and "not proof" in got["detail"]
+    assert len(applies()) == 1
+
+
+def test_the_late_record_wins_over_the_missing_reads(client, admin_headers, session, host, monkeypatch):
+    Clock.install(monkeypatch)
+    managed(client, admin_headers, session, host)
+    op_id = lost_start(client, admin_headers, host)
+    Clock.advance(100)
+    assert not client.get(url(host, f"/operations/{op_id}"), headers=admin_headers).json()["outcome"]
+    W.ops[op_id] = copy.deepcopy(golden("operation_done"))
+    W.ops[op_id]["id"] = op_id
+    Clock.advance(300)
+    got = client.get(url(host, f"/operations/{op_id}"), headers=admin_headers).json()
+    assert got["outcome"] == "done" and not got.get("missing")
+
+
+def test_a_second_approval_of_the_same_preview_is_refused_and_sends_nothing(client, admin_headers, session, host):
+    managed(client, admin_headers, session, host)
+    pv = preview(client, admin_headers, host, "update")
+    assert apply_(client, admin_headers, host, pv["hash"]).status_code == 202
+    r = apply_(client, admin_headers, host, pv["hash"])
+    assert r.status_code in (409, 429) and len(applies()) == 1
+
+
+def test_a_save_made_against_an_old_revision_loses_and_changes_nothing(session, host, client, admin_headers):
+    managed(client, admin_headers, session, host)
+    first = unbound_life.Doc(session, host.id)
+    second = unbound_life.Doc(session, host.id)
+    first.state["marker"] = "first"
+    first.save()
+    second.state["marker"] = "second"
+    with pytest.raises(unbound_life.Stale):
+        second.save()
+    assert cfg_of(session).life["marker"] == "first"
+
+
+def test_two_concurrent_approvals_start_one_operation(client, admin_headers, session, host):
+    import asyncio
+    managed(client, admin_headers, session, host)
+    pv = preview(client, admin_headers, host, "update")
+    server = session.get(type(host), host.id)
+
+    async def both():
+        return await asyncio.gather(unbound_life.apply(session, server, pv["hash"], None, "a"), unbound_life.apply(session, server, pv["hash"], None, "b"),
+                                    return_exceptions=True)
+    res = asyncio.run(both())
+    assert sum(1 for r in res if isinstance(r, dict)) == 1 and sum(1 for r in res if isinstance(r, unbound_life.Invalid)) == 1
     assert len(applies()) == 1
 
 
@@ -317,7 +422,7 @@ def test_withdraw_sends_only_a_disabled_specification_and_removes_nothing(client
     assert puts == [("PUT", "/v1/unbound", {"enabled": False, "requires": [unbound_install.CAP_INSTALL]})]
     assert applies() == []
     cfg = cfg_of(session)
-    assert cfg.managed is True and cfg.install["withdrawn"]["by"]
+    assert cfg.managed is True and (cfg.life["withdrawal"]["requested"]["by"] and cfg.life["withdrawal"]["confirmed"])
     assert "unbound.lifecycle.withdraw" in audit_actions(session)
 
 
@@ -329,7 +434,7 @@ def test_withdrawn_hosts_are_not_sent_the_managed_specification_again(client, ad
     assert asyncio.run(unbound_install.drive_server(session, session.get(type(host), host.id))) == "withdrawn"
     assert [c for c in W.calls if c[0] == "PUT"] == []
     assert client.post(url(host, "/resume"), headers=admin_headers).status_code == 200
-    assert "withdrawn" not in (cfg_of(session).install or {})
+    assert "withdrawal" not in (cfg_of(session).life or {})
 
 
 def test_dot_and_an_adguard_upstream_block_the_ending_of_an_installation(client, admin_headers, session, host):
@@ -405,3 +510,102 @@ def test_the_manager_ships_no_package_manager_reference_and_executes_no_program(
     bad = [str(p.relative_to(root)) for p in root.rglob("*.py") if "static" not in p.parts and "agent-bin" not in p.parts
            and (pkg.search(p.read_text(errors="replace")) or ex.search(p.read_text(errors="replace")))]
     assert bad == []
+
+
+# ------------------------------------------------------------------ AdGuard Home evidence (finding 3)
+def withdrawn_host(client, admin_headers, session, host):
+    managed(client, admin_headers, session, host)
+    assert client.post(url(host, "/withdraw"), headers=admin_headers).status_code == 200
+
+
+@pytest.mark.parametrize("info,words", [
+    ({"upstream_dns": ["127.0.0.1:5335"], "bootstrap_dns": []}, "this Unbound"),
+    ({"upstream_dns": ["[/lan/]127.0.0.1:5335"], "bootstrap_dns": []}, "this Unbound"),
+    ({"upstream_dns": ["tls://127.0.0.1:8535"], "bootstrap_dns": []}, "this Unbound"),
+    ({"upstream_dns": ["[::1]:5335"], "bootstrap_dns": []}, "this Unbound"),
+    ({"upstream_dns": ["9.9.9.9"], "bootstrap_dns": ["localhost:5335"]}, "this Unbound"),
+    ({"upstream_dns": ["9.9.9.9"], "fallback_dns": ["127.0.0.1:5335"]}, "this Unbound"),
+    ({"upstream_dns": ["9.9.9.9"], "local_ptr_upstreams": ["127.0.0.1:5335"]}, "this Unbound"),
+    ({"upstream_dns": ["sdns://AQMAAAAAAAAAFDE0OS4xMTIuMTEyLjExMjo4NDQz"]}, "DNS stamp"),
+    ({"upstream_dns": ["9.9.9.9"], "upstream_dns_file": "/etc/ups.txt"}, "file"),
+    ({"bootstrap_dns": []}, "did not report"),
+    ("not a document", "could not be read"),
+])
+def test_the_ending_of_an_installation_refuses_on_what_adguard_home_actually_uses(client, admin_headers, session, host, info, words):
+    withdrawn_host(client, admin_headers, session, host)
+    AG.info = info
+    r = client.post(url(host, "/preview"), json={"kind": "release"}, headers=admin_headers)
+    assert r.status_code == 200
+    pv = r.json()["preview"]["response"]
+    assert pv["allowed"] is False and words in " ".join(pv["manager_refusals"])
+    assert applies() == []
+
+
+def test_unavailable_adguard_evidence_is_a_refusal_not_a_pass(client, admin_headers, session, host):
+    withdrawn_host(client, admin_headers, session, host)
+    AG.error = RuntimeError("down")
+    pv = client.post(url(host, "/preview"), json={"kind": "uninstall"}, headers=admin_headers).json()["preview"]["response"]
+    assert pv["allowed"] is False and "could not be read" in " ".join(pv["manager_refusals"])
+
+
+def test_adguard_is_read_again_at_the_moment_of_approval(client, admin_headers, session, host):
+    withdrawn_host(client, admin_headers, session, host)
+    pv = preview(client, admin_headers, host, "release")
+    assert pv["allowed"] is True
+    AG.info = {"upstream_dns": ["127.0.0.1:5335"]}  # changed after the preview
+    r = apply_(client, admin_headers, host, pv["hash"])
+    assert r.status_code == 409 and "this Unbound" in r.json()["detail"] and applies() == []
+
+
+def test_the_dot_name_and_recorded_entries_count_as_use(client, admin_headers, session, host):
+    withdrawn_host(client, admin_headers, session, host)
+    cfg = cfg_of(session)
+    cfg.dot = {"enabled": False, "tls_name": "dns.example.net"}
+    cfg.upstream = {"mode": "off", "entries": ["10.1.1.1:5335"]}
+    session.add(cfg)
+    session.commit()
+    for info in ({"upstream_dns": ["tls://dns.example.net"]}, {"upstream_dns": ["10.1.1.1:5335"]}):
+        AG.info = info
+        pv = client.post(url(host, "/preview"), json={"kind": "release"}, headers=admin_headers).json()["preview"]["response"]
+        assert pv["allowed"] is False
+
+
+def test_unrelated_upstreams_do_not_block(client, admin_headers, session, host):
+    withdrawn_host(client, admin_headers, session, host)
+    AG.info = {"upstream_dns": ["https://dns.quad9.net/dns-query", "[/corp/]10.0.0.53"], "bootstrap_dns": ["9.9.9.10"], "fallback_dns": ["1.1.1.1"]}
+    assert preview(client, admin_headers, host, "release")["allowed"] is True
+
+
+# ------------------------------------------------------------------ withdrawal: requested is not confirmed (finding 6)
+def test_a_withdrawal_the_agent_did_not_confirm_is_requested_but_never_allows_an_ending(client, admin_headers, session, host):
+    managed(client, admin_headers, session, host)
+    W.fail["PUT /v1/unbound"] = (0, "")
+    r = client.post(url(host, "/withdraw"), headers=admin_headers)
+    assert r.status_code == 409 and "not confirmed" in r.json()["detail"]
+    view = client.get(url(host), headers=admin_headers).json()
+    assert view["withdrawal_requested"] is True and view["withdrawn"] is False
+    pv = client.post(url(host, "/preview"), json={"kind": "release"}, headers=admin_headers).json()["preview"]["response"]
+    assert pv["allowed"] is False and "confirms it" in " ".join(pv["manager_refusals"])
+    # the manager does not send the managed specification again while the withdrawal is requested
+    assert asyncio_drive(session, host) == "withdrawn"
+
+
+def asyncio_drive(session, host):
+    import asyncio
+    return asyncio.run(unbound_install.drive_server(session, session.get(type(host), host.id)))
+
+
+def test_the_agents_state_is_read_again_at_apply_not_the_stored_flag(client, admin_headers, session, host):
+    withdrawn_host(client, admin_headers, session, host)
+    pv = preview(client, admin_headers, host, "release")
+    assert pv["allowed"] is True
+    W.held_hash = "something-else"  # the agent no longer holds the 'off' state
+    r = apply_(client, admin_headers, host, pv["hash"])
+    assert r.status_code == 409 and "confirm" in r.json()["detail"] and applies() == []
+
+
+def test_resume_clears_the_request_and_the_confirmation(client, admin_headers, session, host):
+    withdrawn_host(client, admin_headers, session, host)
+    assert client.post(url(host, "/resume"), headers=admin_headers).status_code == 200
+    v = client.get(url(host), headers=admin_headers).json()
+    assert v["withdrawal_requested"] is False and v["withdrawn"] is False

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timezone
 
 import pytest
 
@@ -9,7 +10,7 @@ from app import encrypted as enc
 from app import hosts
 from app.capabilities import CAP_IPVS_SERVICES
 from app.models import SyncStatus
-from tests.test_r6_encrypted import HOST, cert, prepared_zone
+from tests.test_r6_encrypted import HOST, NOW, cert, prepared_zone
 
 BASE = "/api/encrypted-dns"
 
@@ -87,7 +88,10 @@ def test_authorization_is_visible_revocable_and_audited(client, session, zone, a
 
 def test_status_reports_certificates_capabilities_gateway_and_upgrade_without_secrets(client, session, zone, admin_headers):
     agent, lb = prepared_zone(session, zone, proto="doh")
-    agent.encrypted_state = {**cert(days=10, renewal_failure={"reason": "validation failed"}),
+    # The fixture clock NOW is a fixed date (2026-12-15); the status API judges expiry against the real clock, so "10 days left" has to be counted from
+    # today, otherwise this test turns "critical" as the calendar passes (it did on 2026-12-20 12:00 UTC). Modified historical assertion (disclosed in C7 §12).
+    left = 10 + (datetime.now(timezone.utc).replace(tzinfo=None) - NOW).total_seconds() / 86400
+    agent.encrypted_state = {**cert(days=left, renewal_failure={"reason": "validation failed"}),
                              "dohgateway": {"ready": True, "state": "ready", "listening": ["127.0.0.1:443"],
                                             "private_key": "-----BEGIN PRIVATE KEY-----SECRET", "api_token": "tok"},
                              "activation": {"state": "ready"}}

@@ -2777,7 +2777,11 @@ export default {
   'Failed; configuration restored, new package kept': 'Mislukt; configuratie hersteld, nieuw pakket behouden',
   'Stale — nothing changed': 'Verouderd — niets gewijzigd',
   'Abandoned — nothing changed': 'Afgebroken — niets gewijzigd',
-  'Never started — nothing changed': 'Nooit gestart — niets gewijzigd',
+  'No record found; a late start is not excluded': 'Geen record gevonden; een late start is niet uitgesloten',
   'Unknown outcome': 'Onbekende uitkomst',
   'The package state of this host has not been read yet.': 'De pakketstatus van deze host is nog niet gelezen.',
+  'Turning the managed Unbound off was requested, but the agent has not confirmed it. AdGuard Admin no longer sends the managed settings; nothing can be ended until the agent confirms.': 'Het uitzetten van de beheerde Unbound is aangevraagd, maar de agent heeft het niet bevestigd. AdGuard Admin stuurt de beheerde instellingen niet meer; er kan niets worden beëindigd voordat de agent bevestigt.',
+  'Ask the agent again': 'Vraag het de agent opnieuw',
+  'A late start cannot be excluded: check the installed package versions on the host.': 'Een late start kan niet worden uitgesloten: controleer de geïnstalleerde pakketversies op de host.',
+  'Package changes nobody approved:': 'Pakketwijzigingen die niemand heeft goedgekeurd:',
 }

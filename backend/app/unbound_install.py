@@ -381,7 +381,7 @@ async def drive_server(session: Session, server: Server) -> str:
     cfg = session.exec(select(UnboundConfig).where(UnboundConfig.server_id == server.id)).first()
     if cfg is None or not (cfg.install or {}).get("intent"):
         return "off"
-    if (cfg.install or {}).get("withdrawn"):
+    if (cfg.life or {}).get("withdrawal"):
         return "withdrawn"  # R6.3 C7: the operator turned the managed Unbound off in the desired state; the specification is not sent again
     agent = session.get(Agent, server.agent_id) if server.agent_id else None
     if agent is None:

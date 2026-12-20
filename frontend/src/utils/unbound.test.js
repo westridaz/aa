@@ -464,7 +464,8 @@ test('C7: only "done" is a success; a rollback that did not restore the packages
   assert.equal(lifeOutcome({ outcome: '' })[0], 'Running')
   assert.equal(lifeOutcome({ outcome: 'config_restored_package_kept' })[1], 'warn')
   assert.equal(lifeOutcome({ outcome: 'failed' })[1], 'bad')
-  for (const o of ['stale', 'abandoned', 'not_started']) assert.match(lifeOutcome({ outcome: o })[0], /nothing changed/)
+  for (const o of ['stale', 'abandoned']) assert.match(lifeOutcome({ outcome: o })[0], /nothing changed/)
+  assert.match(lifeOutcome({ outcome: 'not_started' })[0], /late start is not excluded/)
   assert.equal(lifeOutcome({ outcome: 'something new' })[0], 'Unknown outcome')
 })
 

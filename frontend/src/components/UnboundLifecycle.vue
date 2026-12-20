@@ -76,6 +76,11 @@ defineExpose({ reload: load })
           <button v-for="[k, label] in LIFE_KINDS" :key="k" class="btn btn-sm" type="button" :data-testid="`life-preview-${k}`" :disabled="busy" @click="preview(k); typed = ''">{{ t(label) }}…</button>
         </div>
 
+        <div v-if="view.withdrawal_requested && !view.withdrawn" class="life-alert warn" data-testid="life-withdrawal-unconfirmed">
+          {{ t('Turning the managed Unbound off was requested, but the agent has not confirmed it. AdGuard Admin no longer sends the managed settings; nothing can be ended until the agent confirms.') }}
+          <button class="btn btn-sm" type="button" data-testid="life-withdraw-retry" :disabled="busy || !isAdmin || !!open" @click="withdraw">{{ t('Ask the agent again') }}</button>
+          <button class="btn btn-sm" type="button" data-testid="life-resume-unconfirmed" :disabled="busy || !isAdmin || !!open" @click="resume">{{ t('Turn it on again') }}</button>
+        </div>
         <div v-if="view.withdrawn" class="life-alert info" data-testid="life-withdrawn">
           {{ t('The managed Unbound is turned off in the desired state. Nothing was removed; Unbound is still running.') }}
           <button class="btn btn-sm" type="button" data-testid="life-resume" :disabled="busy || !isAdmin || !!open" @click="resume">{{ t('Turn it on again') }}</button>
@@ -122,6 +127,9 @@ defineExpose({ reload: load })
               {{ t(kindLabel(o.kind)) }} · {{ fmtDateTime(o.approved_at) }} · {{ o.approved_by }}
               <div v-if="o.detail" class="hint" data-testid="life-op-detail">{{ o.detail }}</div>
               <div v-if="o.rollback" class="hint" data-testid="life-op-rollback">{{ o.rollback.detail }}</div>
+              <div v-if="o.late_start_possible" class="hint" data-testid="life-op-late">{{ t('A late start cannot be excluded: check the installed package versions on the host.') }}</div>
+              <div v-if="o.record_problem" class="hint" data-testid="life-op-record">{{ o.record_problem }}</div>
+              <div v-if="o.inventory && (o.inventory.unexpected || []).length" class="life-alert warn" data-testid="life-op-unexpected">{{ t('Package changes nobody approved:') }} <span class="mono">{{ o.inventory.unexpected.map((c) => c.name).join(', ') }}</span></div>
             </li>
           </ul>
         </div>

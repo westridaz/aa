@@ -410,7 +410,7 @@ async def life_withdraw(server_id: int, user: RequireAdmin, session: SessionDep,
 async def life_resume(server_id: int, user: RequireAdmin, session: SessionDep, request: Request):
     server = _server(session, server_id)
     try:
-        out = unbound_life.resume(session, server, user.username)
+        out = await unbound_life.resume(session, server, user.username)
     except unbound_life.Invalid as exc:
         raise _life_fail(exc)
     audit.record(user.username, "unbound.lifecycle.resume", server.name, "", request)

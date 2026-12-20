@@ -598,7 +598,7 @@ export function lifeOutcome(op) {
     refused: ['Refused', 'bad'],
     stale: ['Stale — nothing changed', 'neutral'],
     abandoned: ['Abandoned — nothing changed', 'neutral'],
-    not_started: ['Never started — nothing changed', 'neutral'],
+    not_started: ['No record found; a late start is not excluded', 'warn'],
   }
   return map[o] || ['Unknown outcome', 'neutral']
 }

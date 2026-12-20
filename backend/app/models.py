@@ -587,6 +587,7 @@ class UnboundConfig(SQLModel, table=True):
     # R6.3 C7: the operator-controlled lifecycle of a managed Unbound (see app.unbound_life): the last package facts, the last preview, the
     # operation records and the history. Null means "never used".
     life: Optional[dict] = Field(default=None, sa_type=JSON)
+    life_rev: int = Field(default=0)
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
 
