@@ -140,7 +140,7 @@ class ShellSetup(unittest.TestCase):
         self.assertIn("HTTP 200", RUN); self.assertIn("self-update/confirm", RUN)
 
     def test_the_candidates_own_migration_runs_before_any_manager(self):
-        i_mig, i_ver, i_start = SH.index('migrate_db "$NEW"'), SH.index("phase gap3-verify"), SH.index('start_mgr "$NEW"')
+        i_mig, i_ver, i_start = SH.index('migrate_db "$NEW"'), SH.index("phase gap3-verify"), SH.index('require gap3-verify && start_mgr "$NEW"')
         self.assertLess(i_mig, i_ver); self.assertLess(i_ver, i_start)
         self.assertLess(i_start, SH.index("phase gap3-live"))
         self.assertIn("app.database import init_db", SH); self.assertIn("--network none", SH)
@@ -180,6 +180,21 @@ class ShellSetup(unittest.TestCase):
     def test_reboot_phase_timeout_covers_all_bounded_waits(self):
         m = re.search(r"phase chain-after-reboot (\d+)", SH)
         self.assertGreaterEqual(int(m.group(1)), R.DNS_READY_S + R.WAIT_AGENT_FRESH_S + R.WAIT_INSTALL_READY_S + 300)
+
+    def test_gap2_clean_mode_in_the_shell_and_the_workflow(self):
+        self.assertIn("C8_MODE", SH); self.assertIn("gap2-clean", SH)
+        branch = SH[SH.index('if [ "$MODE" = gap2-clean ]; then'):SH.index("else\n# ---", SH.index('if [ "$MODE" = gap2-clean ]; then'))]
+        for forbidden in ("gap3-", "chain-", "start_mgr \"$OLD\"", "migrate_db", "systemctl reboot"):
+            self.assertNotIn(forbidden, branch)                                    # GAP-1 and GAP-3 are not repeated
+        for needed in ("phase gap2-seed", "phase gap2-provision", "phase gap2-fixture", "phase gap2 3600", "start_mgr \"$NEW\""):
+            self.assertIn(needed, branch)
+        self.assertRegex(branch, r"require gap2-provision; then phase gap2-fixture")
+        self.assertRegex(branch, r"require gap2-fixture; then phase gap2 3600")
+        wf = (HERE / "c8-gap2-live-once.workflow.yml.txt").read_text()
+        self.assertIn("C8_MODE: gap2-clean", wf)
+        self.assertIn("I approve one focused GAP-2 acceptance on a freshly provisioned disposable Ubuntu 24.04 guest that has never hosted a managed Unbound installation.", wf)
+        self.assertIn("testing/c8-gap2-live-once", wf); self.assertIn(L.EXPECTED["new"]["image"], wf)
+        self.assertIn("agent_port", RUN)
 
     def test_phase_simulation_is_part_of_the_self_tests(self):
         self.assertIn("test_c8_phases_sim", SH)

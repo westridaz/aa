@@ -31,6 +31,7 @@ class World:
     """A manager and a guest in one object; `flaw` names one thing that goes wrong."""
     def __init__(self, flaw=None):
         self.flaw, self.calls, self.n = flaw, [], 0
+        self.flaw_set = set([flaw] if isinstance(flaw, str) else (flaw or ()))
         self.agent_version, self.phase, self.installed = OLDV, "none", False
         self.boot, self.inv_id = "boot1", "inv1"
         self.rewrites = ["c8-live.test=192.0.2.77"]; self.log = ""
@@ -84,6 +85,7 @@ class World:
             if "dnssec-failed" in cmd: return "status: SERVFAIL"
             return DIG_OK
         if "adguard-admin-agent version" in cmd: return NEWV if self.agent_version == NEWV else OLDV
+        if "&& echo present || echo absent" in cmd: return "absent" if "present_unbound" not in self.flaw_set else "present"
         if "is-active" in cmd: return "active"
         if "is-enabled" in cmd: return "enabled"
         if "msg-cache-size" in cmd: return "50331648"
@@ -120,11 +122,11 @@ class Sim(unittest.TestCase):
     def assert_exact(self, name, passed=()):
         rc, out, n = self.run_phase(name, passed)
         self.assertEqual(rc, 0, out)
-        self.assertEqual(n, L.MIN_CHECKS[name], f"{name}: {n} checks run, MIN_CHECKS says {L.MIN_CHECKS[name]}")
+        self.assertEqual(n, L.cfg()[0][name], f"{name}: {n} checks run, the minimum says {L.cfg()[0][name]}")
         self.assertTrue(R.state()["passed"][name])
 
     def pre(self, name):
-        return L.PREREQ.get(name, [])
+        return L.cfg()[2].get(name, [])
 
     def test_verify_images(self):
         self.patch()
@@ -300,6 +302,59 @@ class Sim(unittest.TestCase):
         with mock.patch.object(R, "api", lambda: api), mock.patch.object(R, "hx", h.hx), mock.patch.object(R, "asnap", h.asnap), mock.patch.object(R, "dns_ok", lambda *a, **k: True):
             rc, _, _ = self.run_phase("gap2", self.pre("gap2"))
         self.assertEqual(rc, 1); self.assertFalse([c for c in api.calls if c[1].endswith("/adopt/apply")])
+
+    # ---- the focused GAP-2 profile (C8_MODE=gap2-clean): a fresh guest, the candidate image alone
+    def clean(self, w=None):
+        w = w or self.w
+        w.agent_version = NEWV
+        p = mock.patch.dict(os.environ, {"C8_MODE": "gap2-clean"}); p.start(); self.addCleanup(p.stop)
+        return w
+
+    def test_clean_profile_phases_through_the_real_wrapper(self):
+        self.clean(); self.patch()
+        for k in ("new",):
+            e = L.EXPECTED[k]
+            (self.d / f"inspect-{k}.json").write_text(json.dumps([{"RepoDigests": [e["image"]]}]))
+            (self.d / f"manifest-{k}.json").write_text(json.dumps({"version": e["agent_version"], "commit": e["agent_commit"], "files": {"linux/amd64": {"sha256": "b" * 64}}}))
+        self.assert_exact("verify-images")                         # the candidate only: the earlier image is not needed (and not required to be present)
+        self.assert_exact("gap2-seed", self.pre("gap2-seed"))
+        self.assert_exact("gap2-provision", self.pre("gap2-provision"))
+        self.assertEqual(R.state()["server_id"], 1)
+
+    def test_clean_profile_does_not_repeat_gap1_or_gap3(self):
+        self.assertEqual(L.MANDATORY_G2, ["verify-images", "gap2-seed", "gap2-provision", "gap2-fixture", "gap2"])
+        with mock.patch.dict(os.environ, {"C8_MODE": "gap2-clean"}):
+            self.assertTrue(L.judge_run({p: True for p in L.MANDATORY_G2})[0])                   # nothing else is required
+            self.assertFalse(L.judge_run({p: True for p in L.MANDATORY_G2 if p != "gap2"})[0])
+            self.assertEqual(L.prereq_missing("gap2-fixture", {"verify-images": True}), ["gap2-provision"])
+            self.assertEqual(L.prereq_missing("gap2", {}), ["gap2-fixture"])
+        self.assertFalse(L.judge_run({p: True for p in L.MANDATORY_G2})[0])                      # the combined profile still demands all 13
+
+    def test_a_guest_that_hosted_unbound_is_not_a_fresh_guest(self):
+        w = self.clean(World("present_unbound")); self.patch(w)
+        rc, out, _ = self.run_phase("gap2-provision", self.pre("gap2-provision"))
+        self.assertEqual(rc, 1); self.assertIn("never installed here", out)
+        self.setUp(); w = self.clean(); self.patch(w, inventory=lambda: {"unbound": "1.19"})
+        rc, out, _ = self.run_phase("gap2-provision", self.pre("gap2-provision"))
+        self.assertEqual(rc, 1); self.assertIn("no Unbound package is installed on the fresh guest", out)
+
+    def test_a_failed_adoption_records_the_http_error_and_blocks_the_lifecycle_and_release_checks(self):
+        h = F.Host(); api = F.FakeApi(h)
+        orig = api.post
+
+        def post(p, body=None, **k):
+            if p.endswith("/adopt/apply"):
+                api.calls.append(("POST", p, body)); return 409, {"detail": "adoption refused by the agent: example failure detail"}
+            return orig(p, body, **k)
+        api.post = post
+        w = self.clean(); self.patch(w); self.seeded(); R.save(gap2_before=dict(F.SNAP))
+        with mock.patch.object(R, "api", lambda: api), mock.patch.object(R, "hx", h.hx), mock.patch.object(R, "asnap", h.asnap), mock.patch.object(R, "dns_ok", lambda *a, **k: True), \
+                mock.patch.object(R, "server_db_state", lambda: ("discovered_unmanaged", 0)):
+            rc, out, _ = self.run_phase("gap2", self.pre("gap2"))
+        self.assertEqual(rc, 1)
+        self.assertIn("EVIDENCE adoption_apply_http", out); self.assertIn("example failure detail", out); self.assertIn('"status": 409', out)
+        self.assertIn("EVIDENCE adoption_view", out); self.assertIn("EVIDENCE unbound_journal", out); self.assertIn("EVIDENCE agent_journal_unbound_and_adoption", out)
+        self.assertFalse([c for c in api.calls if "/lifecycle/" in c[1] or c[1].endswith("/adopt/release")], "no refusal check and no release after a failed adoption")
 
     def test_every_mandatory_phase_is_simulated_here(self):
         src = Path(__file__).read_text()

@@ -238,15 +238,29 @@ def judge_image_ref(inspect_json, pinned: str) -> tuple[bool, str]:
 # wrapper and asserts equality, so a floor that could never be met (a phase that can never pass) or one that hides a check that stopped running cannot be committed.
 MIN_CHECKS = {"verify-images": 4, "gap3-seed": 1, "wait-provisioned": 9, "gap3-backup": 3, "gap3-verify": 6, "gap3-live": 19,
               "chain-install": 16, "chain-config-and-stability": 7, "mark-reboot": 2, "chain-after-reboot": 10, "chain-uninstall": 24,
-              "gap2-fixture": 4, "gap2": 22}
+              "gap2-fixture": 4, "gap2": 23}
 MANDATORY = list(MIN_CHECKS)
 PREREQ = {"gap3-seed": ["verify-images"], "wait-provisioned": ["gap3-seed"], "gap3-backup": ["wait-provisioned"], "gap3-verify": ["gap3-backup"],
           "gap3-live": ["gap3-verify"], "chain-install": ["gap3-live"], "chain-config-and-stability": ["chain-install"], "mark-reboot": ["chain-config-and-stability"],
           "chain-after-reboot": ["mark-reboot"], "chain-uninstall": ["chain-after-reboot"], "gap2-fixture": ["chain-uninstall"], "gap2": ["gap2-fixture"]}
 
 
+# ---- the focused GAP-2 acceptance on a FRESH guest (C8_MODE=gap2-clean): GAP-1 and GAP-3 are NOT repeated (their evidence is run 50682861431)
+MIN_CHECKS_G2 = {"verify-images": 2, "gap2-seed": 2, "gap2-provision": 11, "gap2-fixture": 4, "gap2": 23}
+MANDATORY_G2 = list(MIN_CHECKS_G2)
+PREREQ_G2 = {"gap2-seed": ["verify-images"], "gap2-provision": ["gap2-seed"], "gap2-fixture": ["gap2-provision"], "gap2": ["gap2-fixture"]}
+
+
+def cfg():
+    """(check minimums, mandatory phases, prerequisites) of the profile selected by C8_MODE (default: the combined run)."""
+    import os
+    if os.environ.get("C8_MODE") == "gap2-clean":
+        return MIN_CHECKS_G2, MANDATORY_G2, PREREQ_G2
+    return MIN_CHECKS, MANDATORY, PREREQ
+
+
 def judge_phase(name: str, results: list[tuple[bool, str]]) -> tuple[bool, str]:
-    need = MIN_CHECKS.get(name)
+    need = cfg()[0].get(name)
     if need is None:
         return False, f"{name} is not a known phase"
     fails = [m for ok, m in results if not ok]
@@ -258,13 +272,14 @@ def judge_phase(name: str, results: list[tuple[bool, str]]) -> tuple[bool, str]:
 
 
 def prereq_missing(name: str, passed: dict) -> list[str]:
-    return [p for p in PREREQ.get(name, []) if not (passed or {}).get(p)]
+    return [p for p in cfg()[2].get(name, []) if not (passed or {}).get(p)]
 
 
 def judge_run(passed: dict) -> tuple[bool, str]:
     """The overall verdict: every mandatory phase passed. A phase that never ran is missing, and missing is a failure."""
-    missing = [p for p in MANDATORY if not (passed or {}).get(p)]
-    return (not missing), ("every mandatory phase passed: " + ", ".join(MANDATORY) if not missing else f"mandatory phases not passed or not run: {missing}")
+    mandatory = cfg()[1]
+    missing = [p for p in mandatory if not (passed or {}).get(p)]
+    return (not missing), ("every mandatory phase passed: " + ", ".join(mandatory) if not missing else f"mandatory phases not passed or not run: {missing}")
 
 
 # ------------------------------------------------------------------------------------------------------------------------------- secrets

@@ -106,3 +106,15 @@ Passed in this single run: `verify-images` 4/4, `gap3-seed` 1/1, `wait-provision
 - Findings of the local validation (fixed): the WAL-mode backup defect; JSON key sorting that changed the fingerprint column order; a wrong helper signature in the uninstall phase; a sleep-patched wait loop.
 - `bash -n c8-image.sh`, `py_compile`, ruff `E4,E9,F` clean, the workflow template parses as YAML.
 **Not validated locally and therefore first exercised live:** Docker pull/run of the images, the QEMU guest and its reboot, the real provisioning of AdGuard Home on the guest, and every guest-side command in `chain-*`, `gap3-live`, `gap2-*`.
+
+## 0j. Focused GAP-2 acceptance on a fresh guest (approved Sun 2026-12-20 22:57)
+
+Scope: ONLY GAP-2, on a freshly provisioned disposable Ubuntu 24.04 guest that has never hosted a managed Unbound installation. GAP-1 and GAP-3 are not repeated; their evidence is run 50682861431 (12 of 13 combined phases passed there). Same pinned candidate image (`ghcr.io/westridaz/aa@sha256:02bcc4f5…8457`), same stamped agent `0.6.0-rc1-dev.b3858d757802`. No product change.
+
+Harness (`C8_MODE=gap2-clean`, default remains the combined profile): phases `verify-images` (candidate only, 2 checks), `gap2-seed` (2), `gap2-provision` (11, includes fresh-host proofs: no Unbound package, no /etc/unbound or unit, no agent install record, no Unbound in apt history, lifecycle `not_managed`), `gap2-fixture` (4), `gap2` (23), then `finalize` with those five as the only mandatory phases. The candidate manager starts on an empty database with `AGENT_AUTO_UPDATE=false` and normal background reconciliation.
+
+Change to `gap2`: successful fragment adoption (HTTP 200, state `adopted_fragment`, host unchanged, effective cache 67108864, DB `adopted_fragment`/not managed) is now a prerequisite gate; the lifecycle refusal checks and the release are not run after a failed adoption. On failure the log records the actual HTTP status and error body, the manager's adoption view, the Unbound and agent journals, the conf.d listing, the fragment and the checkconf state.
+
+Retained, unresolved product finding (not classified as a harness defect): in run 50682861431 fragment adoption failed (HTTP 409) on the same guest after a managed Unbound had been installed and uninstalled. Cause not established.
+
+Local validation: 89 stdlib tests, 10 real-backend tests, ruff, `bash -n`, workflow YAML parse. Approval sentence and marker are guarded by `c8-gap2-live-once.workflow.yml.txt` (branch `testing/c8-gap2-live-once`).

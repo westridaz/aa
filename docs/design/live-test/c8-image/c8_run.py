@@ -181,7 +181,7 @@ def server_db_state():
 
 # ------------------------------------------------------------------------------------------------------------------------------ images
 def verify_images():
-    for key in ("old", "new"):
+    for key in (("new",) if os.environ.get("C8_MODE") == "gap2-clean" else ("old", "new")):
         exp = L.EXPECTED[key]
         try:
             insp = json.loads((D / f"inspect-{key}.json").read_text())
@@ -193,6 +193,39 @@ def verify_images():
             man = None
         judged(L.judge_image_ref(insp, exp["image"]) if insp else (False, f"{key}: docker image inspect output is missing"))
         judged(L.judge_agent_identity(man, exp, f"{key} image"))
+
+
+# ------------------------------------------------------------------------------------------------------------------------------ the focused GAP-2 run on a fresh guest
+def gap2_seed():
+    """Candidate manager, empty database: one zone and the provisioning token for the fresh guest (the token is kept in state.json only, never printed)."""
+    a = api()
+    code, z = a.post("/api/zones", {"name": "C8 GAP-2 Zone", "slug": "c8-gap2"})
+    prereq(code in (200, 201), f"a zone for the provisioned server was created ({code})")
+    code, tok = a.post("/api/provision/tokens", {"name": SERVER, "roles": ["adguard"], "method": "bare_metal", "connect_address": "127.0.0.1", "agent_port": L.AGENT_PORT,
+                                                 "admin_password": AGH_PW, "zone_id": z["id"]})
+    save(token=(tok or {}).get("token"), command=(tok or {}).get("command"))
+    ok(code == 200 and (tok or {}).get("command") and (tok or {}).get("agent_port") == L.AGENT_PORT, f"provisioning token created by the candidate manager, agent port {(tok or {}).get('agent_port')} == {L.AGENT_PORT} ({code})")
+
+
+def gap2_provision():
+    """The fresh guest enrols with the candidate manager and gets AdGuard Home; it must never have hosted a managed Unbound (state is proven, not assumed)."""
+    a = api()
+    ag = wait(lambda: next((x for x in (a.get("/api/agents")[1] or []) if x.get("name") == SERVER), None), 900, 10)
+    prereq(ag, "the fresh guest's agent enrolled with the candidate manager")
+    ok(ag.get("port") == L.AGENT_PORT, f"the enrolled agent's port is the token's port {L.AGENT_PORT}: {ag.get('port')}")
+    ok(any(f":{L.AGENT_PORT} " in l for l in hx("ss -H -lnt").splitlines()), f"the guest agent really listens on {L.AGENT_PORT}")
+    ok(ag.get("version") == L.EXPECTED["new"]["agent_version"], f"the guest runs the candidate image's stamped agent: {ag.get('version')} (expected {L.EXPECTED['new']['agent_version']})")
+    srv = wait(lambda: next((s for s in (a.get("/api/servers")[1] or []) if s.get("name") == SERVER and s.get("status") in ("online", "in_sync")), None), 1500, 15)
+    prereq(srv, "AdGuard Home was installed by the agent and the manager sees the server online")
+    save(server_id=srv["id"], agent_id=ag["id"])
+    ok(dns_ok(), "the provisioned AdGuard Home answers real DNS on port 53")
+    ok(not [n for n in inventory() if h7.is_family(n)], "no Unbound package is installed on the fresh guest")
+    ok(hx("test -e /etc/unbound -o -e /lib/systemd/system/unbound.service -o -e /usr/lib/systemd/system/unbound.service && echo present || echo absent", check=False) == "absent", "no /etc/unbound and no unbound.service unit exist: Unbound was never installed here")
+    rec = h7.install_record_path()
+    ok(hx(f"test -e {shlex.quote(rec)} -o -e {shlex.quote(os.path.dirname(rec))} && echo present || echo absent", check=False) == "absent", "the agent holds no Unbound installation record or state directory")
+    ok(hx("grep -ci unbound /var/log/apt/history.log 2>/dev/null || true", check=False).strip() in ("0", ""), "no apt transaction in the guest's history ever named Unbound")
+    life = a.get(f"/api/servers/{srv['id']}/unbound/lifecycle")[1] or {}
+    ok(life.get("available") is False and life.get("refusal") == "not_managed", f"the manager has never managed an Unbound on this server (lifecycle unavailable, {life.get('refusal')!r})")
 
 
 # ------------------------------------------------------------------------------------------------------------------------------ GAP-3
@@ -464,6 +497,17 @@ def apost(a, path, body=None):
     return a.post(f"/api/servers/{state()['server_id']}/unbound/adopt/{path}", body or {}, timeout=APPLY_TIMEOUT_S)
 
 
+def adoption_diagnostics(a, base, code, body):
+    """Everything needed to understand a failed adoption: the actual HTTP status and error body, the manager's adoption view, and the guest's service logs."""
+    out("EVIDENCE adoption_apply_http: " + json.dumps({"status": code, "body": body}, default=str)[:3000])
+    out("EVIDENCE adoption_view: " + json.dumps(a.get(f"{base}/adopt")[1], default=str, sort_keys=True)[:3000])
+    for label, cmd in (("unbound_journal", "journalctl -u unbound --no-pager -n 60"),
+                       ("agent_journal_unbound_and_adoption", "journalctl -u adguard-admin-agent --no-pager | grep -iE 'adopt|unbound' | tail -n 60"),
+                       ("unbound_conf_dir", "ls -la --time-style=full-iso /etc/unbound/unbound.conf.d/"), ("fragment", f"cat {FRAG} 2>&1 | head -40"),
+                       ("unbound_state", "systemctl is-active unbound; unbound-checkconf 2>&1 | tail -n 3")):
+        out(f"EVIDENCE {label}:\n" + hx(cmd, check=False)[:4000])
+
+
 def gap2():
     a = api(); st = state(); sid = st["server_id"]; base = f"/api/servers/{sid}/unbound"; before = st["gap2_before"]
     frag_present = lambda: hx(f"test -e {FRAG} && echo yes || true")  # noqa: E731
@@ -482,11 +526,15 @@ def gap2():
     pre.append(ok(asnap() == before and not frag_present(), "the preview wrote nothing"))
     prereq(all(pre), "discovery, the conflict refusal, the exact fragment preview and an untouched host: only then is the adoption applied")
     r, body = apost(a, "apply", {"preview_hash": pv.get("preview_hash", "")})
-    ok(r == 200 and (body or {}).get("state") == "adopted_fragment" and not ((body or {}).get("result") or {}).get("problems"), f"fragment adoption (real reload): {r} {(body or {}).get('state')}")
+    adopted_ok = [ok(r == 200 and (body or {}).get("state") == "adopted_fragment" and not ((body or {}).get("result") or {}).get("problems"),
+                     f"fragment adoption (real reload): http {r} state {(body or {}).get('state')!r}")]
     after = asnap(); adopted = {**after}
-    ok(after == before, f"adoption did not change PID, start time, operator files, DoT certificate, listeners or resolver: {[k for k in after if after[k] != before[k]]}")
-    ok(hx("unbound-checkconf -o msg-cache-size /etc/unbound/unbound.conf") == "67108864", "the real daemon's effective msg-cache-size is the approved one")
-    ok(server_db_state() == ("adopted_fragment", 0), f"manager state is adopted_fragment and managed stays false: {server_db_state()}")
+    adopted_ok.append(ok(after == before, f"adoption did not change PID, start time, operator files, DoT certificate, listeners or resolver: {[k for k in after if after[k] != before[k]]}"))
+    adopted_ok.append(ok(hx("unbound-checkconf -o msg-cache-size /etc/unbound/unbound.conf") == "67108864", "the real daemon's effective msg-cache-size is the approved one"))
+    adopted_ok.append(ok(server_db_state() == ("adopted_fragment", 0), f"manager state is adopted_fragment and managed stays false: {server_db_state()}"))
+    if not all(adopted_ok):
+        adoption_diagnostics(a, base, r, body)
+    prereq(all(adopted_ok), "the fragment adoption succeeded: only then are the lifecycle refusals and the release checked")
     # C7: every lifecycle request is REFUSED and the host is unchanged
     life = a.get(f"{base}/lifecycle")[1] or {}
     ok(life.get("available") is False and life.get("refusal") == "not_managed", f"lifecycle view: unavailable, refusal {life.get('refusal')!r}")
@@ -505,7 +553,7 @@ def gap2():
     ok(hx("systemctl is-active unbound", check=False) == "active" and dns_ok(5335), "the operator's Unbound is still running and answering on 5335")
 
 
-PHASES = {f.__name__.replace("_", "-"): f for f in (verify_images, gap3_seed, wait_provisioned, gap3_backup, gap3_verify, gap3_live, chain_install, chain_config_and_stability,
+PHASES = {f.__name__.replace("_", "-"): f for f in (verify_images, gap2_seed, gap2_provision, gap3_seed, wait_provisioned, gap3_backup, gap3_verify, gap3_live, chain_install, chain_config_and_stability,
                                                    mark_reboot, chain_after_reboot, chain_uninstall, gap2_fixture, gap2)}
 
 
@@ -524,7 +572,7 @@ def main(argv=None):
         for line in sys.stdin:
             sys.stdout.write(L.redact(line, secrets()))
         return 0
-    if name not in PHASES or name not in L.MIN_CHECKS:
+    if name not in PHASES or name not in L.cfg()[0]:
         out("phases: " + " ".join(PHASES) + " finalize redact"); return 2
     D.mkdir(parents=True, exist_ok=True)
     RESULTS.clear()

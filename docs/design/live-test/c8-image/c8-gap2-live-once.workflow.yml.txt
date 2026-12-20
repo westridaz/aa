@@ -1,0 +1,71 @@
+# C8 focused GAP-2 acceptance on a FRESH guest, ONE-TIME execution workflow. PREPARED, NOT RUN. It exists only on the temporary branch testing/c8-gap2-live-once.
+# Trigger: a push to that branch and nothing else. It runs only when ALL hold (guard job): the head commit message has, on lines of their own, the exact approval
+# sentence and one "C8-GAP2-LIVE-ONCE-MARKER: <32 hex>" line; the head's single parent is the approved source commit below and the head changes only this workflow file;
+# no other run of this workflow carried the same marker; this is attempt 1. The pinned images are by DIGEST. The run issues no grant, uses no certificate, no
+# production key, no firewall rule, no TEST or production host; the guest is a QEMU VM that exists for this job only.
+name: R6.3 C8 focused GAP-2 acceptance on a fresh guest, one-time (candidate image only, disposable Ubuntu 24.04 guest)
+
+on:
+  push:
+    branches: [testing/c8-gap2-live-once]
+
+permissions:
+  contents: read
+  actions: read
+  packages: read
+
+concurrency:
+  group: c8-gap2-live-once
+  cancel-in-progress: false
+
+env:
+  APPROVED_SOURCE: APPROVED_SOURCE_SHA_TO_BE_FILLED_AT_APPROVAL
+  OLD_IMAGE: ghcr.io/westridaz/aa@sha256:beee9a1bce9eca56765fb4523c9f9a6fb61fee0894cf5c844ac4a6a2682eb24f
+  NEW_IMAGE: ghcr.io/westridaz/aa@sha256:02bcc4f5e57ac620e466c2d2c087d8dcc2cb9aef9c92d27e30b2a18595788457
+  GUEST_IMAGE_URL: https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      - name: approval sentence, one-time marker, source pin, single attempt
+        env:
+          MSG: ${{ github.event.head_commit.message }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          ATTEMPT: ${{ github.run_attempt }}
+          REF: ${{ github.ref }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          refuse() { echo "REFUSED, nothing was run: $*"; exit 1; }
+          [ "$EVENT" = push ] && [ "$REF" = refs/heads/testing/c8-gap2-live-once ] || refuse "wrong event or ref ($EVENT $REF)"
+          [ "$ATTEMPT" = 1 ] || refuse "run attempt $ATTEMPT: a re-run needs a new commit with a new marker and renewed approval"
+          printf '%s\n' "$MSG" | grep -qxF 'I approve one focused GAP-2 acceptance on a freshly provisioned disposable Ubuntu 24.04 guest that has never hosted a managed Unbound installation.' || refuse "approval sentence missing from the head commit message"
+          [ "$(printf '%s\n' "$MSG" | grep -cE '^C8-GAP2-LIVE-ONCE-MARKER: [0-9a-f]{32}$')" = 1 ] || refuse "exactly one marker line is required"
+          marker="$(printf '%s\n' "$MSG" | grep -E '^C8-GAP2-LIVE-ONCE-MARKER: [0-9a-f]{32}$' | sed 's/^C8-GAP2-LIVE-ONCE-MARKER: //')"
+          c="$(gh api "repos/$REPO/commits/$GITHUB_SHA")"
+          [ "$(jq '.parents|length' <<<"$c")" = 1 ] || refuse "head must have exactly one parent"
+          [ "$(jq -r '.parents[0].sha' <<<"$c")" = "$APPROVED_SOURCE" ] || refuse "head's parent is not the approved source $APPROVED_SOURCE"
+          [ "$(jq -r '[.files[].filename]|join(",")' <<<"$c")" = ".github/workflows/c8-gap2-live.yml" ] || refuse "the head may change only the workflow file"
+          prior="$(gh api --paginate "repos/$REPO/actions/runs?branch=testing/c8-gap2-live-once&event=push&per_page=100" \
+                   --jq ".workflow_runs[]|select(.id != $RUN_ID and (.path|contains(\"c8-gap2-live.yml\")) and (.head_commit.message|contains(\"$marker\")))|.id" | wc -l)"
+          [ "$prior" = 0 ] || refuse "marker $marker was already used by $prior other run(s)"
+          echo "approved: marker $marker, source $APPROVED_SOURCE, head $GITHUB_SHA, attempt 1, no earlier run with this marker"
+
+  live:
+    name: "C8 GAP-2 clean-guest acceptance (ubuntu-24.04 runner, pinned images, Ubuntu 24.04 QEMU guest)"
+    needs: guard
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: APPROVED_SOURCE_SHA_TO_BE_FILLED_AT_APPROVAL }
+      - run: '[ "$(git rev-parse HEAD)" = "$APPROVED_SOURCE" ] || { echo "checkout is not the approved source"; exit 1; }'
+      - name: the focused GAP-2 acceptance (every value is printed into this job's log)
+        timeout-minutes: 150
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          C8_MODE: gap2-clean
+        run: bash docs/design/live-test/c8-image/c8-image.sh "$OLD_IMAGE" "$NEW_IMAGE" "$GUEST_IMAGE_URL"

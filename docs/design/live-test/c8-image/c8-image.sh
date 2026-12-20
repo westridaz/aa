@@ -4,6 +4,8 @@
 # Usage (repository root, runner user with sudo): c8-image.sh <old-image@sha256:...> <new-image@sha256:...> <ubuntu-24.04-cloud-image-url>
 set -uo pipefail
 OLD=$1; NEW=$2; URL=$3
+MODE=${C8_MODE:-combined}; export C8_MODE=$MODE          # combined (default) or gap2-clean: ONLY GAP-2, on a freshly provisioned guest, with the candidate image alone
+[ "$MODE" = combined ] || [ "$MODE" = gap2-clean ] || { echo "REFUSED: unknown C8_MODE $MODE"; exit 2; }
 repo=$PWD; T=${RUNNER_TEMP:-/tmp}; W=$T/c8; mkdir -p "$W/data" "$W/vm"
 live=$repo/docs/design/live-test/c8-image
 export C8_DIR=$W C8_DATA=$W/data C8_API=http://127.0.0.1:8000 C8_OLD_IMAGE=$OLD C8_NEW_IMAGE=$NEW
@@ -20,7 +22,7 @@ echo "== harness self-tests (stdlib only; they must pass before anything runs)"
 
 echo "== images (pinned by digest; identities are judged by the verify-images phase, not just printed)"
 echo "$GITHUB_TOKEN" | docker login ghcr.io -u "${GITHUB_ACTOR:-runner}" --password-stdin >/dev/null 2>&1 || echo "(no registry login; pulling anonymously; a failed pull below is blocking)"
-for k in old new; do
+for k in $([ "$MODE" = gap2-clean ] && echo new || echo old new); do
   [ "$k" = old ] && img=$OLD || img=$NEW
   docker pull -q "$img" >/dev/null || die "cannot pull $img"
   docker image inspect "$img" > "$W/inspect-$k.json" || die "cannot inspect $img"
@@ -102,6 +104,21 @@ ssh_ 'command -v dig && command -v curl && command -v openssl && command -v syst
 
 # ----------------------------------------------------------------------------------------------------------------- the images are what we think they are, before anything is mutated
 phase verify-images 120
+if [ "$MODE" = gap2-clean ]; then
+# ----------------------------------------------------------------------------------------------------------------- the focused GAP-2 run: a fresh guest that never hosted a managed Unbound, the candidate manager and its stamped agent only
+  if require verify-images && start_mgr "$NEW"; then
+    phase gap2-seed 300
+    if require gap2-seed; then
+      tok=$(python3 -c "import json;print(json.load(open('$W/state.json'))['token'])"); echo "::add-mask::$tok"
+      echo "== enrol the fresh guest with the candidate manager's own one-line install command (the command and its token are not printed)"
+      python3 -c "import json;print(json.load(open('$W/state.json'))['command'])" | ssh_ 'bash -s' > "$W/enrol.log" 2>&1; enrol_rc=$?
+      red < "$W/enrol.log" | tail -n 15; rm -f "$W/enrol.log"
+      if [ "$enrol_rc" = 0 ]; then phase gap2-provision 3000; else echo "FAIL: the enrolment command failed on the guest (exit $enrol_rc): nothing further is run"; rc=1; fi
+    fi
+  fi
+  if require gap2-provision; then phase gap2-fixture 1200; fi
+  if require gap2-fixture; then phase gap2 3600; fi
+else
 # ----------------------------------------------------------------------------------------------------------------- GAP-3 part 1: the EARLIER release, synthetic data, real provisioning
 if require verify-images && start_mgr "$OLD"; then
   phase gap3-seed 300
@@ -138,6 +155,7 @@ fi
 # ----------------------------------------------------------------------------------------------------------------- GAP-2: separately prepared operator-owned Unbound
 if require chain-uninstall; then phase gap2-fixture 1200; fi
 if require gap2-fixture; then phase gap2 3600; fi
+fi
 
 # ----------------------------------------------------------------------------------------------------------------- evidence (no key material exists on this VM)
 echo "=================== evidence (the enrolment token is redacted)"
