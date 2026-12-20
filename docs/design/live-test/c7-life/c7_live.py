@@ -166,6 +166,36 @@ def policy_hashes():
     return out
 
 
+def updated_names():
+    """The packages the harness repackages and the product updates: the ones that have originals. `dns-root-data` belongs to the family (it is checked to stay
+    clean and unchanged) but has no variant and is never part of an update plan."""
+    return sorted(baseline()["updated"])
+
+
+def agh_url():
+    with Session(engine) as s:
+        return s.get(Server, sid()).url
+
+
+def set_agh_url(url):
+    """The fixture for 'AdGuard Home cannot be read': the manager is pointed at a closed port. AdGuard Home itself is never stopped (it is a transient systemd-run
+    unit that cannot be started again), so the evidence is unreadable for the manager only and the fixture is undone by writing the address back."""
+    with Session(engine) as s:
+        sv = s.get(Server, sid())
+        sv.url = url
+        s.add(sv)
+        s.commit()
+
+
+def need_agh():
+    try:
+        reachable = agh("GET", "/control/dns_info")[0] == 200
+    except Exception as exc:  # noqa: BLE001 - a refused connection is the finding, not a crash
+        reachable = False
+        E("agh_unreachable", f"{type(exc).__name__}: {exc}")
+    prereq(reachable, "AdGuard Home must be running and readable (an earlier fixture left it unreadable)")
+
+
 def unbound_active():
     rc, o, _ = sh("systemctl is-active unbound")
     return rc == 0 and o == "active"
@@ -271,7 +301,7 @@ def prepare():
     (C7).mkdir(parents=True, exist_ok=True)
     # What the package manager logged BEFORE this point (the product's own installation of Unbound, this harness's setup) is not judged by the last step.
     offset = int(hx("wc -c < /var/log/apt/history.log"))
-    (C7 / "baseline.json").write_text(json.dumps({"policy": policy_hashes(), "family": fam, "inventory": inventory(), "history_offset": offset}, indent=1))
+    (C7 / "baseline.json").write_text(json.dumps({"policy": policy_hashes(), "family": fam, "updated": names, "inventory": inventory(), "history_offset": offset}, indent=1))
     E("baseline_policy_files", policy_hashes())
     if R.failures:
         raise SystemExit("prepare failed: " + "; ".join(R.failures))
@@ -309,7 +339,7 @@ def step2_update_and_inventory():
     plan = {p["name"]: (p["from"], p["to"]) for p in pv["packages"]}
     E("preview_plan", plan)
     ok(all(p["rollback"]["available"] for p in pv["packages"]), "every package states that its previous version is still offered")
-    ok(set(plan) == set(baseline()["family"]), "the plan names exactly the Unbound family packages and nothing else")
+    ok(set(plan) == set(updated_names()), f"the plan names exactly the updated Unbound packages {updated_names()} and nothing else (dns-root-data is in the family but has no variant)")
     c, rec = run_op("update")
     E("update_operation", {k: (rec or {}).get(k) for k in ("outcome", "detail", "phase")})
     prereq(outcome_of(rec) != "", "the update must end with an outcome the agent reported")
@@ -376,7 +406,7 @@ def step5_unexpected_installation_refused():
     set_repo("3")
     refresh_index()
     v3 = h.tagged(baseline()["family"]["unbound"], "3")
-    specs = " ".join(f"{n}={v3}" for n in sorted(baseline()["family"]))
+    specs = " ".join(f"{n}={v3}" for n in updated_names())
     rc, out, _ = sh(f"apt-get -s install {specs}")
     prereq(rc == 0 and "c7-extra-package" in h.simulation_installs(out), "real apt must be able to install the extra package (an unsatisfiable dependency would prove nothing): " + out[-200:])
     before = inventory()
@@ -412,23 +442,26 @@ def step7_adguard_evidence():
     ok(j["withdrawn"] is True and bool((j.get("withdrawal") or {}).get("confirmed")), "withdraw: requested and confirmed by the agent")
     E("withdrawal", j.get("withdrawal"))
     healthy("after_withdraw", baseline()["family"])
+    good_url = agh_url()
     try:
         for label, ups in (("manual_plain", ["127.0.0.1:5335"]), ("manual_dot", ["tls://127.0.0.1:8535"]), ("scoped", ["[/lan/]127.0.0.1:5335", "9.9.9.9"])):
             prereq(agh_set(ups), f"fixture: AdGuard Home's own upstreams must be set to {label}")
             pv = preview("uninstall")
             ok(pv["allowed"] is False and any("this Unbound" in r for r in pv["manager_refusals"]), f"uninstall is refused when AdGuard Home actually uses it ({label})")
             E(f"adguard_refusal_{label}", pv["manager_refusals"])
-        sh("systemctl stop c5-agh")                                                 # fixture: AdGuard Home cannot be read
+        set_agh_url("http://127.0.0.1:3999")                                        # fixture: the manager cannot read AdGuard Home
         pv = preview("uninstall")
         ok(pv["allowed"] is False and any("could not be read" in r for r in pv["manager_refusals"]), "when AdGuard Home cannot be read the evidence is unavailable and the action is refused")
     finally:
-        sh("systemctl start c5-agh")
+        set_agh_url(good_url)
         h.poll(lambda: agh("GET", "/control/dns_info")[0] == 200, 60, 2.0)
+        ok(agh_url() == good_url and agh("GET", "/control/dns_info")[0] == 200, "fixture undone: the manager's AdGuard Home address is restored and AdGuard Home answers")
         ok(agh_set(OPERATOR), "fixture: AdGuard Home runs again with the operator's upstream list")
 
 
 def step8_remove_config_refusals():
     need_fixture()
+    need_agh()
     hx("printf 'server:\\n    interface: 0.0.0.0\\n' > /etc/unbound/unbound.conf.d/zz-c7-external.conf")        # fixture
     try:
         pv = preview("remove_config")
@@ -468,6 +501,7 @@ def step9_interrupted_update():
 
 def step10_uninstall():
     need_fixture()
+    need_agh()
     prereq(agh_set(OPERATOR), "AdGuard Home must have the operator's list")
     before = inventory()
     pv = preview("uninstall")

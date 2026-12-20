@@ -15,7 +15,8 @@ os.environ["RECON_DIR"] = str(TMP / "recon")
 sys.argv = ["c7_live.py", "selftest"]
 L = importlib.import_module("c7_live")
 
-BASE = {"unbound": "1.0", "unbound-anchor": "1.0", "libunbound8": "1.0"}
+BASE = {"unbound": "1.0", "unbound-anchor": "1.0", "libunbound8": "1.0", "dns-root-data": "2024071801~ubuntu0.24.04.1"}   # as on the runner: dns-root-data is in the family but has no variant
+UPDATED = ["libunbound8", "unbound", "unbound-anchor"]
 
 
 class World:
@@ -28,7 +29,8 @@ class World:
         self.holds = set()
         self.withdrawn = False
         self.ended = False
-        self.agh_ok = True
+        self.agh_dead = False
+        self.url = "http://127.0.0.1:3000"
         self.agh_up = ["9.9.9.9", "[/corp.lan/]10.0.0.53"]
         self.pol = {p: "x" for p in L.OPERATING_SYSTEM_POLICY}
         self.hist = ""
@@ -46,23 +48,25 @@ class World:
                 self.fam = dict(BASE)
             return 0, "", ""
         if "dpkg -i" in c and "c7-built" in c and "/0/" in c:
-            self.fam = {n: v + "+c7.0" for n, v in BASE.items()}
+            self.fam = {n: (v + "+c7.0" if n in UPDATED else v) for n, v in BASE.items()}
             return 0, "", ""
         if c.startswith("cd $(mktemp -d) && apt-get download"):
             return (0, "", "") if self.f.get("previous_downloadable") else (100, "", "E: Can't find a source to download version")
         if c.startswith("apt-get -s install"):
+            bad = [sp for sp in c.split()[3:] if "=" in sp and sp.split("=")[0] not in UPDATED]
+            if bad:        # real apt: a version that does not exist
+                return 100, "", f"E: Version '{bad[0].split('=')[1]}' for '{bad[0].split('=')[0]}' was not found"
             return (0, "Inst unbound [1] (2 x [amd64])\n" + ("" if self.f.get("extra_not_installable") else "Inst c7-extra-package (1.0 x [all])\n"), "") if "+c7.3" in c else (0, "", "")
         if c.startswith("ls "):
             return 0, "Packages\n" + ("unbound_1.0+c7.0_amd64.deb" if self.f.get("local_in_repo") else ""), ""
         if "zz-c7-external" in c:
             self.fragment = "printf" in c
             return 0, "", ""
-        if c == "systemctl stop c5-agh":
-            self.agh_ok = False
+        if c == "systemctl stop c5-agh":      # a transient systemd-run --collect unit: once stopped it is gone and cannot be started again
+            self.agh_dead = True
             return 0, "", ""
         if c == "systemctl start c5-agh":
-            self.agh_ok = True
-            return 0, "", ""
+            return 5, "", "Failed to start c5-agh.service: Unit c5-agh.service not found."
         if "dpkg --audit" in c:
             return 0, "", ""
         if c.startswith("systemctl is-active"):
@@ -115,7 +119,7 @@ class World:
 
     # ------------------------------------------------------------------ manager
     def preview_resp(self, kind):
-        pk = [{"name": n, "from": v, "to": (v + f"+c7.{self.repo[0].split(chr(44))[0]}" if self.repo[0] else v), "rollback": {"available": self.rollback_avail()}} for n, v in sorted(self.fam.items())]
+        pk = [{"name": n, "from": v, "to": (v + f"+c7.{self.repo[0].split(chr(44))[0]}" if self.repo[0] else v), "rollback": {"available": self.rollback_avail()}} for n, v in sorted(self.fam.items()) if n in UPDATED]
         refusals, mref = [], []
         if kind == "update":
             if self.repo[0] == "3" and not self.f.get("extra_not_refused"):
@@ -123,17 +127,19 @@ class World:
             if "unbound" in self.holds:
                 refusals.append("unbound is on hold")
         if kind == "remove_config":
+            if self.agh_dead or self.url != "http://127.0.0.1:3000":
+                mref.append("AdGuard Home could not be read (AdGuardError), so it is not known whether it still uses this Unbound.")
             refusals.append("a non-loopback listener would remain" if self.fragment else "port 53 is held by AdGuard Home")
         if kind == "uninstall":
             if self.agh_up and any("5335" in u or "8535" in u for u in self.agh_up):
                 mref.append("AdGuard Home uses this Unbound")
-            if not self.agh_ok:
+            if self.agh_dead or self.url != "http://127.0.0.1:3000":
                 mref.append("AdGuard Home's upstreams could not be read")
             if not self.withdrawn:
                 refusals.append("withdraw first")
         if kind == "release" and not self.withdrawn:
             refusals.append("still managed")
-        return {"allowed": not refusals and not mref, "refusals": refusals, "manager_refusals": mref, "packages": pk, "hash": "h", "remove": sorted(BASE) if kind == "uninstall" else None,
+        return {"allowed": not refusals and not mref, "refusals": refusals, "manager_refusals": mref, "packages": pk, "hash": "h", "remove": list(UPDATED) if kind == "uninstall" else None,
                 "package_rollback": "x"}
 
     def rollback_avail(self):
@@ -169,7 +175,7 @@ class World:
             t = self.repo[0]
             cmd = "Commandline: apt-get install --only-upgrade --no-remove -y unbound=1\n"
             if t == "1":
-                self.fam = {n: v + "+c7.1" for n, v in BASE.items()}
+                self.fam = {n: (v + "+c7.1" if n in UPDATED else v) for n, v in BASE.items()}
                 rec["outcome"] = "done"
             elif t == "1,2" or t == "2":
                 if self.rollback_avail():
@@ -186,14 +192,14 @@ class World:
         elif kind == "uninstall":
             if self.ended is False:
                 self.hist += "Commandline: apt-get remove --no-remove -y unbound\n"
-                self.fam = {}
+                self.fam = {n: v for n, v in self.fam.items() if n not in UPDATED}
                 self.ended = True
                 rec["outcome"] = None if self.f.get("no_outcome") else "done"
         self.op[self.cur] = rec
 
     def agh_call(self, method, path, body=None):
-        if not self.agh_ok:
-            raise OSError("down")
+        if self.agh_dead:
+            raise OSError("Connection refused")
         if path == "/control/dns_info":
             return 200, {"upstream_dns": list(self.agh_up)}
         return 200, None
@@ -209,11 +215,13 @@ def run_steps(**flaws):
     L.ok, L.E = L.R.ok, L.R.evidence
     L.FIX["ok"] = True
     L.C7 = Path(tempfile.mkdtemp(dir=TMP))
-    (L.C7 / "baseline.json").write_text(json.dumps({"policy": dict(w.pol, holds=""), "family": BASE, "inventory": BASE, "history_offset": 0}))
+    (L.C7 / "baseline.json").write_text(json.dumps({"policy": dict(w.pol, holds=""), "family": BASE, "updated": UPDATED, "inventory": BASE, "history_offset": 0}))
     L.sh, L.hx, L.call, L.agh, L.agh_set, L.dns = w.sh, w.hx, w.call, w.agh_call, w.agh_set, w.dns
     L.inventory, L.family_now = w.inventory, lambda: L.h.family_of(w.inventory())
     L.unbound_active, L.policy_hashes = w.unbound_active, lambda: dict(w.pol, holds="")
     L.sid = lambda: 1
+    L.agh_url = lambda: w.url
+    L.set_agh_url = lambda u: setattr(w, "url", u)
 
     def set_repo(tags, originals=True):
         w.repo = (tags, originals)
@@ -225,6 +233,8 @@ def run_steps(**flaws):
     L.time.sleep = lambda s: None
     try:
         for fn in L.STEPS:
+            if w.f.get("agh_dead_before") and fn.__name__.startswith(w.f["agh_dead_before"]):
+                w.agh_dead = True
             try:
                 fn()
             except L.Skip:
@@ -274,6 +284,26 @@ class Steps(unittest.TestCase):
     def test_an_extra_package_that_is_not_refused_fails(self):
         w, r = run_steps(extra_not_refused=True)
         self.assertTrue(any("extra" in f for f in r.failures), r.failures)
+
+    def test_the_step_list_never_stops_adguard_home_and_leaves_it_reachable(self):
+        src = (HERE / "c7_live.py").read_text()
+        self.assertNotIn("systemctl stop c5-agh", src)
+        w, r = run_steps()
+        self.assertEqual(w.url, "http://127.0.0.1:3000")
+        self.assertFalse(w.agh_dead)
+
+    def test_a_dead_adguard_home_fails_the_steps_that_need_it_instead_of_running_them(self):
+        w, r = run_steps(agh_dead_before="step8")
+        self.assertTrue(any("AdGuard Home must be running and readable" in f for f in r.failures), r.failures)
+        self.assertFalse(any("crashed" in f for f in r.failures), r.failures)      # recorded as a prerequisite failure, not as a crash
+
+    def test_dns_root_data_is_checked_but_never_part_of_the_plan(self):
+        w, r = run_steps()
+        self.assertEqual(r.failures, [])
+        self.assertIn("dns-root-data", w.fam)
+        self.assertEqual(w.fam["dns-root-data"], BASE["dns-root-data"])      # checked: still there, clean, unchanged
+        self.assertNotIn("dns-root-data", UPDATED)
+        self.assertEqual(L.updated_names(), UPDATED)
 
     def test_the_local_repository_holding_the_installed_version_is_caught(self):
         w, r = run_steps(local_in_repo=True)

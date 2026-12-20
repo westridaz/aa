@@ -30,6 +30,16 @@ c=$(check_repo r2 2 - | tail -n 1); l=$(dpkg-deb -f "$(ls "$B"/0/unbound_*.deb |
 ( cd $W/dl && rm -f ./*.deb && apt-get $c download "unbound=$l" > /dev/null 2>&1 ) && fail "the local-only $l must NOT be downloadable from the no-rollback repository"
 echo "no-rollback repository: the installed local-only version $l cannot be downloaded: ok"
 ( cd $W/dl && apt-get $c download "unbound=$(dpkg-deb -f "$(ls "$B"/2/unbound_*.deb | head -1)" Version)" > /dev/null 2>&1 ) || fail "the failing variant must be downloadable"
+if [ -n "${C7_RUN_REAL:-}" ]; then   # disposable machine only: the family installed from the originals and the trust anchor present (the real-host test starts here)
+  dpkg -i --force-confold "$O"/*.deb > /dev/null 2>&1 || fail "installing the originals"; [ -s /var/lib/unbound/root.key ] || unbound-anchor -a /var/lib/unbound/root.key; fi
+c=$(check_repo r3 3 --originals | tail -n 1); v3=$(dpkg-deb -f "$(ls "$B"/3/unbound_*.deb | head -1)" Version)
+if dpkg-query -W -f '${db:Status-Abbrev}' unbound 2> /dev/null | grep -q '^ii'; then
+  out=$(apt-get $c -s install "unbound=$v3" "unbound-anchor=$v3" "libunbound8=$v3" 2>&1) || fail "apt cannot simulate the update to variant 3: $out"
+  echo "$out" | grep -q '^Inst c7-extra-package' || fail "the extra package is not installable with variant 3: $out"
+  echo "extra-dependency repository: real apt shows Inst c7-extra-package for the three updated packages: ok"
+  apt-get $c -s install "dns-root-data=$v3" > /dev/null 2>&1 && fail "dns-root-data has no variant: naming it must fail (the live run's defect)"
+  echo "dns-root-data=$v3 is rejected by apt, so the harness must never name it (regression of the first live run): ok"
+else echo "(skipped: the Unbound packages are not installed on this machine)"; fi
 echo "== 4. the real lifecycle code against real apt and dpkg (Go test, build tag c7real)"
 if [ -n "${C7_RUN_REAL:-}" ]; then
   export C7_REPO_DIR=$R C7_BUILT=$B C7_ORIG=$O
