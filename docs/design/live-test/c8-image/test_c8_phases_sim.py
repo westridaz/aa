@@ -323,8 +323,8 @@ class Sim(unittest.TestCase):
 
     def test_clean_profile_pins_the_corrected_candidate_and_rejects_the_earlier_one(self):
         g, n = L.EXPECTED["gap2"], L.EXPECTED["new"]
-        self.assertEqual(g["image"], "ghcr.io/westridaz/aa@sha256:7ee7d79b3a698b3ff9a362ddaa8f180d87a2c72dfb52c5e10c0dc5b5b38c4e82")
-        self.assertEqual((g["agent_version"], g["agent_commit"]), ("0.6.0-rc1-dev.b2c28a3d62f6", "de67365c7dd6933aa051e00ac715e4550626fd9c"))
+        self.assertEqual(g["image"], "ghcr.io/westridaz/aa@sha256:1cc655038db6983f5ea8216776b90fba4d3a033761ac7e4ac12a07ce7d40f2a7")
+        self.assertEqual((g["agent_version"], g["agent_commit"]), ("0.6.0-rc1-dev.ef5c1b606bfb", "4ddd2995ff9dff68e5bd0414b42c382a7d3de44b"))
         self.assertNotEqual(g["image"], n["image"]); self.assertNotEqual(g["agent_version"], n["agent_version"])
         with mock.patch.dict(os.environ, {"C8_MODE": "gap2-clean"}):
             self.assertIs(L.candidate(), g)

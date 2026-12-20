@@ -503,6 +503,31 @@ def preview_evidence(label, req, code, j):
     out(f"EVIDENCE {label}_response: " + json.dumps(L.summarize_preview(code, j), default=str, sort_keys=True)[:6000])
 
 
+OBSERVE_S = 20 * 60          # operation budget (15 min) + recovery budget (5 min) of the agent; observation only, the mutation is never resent
+AGENT_RECORD = "/var/lib/adguard-admin-agent/unbound/adopt.json"
+
+
+def observe_terminal_record(a, base):
+    """After an ambiguous or failed apply: capture the agent's own terminal record and keep OBSERVING (read-only) until it is terminal or the agent's operation and
+    recovery deadlines are over. Never re-sends the apply and never relabels the original request."""
+    terminal = {"adopted_fragment", "observed_only", "rolled_back", "drifted"}
+    last = {}
+
+    def look():
+        raw = hx(f"cat {AGENT_RECORD} 2>&1 | head -c 6000", check=False)
+        try:
+            last["rec"] = json.loads(raw)
+        except ValueError:
+            last["rec"] = {"unparsed": raw[:500]}
+        last["view"] = a.get(f"{base}/adopt")[1]
+        return last["rec"].get("state") in terminal and last["rec"].get("attempt_id")
+    got = wait(look, OBSERVE_S, 10)
+    out("EVIDENCE agent_terminal_record: " + json.dumps(last.get("rec"), default=str, sort_keys=True)[:6000])
+    out("EVIDENCE manager_adoption_view_after_observation: " + json.dumps(last.get("view"), default=str, sort_keys=True)[:4000])
+    out(f"EVIDENCE terminal_observation: {'terminal record observed' if got else 'no terminal record with an attempt id within the operation and recovery deadlines'}")
+    return last.get("rec")
+
+
 def adoption_diagnostics(a, base, code, body):
     """Everything needed to understand a failed adoption: the actual HTTP status and error body, the manager's adoption view, and the guest's service logs."""
     out("EVIDENCE adoption_apply_http: " + json.dumps({"status": code, "body": body}, default=str)[:3000])
@@ -549,6 +574,8 @@ def gap2():
     adopted_ok.append(ok(server_db_state() == ("adopted_fragment", 0), f"manager state is adopted_fragment and managed stays false: {server_db_state()}"))
     if not all(adopted_ok):
         adoption_diagnostics(a, base, r, body)
+        if not adopted_ok[0]:    # the original request stays FAILED in the verdict; the agent's terminal record is only captured as evidence
+            observe_terminal_record(a, base)
     prereq(all(adopted_ok), "the fragment adoption succeeded: only then are the lifecycle refusals and the release checked")
     # C7: every lifecycle request is REFUSED and the host is unchanged
     life = a.get(f"{base}/lifecycle")[1] or {}

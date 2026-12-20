@@ -246,8 +246,8 @@ EXPECTED = {
     "new": {"image": "ghcr.io/westridaz/aa@sha256:02bcc4f5e57ac620e466c2d2c087d8dcc2cb9aef9c92d27e30b2a18595788457",
             "agent_commit": "41ca794f210b6e1a3d19be18ebfdbb227004c2de", "agent_tree": "b3858d7578029b8193373e802f25183fe592605b", "agent_version": "0.6.0-rc1-dev.b3858d757802"},
     # the C8-R1 corrected candidate (agent state-directory fix), used ONLY by the focused GAP-2 run; "new" stays the image of the GAP-1/GAP-3 evidence (run 50682861431)
-    "gap2": {"image": "ghcr.io/westridaz/aa@sha256:7ee7d79b3a698b3ff9a362ddaa8f180d87a2c72dfb52c5e10c0dc5b5b38c4e82",
-             "agent_commit": "de67365c7dd6933aa051e00ac715e4550626fd9c", "agent_tree": "b2c28a3d62f60d4db6501f046ea13736c425b220", "agent_version": "0.6.0-rc1-dev.b2c28a3d62f6"},
+    "gap2": {"image": "ghcr.io/westridaz/aa@sha256:1cc655038db6983f5ea8216776b90fba4d3a033761ac7e4ac12a07ce7d40f2a7",
+             "agent_commit": "4ddd2995ff9dff68e5bd0414b42c382a7d3de44b", "agent_tree": "ef5c1b606bfb44c48fd310891f70dfdae50fd790", "agent_version": "0.6.0-rc1-dev.ef5c1b606bfb"},
 }
 
 
