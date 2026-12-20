@@ -93,6 +93,8 @@ Containers are informational and never qualify a platform. **Support for C5-C7 f
 
 Three requirements have no existing evidence and are covered by **one combined procedure on one disposable Ubuntu 24.04 QEMU guest**, specified in `docs/design/live-test/c8-image/ACCEPTANCE-PLAN.md` (exact pinned images, source, criteria and expected results):
 
+**Harness correction (2026-12-20, operator review of `0edf925`).** Before any execution the combined harness was corrected without product, agent or release changes: one agent port end to end, every phase fail closed with a final all-mandatory-phases verdict, the qualified C7 package judges and C3 fixture reused, no `remote-control.conf` change (OR-1 stays outstanding), boot-ID/fresh-activation reboot checks with an exact cache size, both pinned images and agent identities verified, enrolment tokens redacted. See `ACCEPTANCE-PLAN.md` section 0.
+
 | Gap | Scope as approved |
 |---|---|
 | GAP-3 upgrade over earlier data | pinned earlier manager image with synthetic data and a preserved database backup, then the pinned candidate image: integrity, preserved records, additive migration, agent compatibility, unchanged host configuration |

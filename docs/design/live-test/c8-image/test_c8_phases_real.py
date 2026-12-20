@@ -32,15 +32,25 @@ class Phases(unittest.TestCase):
         r = subprocess.run([sys.executable, str(HERE / "c8_run.py"), name], env=env, capture_output=True, text=True, timeout=300)
         return r.returncode, r.stdout
 
+    def prepass(self, *phases):
+        """Phases that need a guest (verify-images needs docker images, wait-provisioned needs the QEMU guest) are marked passed by the TEST only, so the three phases under
+        test are allowed to run. The prerequisite gate itself is tested in test_c8_correction."""
+        import json
+        with open(f"{self.w}/state.json", "w") as f:
+            json.dump({"passed": {p: True for p in phases}}, f)
+
     def test_seed_backup_upgrade_verify(self):
         from cryptography.fernet import Fernet
         self.w = tempfile.mkdtemp(); self.data = f"{self.w}/data"; os.makedirs(self.data)
         fer, sec = Fernet.generate_key().decode(), os.urandom(32).hex()
         # the container's database file is adguard_admin.db in /data; the harness' Backend class names it manager.db, so point it at the same name
         old = T.Backend(T.OLD, self.data, fer, sec)
+        self.prepass("verify-images", "wait-provisioned")
         try:
             rc, out = self.phase("gap3-seed", old.port); self.assertEqual(rc, 0, out)
-            self.assertIn("INSTALL_COMMAND", out)
+            import json
+            tok = json.load(open(f"{self.w}/state.json"))["token"]
+            self.assertTrue(tok); self.assertNotIn(tok, out); self.assertNotIn("INSTALL_COMMAND", out)
         finally:
             old.stop()
         db = f"{self.data}/manager.db"
@@ -65,6 +75,7 @@ class Phases(unittest.TestCase):
         self.w = tempfile.mkdtemp(); self.data = f"{self.w}/data"; os.makedirs(self.data)
         fer, sec = Fernet.generate_key().decode(), os.urandom(32).hex()
         old = T.Backend(T.OLD, self.data, fer, sec)
+        self.prepass("verify-images", "wait-provisioned")
         try:
             self.assertEqual(self.phase("gap3-seed", old.port)[0], 0)
         finally:

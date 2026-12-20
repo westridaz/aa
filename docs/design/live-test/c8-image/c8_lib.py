@@ -5,13 +5,21 @@ GAP-3 judges are also exercised in `test_c8_gap3_real.py` against the real backe
 A judge returns (passed: bool, why: str). It never turns a missing fact into a pass."""
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import re
 import sqlite3
+import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+
+from pathlib import Path  # noqa: E402
+
+_HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(_HERE.parent / "c7-life"))
+import c7_helpers as h7  # noqa: E402  (the qualified C7 package inventory, ownership, backup and apt-history judges are REUSED, not rewritten)
 
 # Tables that change by themselves while a manager runs (journals, samples, observations): not part of the "preserved records" claim.
 VOLATILE_TABLES = {"auditentry", "metricsample", "unboundobservation", "listevent", "emailtoken"}
@@ -179,3 +187,172 @@ def judge_loopback_only(ss_lines: list[str], port: int) -> tuple[bool, str]:
 def summary(results: list[tuple[bool, str]], minimum: int) -> tuple[bool, str]:
     fails = [m for ok, m in results if not ok]
     return (not fails and len(results) >= minimum), f"{len(results) - len(fails)} PASS, {len(fails)} FAIL ({len(results)} checks; minimum {minimum})"
+
+
+# ------------------------------------------------------------------------------------------------------------------------------- pinned identities
+AGENT_PORT = 18443        # the one port: provisioning token agent_port == the port the generated agent listens on == the guest side of the QEMU forward == the manager's URL port
+EXPECTED = {
+    "old": {"image": "ghcr.io/westridaz/aa@sha256:beee9a1bce9eca56765fb4523c9f9a6fb61fee0894cf5c844ac4a6a2682eb24f",
+            "agent_commit": "063a294b3bb1bf2c0ee97ffb609e00cd3621d763", "agent_tree": "cbd53f1c3fc1b2a2c8783817fb40cc84e643f348", "agent_version": "0.6.0-rc1-dev.cbd53f1c3fc1"},
+    "new": {"image": "ghcr.io/westridaz/aa@sha256:02bcc4f5e57ac620e466c2d2c087d8dcc2cb9aef9c92d27e30b2a18595788457",
+            "agent_commit": "41ca794f210b6e1a3d19be18ebfdbb227004c2de", "agent_tree": "b3858d7578029b8193373e802f25183fe592605b", "agent_version": "0.6.0-rc1-dev.b3858d757802"},
+}
+
+
+def judge_agent_identity(manifest, expect: dict, label: str) -> tuple[bool, str]:
+    """The image's own agent manifest (/app/agent-bin/manifest.json) names exactly the expected stamped commit and version, and carries a linux/amd64 checksum."""
+    if not isinstance(manifest, dict):
+        return False, f"{label}: no agent manifest was read"
+    got = {k: manifest.get(k) for k in ("version", "commit")}
+    sha = ((manifest.get("files") or {}).get("linux/amd64") or {}).get("sha256", "")
+    problems = []
+    if got["version"] != expect["agent_version"]:
+        problems.append(f"version {got['version']!r} != {expect['agent_version']!r}")
+    if got["commit"] != expect["agent_commit"]:
+        problems.append(f"commit {got['commit']!r} != {expect['agent_commit']!r}")
+    if not re.fullmatch(r"[0-9a-f]{64}", sha or ""):
+        problems.append("no linux/amd64 sha256 in the manifest")
+    return (not problems), (f"{label}: " + ("; ".join(problems) if problems else f"agent {got['version']} stamped {got['commit'][:12]}, linux/amd64 {sha[:12]}"))
+
+
+def judge_image_ref(inspect_json, pinned: str) -> tuple[bool, str]:
+    """`docker image inspect` of the pulled image lists the pinned digest among its RepoDigests (a tag could have moved; the digest cannot)."""
+    try:
+        d = inspect_json[0] if isinstance(inspect_json, list) else inspect_json
+        digs = d.get("RepoDigests") or []
+    except Exception:  # noqa: BLE001
+        return False, "docker image inspect was not readable"
+    return (pinned in digs), (f"{pinned[-19:]} is among the image's RepoDigests" if pinned in digs else f"pinned digest not in RepoDigests {digs}")
+
+
+# ------------------------------------------------------------------------------------------------------------------------------- fail closed
+# phase -> the least number of recorded checks that can honestly count as "the phase ran": fewer is a FAIL, never a pass.
+MIN_CHECKS = {"verify-images": 4, "gap3-seed": 1, "wait-provisioned": 6, "gap3-backup": 3, "gap3-verify": 5, "gap3-live": 14,
+              "chain-install": 14, "chain-config-and-stability": 9, "mark-reboot": 2, "chain-after-reboot": 11, "chain-uninstall": 18,
+              "gap2-fixture": 2, "gap2": 20}
+MANDATORY = list(MIN_CHECKS)
+PREREQ = {"gap3-seed": ["verify-images"], "wait-provisioned": ["gap3-seed"], "gap3-backup": ["wait-provisioned"], "gap3-verify": ["gap3-backup"],
+          "gap3-live": ["gap3-verify"], "chain-install": ["gap3-live"], "chain-config-and-stability": ["chain-install"], "mark-reboot": ["chain-config-and-stability"],
+          "chain-after-reboot": ["mark-reboot"], "chain-uninstall": ["chain-after-reboot"], "gap2-fixture": ["chain-uninstall"], "gap2": ["gap2-fixture"]}
+
+
+def judge_phase(name: str, results: list[tuple[bool, str]]) -> tuple[bool, str]:
+    need = MIN_CHECKS.get(name)
+    if need is None:
+        return False, f"{name} is not a known phase"
+    fails = [m for ok, m in results if not ok]
+    if fails:
+        return False, f"{len(fails)} failed of {len(results)}"
+    if len(results) < need:
+        return False, f"only {len(results)} checks ran, at least {need} are mandatory (an unexecuted check is not a pass)"
+    return True, f"{len(results)} checks passed (minimum {need})"
+
+
+def prereq_missing(name: str, passed: dict) -> list[str]:
+    return [p for p in PREREQ.get(name, []) if not (passed or {}).get(p)]
+
+
+def judge_run(passed: dict) -> tuple[bool, str]:
+    """The overall verdict: every mandatory phase passed. A phase that never ran is missing, and missing is a failure."""
+    missing = [p for p in MANDATORY if not (passed or {}).get(p)]
+    return (not missing), ("every mandatory phase passed: " + ", ".join(MANDATORY) if not missing else f"mandatory phases not passed or not run: {missing}")
+
+
+# ------------------------------------------------------------------------------------------------------------------------------- secrets
+def redact(text: str, secrets) -> str:
+    for s in secrets or []:
+        if s and len(s) >= 8:
+            text = text.replace(s, "<redacted>")
+    return text
+
+
+# ------------------------------------------------------------------------------------------------------------------------------- the qualified C3 fixture (reused, not retyped)
+def c3_fixture(path: Path | None = None) -> dict:
+    """OPCONF and FRAG exactly as the qualified C3 harness (`reconcile/recon_live.py`) defines them, read from its source without executing it."""
+    src = (path or (_HERE.parent / "reconcile" / "recon_live.py")).read_text()
+    out = {}
+    for node in ast.parse(src).body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and getattr(node.targets[0], "id", "") in ("OPCONF", "FRAG"):
+            out[node.targets[0].id] = ast.literal_eval(node.value)
+    return out
+
+
+# ------------------------------------------------------------------------------------------------------------------------------- uninstall and reboot judges (C7 helpers reused)
+REMOVED_OK_STATES = ("rc", "un", "pn", "")      # config files remain / purged-or-never configured / not installed at all: legitimate dpkg states after `remove`
+
+
+def judge_removed_states(states: dict[str, str]) -> tuple[bool, str]:
+    bad = {}
+    for n, raw in states.items():
+        raw = (raw or "").strip()
+        if raw in ("",):
+            continue
+        st = h7.parse_abbrev(raw)
+        if st is None or h7.present(st):
+            bad[n] = raw
+    return (not bad), (f"still present or unreadable: {bad}" if bad else f"removed (not purged): {states}")
+
+
+def judge_uninstall_inventory(before: dict, after: dict, remove: list[str], deps: list[str], preexisting: list[str]) -> tuple[bool, str]:
+    """C7's exact-inventory judge: exactly the removals changed (each to absent), nothing else; every recorded dependency and every pre-existing package present
+    in `before` is still there at the same version."""
+    ok1, why1 = h7.judge_update(before, after, {n: (before.get(n, ""), "") for n in remove})
+    if not all(n in before for n in remove):
+        return False, f"a package to remove was not installed before: {[n for n in remove if n not in before]}"
+    kept = [n for n in list(deps) + [p for p in preexisting if p in before] if after.get(n) != before.get(n) or not after.get(n)]
+    return (ok1 and not kept), (why1 if ok1 and not kept else f"{why1} | dependencies or pre-existing packages not kept at the same version: {kept}")
+
+
+def judge_c8_history(history: str) -> tuple[bool, list[str]]:
+    """Every apt transaction since the chain started was the product's own install or remove of the Unbound set: allowed verbs install, remove and download;
+    none of C7's forbidden words; the packages named (words that are not options, `-o key=value` pairs or the apt-get command itself) are only the Unbound family."""
+    bad = []
+    for c in h7.commandlines(history):
+        verb, toks = h7.verb_of(c), c.split()
+        names, skip = [], False
+        for t in toks:
+            if skip:
+                skip = False
+            elif t == "-o":
+                skip = True
+            elif t.startswith("-") or t in ("apt-get", "apt", verb) or t.endswith("/apt-get") or "=" in t:
+                continue
+            else:
+                names.append(t)
+        if verb not in ("install", "remove", "download") or any(w in h7.FORBIDDEN_WORDS for w in toks) or not all(h7.is_family(n) for n in names):
+            bad.append(c)
+    return (not bad), bad
+
+
+def judge_cache_exact(checkconf_out: str, megabytes: int) -> tuple[bool, str]:
+    want = str(megabytes * 1024 * 1024)
+    got = (checkconf_out or "").strip()
+    return (got == want), f"effective msg-cache-size {got!r}, configured {megabytes}m = {want}"
+
+
+def judge_reboot(before: dict, after: dict, uptime_s: float) -> tuple[bool, str]:
+    """A real reboot with a freshly activated service: a different boot id; the unit was activated in THIS boot (monotonic stamp > 0 and not older than the uptime);
+    a different systemd invocation id. A numeric PID is deliberately not compared (a PID may repeat after a reboot)."""
+    problems = []
+    if not after.get("boot_id") or after.get("boot_id") == before.get("boot_id"):
+        problems.append("the boot id did not change")
+    mono = int(after.get("active_enter_monotonic_us") or 0)
+    if mono <= 0 or mono > uptime_s * 1_000_000 + 5_000_000:
+        problems.append(f"the unit's activation stamp {mono} us does not belong to this boot (uptime {uptime_s:.0f} s)")
+    if not after.get("invocation_id") or after.get("invocation_id") == before.get("invocation_id"):
+        problems.append("the systemd invocation id did not change (no fresh activation)")
+    return (not problems), ("; ".join(problems) if problems else "new boot id, unit activated in this boot, new invocation id")
+
+
+def judge_fresh(observed_iso: str | None, boot_instant: float) -> tuple[bool, str]:
+    """An observation is fresh when it was made after the guest booted. A missing timestamp is not fresh."""
+    from datetime import datetime, timezone
+    if not observed_iso:
+        return False, "no observation timestamp"
+    try:
+        t = datetime.fromisoformat(observed_iso.replace("Z", "+00:00"))
+        if t.tzinfo is None:
+            t = t.replace(tzinfo=timezone.utc)
+    except ValueError:
+        return False, f"unreadable timestamp {observed_iso!r}"
+    return (t.timestamp() > boot_instant), f"observed {observed_iso} {'after' if t.timestamp() > boot_instant else 'BEFORE'} the guest booted"
