@@ -96,3 +96,10 @@ Harness: 19 self-tests (`c7-life/test_c7_helpers.py`); they found a real bug in 
 
 ## 13. Focused live acceptance: prepared, not run
 `docs/design/live-test/c7-life/` holds the request (`ACCEPTANCE-REQUEST.md`), the harness (`c7_live.py`, `c7_repo.py`, `c7_helpers.py`, `c7-native.sh`), the self-tests and a one-time workflow **template** (`c7-life-live-once.workflow.yml.txt`; it is not in `.github/workflows/`, so nothing can start it). Only the helpers are executed (19 self-tests, local); `c7_live.py`, `c7_repo.py` and `c7-native.sh` were compile- and syntax-checked and have never run on a host, so they may contain mistakes that only a run reveals; they are written so that a crashing step is recorded and the run continues. **No live execution happens without the operator's approval.**
+
+## 14. CI record of the corrective head `4bcc1d5`
+- CI run 50624381726, **attempt 1: 8 of 8 jobs passed** (no retry). Counts read from the job logs: Go 1,070 `--- PASS` lines, 0 `--- FAIL` (990 before: +80); backend 1,597 passed (1,574: +23); frontend unit 105 pass, 0 fail; browser E2E 146 pass, 0 fail; the acceptance framework self-tests are unchanged (31). **Total 2,949 = 2,846 + 103; no previously counted event was removed.**
+- Build and publish image run 50624381765: success.
+- Release security assessment run 50624381666: failed **only as known**: step 6 `references to dpkg or apt-get: []`, `process-execution calls: []`; `UNREVIEWED (fail): 2`, `RELEASE BLOCKERS (fail): 0`. `docs/release/finding-register.json` is unchanged.
+- Agent identity: implementation `18d3789` and stamp `1bc38f2` (`release/AGENT_COMMIT`), both `[skip ci]`; `agent/` of the stamp equals the implementation's. The non-skip commit `4bcc1d5` ran CI on the stamped tree.
+- Not verified by CI or anywhere else: any behaviour on a real host. The live harness has not been run.
