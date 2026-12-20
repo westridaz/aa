@@ -158,6 +158,10 @@ class ShellSetup(unittest.TestCase):
         self.assertGreaterEqual(seen.get("timeout", 0), 300)
         self.assertIn("journalctl -u unbound", SH)
 
+    def test_gap2_phase_timeout_covers_both_adoption_and_release(self):
+        m = re.search(r"phase gap2 (\d+)", SH)
+        self.assertGreaterEqual(int(m.group(1)), 2 * R.APPLY_TIMEOUT_S + 600)       # adoption apply + release, each up to the client timeout, plus the other calls
+
     def test_phase_simulation_is_part_of_the_self_tests(self):
         self.assertIn("test_c8_phases_sim", SH)
 

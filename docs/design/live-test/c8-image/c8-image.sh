@@ -137,7 +137,7 @@ if require gap3-verify gap3-live; then
 fi
 # ----------------------------------------------------------------------------------------------------------------- GAP-2: separately prepared operator-owned Unbound
 if require chain-uninstall; then phase gap2-fixture 1200; fi
-if require gap2-fixture; then phase gap2 1800; fi
+if require gap2-fixture; then phase gap2 3600; fi
 
 # ----------------------------------------------------------------------------------------------------------------- evidence (no key material exists on this VM)
 echo "=================== evidence (the enrolment token is redacted)"
