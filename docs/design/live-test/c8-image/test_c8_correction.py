@@ -143,6 +143,26 @@ class ShellSetup(unittest.TestCase):
         self.assertIn("test_c8_phases_sim", SH)
 
 
+class Listeners(unittest.TestCase):
+    """Run 50658196995 (second approved run): `listeners()` used a grep bracket expression that could never match, so a healthy Unbound on 127.0.0.1:5335 was reported as
+    0 listeners. The command is now executed here by a REAL shell against a REAL socket, not only matched as text."""
+    def test_real_ss_and_real_shell(self):
+        import shutil
+        import socket
+        import subprocess
+        if not shutil.which("ss"):
+            self.skipTest("ss not available")
+        s = socket.socket(); s.bind(("127.0.0.1", 0)); s.listen(1); port = s.getsockname()[1]
+        try:
+            with mock.patch.object(R, "hx", lambda cmd, **k: subprocess.run(["bash", "-c", cmd], capture_output=True, text=True).stdout.strip()):
+                lines = R.listeners(port)
+                self.assertEqual(len(lines), 1, lines)
+                self.assertTrue(L.judge_loopback_only(lines, port)[0])
+                self.assertEqual(R.listeners(9), [])
+        finally:
+            s.close()
+
+
 class Packages(unittest.TestCase):
     B = {"unbound": "1.19.2-1ubuntu3", "unbound-anchor": "1.19.2-1ubuntu3", "dns-root-data": "2024071801", "libunbound8": "1.19.2-1ubuntu3", "libevent-2.1-7t64": "2.1.12", "libhiredis1.1.0": "1.2.0", "curl": "8"}
 

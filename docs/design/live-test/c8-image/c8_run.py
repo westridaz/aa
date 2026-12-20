@@ -122,7 +122,7 @@ def history_since(off):
 
 
 def listeners(port):
-    return hx(f"ss -H -lntup | grep -E '[:\\]]{port} ' || true").splitlines()
+    return hx(f"ss -H -lntup | grep -E ':{port}[[:space:]]' || true").splitlines()
 
 
 def agh(path):
