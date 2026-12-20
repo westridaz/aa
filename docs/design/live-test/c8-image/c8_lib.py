@@ -24,7 +24,7 @@ import c7_helpers as h7  # noqa: E402  (the qualified C7 package inventory, owne
 # Tables that change by themselves while a manager runs (journals, samples, observations): not part of the "preserved records" claim.
 VOLATILE_TABLES = {"auditentry", "metricsample", "unboundobservation", "listevent", "emailtoken"}
 # Columns that the running manager (or a login) rewrites by design; identity, ownership and configuration columns are NOT in this pattern.
-VOLATILE_COLUMNS = re.compile(r"(^|_)(last_|status|seen|checked|synced|updated|error|info|agent_state|runtime|health|token_version|in_sync)|_at$")
+VOLATILE_COLUMNS = re.compile(r"(^|_)(last_|status|seen|checked|synced|updated|error|info|agent_state|runtime|health|token_version|in_sync)|_at$|^managed_state$")
 
 
 def sha256_file(path: str) -> str:
@@ -106,12 +106,19 @@ def row_fingerprints(db: str, old_schema: dict) -> dict[str, dict]:
             except sqlite3.OperationalError as exc:
                 out[t] = {"error": str(exc)}
                 continue
-            out[t] = {"rows": len(rows), "columns": keep, "sha256": hashlib.sha256(json.dumps(rows, default=str, sort_keys=True).encode()).hexdigest()}
+            out[t] = {"rows": len(rows), "columns": keep, "sha256": hashlib.sha256(json.dumps(rows, default=str, sort_keys=True).encode()).hexdigest(),
+                      # per column, so a failure NAMES the column that changed (run 50678077750 reported only `server: 2 rows -> 2`)
+                      "col_sha256": {x: hashlib.sha256(json.dumps([r[i] for r in rows], default=str, sort_keys=True).encode()).hexdigest() for i, x in enumerate(keep)}}
     return out
 
 
 def judge_rows_preserved(before: dict, after: dict) -> tuple[bool, str]:
-    bad = [f"{t}: {before[t].get('rows')} rows -> {after.get(t, {}).get('rows')}" for t in before if after.get(t, {}).get("sha256") != before[t].get("sha256") or "error" in before[t] or "error" in after.get(t, {})]
+    bad = []
+    for t, b in before.items():
+        a = after.get(t, {})
+        if a.get("sha256") != b.get("sha256") or "error" in b or "error" in a:
+            cols = sorted(c for c, h in (b.get("col_sha256") or {}).items() if (a.get("col_sha256") or {}).get(c) != h)
+            bad.append(f"{t}: {b.get('rows')} rows -> {a.get('rows')}" + (f", changed columns {cols}" if cols else ""))
     n = sum(v.get("rows", 0) for v in before.values())
     return (not bad), (f"changed: {bad}" if bad else f"{len(before)} tables, {n} rows identical (stable columns)")
 

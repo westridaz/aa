@@ -56,5 +56,24 @@ class Judges(unittest.TestCase):
         self.assertFalse(L.judge_loopback_only([], 5335)[0])
 
 
+class RowsPreserved(unittest.TestCase):
+    def mk(self, managed_state, name="n"):
+        import sqlite3
+        import tempfile
+        p = tempfile.mktemp(suffix=".db"); c = sqlite3.connect(p)
+        c.execute("create table server (id integer primary key, name text, url text, managed_state text)")
+        c.execute("insert into server values (1, ?, 'http://x', ?)", (name, managed_state)); c.commit(); c.close()
+        return p, {"server": ["id", "name", "url", "managed_state"]}
+
+    def test_managed_state_is_manager_maintained_and_ignored(self):
+        a, sch = self.mk('{"k": 1}'); b, _ = self.mk('{"k": 2}')
+        self.assertTrue(L.judge_rows_preserved(L.row_fingerprints(a, sch), L.row_fingerprints(b, sch))[0])
+
+    def test_a_real_change_fails_and_names_the_column(self):
+        a, sch = self.mk("x", "n"); b, _ = self.mk("x", "other")
+        ok, why = L.judge_rows_preserved(L.row_fingerprints(a, sch), L.row_fingerprints(b, sch))
+        self.assertFalse(ok); self.assertIn("changed columns ['name']", why)
+
+
 if __name__ == "__main__":
     unittest.main()
