@@ -21,6 +21,7 @@ import c8_run as R  # noqa: E402
 import test_c8_flows as F  # noqa: E402
 
 INVENTORY, HISTORY_SIZE = R.inventory, R.history_size          # the real functions (they read the guest through hx), for the tests that simulate a package-level guest
+WAIT = R.wait                                  # the real polling function, for the tests that run it under a fake clock
 OLDV, NEWV = L.EXPECTED["old"]["agent_version"], L.EXPECTED["new"]["agent_version"]
 NOW = lambda: datetime.now(timezone.utc).isoformat()  # noqa: E731
 DIG_OK = "status: NOERROR\nflags: qr rd ra ad;\n;; ANSWER: 1\n"
@@ -197,6 +198,47 @@ class Sim(unittest.TestCase):
         R.save(reboot_requested_at=time.time() - 200, pre_reboot_inventory={"curl": "8"}, pre_reboot_off=7)
         self.w.boot, self.w.inv_id = "boot2", "inv2"                         # the guest rebooted: new boot, fresh activation, NO PID comparison
         self.assert_exact("chain-after-reboot", self.pre("chain-after-reboot"))
+
+    def reboot_world(self, ready_after):
+        """The rebooted guest whose services come up only after `ready_after` readiness probes (None: never). Real polling under a fake clock."""
+        self.patch(); self.seeded(); self.w.phase, self.w.installed = "ready", True
+        self.assert_exact("mark-reboot", self.pre("mark-reboot"))
+        R.save(reboot_requested_at=time.time() - 10000, pre_reboot_inventory={"curl": "8"}, pre_reboot_off=7)
+        w, probes, clock = self.w, [0], [time.time()]
+        w.boot, w.inv_id = "boot2", "inv2"
+        up = lambda: ready_after is not None and probes[0] >= ready_after  # noqa: E731
+        orig_hx = w.hx
+
+        def hx(cmd, **k):
+            if "is-active" in cmd:
+                probes[0] += 1
+                return "active" if up() else "activating"
+            if "/proc/uptime" in cmd:
+                return "5000.0"                                       # the fake clock runs ahead of the real wall clock the simulated manager stamps with: a long uptime keeps the boot instant before them
+            if "systemctl show unbound" in cmd and not up():
+                return "InvocationID=\nActiveEnterTimestampMonotonic=0\nMainPID=0"
+            if cmd.startswith("dig") or " dig " in cmd:
+                return orig_hx(cmd) if up() else ";; connection timed out; no servers could be reached"
+            return orig_hx(cmd, **k)
+        for p in (mock.patch.object(R, "hx", hx), mock.patch.object(R, "wait", WAIT), mock.patch.object(R.time, "time", lambda: clock[0]),
+                  mock.patch.object(R.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s)),
+                  mock.patch.object(R, "listeners", lambda port: [f"tcp LISTEN 0 256 127.0.0.1:{port} 0.0.0.0:*"] if up() and port in (5335, 8535) else [])):
+            p.start(); self.addCleanup(p.stop)
+        return clock
+
+    def test_delayed_service_startup_still_passes_every_reboot_assertion(self):
+        clock = self.reboot_world(ready_after=9)
+        t0 = clock[0]
+        self.assert_exact("chain-after-reboot", self.pre("chain-after-reboot"))
+        self.assertGreater(clock[0] - t0, 10); self.assertLess(clock[0] - t0, R.DNS_READY_S)
+
+    def test_permanently_unavailable_services_fail_within_the_bounds(self):
+        clock = self.reboot_world(ready_after=None)
+        t0 = clock[0]
+        rc, out, n = self.run_phase("chain-after-reboot", self.pre("chain-after-reboot"))
+        self.assertEqual(rc, 1); self.assertFalse(R.state()["passed"].get("chain-after-reboot"))
+        self.assertIn("answer real queries after the reboot", out)
+        self.assertLessEqual(clock[0] - t0, R.DNS_READY_S + R.WAIT_AGENT_FRESH_S + R.WAIT_INSTALL_READY_S + 60)   # bounded, never an endless wait
 
     def test_an_unrebooted_guest_fails_the_reboot_phase(self):
         self.patch(); self.seeded(); self.assert_exact("mark-reboot", self.pre("mark-reboot"))

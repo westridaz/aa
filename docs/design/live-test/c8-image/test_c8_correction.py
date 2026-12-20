@@ -164,7 +164,9 @@ class ShellSetup(unittest.TestCase):
 
     def test_dns_after_reboot_is_polled_not_probed_once(self):
         src = RUN[RUN.index("def chain_after_reboot"):RUN.index("def chain_uninstall")]
-        self.assertRegex(src, r"wait\(lambda: dns_ok\(5335\) and dns_ok\(\), DNS_READY_S")
+        self.assertRegex(src, r"ready = wait\(lambda: .*dns_ok\(5335\) and dns_ok\(\), DNS_READY_S")
+        for later in ("unit_facts()", 'hx("systemctl is-active unbound"', "judge_loopback_only(listeners(5335)", "judge_reboot"):
+            self.assertLess(src.index("ready = wait("), src.index(later), later)          # readiness first, then activation, sockets and fresh service facts
         calls = []
 
         def flaky(*a, **k):
@@ -174,6 +176,10 @@ class ShellSetup(unittest.TestCase):
         with mock.patch.object(R.time, "time", lambda: clock[0]), mock.patch.object(R.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s)):
             self.assertTrue(R.wait(flaky, R.DNS_READY_S, 10))
             self.assertFalse(R.wait(lambda: False, 30, 10))              # a service that never answers still fails
+
+    def test_reboot_phase_timeout_covers_all_bounded_waits(self):
+        m = re.search(r"phase chain-after-reboot (\d+)", SH)
+        self.assertGreaterEqual(int(m.group(1)), R.DNS_READY_S + R.WAIT_AGENT_FRESH_S + R.WAIT_INSTALL_READY_S + 300)
 
     def test_phase_simulation_is_part_of_the_self_tests(self):
         self.assertIn("test_c8_phases_sim", SH)

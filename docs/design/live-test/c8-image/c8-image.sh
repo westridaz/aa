@@ -130,7 +130,7 @@ if require gap3-verify gap3-live; then
     phase mark-reboot 120
     if require mark-reboot; then
       echo "================= reboot the guest for real"; ssh_ "sudo systemctl reboot" || true; sleep 30
-      if wait_ssh; then phase chain-after-reboot 1500; else echo "FAIL: the guest did not come back after the reboot"; rc=1; fi
+      if wait_ssh; then phase chain-after-reboot 3000; else echo "FAIL: the guest did not come back after the reboot"; rc=1; fi
     fi
   fi
   if require chain-after-reboot; then phase chain-uninstall 1800; fi

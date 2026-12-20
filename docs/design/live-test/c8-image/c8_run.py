@@ -35,6 +35,8 @@ AGH_PW = "C8-agh-Passw0rd-123"            # the throwaway login of the throwaway
 SERVER = "c8-guest"
 APPLY_TIMEOUT_S = 900
 DNS_READY_S = 300
+WAIT_AGENT_FRESH_S = 600
+WAIT_INSTALL_READY_S = 900
 RESULTS: list[tuple[bool, str]] = []
 FIX = L.c3_fixture()                       # OPCONF and FRAG of the qualified C3 harness
 OPCONF, FRAG = FIX["OPCONF"], FIX["FRAG"]
@@ -351,17 +353,20 @@ def mark_reboot():
 
 def chain_after_reboot():
     a = api(); st = state(); sid, aid = st["server_id"], st["agent_id"]
+    # FIRST the bounded readiness wait: services start in their own time after a boot (run 50681473622: a probe ~1 s after ssh returned failed while both were still
+    # starting). Only after that are the activation, the sockets and the fresh service facts read, so they describe the started services. The wait is bounded and a service that
+    # never becomes ready fails the phase; nothing below is weakened.
+    ready = wait(lambda: hx("systemctl is-active unbound", check=False) == "active" and bool(listeners(5335)) and dns_ok(5335) and dns_ok(), DNS_READY_S, 10)
     now = unit_facts(); up = guest_uptime()
     judged(L.judge_reboot(st["pre_reboot"], now, up))
     boot_instant = time.time() - up
     ok(boot_instant > st["reboot_requested_at"] - 5, "the guest booted after the reboot was requested")
     ok(hx("systemctl is-active unbound", check=False) == "active", "Unbound is active again by itself")
     judged(L.judge_loopback_only(listeners(5335), 5335))
-    # services start in their own time after a boot (run 50681473622: one immediate probe, ~1 s after ssh came back, failed while both were still starting): poll, never weaken
-    ok(wait(lambda: dns_ok(5335) and dns_ok(), DNS_READY_S, 10), f"both Unbound (5335) and AdGuard Home (53) answer real queries after the reboot (polled up to {DNS_READY_S} s)")
-    ag = wait(lambda: (lambda x: x if x and L.judge_fresh(x.get("last_seen"), boot_instant)[0] else None)(mgr_agent(a, aid)), 600, 10)
+    ok(ready, f"both Unbound (5335) and AdGuard Home (53) answer real queries after the reboot (readiness polled up to {DNS_READY_S} s)")
+    ag = wait(lambda: (lambda x: x if x and L.judge_fresh(x.get("last_seen"), boot_instant)[0] else None)(mgr_agent(a, aid)), WAIT_AGENT_FRESH_S, 10)
     ok(ag, f"the manager has a FRESH observation of the agent (made after the guest booted): {(mgr_agent(a, aid) or {}).get('last_seen')}")
-    x = wait(lambda: (lambda y: y if y.get("phase") == "ready" and y.get("managed") and L.judge_fresh((y.get("verification") or {}).get("checked_at"), boot_instant)[0] else None)(a.get(f"/api/servers/{sid}/unbound/install")[1] or {}), 900, 10)
+    x = wait(lambda: (lambda y: y if y.get("phase") == "ready" and y.get("managed") and L.judge_fresh((y.get("verification") or {}).get("checked_at"), boot_instant)[0] else None)(a.get(f"/api/servers/{sid}/unbound/install")[1] or {}), WAIT_INSTALL_READY_S, 10)
     ok(x, "the manager's background loop shows the installation Ready, managed, and verified AFTER the reboot")
     ok(inventory() == st["pre_reboot_inventory"], "the package inventory is unchanged by the reboot")
     ok(history_size() == st["pre_reboot_off"], "no apt transaction ran during the reboot")
