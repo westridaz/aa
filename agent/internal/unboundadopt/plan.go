@@ -227,6 +227,11 @@ func (e Env) planOptions(ctx context.Context, req Request, pv *Preview, all []Se
 	pv.Fragment = renderFragment(pv.Options)
 	pv.FragmentSHA256 = sha([]byte(pv.Fragment))
 	// Stage a copy of the whole tree with the fragment and let unbound-checkconf judge it, then read back what really wins.
+	// The agent-owned state directory does not exist on a host that never hosted a managed Unbound; MkdirTemp does not create its parent.
+	if err := os.MkdirAll(e.StateDir, 0o700); err != nil {
+		refuse("cannot create the state directory: " + err.Error())
+		return
+	}
 	stage, err := os.MkdirTemp(e.StateDir, "adopt-stage-")
 	if err != nil {
 		refuse("cannot create the stage directory: " + err.Error())
