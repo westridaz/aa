@@ -14,11 +14,13 @@ import (
 	"sort"
 	"strings"
 
-	"adguard-admin/agent/internal/config"
 	"adguard-admin/agent/internal/roles/unbound"
 )
 
 // DoTDropIn is the C6 drop-in. While it exists the lifecycle actions that would take Unbound away are refused: DoT would lose its resolver.
+// DoTPort is the fixed DoT port of C6.
+const DoTPort = 8535
+
 const DoTDropIn = unbound.ConfDir + "/91-adguard-admin-dot.conf"
 
 // Request is what the manager sends. It names a kind and an approval; it carries no path, command or package name.
@@ -48,52 +50,31 @@ type RollbackInfo struct {
 
 // Preview is a read-only plan. Its Hash binds an approval to exactly this plan on exactly this host state.
 type Preview struct {
-	Kind          string    `json:"kind"`
-	Hash          string    `json:"hash"`
-	Allowed       bool      `json:"allowed"`
-	Refusals      []string  `json:"refusals"`
-	Warnings      []string  `json:"warnings"`
-	Steps         []string  `json:"steps"`
-	Packages      []PkgPlan `json:"packages,omitempty"`
-	Remove        []string  `json:"remove,omitempty"`
-	Security      bool      `json:"security_update"`
-	Policy        Policy    `json:"policy"`
-	ConfigRestore string    `json:"config_rollback"` // what happens to the configuration if verification fails
-	PackageRoll   string    `json:"package_rollback"`
-	Confirm       string    `json:"confirm_phrase,omitempty"`
+	Kind          string       `json:"kind"`
+	Hash          string       `json:"hash"`
+	Allowed       bool         `json:"allowed"`
+	Refusals      []string     `json:"refusals"`
+	Warnings      []string     `json:"warnings"`
+	Steps         []string     `json:"steps"`
+	Packages      []PkgPlan    `json:"packages,omitempty"`
+	Remove        []string     `json:"remove,omitempty"`
+	Security      bool         `json:"security_update"`
+	Policy        Policy       `json:"policy"`
+	ConfigCheck   *ConfigCheck `json:"config_check,omitempty"`
+	ConfigRestore string       `json:"config_rollback"` // what happens to the configuration if verification fails
+	PackageRoll   string       `json:"package_rollback"`
+	Confirm       string       `json:"confirm_phrase,omitempty"`
 }
 
 var (
-	instLine = regexp.MustCompile(`^(Inst|Remv|Conf) (\S+)(?: \[([^\]]+)\])?(?: \(([^ )]+))?`)
 	// pkgNameRe guards every name that reaches a command line.
 	pkgNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9+.-]*$`)
 	verRe     = regexp.MustCompile(`^[0-9][A-Za-z0-9.+~:-]*$`)
 )
 
-// simChange is one line of an apt simulation.
-type simChange struct{ Op, Name, From, To string }
-
-// ParseSim reads `apt-get -s` output.
-func ParseSim(out string) []simChange {
-	var res []simChange
-	for _, l := range strings.Split(out, "\n") {
-		m := instLine.FindStringSubmatch(strings.TrimSpace(l))
-		if m == nil || m[1] == "Conf" {
-			continue
-		}
-		res = append(res, simChange{Op: m[1], Name: m[2], From: m[3], To: m[4]})
-	}
-	return res
-}
-
-func (e Env) simulate(ctx context.Context, args ...string) ([]simChange, error) {
-	out, err := e.apt(ctx, append([]string{"-s", "-q"}, args...)...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseSim(out), nil
-}
-
+// rollbackInfo says whether the previous version could be installed again. Before an update it can only be found out that an archive still
+// offers that exact version: whether the downgrade then works is simulated again immediately before it would run, and the package files
+// are fetched before the update starts so that an archive that drops them later does not matter. Never a guarantee.
 func (e Env) rollbackInfo(ctx context.Context, p Pkg) RollbackInfo {
 	if !p.fetchable(p.Installed) {
 		return RollbackInfo{Basis: "apt version table", Detail: "version " + p.Installed + " is no longer offered by any configured archive; a package rollback is not available"}
@@ -101,16 +82,8 @@ func (e Env) rollbackInfo(ctx context.Context, p Pkg) RollbackInfo {
 	if !verRe.MatchString(p.Installed) {
 		return RollbackInfo{Basis: "version syntax", Detail: "the installed version string is not one this agent will pass to apt"}
 	}
-	plan, err := e.simulate(ctx, "install", "--allow-downgrades", "--no-install-recommends", p.Name+"="+p.Installed)
-	if err != nil {
-		return RollbackInfo{Basis: "apt-get -s", Detail: "the exact-version reinstall of " + p.Installed + " could not be simulated: " + err.Error()}
-	}
-	for _, c := range plan {
-		if !IsFamily(c.Name) || c.Op == "Remv" {
-			return RollbackInfo{Basis: "apt-get -s", Detail: "returning to " + p.Installed + " would also change " + c.Name + "; not offered"}
-		}
-	}
-	return RollbackInfo{Available: true, Basis: "apt-get -s", Detail: "version " + p.Installed + " is still offered by a configured archive and the exact-version reinstall simulated cleanly; this is a simulation, not a guarantee"}
+	return RollbackInfo{Available: true, Basis: "apt version table",
+		Detail: "version " + p.Installed + " is offered by a configured archive now. Its package file is fetched before the update starts, and the downgrade is simulated again and must be exactly this package, immediately before it would run; it can still be refused then. Not a guarantee"}
 }
 
 func hashOf(p Preview, f Facts) string {
@@ -122,7 +95,8 @@ func hashOf(p Preview, f Facts) string {
 		Policy   string
 		Config   string
 		Phase    string
-	}{p.Kind, p.Packages, p.Remove, p.Steps, f.Policy.Digest, f.ConfigDigest, f.Phase})
+		Effect   *ConfigCheck
+	}{p.Kind, p.Packages, p.Remove, p.Steps, f.Policy.Digest, f.ConfigDigest, f.Phase, p.ConfigCheck})
 	return sum(string(b))
 }
 
@@ -160,7 +134,7 @@ func (e Env) Preview(ctx context.Context, kind string) (Preview, error) {
 		p.Steps = []string{"stop managing this installation: the installation record is archived", "Unbound keeps running with its current configuration; no file, package or service is changed"}
 		p.ConfigRestore, p.PackageRoll = "nothing is changed", "not applicable"
 	case KindRemoveConfig:
-		e.planRemoveConfig(&p, f, rec, refuse)
+		e.planRemoveConfig(ctx, &p, f, rec, refuse)
 	case KindUninstall:
 		e.planUninstall(ctx, &p, f, rec, refuse)
 	default:
@@ -202,24 +176,20 @@ func (e Env) planUpdate(ctx context.Context, p *Preview, f Facts, rec *unbound.R
 	if len(todo) == 0 {
 		return
 	}
-	plan, err := e.simulate(ctx, append([]string{"install", "--only-upgrade", "--no-install-recommends"}, names...)...)
+	want := map[string]Expect{}
+	for _, t := range todo {
+		want[t.Name] = Expect{From: t.Installed, To: t.Candidate}
+	}
+	plan, err := e.simulate(ctx, append([]string{"install", "--only-upgrade", "--no-remove", "--no-install-recommends"}, names...)...)
 	if err != nil {
 		refuse("the update could not be simulated: " + err.Error())
 		return
 	}
-	allowed := map[string]bool{}
-	for _, t := range todo {
-		allowed[t.Name] = true
+	for _, w := range validatePlan(plan, want) {
+		refuse(w + "; this is not a general upgrade and is refused")
 	}
-	for _, c := range plan {
-		switch {
-		case c.Op == "Remv":
-			refuse("the update would remove " + c.Name + "; refused")
-		case !IsFamily(c.Name):
-			refuse("the update would also change " + c.Name + ", which is not an Unbound package; this is not a general upgrade, refused")
-		case !allowed[c.Name] && c.Op == "Inst":
-			refuse("the update would also change " + c.Name + " beyond the versions shown; refused")
-		}
+	if len(p.Refusals) > 0 {
+		return
 	}
 	for _, t := range todo {
 		pp := PkgPlan{Name: t.Name, From: t.Installed, To: t.Candidate, Rollback: e.rollbackInfo(ctx, t)}
@@ -257,8 +227,11 @@ func (e Env) needDisabled(p *Preview, refuse func(string)) {
 	}
 }
 
-func (e Env) planRemoveConfig(p *Preview, f Facts, rec *unbound.Record, refuse func(string)) {
+func (e Env) planRemoveConfig(ctx context.Context, p *Preview, f Facts, rec *unbound.Record, refuse func(string)) {
 	e.needDisabled(p, refuse)
+	if e.Verify == nil {
+		refuse("this agent cannot verify Unbound, so it will not change its configuration")
+	}
 	p.ConfigRestore, p.PackageRoll = "the fragment is put back if Unbound does not verify afterwards", "not applicable"
 	if rec == nil || rec.Phase != unbound.PhaseReady {
 		refuse("there is no managed Unbound installation on this host")
@@ -276,8 +249,32 @@ func (e Env) planRemoveConfig(p *Preview, f Facts, rec *unbound.Record, refuse f
 	case rec.FragmentSHA != "" && fileSHA(b) != rec.FragmentSHA:
 		refuse("the fragment was changed after it was installed; it is not removed")
 	}
-	p.Warnings = append(p.Warnings, "Unbound keeps running after the removal, with its default configuration: it may then answer on other interfaces than loopback only if the distribution default does so")
-	p.Steps = []string{"copy the fragment", "remove only the managed fragment", "check the configuration and reload Unbound", "verify that Unbound is still active; put the fragment back if it is not", "archive the installation record"}
+	e.refuseIfDoTOpen(ctx, refuse)
+	cc := e.checkWithoutFragment(ctx)
+	p.ConfigCheck = &cc
+	for _, r := range cc.Reasons {
+		refuse(r)
+	}
+	if len(cc.Reasons) == 0 && cc.After.Port != cc.Before.Port {
+		p.Warnings = append(p.Warnings, fmt.Sprintf("without the fragment Unbound listens on port %d instead of %d", cc.After.Port, cc.Before.Port))
+	}
+	p.Warnings = append(p.Warnings, "Unbound keeps running after the removal with the configuration that remains; it is no longer managed by AdGuard Admin")
+	p.Steps = []string{"validate the effective configuration without the fragment (loopback only, no port conflict)", "copy the fragment", "remove only the managed fragment", "check the configuration and restart Unbound", "validate the effective configuration and the listening sockets again; put the fragment back if anything fails", "archive the installation record"}
+}
+
+// refuseIfDoTOpen refuses while Unbound listens on its DoT port: whatever uses it would lose its resolver.
+func (e Env) refuseIfDoTOpen(ctx context.Context, refuse func(string)) {
+	socks, err := e.sockets(ctx)
+	if err != nil {
+		refuse("whether DoT is in use cannot be established: " + err.Error())
+		return
+	}
+	for _, s := range socks {
+		if s.Process == "unbound" && s.Port == DoTPort {
+			refuse(fmt.Sprintf("Unbound listens for DNS-over-TLS on %s:%d; disable DoT first", s.Addr, s.Port))
+			return
+		}
+	}
 }
 
 func fileSHA(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }
@@ -297,32 +294,40 @@ func (e Env) planUninstall(ctx context.Context, p *Preview, f Facts, rec *unboun
 		refuse("this installation did not add any package (everything was there before), so there is nothing to uninstall; use release or remove-config")
 		return
 	}
+	installedNow := map[string]string{}
+	for _, pk := range f.Packages {
+		installedNow[pk.Name] = pk.Installed
+	}
 	var rm []string
 	for _, n := range rec.Installed {
 		if !IsFamily(n) || !pkgNameRe.MatchString(n) {
 			refuse("the installation record names " + n + ", which is not an Unbound package; refused")
 			continue
 		}
-		rm = append(rm, n)
+		if _, ok := installedNow[n]; ok {
+			rm = append(rm, n)
+		}
 	}
 	sort.Strings(rm)
 	p.Remove = rm
+	if len(p.Refusals) == 0 && len(rm) == 0 {
+		refuse("none of the packages this installation added is installed any more; there is nothing to remove")
+	}
+	e.refuseIfDoTOpen(ctx, refuse)
 	if len(p.Refusals) > 0 {
 		return
+	}
+	want := map[string]Expect{}
+	for _, n := range rm {
+		want[n] = Expect{From: installedNow[n]}
 	}
 	plan, err := e.simulate(ctx, append([]string{"remove", "--no-install-recommends"}, rm...)...)
 	if err != nil {
 		refuse("the removal could not be simulated: " + err.Error())
 		return
 	}
-	want := map[string]bool{}
-	for _, n := range rm {
-		want[n] = true
-	}
-	for _, c := range plan {
-		if c.Op == "Remv" && !want[c.Name] {
-			refuse("removing Unbound would also remove " + c.Name + "; refused")
-		}
+	for _, w := range validatePlan(plan, want) {
+		refuse(w + "; refused")
 	}
 	if b, err := os.ReadFile(e.fs("/etc/resolv.conf")); err == nil && resolvLoopbackOnly(string(b)) {
 		p.Warnings = append(p.Warnings, "/etc/resolv.conf points only at a loopback address; name resolution on this host may stop working when Unbound is removed. The file is not changed by this action")
@@ -360,18 +365,31 @@ const (
 
 // Op is the durable record of one action.
 type Op struct {
-	ID        string    `json:"id"`
-	Kind      string    `json:"kind"`
-	Request   Request   `json:"request"`
-	Phase     string    `json:"phase"`
-	Outcome   string    `json:"outcome,omitempty"`
-	Detail    string    `json:"detail,omitempty"`
-	Preview   *Preview  `json:"preview,omitempty"`
-	Backup    string    `json:"backup_dir,omitempty"`
-	Rollback  *RollOut  `json:"rollback,omitempty"`
-	Packages  []PkgPlan `json:"packages,omitempty"`
-	StartedAt string    `json:"started_at"`
-	EndedAt   string    `json:"ended_at,omitempty"`
+	ID       string   `json:"id"`
+	Kind     string   `json:"kind"`
+	Request  Request  `json:"request"`
+	Phase    string   `json:"phase"`
+	Outcome  string   `json:"outcome,omitempty"`
+	Detail   string   `json:"detail,omitempty"`
+	Preview  *Preview `json:"preview,omitempty"`
+	Backup   string   `json:"backup_dir,omitempty"`
+	Rollback *RollOut `json:"rollback,omitempty"`
+	// Inventory is what the package inventory showed before and after: the exact differences, and the ones nobody asked for.
+	Inventory *InvReport `json:"inventory,omitempty"`
+	// PackageFiles are the previous package files fetched before an update, the only thing a package rollback installs from.
+	PackageFiles []string `json:"package_files,omitempty"`
+	// RecordProblem is set when the agent could not write this record at some point: the outcome is then still the agent's, but unproven on disk.
+	RecordProblem string    `json:"record_problem,omitempty"`
+	Packages      []PkgPlan `json:"packages,omitempty"`
+	StartedAt     string    `json:"started_at"`
+	EndedAt       string    `json:"ended_at,omitempty"`
+}
+
+// InvReport is the package inventory comparison of one operation.
+type InvReport struct {
+	Changes    []InvChange `json:"changes"`
+	Unexpected []InvChange `json:"unexpected"`
+	Checked    bool        `json:"checked"`
 }
 
 // RollOut says what the rollback honestly did.
@@ -379,6 +397,8 @@ type RollOut struct {
 	PackagesRestored bool   `json:"packages_restored"`
 	ConfigRestored   bool   `json:"config_restored"`
 	VerifiedAfter    bool   `json:"verified_after"`
+	InventoryMatches bool   `json:"inventory_matches"`
+	Revalidated      string `json:"revalidation,omitempty"`
 	Detail           string `json:"detail"`
 }
 
@@ -389,12 +409,58 @@ var idRe = regexp.MustCompile(`^[A-Za-z0-9-]{8,64}$`)
 
 func (e Env) opsDir() string { return filepath.Join(e.StateDir, "lifeops") }
 
-func (e Env) saveOp(o *Op) error {
-	if err := os.MkdirAll(e.opsDir(), 0o700); err != nil {
+// writeDurable writes a file so that it survives a crash: temporary file in the same directory, data flushed, rename, directory flushed.
+func writeDurable(path string, data []byte) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
+	tmp, err := os.CreateTemp(dir, ".tmp-*")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	fail := func(err error) error { tmp.Close(); _ = os.Remove(name); return err }
+	if _, err := tmp.Write(data); err != nil {
+		return fail(err)
+	}
+	if err := tmp.Chmod(0o600); err != nil {
+		return fail(err)
+	}
+	if err := tmp.Sync(); err != nil {
+		return fail(err)
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(name)
+		return err
+	}
+	if err := os.Rename(name, path); err != nil {
+		_ = os.Remove(name)
+		return err
+	}
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return d.Sync()
+}
+
+// saveOp writes the record durably and reads it back; it returns an error when what is on disk is not what was meant to be written.
+func (e Env) saveOp(o *Op) error {
 	b, _ := json.MarshalIndent(o, "", "  ")
-	return config.WriteFileAtomic(filepath.Join(e.opsDir(), o.ID+".json"), b, 0o600)
+	path := filepath.Join(e.opsDir(), o.ID+".json")
+	if err := writeDurable(path, b); err != nil {
+		return err
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	if string(got) != string(b) {
+		return errors.New("the operation record read back differently from what was written")
+	}
+	return nil
 }
 
 // Operation reads one record.
@@ -416,20 +482,32 @@ func (e Env) Operation(id string) (*Op, error) {
 	return &o, nil
 }
 
-// Operations lists the newest records.
-func (e Env) Operations(limit int) []Op {
+// Operations lists the newest records, and the names of records that could not be read (they are never silently skipped).
+func (e Env) Operations(limit int) ([]Op, []string) {
 	ents, _ := os.ReadDir(e.opsDir())
 	var res []Op
-	for i := len(ents) - 1; i >= 0 && len(res) < limit; i-- {
-		if o, err := e.Operation(strings.TrimSuffix(ents[i].Name(), ".json")); err == nil {
-			res = append(res, *o)
+	bad := []string{}
+	for _, de := range ents {
+		n := de.Name()
+		if de.IsDir() || !strings.HasSuffix(n, ".json") || strings.HasSuffix(n, ".inventory.json") {
+			continue
 		}
+		o, err := e.Operation(strings.TrimSuffix(n, ".json"))
+		if err != nil {
+			bad = append(bad, n)
+			continue
+		}
+		res = append(res, *o)
+	}
+	sort.Slice(res, func(i, j int) bool { return res[i].StartedAt > res[j].StartedAt })
+	if len(res) > limit {
+		res = res[:limit]
 	}
 	if res == nil {
 		res = []Op{}
 	}
-	sort.Slice(res, func(i, j int) bool { return res[i].StartedAt > res[j].StartedAt })
-	return res
+	sort.Strings(bad)
+	return res, bad
 }
 
 // Begin validates a request against a fresh preview and records it. It changes nothing on the host. A repeated operation id returns the
@@ -439,7 +517,12 @@ func (e Env) Begin(ctx context.Context, r Request) (*Op, bool, error) {
 		return nil, false, refuseErr("the operation id is missing or malformed")
 	}
 	if old, err := e.Operation(r.OperationID); err == nil {
+		if old.Request.Kind != r.Kind || old.Request.PreviewHash != r.PreviewHash {
+			return nil, false, refuseErr("this operation id was used for a different request")
+		}
 		return old, true, nil
+	} else if !errors.Is(err, ErrNotFound) {
+		return nil, false, fmt.Errorf("the record of this operation id cannot be read, so nothing was started: %w", err)
 	}
 	if r.ApprovedBy == "" || len(r.ApprovedBy) > 128 {
 		return nil, false, refuseErr("an approving operator is required")
@@ -449,6 +532,9 @@ func (e Env) Begin(ctx context.Context, r Request) (*Op, bool, error) {
 		return nil, false, err
 	}
 	op := &Op{ID: r.OperationID, Kind: r.Kind, Request: r, Phase: "approved", StartedAt: e.now().UTC().Format("2006-01-02T15:04:05Z"), Preview: &pv}
+	if err := os.MkdirAll(e.opsDir(), 0o700); err != nil {
+		return nil, false, fmt.Errorf("the operation records cannot be kept, so nothing was started: %w", err)
+	}
 	fail := func(out, why string, wrap error) (*Op, bool, error) {
 		op.Outcome, op.Detail, op.EndedAt = out, why, op.StartedAt
 		_ = e.saveOp(op)
@@ -465,7 +551,7 @@ func (e Env) Begin(ctx context.Context, r Request) (*Op, bool, error) {
 	}
 	op.Packages = pv.Packages
 	if err := e.saveOp(op); err != nil {
-		return nil, false, err
+		return nil, false, fmt.Errorf("the operation record could not be written durably, so nothing was started: %w", err)
 	}
 	return op, false, nil
 }

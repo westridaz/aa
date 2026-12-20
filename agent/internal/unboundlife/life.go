@@ -127,8 +127,19 @@ func firstLine(s string) string {
 	return s
 }
 
+// aptSafe are the options every apt-get run here carries: non-interactive, no unauthenticated or insecure-repository fallbacks, existing
+// configuration files kept when dpkg would otherwise ask.
+var aptSafe = []string{"-o", "DPkg::Lock::Timeout=120", "-o", "Dpkg::Options::=--force-confold", "-o", "APT::Get::AllowUnauthenticated=false",
+	"-o", "Acquire::AllowInsecureRepositories=false", "-o", "Dpkg::Use-Pty=0"}
+
 func (e Env) apt(ctx context.Context, args ...string) (string, error) {
-	base := []string{"DEBIAN_FRONTEND=noninteractive", "NEEDRESTART_MODE=a", "apt-get", "-o", "DPkg::Lock::Timeout=120"}
+	base := append([]string{"DEBIAN_FRONTEND=noninteractive", "NEEDRESTART_MODE=a", "apt-get"}, aptSafe...)
+	return e.run(ctx, "env", append(base, args...)...)
+}
+
+// aptIn runs apt-get with a working directory (apt-get download writes into it).
+func (e Env) aptIn(ctx context.Context, dir string, args ...string) (string, error) {
+	base := append([]string{"-C", dir, "DEBIAN_FRONTEND=noninteractive", "apt-get"}, aptSafe...)
 	return e.run(ctx, "env", append(base, args...)...)
 }
 

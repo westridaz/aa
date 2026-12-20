@@ -4,16 +4,16 @@
   "request": {
     "operation_id": "op-golden-0002",
     "kind": "update",
-    "preview_hash": "9fa52f605f0bd224ae9b1e27e66c6d0fc7733ea8671c7b4cba347694a5d7eda3",
+    "preview_hash": "a3f73269c2c0ee7c83542587f344b965bdee95c3e549b6cd16f2b67dd3e66145",
     "confirm": "",
     "approved_by": "admin"
   },
   "phase": "done",
   "outcome": "rolled_back",
-  "detail": "the update failed (env: exit 100 dpkg: error processing) and was rolled back; Unbound verifies on the previous versions",
+  "detail": "the update failed (env: exit 100 dpkg: error processing) and was rolled back; Unbound verifies on the previous versions and the package inventory is what it was",
   "preview": {
     "kind": "update",
-    "hash": "9fa52f605f0bd224ae9b1e27e66c6d0fc7733ea8671c7b4cba347694a5d7eda3",
+    "hash": "a3f73269c2c0ee7c83542587f344b965bdee95c3e549b6cd16f2b67dd3e66145",
     "allowed": true,
     "refusals": [],
     "warnings": [
@@ -32,8 +32,8 @@
         "to": "1.19.2-1ubuntu3.12",
         "rollback": {
           "available": true,
-          "basis": "apt-get -s",
-          "detail": "version 1.19.2-1ubuntu3.3 is still offered by a configured archive and the exact-version reinstall simulated cleanly; this is a simulation, not a guarantee"
+          "basis": "apt version table",
+          "detail": "version 1.19.2-1ubuntu3.3 is offered by a configured archive now. Its package file is fetched before the update starts, and the downgrade is simulated again and must be exactly this package, immediately before it would run; it can still be refused then. Not a guarantee"
         }
       },
       {
@@ -42,8 +42,8 @@
         "to": "1.19.2-1ubuntu3.12",
         "rollback": {
           "available": true,
-          "basis": "apt-get -s",
-          "detail": "version 1.19.2-1ubuntu3.3 is still offered by a configured archive and the exact-version reinstall simulated cleanly; this is a simulation, not a guarantee"
+          "basis": "apt version table",
+          "detail": "version 1.19.2-1ubuntu3.3 is offered by a configured archive now. Its package file is fetched before the update starts, and the downgrade is simulated again and must be exactly this package, immediately before it would run; it can still be refused then. Not a guarantee"
         }
       }
     ],
@@ -66,8 +66,19 @@
     "packages_restored": true,
     "config_restored": true,
     "verified_after": true,
-    "detail": "previous package versions installed again, configuration restored, Unbound verified"
+    "inventory_matches": true,
+    "revalidation": "the downgrade plan was checked again against the installed versions and is exactly the previous versions of the updated packages",
+    "detail": "previous package versions installed again, configuration restored, Unbound verified, package inventory identical to before"
   },
+  "inventory": {
+    "changes": [],
+    "unexpected": [],
+    "checked": true
+  },
+  "package_files": [
+    "\u003croot\u003e/state/lifeops/op-golden-0002.pkgs/unbound_1.19.2-1ubuntu3.3_amd64.deb",
+    "\u003croot\u003e/state/lifeops/op-golden-0002.pkgs/unbound-anchor_1.19.2-1ubuntu3.3_amd64.deb"
+  ],
   "packages": [
     {
       "name": "unbound",
@@ -75,8 +86,8 @@
       "to": "1.19.2-1ubuntu3.12",
       "rollback": {
         "available": true,
-        "basis": "apt-get -s",
-        "detail": "version 1.19.2-1ubuntu3.3 is still offered by a configured archive and the exact-version reinstall simulated cleanly; this is a simulation, not a guarantee"
+        "basis": "apt version table",
+        "detail": "version 1.19.2-1ubuntu3.3 is offered by a configured archive now. Its package file is fetched before the update starts, and the downgrade is simulated again and must be exactly this package, immediately before it would run; it can still be refused then. Not a guarantee"
       }
     },
     {
@@ -85,8 +96,8 @@
       "to": "1.19.2-1ubuntu3.12",
       "rollback": {
         "available": true,
-        "basis": "apt-get -s",
-        "detail": "version 1.19.2-1ubuntu3.3 is still offered by a configured archive and the exact-version reinstall simulated cleanly; this is a simulation, not a guarantee"
+        "basis": "apt version table",
+        "detail": "version 1.19.2-1ubuntu3.3 is offered by a configured archive now. Its package file is fetched before the update starts, and the downgrade is simulated again and must be exactly this package, immediately before it would run; it can still be refused then. Not a guarantee"
       }
     }
   ],

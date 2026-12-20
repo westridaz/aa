@@ -164,7 +164,8 @@ func (s *Server) lifeApply(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) lifeOperations(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, map[string]any{"operations": s.lifeEnv().Operations(50)})
+	ops, unreadable := s.lifeEnv().Operations(50)
+	writeJSON(w, 200, map[string]any{"operations": ops, "unreadable_records": unreadable})
 }
 
 func (s *Server) lifeOperation(w http.ResponseWriter, r *http.Request) {

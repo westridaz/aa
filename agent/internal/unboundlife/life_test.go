@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -21,21 +23,33 @@ type host struct {
 	root     string
 	calls    []string
 	verified bool // what Verify answers
-	// package state
+	// package state: the whole inventory, including packages that have nothing to do with Unbound
 	installed  map[string]string
 	candidate  map[string]string
 	archive    map[string][]string // versions the archive still offers
 	held       []string
-	simExtra   []string // extra "Inst"/"Remv" lines every install simulation prints
-	failUpdate bool     // the upgrade command fails
+	simExtra   []string // extra lines every install/remove simulation prints
+	failUpdate bool     // the upgrade command fails after unpacking
+	sideEffect func(h *host)
 	active     bool
 	failVerify func(h *host) bool
+	noRemove   bool // the last install carried --no-remove
+	// configuration and sockets
+	ifaces, stagedIfaces []string
+	port, stagedPort     int
+	ss                   string
+	stagedInvalid        bool
+	liveInvalid          bool
+	downloadFails        bool
 }
 
 func newHost(t *testing.T) (*host, Env) {
 	root := t.TempDir()
-	h := &host{t: t, root: root, verified: true, active: true,
-		installed: map[string]string{"unbound": "1.19.2-1ubuntu3.3", "unbound-anchor": "1.19.2-1ubuntu3.3", "dns-root-data": "2024071801~ubuntu0.24.04.1"},
+	h := &host{t: t, root: root, verified: true, active: true, port: 5335, stagedPort: 53,
+		ifaces: []string{"127.0.0.1", "::1"}, stagedIfaces: nil,
+		ss: "tcp LISTEN 0 256 127.0.0.1:5335 0.0.0.0:* users:((\"unbound\",pid=1,fd=3))\nudp UNCONN 0 0 127.0.0.1:5335 0.0.0.0:* users:((\"unbound\",pid=1,fd=4))\n",
+		installed: map[string]string{"unbound": "1.19.2-1ubuntu3.3", "unbound-anchor": "1.19.2-1ubuntu3.3", "dns-root-data": "2024071801~ubuntu0.24.04.1",
+			"libc6": "2.39-0ubuntu8.3", "openssh-server": "1:9.6p1-3ubuntu13.5", "adguard-helper": "1.0"},
 		candidate: map[string]string{"unbound": "1.19.2-1ubuntu3.12", "unbound-anchor": "1.19.2-1ubuntu3.12", "dns-root-data": "2024071801~ubuntu0.24.04.1"},
 		archive: map[string][]string{"unbound": {"1.19.2-1ubuntu3.3", "1.19.2-1ubuntu3.12"}, "unbound-anchor": {"1.19.2-1ubuntu3.3", "1.19.2-1ubuntu3.12"},
 			"dns-root-data": {"2024071801~ubuntu0.24.04.1"}}}
@@ -104,10 +118,18 @@ func (h *host) policyOut(n string) string {
 
 func (h *host) Run(ctx context.Context, name string, args ...string) ([]byte, []byte, error) {
 	h.calls = append(h.calls, name+" "+strings.Join(args, " "))
+	cwd := ""
 	if name == "env" {
 		i := 0
-		for i < len(args) && strings.Contains(args[i], "=") {
-			i++
+		for i < len(args) {
+			if args[i] == "-C" {
+				cwd = args[i+1]
+				i += 2
+			} else if strings.Contains(args[i], "=") {
+				i++
+			} else {
+				break
+			}
 		}
 		name, args = args[i], args[i+1:]
 	}
@@ -115,16 +137,37 @@ func (h *host) Run(ctx context.Context, name string, args ...string) ([]byte, []
 	case "apt-mark":
 		return []byte(strings.Join(h.held, "\n")), nil, nil
 	case "dpkg-query":
-		if len(args) > 0 && args[len(args)-1] == "unattended-upgrades" {
-			return []byte("ii "), nil, nil
+		for _, a := range args {
+			if a == "unattended-upgrades" {
+				return []byte("ii "), nil, nil
+			}
 		}
 		var b strings.Builder
+		if len(args) >= 3 && strings.Contains(args[2], "binary:Package") {
+			names := make([]string, 0, len(h.installed))
+			for n := range h.installed {
+				names = append(names, n)
+			}
+			sort.Strings(names)
+			for _, n := range names {
+				b.WriteString(n + "\t" + h.installed[n] + "\tii \n")
+			}
+			return []byte(b.String()), nil, nil
+		}
 		for _, n := range []string{"unbound", "unbound-anchor", "dns-root-data"} {
 			if _, ok := h.installed[n]; ok {
 				b.WriteString(n + "\tii \n")
 			}
 		}
 		return []byte(b.String()), nil, nil
+	case "dpkg-deb":
+		path := args[len(args)-3]
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return nil, []byte("no such file"), err
+		}
+		n, v, _ := strings.Cut(strings.TrimSpace(string(b)), "=")
+		return []byte("Package: " + n + "\nVersion: " + v + "\n"), nil, nil
 	case "systemctl":
 		switch args[0] {
 		case "is-enabled":
@@ -142,28 +185,71 @@ func (h *host) Run(ctx context.Context, name string, args ...string) ([]byte, []
 		return nil, nil, nil
 	case "fuser":
 		return nil, nil, errors.New("exit 1")
+	case "ss":
+		return []byte(h.ss), nil, nil
 	case "apt-cache":
 		return []byte(h.policyOut(args[1])), nil, nil
 	case "unbound-checkconf":
-		return []byte("no errors"), nil, nil
+		return h.checkconf(args)
 	case "apt-get":
-		return h.apt(args)
+		return h.apt(args, cwd)
 	}
 	h.t.Fatalf("unexpected command %s %v", name, args)
 	return nil, nil, nil
 }
 
-func (h *host) apt(args []string) ([]byte, []byte, error) {
+func (h *host) checkconf(args []string) ([]byte, []byte, error) {
+	staged := false
+	opt := ""
+	for i, a := range args {
+		if a == "-o" {
+			opt = args[i+1]
+		}
+	}
+	if len(args) > 0 && strings.HasPrefix(args[len(args)-1], "/") && args[len(args)-1] != opt {
+		staged = true
+	}
+	if opt == "" {
+		if (staged && h.stagedInvalid) || (!staged && h.liveInvalid) {
+			return nil, []byte("error: syntax error"), errors.New("exit 1")
+		}
+		return []byte("unbound-checkconf: no errors"), nil, nil
+	}
+	switch opt {
+	case "interface":
+		if staged {
+			return []byte(strings.Join(h.stagedIfaces, "\n")), nil, nil
+		}
+		return []byte(strings.Join(h.ifaces, "\n")), nil, nil
+	case "port":
+		if staged {
+			return []byte(fmt.Sprint(h.stagedPort)), nil, nil
+		}
+		return []byte(fmt.Sprint(h.port)), nil, nil
+	case "tls-port":
+		return []byte("853"), nil, nil
+	}
+	return nil, nil, errors.New("unknown option")
+}
+
+func (h *host) simLine(n, cur, to string) string {
+	return "Inst " + n + " [" + cur + "] (" + to + " Ubuntu:24.04/noble-security [amd64])"
+}
+
+func (h *host) apt(args []string, cwd string) ([]byte, []byte, error) {
 	var sim bool
 	var verb string
 	var specs []string
+	h.noRemove = false
 	for _, a := range args {
 		switch {
 		case a == "-s":
 			sim = true
+		case a == "--no-remove":
+			h.noRemove = true
 		case strings.HasPrefix(a, "-"):
-		case a == "DPkg::Lock::Timeout=120":
-		case verb == "" && (a == "install" || a == "remove" || a == "update" || a == "upgrade"):
+		case a == "DPkg::Lock::Timeout=120" || strings.HasPrefix(a, "Dpkg::Options") || strings.HasPrefix(a, "APT::") || strings.HasPrefix(a, "Acquire::") || strings.HasPrefix(a, "Dpkg::Use-Pty"):
+		case verb == "" && (a == "install" || a == "remove" || a == "update" || a == "upgrade" || a == "download"):
 			verb = a
 		case verb != "":
 			specs = append(specs, a)
@@ -172,19 +258,12 @@ func (h *host) apt(args []string) ([]byte, []byte, error) {
 	switch verb {
 	case "update":
 		return nil, nil, nil
-	case "install":
-		var out strings.Builder
+	case "download":
+		if h.downloadFails {
+			return nil, []byte("E: download failed"), errors.New("exit 100")
+		}
 		for _, s := range specs {
 			n, v, _ := strings.Cut(s, "=")
-			if sim {
-				out.WriteString("Inst " + n + " [" + h.installed[n] + "] (" + v + " Ubuntu:24.04/noble-security [amd64])\n")
-				continue
-			}
-			if h.failUpdate && v == h.candidate[n] {
-				// the unpack happened, then the postinst failed
-				h.installed[n] = v
-				return nil, []byte("dpkg: error processing"), errors.New("exit 100")
-			}
 			ok := false
 			for _, a := range h.archive[n] {
 				ok = ok || a == v
@@ -192,12 +271,50 @@ func (h *host) apt(args []string) ([]byte, []byte, error) {
 			if !ok {
 				return nil, []byte("E: Version '" + v + "' for '" + n + "' was not found"), errors.New("exit 100")
 			}
-			h.installed[n] = v
+			must(h.t, os.WriteFile(filepath.Join(cwd, n+"_"+v+"_amd64.deb"), []byte(n+"="+v), 0o644))
 		}
-		for _, x := range h.simExtra {
+		return nil, nil, nil
+	case "install":
+		var out strings.Builder
+		type item struct{ n, v string }
+		var items []item
+		for _, s := range specs {
+			if strings.HasPrefix(s, "/") {
+				b, err := os.ReadFile(s)
+				if err != nil {
+					return nil, []byte("E: Unable to locate " + s), errors.New("exit 100")
+				}
+				n, v, _ := strings.Cut(string(b), "=")
+				items = append(items, item{n, v})
+				continue
+			}
+			n, v, _ := strings.Cut(s, "=")
+			items = append(items, item{n, v})
+		}
+		for _, it := range items {
 			if sim {
+				out.WriteString(h.simLine(it.n, h.installed[it.n], it.v) + "\n")
+				continue
+			}
+			if h.failUpdate && it.v == h.candidate[it.n] {
+				h.installed[it.n] = it.v // the unpack happened, then the postinst failed
+				return nil, []byte("dpkg: error processing"), errors.New("exit 100")
+			}
+			ok := false
+			for _, a := range h.archive[it.n] {
+				ok = ok || a == it.v
+			}
+			if !ok {
+				return nil, []byte("E: Version '" + it.v + "' for '" + it.n + "' was not found"), errors.New("exit 100")
+			}
+			h.installed[it.n] = it.v
+		}
+		if sim {
+			for _, x := range h.simExtra {
 				out.WriteString(x + "\n")
 			}
+		} else if h.sideEffect != nil {
+			h.sideEffect(h)
 		}
 		return []byte(out.String()), nil, nil
 	case "remove":
@@ -213,6 +330,8 @@ func (h *host) apt(args []string) ([]byte, []byte, error) {
 			for _, x := range h.simExtra {
 				out.WriteString(x + "\n")
 			}
+		} else if h.sideEffect != nil {
+			h.sideEffect(h)
 		}
 		return []byte(out.String()), nil, nil
 	}
@@ -223,6 +342,7 @@ func (h *host) apt(args []string) ([]byte, []byte, error) {
 func (h *host) forbidden() []string {
 	var bad []string
 	for _, c := range h.calls {
+		c = strings.ReplaceAll(c, "Dpkg::Options::=--force-confold", "")
 		for _, w := range []string{" upgrade", "dist-upgrade", "full-upgrade", "autoremove", "purge", "apt-mark hold", "apt-mark unhold", "apt-mark auto", "disable", "mask", "--force", "policy-rc.d"} {
 			if strings.Contains(c, w) {
 				bad = append(bad, c)
@@ -317,7 +437,7 @@ func TestUpdateAppliesExactVersionsOnlyAndVerifies(t *testing.T) {
 	if h.installed["unbound"] != "1.19.2-1ubuntu3.12" || h.installed["dns-root-data"] != "2024071801~ubuntu0.24.04.1" {
 		t.Fatalf("%v", h.installed)
 	}
-	if !h.ran("install -y --only-upgrade --no-install-recommends unbound=1.19.2-1ubuntu3.12 unbound-anchor=1.19.2-1ubuntu3.12") {
+	if !h.ran("install -y --only-upgrade --no-remove --no-install-recommends unbound=1.19.2-1ubuntu3.12 unbound-anchor=1.19.2-1ubuntu3.12") {
 		t.Fatalf("calls: %v", h.calls)
 	}
 	if bad := h.forbidden(); len(bad) > 0 {
@@ -390,7 +510,7 @@ func TestOperationIDIsIdempotent(t *testing.T) {
 	_, err = env.Run(context.Background(), op.ID)
 	must(t, err)
 	n := len(h.calls)
-	op2, existing, err := env.Begin(context.Background(), Request{OperationID: "op-idem-0001", Kind: KindUpdate, ApprovedBy: "a"})
+	op2, existing, err := env.Begin(context.Background(), Request{OperationID: "op-idem-0001", Kind: KindUpdate, PreviewHash: op.Request.PreviewHash, ApprovedBy: "a"})
 	must(t, err)
 	if !existing || op2.Outcome != OutDone {
 		t.Fatalf("%+v", op2)
@@ -412,7 +532,7 @@ func TestFailedUpdateRollsBackPackagesWhenAvailable(t *testing.T) {
 	if h.installed["unbound"] != "1.19.2-1ubuntu3.3" {
 		t.Fatalf("%v", h.installed)
 	}
-	if !h.ran("--allow-downgrades --no-install-recommends unbound=1.19.2-1ubuntu3.3") {
+	if !h.ran("--allow-downgrades --no-remove --no-install-recommends") || !h.ran(".pkgs/unbound_1.19.2-1ubuntu3.3_amd64.deb") {
 		t.Fatal(h.calls)
 	}
 }
@@ -430,7 +550,15 @@ func TestRollbackNotAvailableIsStatedAndConfigOnly(t *testing.T) {
 	if !strings.Contains(pv.PackageRoll, "not available") || len(pv.Warnings) == 0 {
 		t.Fatalf("%+v", pv)
 	}
-	h.failVerify = func(h *host) bool { return h.installed["unbound"] == "1.19.2-1ubuntu3.12" }
+	h.failVerify = func(h *host) bool {
+		n := 0
+		for _, c := range h.calls {
+			if strings.HasPrefix(c, "systemctl restart") {
+				n++
+			}
+		}
+		return h.installed["unbound"] == "1.19.2-1ubuntu3.12" && n < 2
+	} // fails right after the update, passes once the configuration is back
 	op, _, err := request(t, env, KindUpdate, "op-nopkg-0001", nil)
 	must(t, err)
 	op, _ = env.Run(context.Background(), op.ID)
@@ -544,16 +672,17 @@ func TestRemoveConfigPutsFragmentBackWhenUnboundDoesNotRun(t *testing.T) {
 }
 
 // deadAfterReload makes Unbound inactive after a reload, as if the default configuration did not start.
-type deadAfterReload struct{ *host }
+type deadAfterReload struct {
+	*host
+	restarted bool
+}
 
 func (d *deadAfterReload) Run(ctx context.Context, name string, args ...string) ([]byte, []byte, error) {
-	if name == "systemctl" && args[0] == "reload-or-restart" {
+	if name == "systemctl" && args[0] == "restart" && !d.restarted {
+		d.restarted = true
 		d.host.calls = append(d.host.calls, name+" "+strings.Join(args, " "))
 		d.host.active = false
 		return nil, nil, nil
-	}
-	if name == "systemctl" && args[0] == "reload" {
-		d.host.active = true
 	}
 	return d.host.Run(ctx, name, args...)
 }
@@ -673,7 +802,7 @@ func TestCheckUpdatesRunsAptUpdateOnlyWhenAsked(t *testing.T) {
 	}
 	_, note, err = env.CheckUpdates(context.Background(), true)
 	must(t, err)
-	if !h.ran("apt-get -o DPkg::Lock::Timeout=120 update -q") && !h.ran("update -q") {
+	if !h.ran("update -q") {
 		t.Fatal(h.calls)
 	}
 	if note != "the package index was refreshed" {
@@ -753,6 +882,9 @@ func TestContractDocuments(t *testing.T) {
 	must(t, err)
 	op2, _ = env2.Run(ctx, op2.ID)
 	op2.Backup = "<backup>"
+	for i := range op2.PackageFiles {
+		op2.PackageFiles[i] = strings.ReplaceAll(op2.PackageFiles[i], env2.Root, "<root>")
+	}
 	// no package rollback available
 	h3, env3 := newHost(t)
 	h3.archive["unbound"] = []string{"1.19.2-1ubuntu3.12"}
