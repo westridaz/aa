@@ -36,6 +36,7 @@ import (
 	"adguard-admin/agent/internal/sysinfo"
 	"adguard-admin/agent/internal/unboundadopt"
 	"adguard-admin/agent/internal/unbounddisc"
+	"adguard-admin/agent/internal/unboundlife"
 )
 
 // Version is set by the build (ldflags) and read by /v1/info.
@@ -61,6 +62,8 @@ type Server struct {
 	UnboundDiscovery func(context.Context) unbounddisc.Observation
 	// UnboundAdopt is the adoption of an existing Unbound (R6.3 C3); nil builds the real one from Host and Dirs. Tests replace it.
 	UnboundAdopt *unboundadopt.Env
+	// UnboundLife is the Unbound lifecycle (R6.3 C7); nil builds the real one. Tests replace it.
+	UnboundLife *unboundlife.Env
 
 	unboundMu sync.Mutex
 
@@ -85,6 +88,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/unbound/config/apply", s.cfgApply)
 	mux.HandleFunc("GET /v1/unbound/config/operations", s.cfgOperations)
 	mux.HandleFunc("GET /v1/unbound/config/operations/{id}", s.cfgOperation)
+	mux.HandleFunc("GET /v1/unbound/lifecycle", s.lifeFacts)
+	mux.HandleFunc("POST /v1/unbound/lifecycle/check-updates", s.lifeCheck)
+	mux.HandleFunc("POST /v1/unbound/lifecycle/preview", s.lifePreview)
+	mux.HandleFunc("POST /v1/unbound/lifecycle/apply", s.lifeApply)
+	mux.HandleFunc("GET /v1/unbound/lifecycle/operations", s.lifeOperations)
+	mux.HandleFunc("GET /v1/unbound/lifecycle/operations/{id}", s.lifeOperation)
 	mux.HandleFunc("PUT /v1/adguard", s.putRole("adguard"))
 	mux.HandleFunc("GET /v1/adguard", s.getRole("adguard"))
 	mux.HandleFunc("POST /v1/adguard/update", s.adguardUpdate)
@@ -939,6 +948,7 @@ func (s *Server) RecoverUnboundOperations(ctx context.Context) {
 	}
 	defer s.unboundMu.Unlock()
 	s.adoptEnv().RecoverOps(ctx)
+	s.lifeEnv().RecoverOps(ctx)
 }
 
 // LockForTest and UnlockForTest let tests hold the host the way a running action does.

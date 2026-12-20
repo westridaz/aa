@@ -72,11 +72,16 @@ const (
 	// build contains the code; it does not say DoT is authorized (the operator's "dot" grant) or ready, and a build that lists it still
 	// refuses an enabled spec without the grant.
 	ResolverUnboundDoTV1 = "resolver.unbound.dot.v1"
+
+	// ResolverUnboundLifecycleV1 is the operator-controlled lifecycle of a managed Unbound (R6.3 C7): the update check, an update of the Unbound
+	// packages only, release, removal of the managed configuration and uninstall, each as a preview and an approval bound to its hash:
+	// GET /v1/unbound/lifecycle and the POST/GET routes below it. Nothing in it runs from convergence.
+	ResolverUnboundLifecycleV1 = "resolver.unbound.lifecycle.v1"
 )
 
 func init() {
 	RegisterDynamic(func() []string {
-		return []string{AdminAccessV1, AdminAccessV2, DoHProbeIdentityV1, ResolverUnboundDiscoveryV1, ResolverUnboundInstallV1, ResolverUnboundAdoptV1, ResolverUnboundConfigV1, ResolverUnboundUpstreamProofV1, ResolverUnboundDoTV1}
+		return []string{AdminAccessV1, AdminAccessV2, DoHProbeIdentityV1, ResolverUnboundDiscoveryV1, ResolverUnboundInstallV1, ResolverUnboundAdoptV1, ResolverUnboundConfigV1, ResolverUnboundUpstreamProofV1, ResolverUnboundDoTV1, ResolverUnboundLifecycleV1}
 	})
 }
 
@@ -104,7 +109,7 @@ func Has(name string) bool { return supported[name] }
 // whether an upgrade is needed; it is NOT what makes a spec acceptable (that is
 // Effective) and it never activates anything (R6.3).
 func Artifact() []string {
-	out := []string{IPVSServicesV1, IPVSDoTProbeV1, IPVSDoHV1, IPVSDoQV1, AdminAccessV1, ResolverUnboundDiscoveryV1, ResolverUnboundInstallV1, ResolverUnboundAdoptV1, ResolverUnboundConfigV1, ResolverUnboundUpstreamProofV1, ResolverUnboundDoTV1}
+	out := []string{IPVSServicesV1, IPVSDoTProbeV1, IPVSDoHV1, IPVSDoQV1, AdminAccessV1, ResolverUnboundDiscoveryV1, ResolverUnboundInstallV1, ResolverUnboundAdoptV1, ResolverUnboundConfigV1, ResolverUnboundUpstreamProofV1, ResolverUnboundDoTV1, ResolverUnboundLifecycleV1}
 	sort.Strings(out)
 	return out
 }
