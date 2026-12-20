@@ -162,6 +162,19 @@ class ShellSetup(unittest.TestCase):
         m = re.search(r"phase gap2 (\d+)", SH)
         self.assertGreaterEqual(int(m.group(1)), 2 * R.APPLY_TIMEOUT_S + 600)       # adoption apply + release, each up to the client timeout, plus the other calls
 
+    def test_dns_after_reboot_is_polled_not_probed_once(self):
+        src = RUN[RUN.index("def chain_after_reboot"):RUN.index("def chain_uninstall")]
+        self.assertRegex(src, r"wait\(lambda: dns_ok\(5335\) and dns_ok\(\), DNS_READY_S")
+        calls = []
+
+        def flaky(*a, **k):
+            calls.append(1)
+            return len(calls) >= 3                                       # not ready for two probes, then answering
+        clock = [0.0]
+        with mock.patch.object(R.time, "time", lambda: clock[0]), mock.patch.object(R.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s)):
+            self.assertTrue(R.wait(flaky, R.DNS_READY_S, 10))
+            self.assertFalse(R.wait(lambda: False, 30, 10))              # a service that never answers still fails
+
     def test_phase_simulation_is_part_of_the_self_tests(self):
         self.assertIn("test_c8_phases_sim", SH)
 
