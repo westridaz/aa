@@ -119,6 +119,9 @@ func (e Env) Preview(ctx context.Context, kind string) (Preview, error) {
 	if f.DpkgBusy != "" {
 		refuse("the package system is in use by another process (" + f.DpkgBusy + "); try again when it has finished")
 	}
+	if kind != KindRelease && len(f.Unclean) > 0 {
+		refuse("these Unbound packages are not cleanly installed: " + strings.Join(f.Unclean, ", ") + "; repair them first (for example dpkg --configure -a). Nothing is started on a half-installed package, and none of them is treated as absent")
+	}
 	rec, rerr := unbound.LoadRecord(e.StateDir)
 	if rerr != nil {
 		refuse(rerr.Error())

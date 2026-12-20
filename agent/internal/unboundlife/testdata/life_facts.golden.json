@@ -88,6 +88,7 @@
       "digest": "8ce72a60d10fa4db05b6fbd06c02efefcc96700c229fb5f106fb0ecd40f11e7d"
     },
     "index_checked_at": "2026-12-20T11:00:00Z",
-    "config_digest": "85ac6623cef4524e449c3cf1901ce79ddadd0b8bde896c21ff131c96636a32f2"
+    "config_digest": "85ac6623cef4524e449c3cf1901ce79ddadd0b8bde896c21ff131c96636a32f2",
+    "unclean_packages": []
   }
 }

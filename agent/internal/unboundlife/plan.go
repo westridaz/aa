@@ -99,17 +99,85 @@ func validatePlan(changes []simChange, want map[string]Expect) []string {
 // Inventory maps every installed package to its version.
 type Inventory map[string]string
 
+// PkgState is dpkg's three-letter status abbreviation (`${db:Status-Abbrev}`): desired action, status, error flag. Examples as dpkg prints them:
+// "ii " installed, "hi " installed and held, "iF " half-configured, "iU " unpacked, "iH " half-installed, "iW "/"it " triggers awaited/pending,
+// "ri " installed but marked for removal, "rc " removed with configuration files left, "un " not installed, "ii R" reinstall required.
+type PkgState struct{ Want, Status, Flag byte }
+
+func parseAbbrev(raw string) (PkgState, bool) {
+	// the trailing flag is a blank for a healthy package: the field must not be trimmed before it is read
+	for len(raw) < 3 {
+		raw += " "
+	}
+	if len(raw) > 3 || raw[0] == ' ' || raw[1] == ' ' {
+		return PkgState{}, false
+	}
+	return PkgState{Want: raw[0], Status: raw[1], Flag: raw[2]}, true
+}
+
+// Present says whether any part of the package is on the system. A half-configured, unpacked or half-installed package is PRESENT: it is not an
+// absent package. Only "not installed" (n) and "configuration files only" (c) mean absent.
+func (s PkgState) Present() bool { return s.Status != 'n' && s.Status != 'c' }
+
+// Clean says whether the package is fully installed and without an error flag. A hold (want 'h') does not make a package unclean: holds are policy.
+func (s PkgState) Clean() bool { return s.Status == 'i' && (s.Flag == ' ' || s.Flag == 0) }
+
+func (s PkgState) String() string {
+	return strings.TrimRight(string([]byte{s.Want, s.Status, s.Flag}), " ")
+}
+
+// invValue is what the inventory records: the bare version for a clean package, and the version with the dpkg state for any other present package,
+// so that "became half-configured" is a difference, never an absence.
+func invValue(version string, s PkgState) string {
+	if s.Clean() {
+		return version
+	}
+	return version + " [" + s.String() + "]"
+}
+
+// invVersion is the version part of an inventory value.
+func invVersion(v string) string {
+	if i := strings.Index(v, " ["); i >= 0 {
+		return v[:i]
+	}
+	return v
+}
+
+// parseInventory reads `dpkg-query -W -f '${binary:Package}\t${Version}\t${db:Status-Abbrev}\n'`. A line that cannot be read is an error, not a skip.
+func parseInventory(out, native string) (Inventory, error) {
+	inv := Inventory{}
+	for _, l := range strings.Split(out, "\n") {
+		if strings.TrimSpace(l) == "" {
+			continue
+		}
+		f := strings.Split(l, "\t")
+		if len(f) != 3 {
+			return nil, fmt.Errorf("an unreadable line in the package inventory: %q", l)
+		}
+		st, ok := parseAbbrev(f[2])
+		if !ok {
+			return nil, fmt.Errorf("an unreadable dpkg status in the package inventory: %q", l)
+		}
+		if st.Present() {
+			// dpkg qualifies multi-arch packages ("libunbound8:amd64"); apt and the plans name them without the native architecture
+			inv[strings.TrimSuffix(f[0], ":"+native)] = invValue(f[1], st)
+		}
+	}
+	return inv, nil
+}
+
 func (e Env) inventory(ctx context.Context) (Inventory, error) {
 	out, err := e.run(ctx, "dpkg-query", "-W", "-f", "${binary:Package}\t${Version}\t${db:Status-Abbrev}\n")
 	if err != nil {
 		return nil, fmt.Errorf("the package inventory could not be read: %w", err)
 	}
-	inv := Inventory{}
-	for _, l := range strings.Split(out, "\n") {
-		f := strings.Split(l, "\t")
-		if len(f) == 3 && strings.HasPrefix(strings.TrimSpace(f[2]), "ii") {
-			inv[f[0]] = f[1]
-		}
+	arch, aerr := e.run(ctx, "dpkg", "--print-architecture")
+	if aerr != nil || strings.TrimSpace(arch) == "" {
+		return nil, fmt.Errorf("the native package architecture could not be read: %v", aerr)
+	}
+	inv, err := parseInventory(out, strings.TrimSpace(arch))
+	if err != nil {
+		return nil, err
 	}
 	if len(inv) == 0 {
 		return nil, fmt.Errorf("the package inventory is empty; it cannot be used to verify anything")

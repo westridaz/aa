@@ -343,7 +343,7 @@ func (e Env) rollbackUpdate(ctx context.Context, o *Op, invBefore Inventory, cau
 			problems = append(problems, p.Name+" is not installed now; it is not installed again by a rollback")
 			continue
 		}
-		want[p.Name] = Expect{From: cur[p.Name], To: p.From}
+		want[p.Name] = Expect{From: invVersion(cur[p.Name]), To: p.From}
 		specs = append(specs, f)
 	}
 	if len(specs) > 0 {

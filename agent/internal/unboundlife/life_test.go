@@ -41,6 +41,7 @@ type host struct {
 	stagedInvalid        bool
 	liveInvalid          bool
 	downloadFails        bool
+	states               map[string]string // dpkg status abbreviation per package; absent means a clean "ii "
 }
 
 func newHost(t *testing.T) (*host, Env) {
@@ -87,6 +88,13 @@ func write(t *testing.T, root, rel, s string) {
 	t.Helper()
 	must(t, os.MkdirAll(filepath.Dir(filepath.Join(root, rel)), 0o755))
 	must(t, os.WriteFile(filepath.Join(root, rel), []byte(s), 0o644))
+}
+
+func (h *host) st(n string) string {
+	if v, ok := h.states[n]; ok {
+		return v
+	}
+	return "ii "
 }
 
 func (h *host) LookPath(string) (string, error) { return "", nil }
@@ -150,13 +158,13 @@ func (h *host) Run(ctx context.Context, name string, args ...string) ([]byte, []
 			}
 			sort.Strings(names)
 			for _, n := range names {
-				b.WriteString(n + "\t" + h.installed[n] + "\tii \n")
+				b.WriteString(n + "\t" + h.installed[n] + "\t" + h.st(n) + "\n")
 			}
 			return []byte(b.String()), nil, nil
 		}
 		for _, n := range []string{"unbound", "unbound-anchor", "dns-root-data"} {
 			if _, ok := h.installed[n]; ok {
-				b.WriteString(n + "\tii \n")
+				b.WriteString(n + "\t" + h.st(n) + "\n")
 			}
 		}
 		return []byte(b.String()), nil, nil
@@ -168,6 +176,8 @@ func (h *host) Run(ctx context.Context, name string, args ...string) ([]byte, []
 		}
 		n, v, _ := strings.Cut(strings.TrimSpace(string(b)), "=")
 		return []byte("Package: " + n + "\nVersion: " + v + "\n"), nil, nil
+	case "dpkg":
+		return []byte("amd64\n"), nil, nil
 	case "systemctl":
 		switch args[0] {
 		case "is-enabled":
@@ -298,6 +308,10 @@ func (h *host) apt(args []string, cwd string) ([]byte, []byte, error) {
 			}
 			if h.failUpdate && it.v == h.candidate[it.n] {
 				h.installed[it.n] = it.v // the unpack happened, then the postinst failed
+				if h.states == nil {
+					h.states = map[string]string{}
+				}
+				h.states[it.n] = "iF " // dpkg leaves it half-configured
 				return nil, []byte("dpkg: error processing"), errors.New("exit 100")
 			}
 			ok := false
@@ -308,6 +322,7 @@ func (h *host) apt(args []string, cwd string) ([]byte, []byte, error) {
 				return nil, []byte("E: Version '" + it.v + "' for '" + it.n + "' was not found"), errors.New("exit 100")
 			}
 			h.installed[it.n] = it.v
+			delete(h.states, it.n)
 		}
 		if sim {
 			for _, x := range h.simExtra {

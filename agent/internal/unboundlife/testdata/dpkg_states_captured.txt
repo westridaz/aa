@@ -1,0 +1,6 @@
+# Captured on Ubuntu 24.04.5 LTS, Debian 'dpkg' package management program version 1.22.6 (amd64)., with real dpkg: four throwaway packages (a clean one, one whose postinst exits 1, one only unpacked with dpkg --unpack, one on apt-mark hold).
+# dpkg-query -W -f '${binary:Package}\t${Version}\t${db:Status-Abbrev}\n' 'c7cap-*'
+c7cap-fail	1.0	iF 
+c7cap-held	1.0	hi 
+c7cap-ok	1.0	ii 
+c7cap-unp	1.0	iU 

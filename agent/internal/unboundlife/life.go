@@ -201,6 +201,8 @@ type Facts struct {
 	DpkgBusy       string `json:"dpkg_busy,omitempty"`
 	ConfigDigest   string `json:"config_digest"`
 	Port           int    `json:"port,omitempty"`
+	// Unclean lists Unbound-family packages that are present but not cleanly installed (half-configured, unpacked, half-installed, error flag).
+	Unclean []string `json:"unclean_packages"`
 }
 
 func sum(parts ...string) string {
@@ -282,7 +284,7 @@ func (e Env) policy(ctx context.Context) Policy {
 		}
 	}
 	sort.Strings(p.Held)
-	if out, _ := e.run(ctx, "dpkg-query", "-W", "-f", "${db:Status-Abbrev}", "unattended-upgrades"); strings.HasPrefix(strings.TrimSpace(out), "ii") {
+	if out, _ := e.run(ctx, "dpkg-query", "-W", "-f", "${db:Status-Abbrev}", "unattended-upgrades"); presentAbbrev(out) {
 		p.UnattendedInstalled = true
 		out, _ := e.run(ctx, "systemctl", "is-enabled", "unattended-upgrades")
 		switch s := strings.TrimSpace(out); {
@@ -306,7 +308,7 @@ func (e Env) policy(ctx context.Context) Policy {
 
 var (
 	verLineRe = regexp.MustCompile(`^\s*(\*\*\*)?\s*(\S+)\s+(-?\d+)\s*$`)
-	srcLineRe = regexp.MustCompile(`^\s+(-?\d+)\s+(\S+)(?:\s+(\S+)\s+(\S+)\s+Packages)?\s*$`)
+	srcPrioRe = regexp.MustCompile(`^-?\d+$`)
 )
 
 // ParsePolicy reads `apt-cache policy <pkg>`.
@@ -333,11 +335,10 @@ func ParsePolicy(name, out string) Pkg {
 				cur = &p.Versions[len(p.Versions)-1]
 				continue
 			}
-			if m := srcLineRe.FindStringSubmatch(l); m != nil && cur != nil {
-				if strings.HasPrefix(m[2], "/var/lib/dpkg/status") {
-					continue
-				}
-				suite := m[3]
+			// A source line is "<priority> <url> [<suite>[/<component>]] [<arch>] Packages"; a flat repository prints only "<url> ./ Packages". The line for the
+			// dpkg status file is not a source an archive offers.
+			if fs := strings.Fields(t); cur != nil && len(fs) >= 4 && fs[len(fs)-1] == "Packages" && srcPrioRe.MatchString(fs[0]) {
+				suite := fs[2]
 				if i := strings.IndexByte(suite, '/'); i >= 0 {
 					suite = suite[:i]
 				}
@@ -357,17 +358,48 @@ func ParsePolicy(name, out string) Pkg {
 	return p
 }
 
-func (e Env) installedFamily(ctx context.Context) []string {
+// familyStates reads the dpkg state of the Unbound family: the packages that are PRESENT (in whatever state), and which of them are not clean.
+func (e Env) familyStates(ctx context.Context) (present, unclean []string) {
 	out, _ := e.run(ctx, "dpkg-query", "-W", "-f", "${Package}\t${db:Status-Abbrev}\n", "unbound", "unbound-anchor", "dns-root-data", "libunbound*")
-	var names []string
-	for _, l := range strings.Split(out, "\n") {
-		f := strings.Split(l, "\t")
-		if len(f) == 2 && strings.HasPrefix(strings.TrimSpace(f[1]), "ii") && IsFamily(f[0]) {
-			names = append(names, f[0])
+	for _, ln := range strings.Split(out, "\n") {
+		f := strings.Split(ln, "\t")
+		if len(f) != 2 || !IsFamily(f[0]) {
+			continue
+		}
+		st, ok := parseAbbrev(f[1])
+		if !ok {
+			unclean = append(unclean, f[0]+" (unreadable dpkg status)")
+			present = append(present, f[0])
+			continue
+		}
+		if !st.Present() {
+			continue
+		}
+		present = append(present, f[0])
+		if !st.Clean() {
+			unclean = append(unclean, f[0]+" ("+dpkgStateText(st)+")")
 		}
 	}
-	sort.Strings(names)
-	return names
+	sort.Strings(present)
+	sort.Strings(unclean)
+	return present, unclean
+}
+
+func dpkgStateText(s PkgState) string {
+	switch s.Status {
+	case 'F':
+		return "half-configured"
+	case 'U':
+		return "unpacked, not configured"
+	case 'H':
+		return "half-installed"
+	case 'W', 't':
+		return "triggers not processed"
+	}
+	if s.Flag != ' ' && s.Flag != 0 {
+		return "dpkg error flag " + string(s.Flag)
+	}
+	return "state " + s.String()
 }
 
 func (e Env) dpkgBusy() string {
@@ -395,7 +427,12 @@ func (e Env) Facts(ctx context.Context) Facts {
 	for _, h := range f.Policy.Held {
 		held[h] = true
 	}
-	for _, n := range e.installedFamily(ctx) {
+	var present []string
+	present, f.Unclean = e.familyStates(ctx)
+	if f.Unclean == nil {
+		f.Unclean = []string{}
+	}
+	for _, n := range present {
 		out, _ := e.run(ctx, "apt-cache", "policy", n)
 		p := ParsePolicy(n, out)
 		p.Held = held[n]
@@ -407,4 +444,9 @@ func (e Env) Facts(ctx context.Context) Facts {
 	f.DpkgBusy = e.dpkgBusy()
 	f.ConfigDigest = e.configDigest()
 	return f
+}
+
+func presentAbbrev(out string) bool {
+	st, ok := parseAbbrev(strings.TrimRight(out, "\n"))
+	return ok && st.Present()
 }

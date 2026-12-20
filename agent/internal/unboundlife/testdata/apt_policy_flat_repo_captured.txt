@@ -1,0 +1,16 @@
+# captured: apt-cache policy unbound on Ubuntu 24.04.5 LTS, apt 2.8.4, a flat file repository plus the Ubuntu archives
+unbound:
+  Installed: 1.19.2-1ubuntu3.12+c7.2
+  Candidate: 1.19.2-1ubuntu3.12+c7.2
+  Version table:
+ *** 1.19.2-1ubuntu3.12+c7.2 500
+        500 file:/tmp/c7loc/repo ./ Packages
+        100 /var/lib/dpkg/status
+     1.19.2-1ubuntu3.12+c7.1 500
+        500 file:/tmp/c7loc/repo ./ Packages
+     1.19.2-1ubuntu3.12 500
+        500 file:/tmp/c7loc/repo ./ Packages
+        500 http://archive.ubuntu.com/ubuntu noble-updates/universe amd64 Packages
+        500 http://security.ubuntu.com/ubuntu noble-security/universe amd64 Packages
+     1.19.2-1ubuntu3 500
+        500 http://archive.ubuntu.com/ubuntu noble/universe amd64 Packages
