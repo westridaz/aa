@@ -43,7 +43,9 @@ grep -qE '^SECRET_KEY=[0-9a-f]{64}$' "$W/keys.env" && grep -qE '^FERNET_KEY=.{44
 start_mgr() {   # $1 image
   docker rm -f c8mgr >/dev/null 2>&1
   docker run -d --name c8mgr --network host -v "$W/data:/data" --env-file "$W/keys.env" \
-    -e ADMIN_USERNAME=admin -e ADMIN_PASSWORD="$C8_ADMIN_PW" -e PUBLIC_BASE_URL=http://10.0.2.2:8000 -e SYNC_INTERVAL_SECONDS=30 "$1" >/dev/null
+    -e ADMIN_USERNAME=admin -e ADMIN_PASSWORD="$C8_ADMIN_PW" -e PUBLIC_BASE_URL=http://10.0.2.2:8000 -e SYNC_INTERVAL_SECONDS=30 \
+    -e AGENT_AUTO_UPDATE=false "$1" >/dev/null   # no automatic agent update (it raced the manual one in run 50650340014); normal background reconciliation stays on
+  [ "$(docker exec c8mgr printenv AGENT_AUTO_UPDATE 2>/dev/null)" = false ] || { echo "FAIL: AGENT_AUTO_UPDATE=false is not set in the manager container"; return 1; }
   for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health >/dev/null 2>&1 && return 0; sleep 2; done
   echo "FAIL: manager $1 did not become healthy"; docker logs c8mgr 2>&1 | tail -n 30; return 1
 }

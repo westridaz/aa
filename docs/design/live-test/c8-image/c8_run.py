@@ -154,6 +154,12 @@ def guest_uptime():
     return float(hx("cut -d' ' -f1 /proc/uptime"))
 
 
+def manager_log():
+    """The disposable manager container's own log (the enrolment token is redacted by out(); this text is only searched, never printed)."""
+    r = subprocess.run(["docker", "logs", os.environ.get("C8_MGR", "c8mgr")], capture_output=True, text=True, timeout=120)
+    return r.stdout + r.stderr
+
+
 def mgr_agent(a, aid):
     return next((x for x in (a.get("/api/agents")[1] or []) if x.get("id") == aid), None)
 
@@ -263,10 +269,13 @@ def gap3_live():
     mandatory.append(ok(after == before, "the existing AdGuard Home configuration is unchanged by the manager upgrade (upstreams, rewrites, resolv.conf)"))
     prereq(all(mandatory), "the candidate manager reaches the earlier agent, nothing Unbound-related happened and the AdGuard Home configuration is unchanged: only then is the agent updated")
     code, up = a.post(f"/api/agents/{aid}/update")
-    ok(code == 200, f"the normal agent update path was used ({code})")
+    ok(code == 200, f"the normal agent update path was used and answered HTTP 200 ({code})")
     new = wait(lambda: (lambda x: x if x and x.get("version") == L.EXPECTED["new"]["agent_version"] and x.get("status") in ("online", "ok", "in_sync") else None)(mgr_agent(a, aid)), 400, 10)
     ok(new, f"the agent runs the candidate image's exact agent build {L.EXPECTED['new']['agent_version']}: {(mgr_agent(a, aid) or {}).get('version')}")
     ok(wait(lambda: L.EXPECTED["new"]["agent_version"] in hx("/usr/local/bin/adguard-admin-agent version 2>&1 || true"), 60, 5), "the agent binary on the guest reports the same build")
+    log = manager_log()
+    ok(len(re.findall(r"is updating to " + re.escape(L.EXPECTED["new"]["agent_version"]), log)) == 1, "exactly one agent update ran: the manual one (automatic agent updates are disabled)")
+    ok(re.search(r'POST https://127\.0\.0\.1:' + str(L.AGENT_PORT) + r'/v1/self-update/confirm "HTTP/1\.1 200', log) is not None, "the manager recorded a successful upgrade confirmation (self-update/confirm answered 200)")
     ok(agh_config_facts() == before, "the AdGuard Home configuration is still unchanged after the agent update")
     ok(dns_ok(), "AdGuard Home still answers real DNS after both upgrades")
     save(apt_off_chain=history_size(), inv_chain_start=inventory())

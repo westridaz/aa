@@ -132,6 +132,13 @@ class ShellSetup(unittest.TestCase):
         self.assertRegex(SH, r'if \[ "\$enrol_rc" = 0 \]; then phase wait-provisioned[^\n]*else[^\n]*rc=1')
         self.assertNotRegex(SH, r"\| ssh_ 'bash -s' [^\n]*\| red \| tail")          # the old pipe hid the enrolment exit status behind tail
 
+    def test_automatic_agent_updates_are_disabled_in_the_manager_container(self):
+        self.assertIn("-e AGENT_AUTO_UPDATE=false", SH)
+        self.assertRegex(SH, r"printenv AGENT_AUTO_UPDATE[^\n]*= false")
+        self.assertIn("start_mgr", SH); self.assertEqual(SH.count("docker run -d --name c8mgr"), 1)      # one function starts both containers
+        self.assertNotIn("SYNC_INTERVAL_SECONDS=0", SH)                                                    # background reconciliation stays on
+        self.assertIn("HTTP 200", RUN); self.assertIn("self-update/confirm", RUN)
+
     def test_phase_simulation_is_part_of_the_self_tests(self):
         self.assertIn("test_c8_phases_sim", SH)
 

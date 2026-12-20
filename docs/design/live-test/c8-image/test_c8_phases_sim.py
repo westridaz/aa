@@ -32,7 +32,7 @@ class World:
         self.flaw, self.calls, self.n = flaw, [], 0
         self.agent_version, self.phase, self.installed = OLDV, "none", False
         self.boot, self.inv_id = "boot1", "inv1"
-        self.rewrites = ["c8-live.test=192.0.2.77"]
+        self.rewrites = ["c8-live.test=192.0.2.77"]; self.log = ""
 
     # ---- manager
     def get(self, p, **k):
@@ -71,7 +71,8 @@ class World:
         if p.endswith("/config/apply"): return 202, {"operations": [{"id": "o1"}]}
         if p.endswith("/check-updates"): return 200, {}
         if p.startswith("/api/agents/") and p.endswith("/update"):
-            self.agent_version = NEWV; return 200, {}
+            self.agent_version = NEWV; self.log = (f"agent c8-guest ({OLDV}) is updating to {NEWV}: ok\n"
+                                                  f'HTTP Request: POST https://127.0.0.1:{L.AGENT_PORT}/v1/self-update/confirm "HTTP/1.1 200 OK"\n'); return 200, {}
         if p == "/api/records": return 200, {"id": self.n}
         return 200, {"id": self.n, "name": "x"}
 
@@ -102,7 +103,7 @@ class Sim(unittest.TestCase):
     def patch(self, w=None, **extra):
         w = w or self.w
         pats = [mock.patch.object(R, "D", self.d), mock.patch.object(R, "api", lambda: w), mock.patch.object(R, "hx", w.hx), mock.patch.object(R.time, "sleep", lambda s: None),
-                mock.patch.object(R, "wait", lambda pred, seconds, every=5: pred() or None), mock.patch.object(R, "agh_config_facts", w.agh),
+                mock.patch.object(R, "wait", lambda pred, seconds, every=5: pred() or None), mock.patch.object(R, "agh_config_facts", w.agh), mock.patch.object(R, "manager_log", lambda: w.log),
                 mock.patch.object(R, "inventory", lambda: {"curl": "8"}), mock.patch.object(R, "history_size", lambda: 7),
                 mock.patch.object(R, "listeners", lambda port: [f"tcp LISTEN 0 256 127.0.0.1:{port} 0.0.0.0:*"] if port in (5335, 8535) else []),
                 mock.patch.object(R.L, "Api", lambda *a, **k: mock.Mock(login=lambda: None))]
@@ -152,6 +153,20 @@ class Sim(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertFalse([c for c in self.w.calls if c[0] == "POST" and c[1].endswith("/update")], "the agent update must not be attempted")
         self.assertEqual(self.w.agent_version, OLDV)
+
+    def test_a_missing_upgrade_confirmation_or_a_second_update_fails(self):
+        for extra, want in (("", "confirmation"), ("agent c8-guest (x) is updating to " + NEWV + ": ok\n", "exactly one")):
+            self.setUp(); self.patch(); self.seeded()
+            orig = self.w.post
+            def post(p, body=None, _o=orig, _x=extra, **k):
+                r = _o(p, body, **k)
+                if p.endswith("/update"):
+                    self.w.log = (self.w.log.split("HTTP Request")[0] + _x) if _x == "" else self.w.log + _x
+                    if not _x: self.w.log = f"agent c8-guest (a) is updating to {NEWV}: ok\n"
+                return r
+            self.w.post = post
+            rc, out, _ = self.run_phase("gap3-live", self.pre("gap3-live"))
+            self.assertEqual(rc, 1, want); self.assertIn("FAIL:", out)
 
     def test_chain_install(self):
         self.patch(); self.seeded(); self.assert_exact("chain-install", self.pre("chain-install"))
