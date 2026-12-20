@@ -18,7 +18,7 @@ need() { [[ "$1" == *@sha256:* ]] || { echo "REFUSED: image must be pinned by di
 need "$OLD"; need "$NEW"
 
 echo "== harness self-tests (stdlib only; they must pass before anything runs)"
-( cd "$live" && python3 -m unittest -v test_c8_lib test_c8_correction test_c8_flows test_c8_phases_sim 2>&1 | tail -n 4 ) || { echo "harness self-tests FAILED: nothing was run"; exit 1; }
+( cd "$live" && env -u C8_MODE python3 -m unittest -v test_c8_lib test_c8_correction test_c8_flows test_c8_phases_sim 2>&1 | tail -n 4 ) || { echo "harness self-tests FAILED: nothing was run"; exit 1; }
 
 echo "== images (pinned by digest; identities are judged by the verify-images phase, not just printed)"
 echo "$GITHUB_TOKEN" | docker login ghcr.io -u "${GITHUB_ACTOR:-runner}" --password-stdin >/dev/null 2>&1 || echo "(no registry login; pulling anonymously; a failed pull below is blocking)"

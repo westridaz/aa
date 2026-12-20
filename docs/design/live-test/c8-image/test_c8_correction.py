@@ -196,6 +196,26 @@ class ShellSetup(unittest.TestCase):
         self.assertIn("testing/c8-gap2-live-once", wf); self.assertIn(L.EXPECTED["new"]["image"], wf)
         self.assertIn("agent_port", RUN)
 
+    def test_self_tests_run_with_the_mode_unset_while_the_phases_keep_it(self):
+        import subprocess
+        from unittest import mock
+        line = next(l for l in SH.splitlines() if "python3 -m unittest -v" in l)
+        self.assertIn("env -u C8_MODE python3 -m unittest", line)
+        # the real preflight line, with the unittest invocation replaced by a probe, under the workflow's environment
+        probe = line.replace("python3 -m unittest -v test_c8_lib test_c8_correction test_c8_flows test_c8_phases_sim 2>&1 | tail -n 4",
+                             "python3 -c 'import os,sys;sys.exit(1 if \"C8_MODE\" in os.environ else 0)'")
+        self.assertNotEqual(probe, line)
+        env = {**os.environ, "C8_MODE": "gap2-clean"}
+        r = subprocess.run(["bash", "-c", f"live={HERE}; {probe}"], env=env, capture_output=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        # everything after the preflight is still run in the selected profile
+        after = SH[SH.index("\n", SH.index("harness self-tests FAILED")):]
+        self.assertIn('export C8_MODE=$MODE', SH)
+        self.assertLess(SH.index('export C8_MODE=$MODE'), SH.index("harness self-tests"))
+        self.assertNotIn("env -u C8_MODE", after)               # no phase runs with the mode removed
+        with mock.patch.dict(os.environ, {"C8_MODE": "gap2-clean"}):
+            self.assertEqual(L.cfg()[1], L.MANDATORY_G2)
+
     def test_phase_simulation_is_part_of_the_self_tests(self):
         self.assertIn("test_c8_phases_sim", SH)
 
