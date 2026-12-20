@@ -9,6 +9,7 @@ Rules enforced here (they come from the C7 corrective findings):
 """
 from __future__ import annotations
 
+import json
 import re
 import sys
 from pathlib import Path
@@ -251,3 +252,78 @@ def simulation_installs(text: str) -> list[str]:
 def dns_answer_ok(rcode: int | None, answers: int) -> bool:
     """A real DNS answer: NOERROR with at least one record. No answer at all (None) is not an answer."""
     return rcode == 0 and answers > 0
+
+
+# ---------------------------------------------------------------------------------------------------------------- the agent's state directory
+# Source of truth: agent/internal/server/unboundlife.go (`StateDir: filepath.Join(s.Dirs.State, "unbound")`), agent/internal/config (DefaultStateDir),
+# agent/internal/roles/unbound/install.go (`install.json`), agent/internal/unboundlife/{ops,run}.go (`lifeops/<id>.json`, `backups/<id>/<absolute path>`,
+# `archive/install-<time>-<reason>.json`). test_c7_paths.py compares these constants with the Go source.
+AGENT_STATE_ROOT = "/var/lib/adguard-admin-agent"
+UNBOUND_STATE_SUBDIR = "unbound"
+INSTALL_RECORD = "install.json"
+OPS_SUBDIR = "lifeops"
+BACKUPS_SUBDIR = "backups"
+ARCHIVE_SUBDIR = "archive"
+CONFIG_MAIN = "/etc/unbound/unbound.conf"
+
+
+def unbound_state(root: str = AGENT_STATE_ROOT) -> str:
+    return f"{root.rstrip('/')}/{UNBOUND_STATE_SUBDIR}"
+
+
+def install_record_path(root: str = AGENT_STATE_ROOT) -> str:
+    return f"{unbound_state(root)}/{INSTALL_RECORD}"
+
+
+class RecordError(Exception):
+    """The installation record is missing or unusable: nothing may be concluded from it."""
+
+
+def parse_install_record(text: str, path: str) -> dict:
+    if not text.strip():
+        raise RecordError(f"the installation record {path} is empty or missing")
+    try:
+        d = json.loads(text)
+    except ValueError as exc:
+        raise RecordError(f"the installation record {path} is not JSON: {exc}") from exc
+    inst = d.get("installed") if isinstance(d, dict) else None
+    if not isinstance(inst, list) or not inst or not all(isinstance(n, str) for n in inst):
+        raise RecordError(f"the installation record {path} has no list of installed packages")
+    pre = d.get("preexisting") or []
+    if not isinstance(pre, list) or not all(isinstance(n, str) for n in pre):
+        raise RecordError(f"the installation record {path} has a malformed preexisting list")
+    return {"installed": list(inst), "preexisting": list(pre)}
+
+
+def parse_sha256sum(text: str) -> dict[str, str]:
+    """`sha256sum` output (hash, two characters, path) -> {path: hash}. An unreadable line is an error."""
+    out: dict[str, str] = {}
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        m = re.match(r"^([0-9a-f]{64})[ *]{1,2}(.+)$", line)
+        if not m:
+            raise ValueError(f"not a sha256sum line: {line!r}")
+        out[m.group(2)] = m.group(1)
+    return out
+
+
+def judge_backup(backup_dir: str, op_id: str, before: dict[str, str], sha_of: Callable[[str], str], root: str = AGENT_STATE_ROOT) -> tuple[bool, str]:
+    """The configuration backup of THIS operation: the directory the operation's own record names, which must be `<state>/unbound/backups/<operation id>`,
+    holding every configuration file (by its absolute path) with the checksum the file had before the operation. A search that could find an older
+    backup is not accepted: only that directory counts, and a file that is missing there fails."""
+    expect = f"{unbound_state(root)}/{BACKUPS_SUBDIR}/{op_id}"
+    if not backup_dir:
+        return False, "the operation's record names no backup directory"
+    if backup_dir.rstrip("/") != expect:
+        return False, f"the operation's backup directory is {backup_dir!r}, not {expect!r}"
+    if CONFIG_MAIN not in before:
+        return False, f"{CONFIG_MAIN} is not among the configuration files whose checksums were taken before the operation"
+    bad = []
+    for path, want in sorted(before.items()):
+        got = sha_of(f"{expect}/{path.lstrip('/')}")
+        if got != want:
+            bad.append(f"{path}: backup {got or 'missing'} != original {want}")
+    if bad:
+        return False, "the backup of this operation differs from the original configuration: " + "; ".join(bad)
+    return True, f"{len(before)} configuration file(s) in {expect} equal the originals"

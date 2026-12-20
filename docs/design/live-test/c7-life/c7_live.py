@@ -80,10 +80,14 @@ def sh(cmd, timeout=900):
     return r.returncode, (r.stdout or "").strip(), (r.stderr or "").strip()
 
 
+class HostError(Exception):
+    """A command on the host failed. It is caught by the step runner and recorded as a FAIL of that step (with the command and its output); it never ends the run."""
+
+
 def hx(cmd, timeout=900):
     rc, out, err = sh(cmd, timeout)
     if rc:
-        raise SystemExit(f"FAILED on host: {cmd}\n{out}\n{err}")
+        raise HostError(f"host command failed (exit {rc}): {cmd[:200]} :: {(out + ' ' + err).strip()[:300]}")
     return out
 
 
@@ -248,7 +252,8 @@ def run_op(kind, confirm=None, timeout=900):
     if c != 202:
         return c, None
     op_id = j["open_operation"]["id"] if j.get("open_operation") else j["operations"][0]["id"]
-    return c, h.wait_outcome(lambda: call("GET", f"/lifecycle/operations/{op_id}")[1], timeout, every=5, log=print)
+    rec = h.wait_outcome(lambda: call("GET", f"/lifecycle/operations/{op_id}")[1], timeout, every=5, log=print)
+    return c, (dict(rec, op_id=op_id) if rec else None)
 
 
 def outcome_of(rec):
@@ -285,6 +290,12 @@ def prepare():
         cfg = s.exec(select(UnboundConfig)).first()
         ok(cfg is not None and cfg.managed, "the manager manages this Unbound (installed by the agent)")
     hx("apt-get install -y -q --no-install-recommends dpkg-dev bind9-dnsutils > /dev/null 2>&1 || true")
+    rc_, rec_text, _ = sh(f"cat {h.install_record_path()}")
+    try:
+        recd = h.parse_install_record(rec_text, h.install_record_path())
+        ok(True, f"the agent's installation record is where the source says it is ({h.install_record_path()}): installed {recd['installed']}, preexisting {recd['preexisting']}")
+    except h.RecordError as exc:
+        ok(False, str(exc))
     ok(agh_set(OPERATOR), "the real AdGuard Home has the operator's upstream list")
     E("os_release", hx(". /etc/os-release; echo $PRETTY_NAME"))
     E("agent_version", hx("/usr/local/bin/adguard-admin-agent version 2>&1 | head -2"))
@@ -440,6 +451,8 @@ def step7_adguard_evidence():
     c, j = call("POST", "/lifecycle/withdraw")
     prereq(c == 200, "the withdrawal must be accepted: " + str(j)[:200])
     ok(j["withdrawn"] is True and bool((j.get("withdrawal") or {}).get("confirmed")), "withdraw: requested and confirmed by the agent")
+    if j["withdrawn"] is True and (j.get("withdrawal") or {}).get("confirmed"):
+        FIX["withdrawn"] = True
     E("withdrawal", j.get("withdrawal"))
     healthy("after_withdraw", baseline()["family"])
     good_url = agh_url()
@@ -499,25 +512,32 @@ def step9_interrupted_update():
     repair_fixture()
 
 
-AGENT_STATE = "/var/lib/adguard-admin-agent"
-
-
 def listener_5335():
     return sh("ss -H -lntup | grep -E ':5335 ' || true")[1]
 
 
 def step10_uninstall():
+    """Nothing here mutates the host before every prerequisite has been read and checked: the first mutation is the approved uninstall itself."""
     need_fixture()
     need_agh()
     prereq(agh_set(OPERATOR), "AdGuard Home must have the operator's list")
     before = inventory()
-    record = json.loads(hx(f"cat {AGENT_STATE}/install.json"))
+    prereq(FIX.get("withdrawn"), "the withdrawal must have been requested and confirmed in this run (step 7); the uninstall is not attempted without it")
+    rpath = h.install_record_path()
+    rc_, rtext, rerr = sh(f"cat {rpath}")
+    try:
+        record = h.parse_install_record(rtext if rc_ == 0 else "", rpath)
+    except h.RecordError as exc:
+        prereq(False, f"{exc} ({rerr[:120]})")
     recorded = list(record.get("installed") or [])
     deps = sorted(n for n in recorded if not h.is_family(n))
     E("installation_record", {"installed": recorded, "preexisting": record.get("preexisting")})
     prereq(bool(deps), "the installation record must name at least one dependency outside the Unbound family, otherwise this run would not exercise the corrected case")
     prereq(all(before.get(n) for n in deps), f"the recorded dependencies must be installed now: {deps}")
-    conf_before = hx("sha256sum /etc/unbound/unbound.conf | cut -d' ' -f1")
+    conf_files = hx("ls /etc/unbound/unbound.conf /etc/unbound/unbound.conf.d/*.conf 2>/dev/null").split()
+    conf_before = h.parse_sha256sum(hx("sha256sum " + " ".join(conf_files)))
+    prereq(h.CONFIG_MAIN in conf_before, f"{h.CONFIG_MAIN} must exist before the uninstall (its checksum is the reference for the backup)")
+    E("configuration_checksums_before", conf_before)
     ok(listener_5335() != "", "before the uninstall the managed Unbound listens on port 5335")
     pv = preview("uninstall")
     prereq(pv["allowed"], "the uninstall preview must be allowed (withdrawn, DoT off, AdGuard Home does not use Unbound): " + "; ".join((pv.get("refusals") or []) + (pv.get("manager_refusals") or [])))
@@ -545,9 +565,15 @@ def step10_uninstall():
     states = {n: hx(f"dpkg-query -W -f '${{db:Status-Abbrev}}' {n} 2>/dev/null || true").strip() for n in sorted(pv.get("remove") or [])}
     E("removed_packages_dpkg_state", states)
     ok(not any(v.startswith(("ii", "hi")) for v in states.values()), "the removed packages are no longer installed (removed, not purged; configuration files may remain as rc)")
-    ok(hx("sha256sum /etc/unbound/unbound.conf | cut -d' ' -f1") == conf_before, "the configuration file /etc/unbound/unbound.conf is still there, unchanged (not purged)")
-    backups = hx(f"find {AGENT_STATE}/backups -path '*/etc/unbound/unbound.conf' -newer {AGENT_STATE}/install.json 2>/dev/null | head -3; find {AGENT_STATE}/backups -path '*/etc/unbound/unbound.conf' | head -3")
-    ok("unbound.conf" in backups, "the configuration backup of the operation exists: " + backups.splitlines()[0] if backups else "the configuration backup of the operation exists")
+    now_sums = h.parse_sha256sum(hx("sha256sum " + " ".join(sorted(conf_before))))
+    ok(now_sums == conf_before, "the configuration files are still there, unchanged (removed, not purged)")
+
+    def backup_sha(path):
+        rc2, o2, _ = sh(f"sha256sum {path}")
+        return o2.split()[0] if rc2 == 0 and o2.split() else ""
+    good_b, why_b = h.judge_backup((rec or {}).get("backup_dir", ""), (rec or {}).get("op_id", ""), conf_before, backup_sha)
+    E("configuration_backup", {"backup_dir": (rec or {}).get("backup_dir"), "operation": (rec or {}).get("op_id"), "judged": why_b})
+    ok(good_b, "the configuration backup of THIS operation holds the original configuration: " + why_b)
     hist = hx(f"tail -c +{int(baseline()['history_offset']) + 1} /var/log/apt/history.log")
     removes = [c_ for c_ in h.commandlines(hist) if h.verb_of(c_) == "remove"]
     E("remove_commandlines", removes)
@@ -594,6 +620,8 @@ def steps(chosen=None, minimum=40):
             pass                                                                    # already recorded as a FAIL
         except SystemExit:
             raise
+        except HostError as exc:
+            ok(False, f"{fn.__name__}: {exc}")                                       # a failed host command is a recorded FAIL of this step
         except Exception as exc:  # noqa: BLE001
             ok(False, f"{fn.__name__} crashed: {type(exc).__name__}: {str(exc)[:300]}")
         print(f"-- {fn.__name__}: {time.time() - t0:.0f} s")
@@ -606,7 +634,11 @@ def steps(chosen=None, minimum=40):
 
 if __name__ == "__main__":
     if PHASE == "prepare":
-        prepare()
+        try:
+            prepare()
+        except HostError as exc:
+            print(f"RESULT: prepare failed: {exc}")
+            sys.exit(1)
     elif PHASE == "uninstall":
         steps(UNINSTALL_STEPS, 30)
     elif PHASE == "steps":

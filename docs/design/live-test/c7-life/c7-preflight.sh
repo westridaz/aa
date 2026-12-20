@@ -5,8 +5,15 @@ set -uo pipefail
 repo=$PWD; live=$repo/docs/design/live-test/c7-life; W=${C7_PREFLIGHT_DIR:-$(mktemp -d)}
 fail() { echo "PREFLIGHT FAILED: $*"; exit 1; }
 echo "== 1. harness unit tests and the whole step list against a simulated host"
-( cd "$live" && python3 -m unittest -v test_c7_helpers test_c7_steps_sim 2>&1 | tail -n 4 ) || fail "unit tests"
-( cd "$live" && python3 -m unittest test_c7_helpers test_c7_steps_sim > /dev/null 2>&1 ) || fail "unit tests"
+( cd "$live" && python3 -m unittest -v test_c7_helpers test_c7_steps_sim test_c7_paths 2>&1 | tail -n 4 ) || fail "unit tests"
+( cd "$live" && python3 -m unittest test_c7_helpers test_c7_steps_sim test_c7_paths > /dev/null 2>&1 ) || fail "unit tests"
+echo "== 1b. the harness' paths against the directory structure the REAL agent code writes (a scratch copy of the agent; agent/ itself is not touched)"
+S=$W/agentcopy; X=$W/state-export; rm -rf "$S" "$X"; mkdir -p "$S" "$X"; cp -r "$repo/agent/." "$S/"
+cp "$live/export_state_test.go.txt" "$S/internal/unboundlife/export_state_test.go"
+if [ -n "${C7_GO_MOD_STUB:-}" ]; then cp "$C7_GO_MOD_STUB" "$S/go.mod"; rm -f "$S/go.sum"; export GOFLAGS=-mod=mod; fi
+( cd "$S" && C7_EXPORT_STATE="$X" go test -count=1 -run TestExportStateStructure ./internal/unboundlife/ 2>&1 | tail -n 3 ) || fail "exporting the real state directory"
+( cd "$live" && C7_EXPORT_STATE="$X" C7_REQUIRE_REAL_STATE=1 python3 -m unittest -v test_c7_paths.AgainstTheRealDirectoryStructure 2>&1 | tail -n 8 ) || fail "path tests against the real directory structure"
+( cd "$live" && C7_EXPORT_STATE="$X" C7_REQUIRE_REAL_STATE=1 python3 -m unittest test_c7_paths > /dev/null 2>&1 ) || fail "path tests"
 echo "== 2. originals from the installed (or candidate) versions, variants built from them"
 O=$W/orig; B=$W/built; R=$W/repo
 python3 "$live/c7_repo.py" originals "$O" unbound unbound-anchor libunbound8 || fail "originals"

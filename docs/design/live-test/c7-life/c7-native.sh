@@ -44,5 +44,7 @@ echo "---- /var/log/dpkg.log (tail)"; sudo tail -n 60 /var/log/dpkg.log | cut -c
 echo "---- agent journal (tail)"; tail -n 60 "$C7/agent.journal" | cut -c1-300
 echo "---- unbound journal (tail)"; tail -n 25 "$C7/unbound.journal" | cut -c1-300
 echo "---- the agent's operation records (names and outcomes; no key material exists on this VM)"
-sudo bash -c 'for f in /var/lib/adguard-admin-agent/lifeops/*.json; do case "$f" in *.inventory.json) continue;; esac; echo "$f"; python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print({k:d.get(k) for k in (\"kind\",\"phase\",\"outcome\",\"detail\",\"record_problem\")})" "$f"; done' 2>&1 | cut -c1-500
+sudo bash -c 'for f in /var/lib/adguard-admin-agent/unbound/lifeops/*.json; do case "$f" in *.inventory.json) continue;; esac; echo "$f"; python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print({k:d.get(k) for k in (\"kind\",\"phase\",\"outcome\",\"detail\",\"backup_dir\",\"record_problem\")})" "$f"; done' 2>&1 | cut -c1-500
+echo "---- the agent's state directory (the unbound role keeps its records under /var/lib/adguard-admin-agent/unbound)"
+sudo find /var/lib/adguard-admin-agent/unbound -maxdepth 3 -printf '%y %p\n' 2>&1 | head -n 60
 exit $rc

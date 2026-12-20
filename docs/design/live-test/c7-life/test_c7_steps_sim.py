@@ -16,6 +16,8 @@ sys.argv = ["c7_live.py", "selftest"]
 L = importlib.import_module("c7_live")
 
 BASE = {"unbound": "1.0", "unbound-anchor": "1.0", "libunbound8": "1.0", "dns-root-data": "2024071801~ubuntu0.24.04.1"}   # as on the runner: dns-root-data is in the family but has no variant
+REAL_RECORD = "/var/lib/adguard-admin-agent/unbound/install.json"   # per agent/internal/server/unboundlife.go and roles/unbound/install.go
+CONF = {"/etc/unbound/unbound.conf": "a" * 64, "/etc/unbound/unbound.conf.d/90-adguard-admin.conf": "b" * 64}
 UPDATED = ["libunbound8", "unbound", "unbound-anchor"]
 DEPS = {"libevent-2.1-7t64": "2.1.12-stable-9ubuntu2.3", "libhiredis1.1.0": "1.2.0-6ubuntu3"}   # recorded with the installation, not Unbound packages
 
@@ -38,6 +40,7 @@ class World:
         self.cur = None
         self.n = 0
         self.fragment = False
+        self.backup_files = {}
         self.pv = {}
         self.kind = None
 
@@ -58,7 +61,7 @@ class World:
             if bad:        # real apt: a version that does not exist
                 return 100, "", f"E: Version '{bad[0].split('=')[1]}' for '{bad[0].split('=')[0]}' was not found"
             return (0, "Inst unbound [1] (2 x [amd64])\n" + ("" if self.f.get("extra_not_installable") else "Inst c7-extra-package (1.0 x [all])\n"), "") if "+c7.3" in c else (0, "", "")
-        if c.startswith("ls "):
+        if c.startswith("ls ") and "/etc/unbound" not in c:
             return 0, "Packages\n" + ("unbound_1.0+c7.0_amd64.deb" if self.f.get("local_in_repo") else ""), ""
         if "zz-c7-external" in c:
             self.fragment = "printf" in c
@@ -68,13 +71,26 @@ class World:
             return 0, "", ""
         if c == "systemctl start c5-agh":
             return 5, "", "Failed to start c5-agh.service: Unit c5-agh.service not found."
-        if "install.json" in c and c.startswith("cat"):
+        if c.startswith("cat ") and "install.json" in c:
+            path = c.split()[1]
+            if path != REAL_RECORD or self.f.get("record_missing"):
+                return 1, "", f"cat: {path}: No such file or directory"
             inst = (["libevent-2.1-7t64", "libhiredis1.1.0"] if not self.f.get("record_without_deps") else []) + ["libunbound8", "unbound", "unbound-anchor"]
             return 0, json.dumps({"installed": inst, "preexisting": ["dns-root-data"]}), ""
-        if c.startswith("sha256sum /etc/unbound/unbound.conf"):
-            return 0, "conf" + ("X" if self.f.get("conf_changed") and not self.fam.get("unbound") else ""), ""
-        if "find " in c and "/backups" in c:
-            return (0, "", "") if self.f.get("no_backup") else (0, "/var/lib/adguard-admin-agent/backups/op/etc/unbound/unbound.conf", "")
+        if c.startswith("ls /etc/unbound/unbound.conf"):
+            return 0, "/etc/unbound/unbound.conf\n/etc/unbound/unbound.conf.d/90-adguard-admin.conf\n", ""
+        if c.startswith("sha256sum "):
+            if self.f.get("sha_fails"):
+                return 1, "", "sha256sum: No such file"
+            out = []
+            for p in c.split()[1:]:
+                if p.startswith("/etc/unbound/"):
+                    out.append(f"{CONF[p]}  {p}")
+                elif p in self.backup_files:
+                    out.append(f"{self.backup_files[p]}  {p}")
+                else:
+                    return 1, "", f"sha256sum: {p}: No such file or directory"
+            return 0, "\n".join(out), ""
         if c.startswith("ss -H"):
             return 0, ("tcp LISTEN 127.0.0.1:5335 users:((\"unbound\"))" if (self.fam.get("unbound") or self.f.get("listener_after")) else ""), ""
         if "dpkg-query -W -f '${db:Status-Abbrev}'" in c:
@@ -115,7 +131,7 @@ class World:
     def hx(self, cmd, timeout=900):
         rc, out, err = self.sh(cmd, timeout)
         if rc:
-            raise SystemExit(f"FAILED on host: {cmd}")
+            raise L.HostError(f"host command failed (exit {rc}): {cmd[:200]} :: {err}")
         return out
 
     def inventory(self):
@@ -171,6 +187,8 @@ class World:
             note = "refreshed" if body.get("refresh_index") else "not refreshed"
             return 200, {"check": {"note": note}, "facts": {"packages": [{"name": "unbound", "candidate": "1.0+c7.1"}]}}
         if path == "/lifecycle/withdraw":
+            if self.f.get("withdraw_unconfirmed"):
+                return 200, {"withdrawn": True, "withdrawal": {"confirmed": None}}
             self.withdrawn = True
             return 200, {"withdrawn": True, "withdrawal": {"confirmed": True}}
         if path == "/lifecycle/preview/cancel":
@@ -211,6 +229,13 @@ class World:
                 self.fam = {n: v for n, v in self.fam.items() if n not in gone}
                 self.ended = True
                 rec["outcome"] = None if self.f.get("no_outcome") else "done"
+                bdir = f"/var/lib/adguard-admin-agent/unbound/backups/{self.cur}"
+                if self.f.get("older_backup"):
+                    older = "/var/lib/adguard-admin-agent/unbound/backups/op-earlier"
+                    self.backup_files.update({f"{older}{p}": v for p, v in CONF.items()})   # a correct but OLDER backup exists; this operation's record names its own (empty) one
+                elif not self.f.get("no_backup"):
+                    self.backup_files.update({f"{bdir}{p}": (v if not self.f.get("backup_wrong_content") else "f" * 64) for p, v in CONF.items()})
+                rec["backup_dir"] = "/var/lib/adguard-admin-agent/unbound/backups/op-earlier" if self.f.get("older_backup") else ("" if self.f.get("no_backup_dir") else bdir)
                 rec["detail"] = "removed ...; Kept installed, as approved and unchanged in the inventory: " + ", ".join(f"{n} {v}" for n, v in sorted(DEPS.items())) + "." if not self.f.get("no_kept_evidence") else "removed ..."
         self.op[self.cur] = rec
 
@@ -226,10 +251,23 @@ class World:
         return True
 
 
-def run_steps(chosen=None, **flaws):
+_REAL_INSTALL_RECORD_PATH = None
+
+
+def flaws_path(w):
+    global _REAL_INSTALL_RECORD_PATH
+    if _REAL_INSTALL_RECORD_PATH is None:
+        _REAL_INSTALL_RECORD_PATH = L.h.install_record_path
+    if w.f.get("old_path"):
+        return lambda root=L.h.AGENT_STATE_ROOT: root + "/install.json"      # the first focused run's mistake
+    return _REAL_INSTALL_RECORD_PATH
+
+
+def run_steps(chosen=None, through_steps=False, **flaws):
     w = World(**flaws)
     L.R = L.h.Report()
     L.ok, L.E = L.R.ok, L.R.evidence
+    L.FIX.clear()
     L.FIX["ok"] = True
     L.C7 = Path(tempfile.mkdtemp(dir=TMP))
     (L.C7 / "baseline.json").write_text(json.dumps({"policy": dict(w.pol, holds=""), "family": BASE, "updated": UPDATED, "inventory": BASE, "history_offset": 0}))
@@ -248,6 +286,19 @@ def run_steps(chosen=None, **flaws):
     orig_wait = L.h.wait_outcome
     L.h.wait_outcome = lambda read_op, timeout, clock=None, every=3.0, log=None: (lambda r: r if r and r.get("outcome") else None)(read_op())
     L.time.sleep = lambda s: None
+    L.h.install_record_path = flaws_path(w)
+    if through_steps:                                  # the real runner, with its summary line and exit status
+        import contextlib
+        import io
+        buf = io.StringIO()
+        code = None
+        with contextlib.redirect_stdout(buf):
+            try:
+                L.steps(chosen, 30)
+            except SystemExit as e:
+                code = e.code
+        L.h.wait_outcome = orig_wait
+        return w, L.R, buf.getvalue(), code
     try:
         for fn in (chosen or L.STEPS):
             if w.f.get("agh_dead_before") and fn.__name__.startswith(w.f["agh_dead_before"]):
@@ -256,6 +307,8 @@ def run_steps(chosen=None, **flaws):
                 fn()
             except L.Skip:
                 pass
+            except L.HostError as exc:
+                L.ok(False, f"{fn.__name__}: {exc}")
             except Exception as exc:  # noqa: BLE001  (what steps() does: a crash is a recorded FAIL)
                 L.ok(False, f"{fn.__name__} crashed: {type(exc).__name__}: {exc}")
     finally:
@@ -342,6 +395,53 @@ class Steps(unittest.TestCase):
         for flaw, needle in cases.items():
             w, r = run_steps(chosen=L.UNINSTALL_STEPS, **{flaw: True})
             self.assertTrue(any(needle in f for f in r.failures), (flaw, r.failures))
+
+    def _focused(self, **flaw):
+        w, r, out, code = run_steps(chosen=L.UNINSTALL_STEPS, through_steps=True, **flaw)
+        return w, r, out, code
+
+    def test_the_old_wrong_state_path_is_a_recorded_failure_that_prevents_the_uninstall(self):
+        w, r, out, code = self._focused(old_path=True)
+        self.assertTrue(any("installation record" in f for f in r.failures), r.failures)
+        self.assertFalse(w.ended)
+        self.assertIn("unbound", w.fam)
+        self.assertIn("RESULT:", out)
+        self.assertEqual(code, 1)
+
+    def test_a_missing_installation_record_fails_before_any_mutation_and_the_run_still_summarises(self):
+        w, r, out, code = self._focused(record_missing=True)
+        self.assertTrue(any("installation record" in f and "empty or missing" in f for f in r.failures), r.failures)
+        self.assertFalse(w.ended)
+        self.assertIn("unbound", w.fam)
+        self.assertIn("step11_never_touched", out)           # the later step still ran
+        self.assertIn("RESULT:", out)
+        self.assertEqual(code, 1)
+
+    def test_a_backup_that_is_not_this_operations_own_is_never_accepted(self):
+        for flaw in ("no_backup", "no_backup_dir", "older_backup", "backup_wrong_content"):
+            w, r, out, code = self._focused(**{flaw: True})
+            self.assertTrue(any("backup of THIS operation" in f for f in r.failures), (flaw, r.failures))
+            self.assertEqual(code, 1, flaw)
+
+    def test_a_failed_host_command_is_a_recorded_failure_and_the_uninstall_is_not_started(self):
+        w, r, out, code = self._focused(sha_fails=True)
+        self.assertTrue(any("host command failed" in f for f in r.failures), r.failures)
+        self.assertFalse(w.ended)
+        self.assertIn("unbound", w.fam)
+        self.assertIn("RESULT:", out)
+        self.assertEqual(code, 1)
+
+    def test_without_a_confirmed_withdrawal_the_uninstall_is_not_attempted(self):
+        w, r, out, code = self._focused(withdraw_unconfirmed=True)
+        self.assertTrue(any("withdrawal must have been requested and confirmed" in f for f in r.failures), r.failures)
+        self.assertFalse(w.ended)
+
+    def test_the_correct_focused_run_exits_zero_with_a_summary(self):
+        w, r, out, code = self._focused()
+        self.assertEqual(r.failures, [], r.failures)
+        self.assertEqual(code, 0)
+        self.assertIn("RESULT:", out)
+        self.assertTrue(w.ended)
 
     def test_the_local_repository_holding_the_installed_version_is_caught(self):
         w, r = run_steps(local_in_repo=True)

@@ -1,0 +1,39 @@
+package unboundlife
+
+// NOT part of the agent (it lives with the C7 acceptance harness; the preflight copies it into a scratch copy of the agent tree, so `agent/` and the stamped
+// identity are never touched). It runs the REAL uninstall code against the fake host of the agent's own tests and exports the state directory that code
+// writes (installation record, operation records, backups, archive), exactly as laid out by the source, for the harness' path tests to read.
+//
+//	C7_EXPORT_STATE=<dir> go test -run TestExportStateStructure ./internal/unboundlife/
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"testing"
+)
+
+func TestExportStateStructure(t *testing.T) {
+	export := os.Getenv("C7_EXPORT_STATE")
+	if export == "" {
+		t.Skip("needs C7_EXPORT_STATE")
+	}
+	h, env := depsHost(t)
+	cp := func(src, dst string) {
+		if out, err := exec.Command("bash", "-c", "rm -rf "+dst+" && mkdir -p $(dirname "+dst+") && cp -a "+src+" "+dst).CombinedOutput(); err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+	}
+	cp(env.StateDir, export+"/before/unbound")
+	cp(h.root+"/etc/unbound", export+"/before/etc-unbound")
+	op, _, err := request(t, env, KindUninstall, "op-export-0001", nil)
+	must(t, err)
+	op, _ = env.Run(context.Background(), op.ID)
+	if op.Outcome != OutDone {
+		t.Fatalf("%s %s", op.Outcome, op.Detail)
+	}
+	cp(env.StateDir, export+"/after/unbound")
+	b, _ := json.Marshal(map[string]string{"id": op.ID, "backup_dir": op.Backup, "state_dir": env.StateDir})
+	must(t, os.WriteFile(export+"/after/op.json", b, 0o644))
+}
