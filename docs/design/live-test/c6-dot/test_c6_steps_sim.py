@@ -52,6 +52,7 @@ class Sim(unittest.TestCase):
         )
         g["R"].out = lambda s: self.out.write(s + "\n")
         self.held = False
+        self.parent_entries = None
         self.g["ud"].CAP_DOT = "x"
 
     def tearDown(self):
@@ -103,6 +104,8 @@ class Sim(unittest.TestCase):
     def sh(self, cmd, **k):
         if "is-active" in cmd:
             return (0 if self.unbound == "active" else 3), self.unbound
+        if "if [ -d" in cmd:
+            return 0, ("present\n" + "\n".join(self.parent_entries)) if self.parent_entries is not None else "absent\n"
         if "tls-service-pem" in cmd:
             return 0, ""
         if "tls-port" in cmd:
@@ -169,6 +172,62 @@ class Sim(unittest.TestCase):
         self.assertIn("PASS: step 4: Unbound is active again", out)
         self.assertEqual(self.unbound, "active")
 
+    def _rollback_sim(self):
+        def trig():
+            self.later(5, lambda: (self.journal.append((self.t, "unbound_dot: converge failed (persistent_rejection, held): the new DoT configuration failed; the previous state was restored and verified")),
+                                   self.status.update(rolled_back=True, message="the new DoT configuration failed; the previous state was restored and verified")))
+        self.g["trig"] = trig
+        self.fs.add(f"{self.g['STORE']}/live")
+        with redirect_stdout(io.StringIO()):
+            self.g["step4"]()
+        return self.out.getvalue()
+
+    def test_step4_measures_the_filesystem_independently_of_the_agents_read_back(self):
+        """REAL: attempt 3 failed this check because the empty parent directory remained. Empty parent = pass; a leftover drop-in, copy or content = fail."""
+        out = self._rollback_sim()
+        self.assertIn("PASS: step 4: measured on disk after the rollback", out)
+        self.assertEqual(self.g["R"].failures, [], out)
+
+    def test_step4_parent_directory_that_exists_but_is_empty_passes(self):
+        self.parent_entries = []
+        out = self._rollback_sim()
+        self.assertIn("PASS: step 4: measured on disk after the rollback", out)
+
+    def test_step4_a_leftover_in_the_parent_directory_fails(self):
+        self.parent_entries = ["gen-deadbeef0000"]
+        self.assertIn("FAIL: step 4: measured on disk after the rollback", self._rollback_sim())
+
+    def test_step4_a_leftover_dropin_fails(self):
+        self.fs.add(self.g["DROPIN"])
+        self.assertIn("FAIL: step 4: measured on disk after the rollback", self._rollback_sim())
+
+    def test_step14_certificate_expiry_with_a_valid_grant_is_observed_when_it_happens(self):
+        g = self.g
+
+        class FakeSub:
+            @staticmethod
+            def run(*a, **k):
+                return None
+        g["subprocess"] = FakeSub
+        self.fs.add(f"{g['STORE']}/live")
+        t_issue = self.t
+        expire_at = t_issue + 65 * 60
+        withdraw_at = expire_at + 25
+        self.journal.append((withdraw_at, "unbound_dot: converge failed (certificate, held): the stored certificate is not acceptable for unbound.c6.test: expired"))
+        g["fp_of"] = lambda p: "fp-long65"
+        g["served_fp"] = lambda: ("fp-long65", True)
+        g["converge"] = lambda until, seconds=240: {"state": "critical", "certificate": {"fingerprint": "fp-long65"}, "listening": True}
+        g["agent_dot"] = lambda: {"authorized": True, "state": "withdrawn" if self.t >= withdraw_at else "critical", "message": "m", "listener_closed": self.t >= withdraw_at}
+        g["closed"] = lambda *a: self.t >= withdraw_at
+        g["SENT"] = {"n": 3}
+        g["call"] = lambda *a, **k: (409, {})
+        with redirect_stdout(io.StringIO()):
+            g["step14"]()
+        out = self.out.getvalue()
+        self.assertEqual(self.g["R"].failures, [], out)
+        self.assertIn("its own journal line is 25.0 s after the leaf's end", out)
+        self.assertNotIn("240", out.split("the AGENT withdrew DoT by itself")[1][:80])
+
     def test_step4_without_a_rollback_is_a_bounded_fail(self):
         self.fs.add(f"{self.g['STORE']}/live")
         self.g["trig"] = lambda: None
@@ -200,7 +259,7 @@ class Sim(unittest.TestCase):
         g["agent_dot"] = status
         g["closed"] = lambda *a: self.t >= grant["expires"] + 25
         g["call"] = lambda *a, **k: (200, {"desired": {"enabled": True}, "authorization": {"active": False}})
-        res = g["ch"].autonomous_withdrawal(status, lambda: g["closed"]() and g["agent_dot"]().get("state") == "withdrawn", lambda: sent["n"], self.t + 150, 180)
+        res = g["ch"].autonomous_withdrawal(status, lambda: g["closed"]() and g["agent_dot"]().get("state") == "withdrawn" and status()["authorized"] is False, lambda: sent["n"], self.t + 150, 180)
         self.assertTrue(res["withdrawn"] and res["quiet"])
         self.assertGreaterEqual(res["seconds_after_expiry"], 25)
         self.assertLess(res["seconds_after_expiry"], 60)

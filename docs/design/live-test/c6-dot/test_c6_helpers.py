@@ -200,7 +200,7 @@ class Drive(unittest.TestCase):
 class Autonomous(unittest.TestCase):
     def test_agent_withdraws_by_itself_and_the_manager_stays_quiet(self):
         c = FakeClock(1000)
-        r = h.autonomous_withdrawal(lambda: {"authorized": c.now() < 1155 and True or False}, lambda: c.now() >= 1156, lambda: 7, 1150, 150, c)
+        r = h.autonomous_withdrawal(lambda: {"state": "withdrawn"}, lambda: c.now() >= 1156, lambda: 7, 1150, 150, c)
         self.assertTrue(r["withdrawn"] and r["quiet"])
         self.assertGreaterEqual(r["seconds_after_expiry"], 5)
 
@@ -211,20 +211,38 @@ class Autonomous(unittest.TestCase):
         def counter():
             sent["n"] += 1
             return sent["n"]
-        r = h.autonomous_withdrawal(lambda: {"authorized": False}, lambda: True, counter, 1000, 60, c)
+        r = h.autonomous_withdrawal(lambda: {}, lambda: True, counter, 1000, 60, c)
         self.assertFalse(r["quiet"], "a counter that moved between the start and the end is not quiet")
 
     def test_closed_before_expiry_does_not_count_as_withdrawal(self):
         c = FakeClock(1000)
-        r = h.autonomous_withdrawal(lambda: {"authorized": False}, lambda: True, lambda: 1, 1100, 30, c)
+        r = h.autonomous_withdrawal(lambda: {}, lambda: True, lambda: 1, 1100, 30, c)
         self.assertTrue(r["withdrawn"] and r["seconds_after_expiry"] >= 0)
         self.assertGreaterEqual(c.now(), 1100, "nothing is concluded before the grant could have expired")
 
     def test_never_withdrawing_is_a_bounded_failure(self):
         c = FakeClock(1000)
-        r = h.autonomous_withdrawal(lambda: {"authorized": True}, lambda: False, lambda: 1, 1100, 120, c)
+        r = h.autonomous_withdrawal(lambda: {}, lambda: False, lambda: 1, 1100, 120, c)
         self.assertFalse(r["withdrawn"])
         self.assertLessEqual(c.now(), 1221)
+
+    def test_certificate_expiry_has_no_authorization_condition(self):
+        """REAL defect of attempt 3, step 14: the helper required authorized == false, which never happens for a certificate expiry (the grant is
+        still valid), so it ran its whole window and a fallback passed the step. The predicate is now the caller's and a withdrawn state with a valid
+        grant is observed at once."""
+        c = FakeClock(1000)
+        status = lambda: {"authorized": True, "state": "withdrawn" if c.now() >= 1130 else "critical"}  # noqa: E731
+        r = h.autonomous_withdrawal(status, lambda: status()["state"] == "withdrawn", lambda: 1, 1100, 240, c)
+        self.assertTrue(r["withdrawn"])
+        self.assertLess(r["seconds_after_expiry"], 40, "observed when it happened, not at the end of the window")
+
+    def test_latency_comes_from_the_agents_own_journal_clock(self):
+        """REAL: the leaf ended 00:57:12 and the agent logged at 00:57:37 (25 s)."""
+        j = "\n".join([jl(100, "service certificate expiry: critical"), jl(5000, "x"), jl(5037, "unbound_dot: converge failed (certificate, held): expired")])
+        self.assertEqual(h.log_latency(lambda: j, 5012, "unbound_dot: converge failed")[0], 25.0)
+        self.assertEqual(h.log_latency(lambda: j, 5007, "unbound_dot: converge failed", reference=5012)[0], 25.0, "search may start before the instant")
+        self.assertIsNone(h.log_latency(lambda: j, 5100, "unbound_dot: converge failed"))
+        self.assertIsNone(h.log_latency(lambda: "", 0, "x"))
 
 
 class UnitState(unittest.TestCase):
@@ -291,6 +309,48 @@ class SocketsAndForwarding(unittest.TestCase):
         self.assertFalse(h.forwarded_via(rows, "c6-s7-aa.example.com", "tls://unbound.c6.test:8535")["ok"], "another upstream answered")
         self.assertFalse(h.forwarded_via(rows, "c6-s7-zz.example.com", "tls://unbound.c6.test:8535")["found"], "no row for the name is no evidence")
         self.assertFalse(h.forwarded_via([], "x", "y")["ok"])
+
+
+class Listeners(unittest.TestCase):
+    # REAL: `ss -H -lntp | grep ':8535 '` of run 50555111744, step 5 (two Unbound threads, both loopback families)
+    REAL = ('LISTEN 0      256        127.0.0.1:8535 0.0.0.0:* users:(("unbound",pid=21600,fd=16))       \n'
+            'LISTEN 0      256        127.0.0.1:8535 0.0.0.0:* users:(("unbound",pid=21600,fd=8))        \n'
+            'LISTEN 0      256            [::1]:8535    [::]:* users:(("unbound",pid=21600,fd=10))       \n'
+            'LISTEN 0      256            [::1]:8535    [::]:* users:(("unbound",pid=21600,fd=18))')
+
+    def test_the_real_dual_loopback_listing_is_accepted(self):
+        """This is the listing the attempt-3 assertion wrongly refused (it expected IPv4 only and one line)."""
+        self.assertTrue(h.loopback_listeners_only(h.parse_listeners(self.REAL), 8535))
+
+    def test_anything_else_is_refused(self):
+        for extra in ("0.0.0.0:8535", "[::]:8535", "*:8535", "10.0.0.5:8535", "192.168.1.2:8535"):
+            text = self.REAL + f"\nLISTEN 0 256 {extra} 0.0.0.0:*"
+            self.assertFalse(h.loopback_listeners_only(h.parse_listeners(text), 8535), extra)
+        self.assertFalse(h.loopback_listeners_only(h.parse_listeners(""), 8535), "no listener is not a pass")
+        v4 = "LISTEN 0 256 127.0.0.1:8535 0.0.0.0:*"
+        self.assertFalse(h.loopback_listeners_only(h.parse_listeners(v4), 8535), "the drop-in names both families; one missing is a failure")
+        self.assertFalse(h.loopback_listeners_only(h.parse_listeners(self.REAL.replace("8535", "8536")), 8535))
+
+
+class DirEntries(unittest.TestCase):
+    def test_absent_empty_and_populated(self):
+        self.assertIsNone(h.dir_entries(lambda c: (0, "absent\n"), "/x"))
+        self.assertEqual(h.dir_entries(lambda c: (0, "present\n"), "/x"), [])
+        self.assertEqual(h.dir_entries(lambda c: (0, "present\nb\na\n"), "/x"), ["a", "b"])
+
+    def test_a_failed_probe_is_not_absence(self):
+        for rc, out in ((1, ""), (126, "sudo: boom"), (0, "weird")):
+            with self.assertRaises(RuntimeError):
+                h.dir_entries(lambda c, rc=rc, out=out: (rc, out), "/x")
+
+    def test_real_local_directory(self):
+        import tempfile
+        d = tempfile.mkdtemp()
+        run = lambda cmd: (lambda r: (r.returncode, r.stdout))(subprocess.run(["bash", "-c", cmd], capture_output=True, text=True))  # noqa: E731
+        self.assertEqual(h.dir_entries(run, d), [])
+        open(os.path.join(d, ".hidden"), "w").write("x")
+        self.assertEqual(h.dir_entries(run, d), [".hidden"])
+        self.assertIsNone(h.dir_entries(run, d + "/nope"))
 
 
 class ReportHonesty(unittest.TestCase):

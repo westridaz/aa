@@ -143,19 +143,21 @@ def drive(until: Callable[[dict], bool], read_status: Callable[[], dict], trigge
         c.sleep(min(every, max(0.0, end - c.now())))
 
 
-def autonomous_withdrawal(read_status: Callable[[], dict], is_closed: Callable[[], bool], manager_sent: Callable[[], int], expires_at: float,
+def autonomous_withdrawal(read_status: Callable[[], dict], is_withdrawn: Callable[[], bool], manager_sent: Callable[[], int], expires_at: float,
                           timeout_after_expiry: float, clock: Clock | None = None) -> dict:
     """Prove that the AGENT withdrew by itself: nothing is triggered and the manager sends nothing (manager_sent() is a counter that must not move) from the
-    moment the grant could expire until the agent's own periodic pass has withdrawn DoT. Returns {withdrawn, quiet, seconds_after_expiry, status}."""
+    moment the grant or certificate could expire until the agent's own periodic pass has withdrawn DoT. is_withdrawn() is the caller's complete judgement of
+    'withdrawn' (for a grant expiry that includes authorized == false; for a certificate expiry it does not, because the grant is still valid).
+    Returns {withdrawn, quiet, seconds_after_expiry, status}; seconds_after_expiry is the time of the observation, NOT the agent's latency (use
+    log_latency for that)."""
     c = clock or Clock()
     sent0 = manager_sent()
     end = max(c.now(), expires_at) + timeout_after_expiry
     st = None
     while True:
         try:
-            cur = read_status()
-            if c.now() >= expires_at and cur.get("authorized") is False and is_closed():
-                st = cur
+            if c.now() >= expires_at and is_withdrawn():
+                st = read_status()
                 break
         except Exception:  # noqa: BLE001
             pass
@@ -163,6 +165,17 @@ def autonomous_withdrawal(read_status: Callable[[], dict], is_closed: Callable[[
             break
         c.sleep(min(2.0, max(0.0, end - c.now())))
     return {"withdrawn": st is not None, "quiet": manager_sent() == sent0, "seconds_after_expiry": round(c.now() - expires_at, 1), "status": st}
+
+
+def log_latency(read_journal: Callable[[], str], after: float, needle: str, reference: float | None = None):
+    """The agent's own timestamp of the first journal line containing needle written at or after `after` (an expiry instant), and how long after it that
+    was: (seconds, line) or None. `after` is where the search starts (it may lie a few seconds before the instant, for clock skew); `reference` is the instant
+    itself (default: after). This is the agent's latency, measured by the agent's own clock, not the harness's observation time."""
+    ref = after if reference is None else reference
+    for t, m in parse_journal(read_journal()):
+        if t >= after and needle in m:
+            return round(t - ref, 1), m
+    return None
 
 
 # ---------------------------------------------------------------------------------------------------------------- host probes
@@ -251,3 +264,28 @@ def exists_probe(run_argv: Callable[[list[str]], tuple[int, str, str]], path: st
     if rc != 0 or out not in ("present", "absent"):
         raise RuntimeError(f"existence probe of {path} failed unexpectedly: rc={rc} stdout={out!r} stderr={err!r}")
     return out == "present"
+
+
+def parse_listeners(ss_text: str) -> set[str]:
+    """The local addresses of the listening sockets in `ss -H -lntp` output (column 4): '127.0.0.1:8535', '[::1]:8535', '0.0.0.0:8535', '*:8535'."""
+    out = set()
+    for line in (ss_text or "").splitlines():
+        cols = line.split()
+        if len(cols) >= 4 and cols[0].upper().startswith("LISTEN"):
+            out.add(cols[3])
+    return out
+
+
+def loopback_listeners_only(addrs: set[str], port: int) -> bool:
+    """True only if the port is listened on exactly the IPv4 and the IPv6 loopback address and on nothing else (the C6 drop-in names both)."""
+    return addrs == {f"127.0.0.1:{port}", f"[::1]:{port}"}
+
+
+def dir_entries(run: Callable[[str], tuple[int, str]], path: str):
+    """None if the directory does not exist, else the sorted names in it. The probe prints 'absent' or 'present' first, so the exit status of ls is not
+    mistaken for absence."""
+    rc, out = run(f'if [ -d "{path}" ]; then echo present; ls -A "{path}"; else echo absent; fi')
+    lines = [x for x in (out or "").splitlines() if x.strip()]
+    if not lines or lines[0] not in ("present", "absent"):
+        raise RuntimeError(f"directory probe of {path} failed unexpectedly: rc={rc} out={out!r}")
+    return None if lines[0] == "absent" else sorted(lines[1:])

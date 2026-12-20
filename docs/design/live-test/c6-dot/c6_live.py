@@ -479,7 +479,14 @@ def step4():
         act = unbound_active(90)
         ok(act == "active", "step 4: Unbound is active again after the rollback (last state seen: " + str(act) + "; pid " + before_pid + " -> " + unbound_pid() + ")")
         ok(bool(ch.poll(plain_ok, 60, 2.0)), "step 4: plain DNS on 127.0.0.1:5335 resolves a real query after the rollback")
-        ok(not exists(DROPIN) and not exists("/etc/unbound/adguard-admin-dot"), "step 4: the failed DoT drop-in and the new certificate copy are gone from disk")
+        # INDEPENDENT filesystem measurement (the agent's own read-back is reported separately above): the failed drop-in and the new certificate generation
+        # copy must be absent; the parent directory is the product's (it is created for the first generation and a rollback removes only the new generation),
+        # so it may be absent or empty, and anything else in it is a failure. What is found is printed either way.
+        gen = f"/etc/unbound/adguard-admin-dot/gen-{fp_of(f'{PKI}/good30d/fullchain.pem')[:12]}"
+        dropin_present, gen_present = exists(DROPIN), exists(gen)
+        parent = ch.dir_entries(sh, "/etc/unbound/adguard-admin-dot")
+        E("filesystem_after_rollback", {"dropin_present": dropin_present, "new_generation_copy_present": gen_present, "parent_dir": "absent" if parent is None else parent})
+        ok(not dropin_present and not gen_present and not parent, "step 4: measured on disk after the rollback: the failed DoT drop-in is gone, the new certificate generation copy is gone, and the parent directory is absent or empty: " + json.dumps({"dropin": dropin_present, "generation_copy": gen_present, "parent": "absent" if parent is None else parent}))
         rc1, tls_pem = sh("unbound-checkconf -o tls-service-pem")
         rc2, tls_port = sh("unbound-checkconf -o tls-port")
         rc3, _ = sh("unbound-checkconf")
@@ -499,7 +506,9 @@ def step5():
     ok(bool(st) and st["state"] == "ready" and st["plain_dns_ok"] and st["effective_config_ok"], "step 5: the agent reports ready, plain DNS ok, effective configuration validated: " + json.dumps({k_: (st or {}).get(k_) for k_ in ("state", "plain_dns_ok", "effective_config_ok", "message")}))
     rc, ss = sh("ss -H -lntp | grep -E ':8535 ' || true")
     E("ss_8535", ss)
-    ok(ss.count("\n") == 0 and "127.0.0.1:8535" in ss and "[::1]" not in ss, "step 5: 8535 is listened on 127.0.0.1 only (loopback; the fragment has no IPv6)")
+    addrs = ch.parse_listeners(ss)
+    E("listeners_8535", sorted(addrs))
+    ok(ch.loopback_listeners_only(addrs, 8535), "step 5: 8535 is listened on the IPv4 loopback 127.0.0.1 AND the IPv6 loopback [::1] (the drop-in names both) and on nothing else: " + json.dumps(sorted(addrs)))
     ok(plain_ok(), "step 5: plain DNS on 5335 still resolves")
     fp, verified = served_fp()
     live_fp = fp_of(f"{STORE}/live/fullchain.pem") if exists(f"{STORE}/live") else ""
@@ -639,7 +648,7 @@ def step13():
     E("shortened_grant", {"expires_in_seconds": 150, "note": "throwaway database row edited by the harness; restored to the approved expiry below"})
     held_before = agent(lambda c: c.info()).get("desired_hashes", {}).get("unbound_dot")
     # From here until the agent has acted, THIS HARNESS SENDS NOTHING (no push, no retry, no activation): SENT must not move.
-    res = ch.autonomous_withdrawal(agent_dot, lambda: closed() and agent_dot().get("state") == "withdrawn", lambda: SENT["n"], expiry, 180)
+    res = ch.autonomous_withdrawal(agent_dot, lambda: (lambda s_: s_.get("authorized") is False and s_.get("state") == "withdrawn")(agent_dot()) and closed(), lambda: SENT["n"], expiry, 180)
     held_after = agent(lambda c: c.info()).get("desired_hashes", {}).get("unbound_dot")
     st = res["status"] or {}
     ok(res["withdrawn"] and res["quiet"] and held_before == held_after,
@@ -675,15 +684,19 @@ def step14():
     if not st:
         print("   (the leaf was not installed, so there is no expiry to wait for; the remaining step 14 checks are not run)")
         return
-    expire_at = t_issue + 65 * 60
+    na = ((st or {}).get("certificate") or {}).get("not_after")
+    expire_at = datetime.fromisoformat(na.replace("Z", "+00:00")).timestamp() if na else t_issue + 65 * 60   # the leaf's own end, as the agent reports it
     while time.time() < expire_at - 120:
         time.sleep(60)
         print("   ... waiting for the synthetic leaf to expire:", int((expire_at - time.time()) / 60), "min left", flush=True)
     ok(served_fp()[1], "step 14: two minutes before expiry the listener still serves a verified certificate")
-    # the leaf's own clock, then the agent's own periodic pass (every 30 s): this harness sends nothing and triggers nothing
+    # the leaf's own clock, then the agent's own periodic pass (every 30 s): this harness sends nothing and triggers nothing. The grant is still valid here,
+    # so "withdrawn" is judged WITHOUT any authorization condition: the listener closed and the agent's state 'withdrawn'.
     res = ch.autonomous_withdrawal(agent_dot, lambda: closed() and agent_dot().get("state") == "withdrawn", lambda: SENT["n"], expire_at + 1, 240)
     st = agent_dot()
-    ok(res["withdrawn"] or (closed() and st.get("state") == "withdrawn"), "step 14: the certificate expired and the AGENT withdrew DoT by itself " + str(res["seconds_after_expiry"]) + " s later (nothing was sent: " + str(res["quiet"]) + "): " + json.dumps({k_: st.get(k_) for k_ in ("state", "message", "listener_closed")}))
+    lat = ch.log_latency(journal_text, expire_at - 5, "unbound_dot: converge failed", reference=expire_at)
+    E("withdrawal_latency_by_the_agents_own_journal", {"seconds_after_expiry": lat[0] if lat else None, "line": lat[1] if lat else None})
+    ok(res["withdrawn"] and res["quiet"] and lat is not None, "step 14: the certificate expired and the AGENT withdrew DoT by itself; its own journal line is " + (str(lat[0]) if lat else "missing") + " s after the leaf's end (harness observed it " + str(res["seconds_after_expiry"]) + " s after; nothing was sent: " + str(res["quiet"]) + "): " + json.dumps({k_: st.get(k_) for k_ in ("state", "message", "listener_closed")}))
     ok(closed() and not exists(DROPIN) and not exists("/etc/unbound/adguard-admin-dot") and ch.poll(plain_ok, 30, 2.0), "step 14: 8535 is closed, the drop-in and copies are gone and plain DNS resolves")
     ok(call("POST", "/upstream/preview", {"action": "add", "transport": "dot"})[0] == 409, "step 14: a DoT upstream preview is refused now")
 
