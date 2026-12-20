@@ -394,3 +394,14 @@ def test_a_preview_made_while_withdrawn_is_not_honoured_after_resume(client, adm
     assert client.post(url(host, "/resume"), headers=admin_headers).status_code == 200
     r = apply_(client, admin_headers, host, pv["hash"], "uninstall unbound")
     assert r.status_code == 409 and "desired state" in r.json()["detail"] and applies() == []
+
+
+def test_the_manager_ships_no_package_manager_reference_and_executes_no_program():
+    """The release-security workflow (step 6 of the container image job) fails the image if any file under app/ mentions dpkg or apt-get or
+    executes a program. The lifecycle runs on the agent; the manager only asks. The same patterns, checked here so a docstring cannot break the gate."""
+    import re
+    root = pathlib.Path(__file__).resolve().parents[1] / "app"
+    pkg, ex = re.compile(r"dpkg|apt-get|dpkg-source"), re.compile(r"\b(subprocess|os\.system|os\.popen|create_subprocess)")
+    bad = [str(p.relative_to(root)) for p in root.rglob("*.py") if "static" not in p.parts and "agent-bin" not in p.parts
+           and (pkg.search(p.read_text(errors="replace")) or ex.search(p.read_text(errors="replace")))]
+    assert bad == []

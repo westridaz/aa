@@ -361,7 +361,7 @@ async def life_refresh(server_id: int, user: RequireAdmin, session: SessionDep):
 
 @router.post("/lifecycle/check-updates")
 async def life_check(server_id: int, body: LifeCheckRequest, user: RequireAdmin, session: SessionDep, request: Request):
-    """Reads installed and offered versions. The package index is refreshed (apt-get update) only when `refresh_index` is true."""
+    """Reads installed and offered versions. The package index is refreshed (an index update on the host) only when `refresh_index` is true."""
     server = _server(session, server_id)
     try:
         out = await unbound_life.check_updates(session, server, body.refresh_index, user.username)
