@@ -21,7 +21,7 @@ concurrency:
 env:
   APPROVED_SOURCE: APPROVED_SOURCE_SHA_TO_BE_FILLED_AT_APPROVAL
   OLD_IMAGE: ghcr.io/westridaz/aa@sha256:beee9a1bce9eca56765fb4523c9f9a6fb61fee0894cf5c844ac4a6a2682eb24f
-  NEW_IMAGE: ghcr.io/westridaz/aa@sha256:02bcc4f5e57ac620e466c2d2c087d8dcc2cb9aef9c92d27e30b2a18595788457
+  NEW_IMAGE: ghcr.io/westridaz/aa@sha256:7ee7d79b3a698b3ff9a362ddaa8f180d87a2c72dfb52c5e10c0dc5b5b38c4e82
   GUEST_IMAGE_URL: https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img
 
 jobs:

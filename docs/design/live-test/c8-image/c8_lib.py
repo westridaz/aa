@@ -245,7 +245,16 @@ EXPECTED = {
             "agent_commit": "063a294b3bb1bf2c0ee97ffb609e00cd3621d763", "agent_tree": "cbd53f1c3fc1b2a2c8783817fb40cc84e643f348", "agent_version": "0.6.0-rc1-dev.cbd53f1c3fc1"},
     "new": {"image": "ghcr.io/westridaz/aa@sha256:02bcc4f5e57ac620e466c2d2c087d8dcc2cb9aef9c92d27e30b2a18595788457",
             "agent_commit": "41ca794f210b6e1a3d19be18ebfdbb227004c2de", "agent_tree": "b3858d7578029b8193373e802f25183fe592605b", "agent_version": "0.6.0-rc1-dev.b3858d757802"},
+    # the C8-R1 corrected candidate (agent state-directory fix), used ONLY by the focused GAP-2 run; "new" stays the image of the GAP-1/GAP-3 evidence (run 50682861431)
+    "gap2": {"image": "ghcr.io/westridaz/aa@sha256:7ee7d79b3a698b3ff9a362ddaa8f180d87a2c72dfb52c5e10c0dc5b5b38c4e82",
+             "agent_commit": "de67365c7dd6933aa051e00ac715e4550626fd9c", "agent_tree": "b2c28a3d62f60d4db6501f046ea13736c425b220", "agent_version": "0.6.0-rc1-dev.b2c28a3d62f6"},
 }
+
+
+def candidate() -> dict:
+    """The identity of the candidate under test: the corrected image in the focused GAP-2 mode, otherwise the combined run's candidate."""
+    import os
+    return EXPECTED["gap2" if os.environ.get("C8_MODE") == "gap2-clean" else "new"]
 
 
 def judge_agent_identity(manifest, expect: dict, label: str) -> tuple[bool, str]:

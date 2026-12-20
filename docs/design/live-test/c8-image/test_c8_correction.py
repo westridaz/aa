@@ -193,7 +193,7 @@ class ShellSetup(unittest.TestCase):
         wf = (HERE / "c8-gap2-live-once.workflow.yml.txt").read_text()
         self.assertIn("C8_MODE: gap2-clean", wf)
         self.assertIn("I approve one focused GAP-2 acceptance on a freshly provisioned disposable Ubuntu 24.04 guest that has never hosted a managed Unbound installation.", wf)
-        self.assertIn("testing/c8-gap2-live-once", wf); self.assertIn(L.EXPECTED["new"]["image"], wf)
+        self.assertIn("testing/c8-gap2-live-once", wf); self.assertIn(L.EXPECTED["gap2"]["image"], wf); self.assertNotIn(L.EXPECTED["new"]["image"], wf)
         self.assertIn("agent_port", RUN)
 
     def test_self_tests_run_with_the_mode_unset_while_the_phases_keep_it(self):

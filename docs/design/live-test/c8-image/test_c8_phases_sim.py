@@ -306,20 +306,35 @@ class Sim(unittest.TestCase):
     # ---- the focused GAP-2 profile (C8_MODE=gap2-clean): a fresh guest, the candidate image alone
     def clean(self, w=None):
         w = w or self.w
-        w.agent_version = NEWV
+        w.agent_version = L.EXPECTED["gap2"]["agent_version"]
         p = mock.patch.dict(os.environ, {"C8_MODE": "gap2-clean"}); p.start(); self.addCleanup(p.stop)
         return w
 
     def test_clean_profile_phases_through_the_real_wrapper(self):
         self.clean(); self.patch()
         for k in ("new",):
-            e = L.EXPECTED[k]
+            e = L.EXPECTED["gap2"]                                   # the corrected candidate: files are named "new", the expectation is the gap2 identity
             (self.d / f"inspect-{k}.json").write_text(json.dumps([{"RepoDigests": [e["image"]]}]))
             (self.d / f"manifest-{k}.json").write_text(json.dumps({"version": e["agent_version"], "commit": e["agent_commit"], "files": {"linux/amd64": {"sha256": "b" * 64}}}))
         self.assert_exact("verify-images")                         # the candidate only: the earlier image is not needed (and not required to be present)
         self.assert_exact("gap2-seed", self.pre("gap2-seed"))
         self.assert_exact("gap2-provision", self.pre("gap2-provision"))
         self.assertEqual(R.state()["server_id"], 1)
+
+    def test_clean_profile_pins_the_corrected_candidate_and_rejects_the_earlier_one(self):
+        g, n = L.EXPECTED["gap2"], L.EXPECTED["new"]
+        self.assertEqual(g["image"], "ghcr.io/westridaz/aa@sha256:7ee7d79b3a698b3ff9a362ddaa8f180d87a2c72dfb52c5e10c0dc5b5b38c4e82")
+        self.assertEqual((g["agent_version"], g["agent_commit"]), ("0.6.0-rc1-dev.b2c28a3d62f6", "de67365c7dd6933aa051e00ac715e4550626fd9c"))
+        self.assertNotEqual(g["image"], n["image"]); self.assertNotEqual(g["agent_version"], n["agent_version"])
+        with mock.patch.dict(os.environ, {"C8_MODE": "gap2-clean"}):
+            self.assertIs(L.candidate(), g)
+        with mock.patch.dict(os.environ, {"C8_MODE": "combined"}):
+            self.assertIs(L.candidate(), n)
+        self.clean(); self.patch()
+        (self.d / "inspect-new.json").write_text(json.dumps([{"RepoDigests": [n["image"]]}]))           # the image of run 50682861431 is refused as the GAP-2 candidate
+        (self.d / "manifest-new.json").write_text(json.dumps({"version": n["agent_version"], "commit": n["agent_commit"], "files": {"linux/amd64": {"sha256": "b" * 64}}}))
+        rc, out, _ = self.run_phase("verify-images")
+        self.assertEqual(rc, 1)
 
     def test_clean_profile_does_not_repeat_gap1_or_gap3(self):
         self.assertEqual(L.MANDATORY_G2, ["verify-images", "gap2-seed", "gap2-provision", "gap2-fixture", "gap2"])

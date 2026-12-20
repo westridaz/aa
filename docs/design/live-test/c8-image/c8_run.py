@@ -182,7 +182,7 @@ def server_db_state():
 # ------------------------------------------------------------------------------------------------------------------------------ images
 def verify_images():
     for key in (("new",) if os.environ.get("C8_MODE") == "gap2-clean" else ("old", "new")):
-        exp = L.EXPECTED[key]
+        exp = L.candidate() if (key == "new" and os.environ.get("C8_MODE") == "gap2-clean") else L.EXPECTED[key]
         try:
             insp = json.loads((D / f"inspect-{key}.json").read_text())
         except (OSError, ValueError):
@@ -214,7 +214,7 @@ def gap2_provision():
     prereq(ag, "the fresh guest's agent enrolled with the candidate manager")
     ok(ag.get("port") == L.AGENT_PORT, f"the enrolled agent's port is the token's port {L.AGENT_PORT}: {ag.get('port')}")
     ok(any(f":{L.AGENT_PORT} " in l for l in hx("ss -H -lnt").splitlines()), f"the guest agent really listens on {L.AGENT_PORT}")
-    ok(ag.get("version") == L.EXPECTED["new"]["agent_version"], f"the guest runs the candidate image's stamped agent: {ag.get('version')} (expected {L.EXPECTED['new']['agent_version']})")
+    ok(ag.get("version") == L.candidate()["agent_version"], f"the guest runs the candidate image's stamped agent: {ag.get('version')} (expected {L.candidate()['agent_version']})")
     srv = wait(lambda: next((s for s in (a.get("/api/servers")[1] or []) if s.get("name") == SERVER and s.get("status") in ("online", "in_sync")), None), 1500, 15)
     prereq(srv, "AdGuard Home was installed by the agent and the manager sees the server online")
     save(server_id=srv["id"], agent_id=ag["id"])
