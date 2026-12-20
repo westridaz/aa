@@ -497,6 +497,12 @@ def apost(a, path, body=None):
     return a.post(f"/api/servers/{state()['server_id']}/unbound/adopt/{path}", body or {}, timeout=APPLY_TIMEOUT_S)
 
 
+def preview_evidence(label, req, code, j):
+    """Both preview exchanges are recorded in full BEFORE any check judges them (run 50686381643 failed a check that printed no values)."""
+    out(f"EVIDENCE {label}_request: " + json.dumps(req, sort_keys=True))
+    out(f"EVIDENCE {label}_response: " + json.dumps(L.summarize_preview(code, j), default=str, sort_keys=True)[:6000])
+
+
 def adoption_diagnostics(a, base, code, body):
     """Everything needed to understand a failed adoption: the actual HTTP status and error body, the manager's adoption view, and the guest's service logs."""
     out("EVIDENCE adoption_apply_http: " + json.dumps({"status": code, "body": body}, default=str)[:3000])
@@ -517,13 +523,22 @@ def gap2():
     pre.append(ok(asnap() == before, "discovery changed nothing on the host"))
     # the C3 fragment flow, payloads and responses as the qualified harness uses them
     opts = {"msg-cache-size": "64m", "hide-version": "yes", "prefetch": "yes"}
-    r, j = apost(a, "preview", {"level": "fragment", "options": opts, "override": {}})
+    req1 = {"level": "fragment", "options": opts, "override": {}}
+    r, j = apost(a, "preview", req1); preview_evidence("preview_conflict", req1, r, j)
     pv = (((j or {}).get("preview") or {}).get("response") or {})
     pre.append(ok(r == 200 and pv.get("refusals"), f"prefetch conflicts with the operator's value and blocks without an override: {r} {pv.get('refusals')}"))
-    r, j = apost(a, "preview", {"level": "fragment", "options": opts, "override": {"prefetch": True}})
+    req2 = {"level": "fragment", "options": opts, "override": {"prefetch": True}}
+    r, j = apost(a, "preview", req2); preview_evidence("preview_override", req2, r, j)
     pv = (((j or {}).get("preview") or {}).get("response") or {})
     pre.append(ok(r == 200 and pv.get("refusals") == [] and "msg-cache-size: 64m" in (pv.get("fragment") or ""), "the exact fragment is shown (override accepted)"))
     pre.append(ok(asnap() == before and not frag_present(), "the preview wrote nothing"))
+    if not all(pre):                     # the whole picture is printed before the gate stops the phase
+        out("EVIDENCE preview_gate_failed: " + json.dumps({"checks": [bool(c) for c in pre]}))
+        out("EVIDENCE adoption_view_after_previews: " + json.dumps(a.get(f"{base}/adopt")[1], default=str, sort_keys=True)[:6000])
+        for label, cmd in (("unbound_conf_dir", "ls -la --time-style=full-iso /etc/unbound/unbound.conf.d/"), ("fragment_present", f"test -e {FRAG} && echo yes || echo no"),
+                           ("operator_files", "grep -rn . /etc/unbound/unbound.conf.d/10-operator.conf 2>&1 | head -60"), ("unbound_state", "systemctl is-active unbound; unbound-checkconf 2>&1 | tail -n 3"),
+                           ("agent_journal_adoption", "journalctl -u adguard-admin-agent --no-pager | grep -iE 'adopt|unbound' | tail -n 40")):
+            out(f"EVIDENCE {label}:\n" + hx(cmd, check=False)[:4000])
     prereq(all(pre), "discovery, the conflict refusal, the exact fragment preview and an untouched host: only then is the adoption applied")
     r, body = apost(a, "apply", {"preview_hash": pv.get("preview_hash", "")})
     adopted_ok = [ok(r == 200 and (body or {}).get("state") == "adopted_fragment" and not ((body or {}).get("result") or {}).get("problems"),

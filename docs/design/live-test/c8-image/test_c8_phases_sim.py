@@ -356,6 +356,26 @@ class Sim(unittest.TestCase):
         self.assertIn("EVIDENCE adoption_view", out); self.assertIn("EVIDENCE unbound_journal", out); self.assertIn("EVIDENCE agent_journal_unbound_and_adoption", out)
         self.assertFalse([c for c in api.calls if "/lifecycle/" in c[1] or c[1].endswith("/adopt/release")], "no refusal check and no release after a failed adoption")
 
+    def test_a_failing_override_preview_is_recorded_in_full_before_the_gate_stops_the_phase(self):
+        h = F.Host(); api = F.FakeApi(h); orig = api.post
+        seen = []
+
+        def post(p, body=None, **k):
+            c, j = orig(p, body, **k)
+            if p.endswith("/adopt/preview") and (body or {}).get("override"):          # the second preview comes back with an unexpected refusal and no fragment
+                seen.append(1); j = {"state": "discovered_unmanaged", "preview": {"request": body, "response": {"refusals": ["example: unexpected refusal"], "fragment": "", "preview_hash": "c" * 64, "options": []}}}
+            return c, j
+        api.post = post
+        w = self.clean(); self.patch(w); self.seeded(); R.save(gap2_before=dict(F.SNAP))
+        with mock.patch.object(R, "api", lambda: api), mock.patch.object(R, "hx", h.hx), mock.patch.object(R, "asnap", h.asnap), mock.patch.object(R, "dns_ok", lambda *a, **k: True):
+            rc, out, _ = self.run_phase("gap2", self.pre("gap2"))
+        self.assertTrue(seen); self.assertEqual(rc, 1)
+        for needle in ("EVIDENCE preview_conflict_request", "EVIDENCE preview_conflict_response", "EVIDENCE preview_override_request", "EVIDENCE preview_override_response",
+                       "example: unexpected refusal", '"refusals_equal_empty_list": false', '"fragment_contains_msg_cache_size_64m": false', "EVIDENCE preview_gate_failed", "EVIDENCE adoption_view_after_previews"):
+            self.assertIn(needle, out)
+        self.assertLess(out.index("EVIDENCE preview_override_response"), out.index("FAIL: the exact fragment is shown"))     # recorded BEFORE it is judged
+        self.assertFalse([c for c in api.calls if c[1].endswith("/adopt/apply")], "the gate still stops the adoption")
+
     def test_every_mandatory_phase_is_simulated_here(self):
         src = Path(__file__).read_text()
         for name in L.MANDATORY:

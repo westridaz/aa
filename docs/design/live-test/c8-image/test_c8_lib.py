@@ -1,4 +1,5 @@
 """Unit tests of the C8 judges (the phase flows are tested in test_c8_flows.py)."""
+import json
 import os
 import sqlite3
 import sys
@@ -54,6 +55,26 @@ class Judges(unittest.TestCase):
         self.assertTrue(L.judge_loopback_only(["tcp LISTEN 0 4096 127.0.0.1:5335 0.0.0.0:*", "tcp LISTEN 0 4096 [::1]:5335 [::]:*"], 5335)[0])
         self.assertFalse(L.judge_loopback_only(["tcp LISTEN 0 4096 0.0.0.0:5335 0.0.0.0:*"], 5335)[0])
         self.assertFalse(L.judge_loopback_only([], 5335)[0])
+
+
+class PreviewSummary(unittest.TestCase):
+    GOOD = {"state": "discovered_unmanaged", "preview": {"request": {"level": "fragment"}, "response": {
+        "level": "fragment", "refusals": [], "fragment": "# m\nserver:\n    msg-cache-size: 64m\n", "preview_hash": "a" * 64, "fragment_sha256": "b" * 64,
+        "options": [{"name": "msg-cache-size", "requested": "64m", "current": "", "status": "new", "reason": ""}], "notes": [], "included_by": ["x"]}}}
+
+    def test_successful_refused_and_malformed_responses(self):
+        d = L.summarize_preview(200, self.GOOD)
+        self.assertTrue(d["refusals_equal_empty_list"] and d["fragment_contains_msg_cache_size_64m"]); self.assertEqual(d["preview_hash"], "a" * 64)
+        refused = {"preview": {"response": {**self.GOOD["preview"]["response"], "refusals": ["prefetch: conflicts"], "fragment": ""}}}
+        d = L.summarize_preview(200, refused); self.assertEqual(d["refusals"], ["prefetch: conflicts"]); self.assertFalse(d["refusals_equal_empty_list"]); self.assertFalse(d["fragment_contains_msg_cache_size_64m"])
+        for bad in (None, [], "x", {}, {"preview": None}, {"preview": []}, {"preview": {"response": None}}, {"preview": {"response": []}},
+                    {"preview": {"response": {"refusals": None, "fragment": None, "options": None}}}, {"preview": {"response": {"refusals": "no", "fragment": 3, "options": [1, 2]}}},
+                    {"detail": "agent said no"}, {"raw": "<html>"}):
+            d = L.summarize_preview(409, bad); json.dumps(d, default=str); self.assertEqual(d["http_status"], 409)
+        self.assertEqual(L.summarize_preview(200, {"preview": {"response": {"refusals": None}}})["refusals"], "None")
+        self.assertEqual(L.summarize_preview(409, {"detail": "agent said no"})["error_body"], {"detail": "agent said no"})
+        # nothing the checks judge can be hidden: a null fragment and a wrong-typed refusals list are reported as such
+        d = L.summarize_preview(200, {"preview": {"response": {"refusals": None, "fragment": None}}}); self.assertEqual((d["refusals_type"], d["fragment_type"]), ("NoneType", "NoneType"))
 
 
 class RowsPreserved(unittest.TestCase):

@@ -129,6 +129,48 @@ def judge_seed_present(fp: dict, minimum: dict) -> tuple[bool, str]:
     return (not short), (f"too few rows (have, need): {short}" if short else f"seed present: {({t: fp[t]['rows'] for t in minimum})}")
 
 
+def summarize_preview(code, j) -> dict:
+    """A complete, sanitized description of one adopt/preview exchange (status, shape and every field the harness judges). Never raises, whatever came back.
+    The preview holds no credentials: it is options, refusals, a short fragment and hashes."""
+    d: dict = {"http_status": code, "body_type": type(j).__name__}
+    if not isinstance(j, dict):
+        d["body"] = repr(j)[:600]
+        return d
+    d["top_level_keys"] = sorted(j)[:40]
+    if "detail" in j or "raw" in j:
+        d["error_body"] = {k: j[k] for k in ("detail", "raw") if k in j}
+    for k in ("state", "available", "preview_outdated"):
+        if k in j:
+            d[k] = j[k]
+    prev = j.get("preview")
+    d["preview_type"] = type(prev).__name__
+    if not isinstance(prev, dict):
+        return d
+    d["preview_keys"] = sorted(prev)[:20]
+    d["request"] = prev.get("request")
+    resp = prev.get("response")
+    d["response_type"] = type(resp).__name__
+    if not isinstance(resp, dict):
+        d["response"] = repr(resp)[:600]
+        return d
+    ref = resp.get("refusals")
+    frag = resp.get("fragment")
+    opts = resp.get("options")
+    d["response_keys"] = sorted(resp)[:40]
+    d["refusals_type"] = type(ref).__name__
+    d["refusals"] = ref if isinstance(ref, list) else repr(ref)[:300]
+    d["refusals_equal_empty_list"] = ref == []
+    d["fragment_type"] = type(frag).__name__
+    d["fragment"] = frag if isinstance(frag, str) else repr(frag)[:300]
+    d["fragment_contains_msg_cache_size_64m"] = isinstance(frag, str) and "msg-cache-size: 64m" in frag
+    d["preview_hash"] = resp.get("preview_hash")
+    d["fragment_sha256"] = resp.get("fragment_sha256")
+    d["level"] = resp.get("level"); d["state"] = resp.get("state")
+    d["options"] = ([{k: o.get(k) for k in ("name", "requested", "current", "status", "reason")} for o in opts if isinstance(o, dict)] if isinstance(opts, list) else repr(opts)[:300])
+    d["notes"] = resp.get("notes"); d["included_by"] = resp.get("included_by"); d["needs_restart"] = resp.get("needs_restart"); d["will_reload"] = resp.get("will_reload")
+    return d
+
+
 # ------------------------------------------------------------------------------------------------------------------------------- HTTP
 class Api:
     def __init__(self, base: str, user: str = "admin", password: str = ""):
