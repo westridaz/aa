@@ -121,6 +121,22 @@ class AgentClient:
             raise ValueError(f"unknown configuration action {action!r}")
         return await self._request("POST", f"/v1/unbound/config/{action}", json=body or {})
 
+    async def unbound_life(self, action: str, body: dict | None = None, op_id: str | None = None) -> dict:
+        """The lifecycle of a managed Unbound (R6.3 C7): facts | check-updates | preview | apply | operations | operation.
+
+        `apply` answers 202 with the operation record: the START of an action. The outcome is read with GET requests; an apply is never sent twice."""
+        if action == "facts":
+            return await self._request("GET", "/v1/unbound/lifecycle")
+        if action == "operations":
+            return await self._request("GET", "/v1/unbound/lifecycle/operations")
+        if action == "operation":
+            if not op_id or not re.fullmatch(r"[A-Za-z0-9-]{8,64}", op_id):
+                raise ValueError("bad operation id")
+            return await self._request("GET", f"/v1/unbound/lifecycle/operations/{op_id}")
+        if action not in ("check-updates", "preview", "apply"):
+            raise ValueError(f"unknown lifecycle action {action!r}")
+        return await self._request("POST", f"/v1/unbound/lifecycle/{action}", json=body or {})
+
     # ---- roles ----------------------------------------------------------- #
     # The agent routes roles with hyphens (/v1/ipvs-backend) while its role names use underscores (ipvs_backend, which is
     # what /v1/info lists). Both spellings are accepted here, so a role name taken from /v1/info can be used as it is.

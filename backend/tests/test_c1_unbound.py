@@ -310,7 +310,14 @@ def test_no_route_can_change_unbound_configuration(client, admin_headers, host):
                # R6.3 C6 (modified historical assertion): the local DoT listener's wish and status. PUT only records the operator's wish (off by
                # default, needs a live DoT authorization, refused while AdGuard Home uses it); the agent does the work. No route takes a path
                # or a command. See tests/test_c6_unbound_dot.py.
-               ("GET", "/dot"), ("PUT", "/dot")}
+               ("GET", "/dot"), ("PUT", "/dot"),
+               # R6.3 C7 (modified historical assertion): the operator-controlled lifecycle of a MANAGED Unbound: update check, update of the Unbound
+               # packages only, release, removal of the managed fragment and uninstall. Every action is previewed, bound to the preview's hash, admin-only,
+               # audited and run by the agent; no route takes a path, a command or a package name, and none is reached by convergence.
+               # See tests/test_c7_unbound_life.py.
+               ("GET", "/lifecycle"), ("POST", "/lifecycle/refresh"), ("POST", "/lifecycle/check-updates"), ("POST", "/lifecycle/preview"),
+               ("POST", "/lifecycle/preview/cancel"), ("POST", "/lifecycle/withdraw"), ("POST", "/lifecycle/resume"), ("POST", "/lifecycle/apply"),
+               ("GET", "/lifecycle/operations/{op_id}")}
     from app.main import app
     routes = {(m, r.path.removeprefix("/api/servers/{server_id}/unbound")) for r in app.routes if getattr(r, "path", "").startswith("/api/servers/{server_id}/unbound") for m in r.methods}
     assert routes == allowed

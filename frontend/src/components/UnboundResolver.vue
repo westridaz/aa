@@ -8,6 +8,7 @@ import UnboundInstall from './UnboundInstall.vue'
 import UnboundAdopt from './UnboundAdopt.vue'
 import UnboundConfig from './UnboundConfig.vue'
 import UnboundDot from './UnboundDot.vue'
+import UnboundLifecycle from './UnboundLifecycle.vue'
 import UnboundUpstream from './UnboundUpstream.vue'
 import api from '../api'
 import { fmtDateTime } from '../format'
@@ -161,6 +162,8 @@ const short = shortHash
     <!-- R6.3 C5: connecting AdGuard Home to this Unbound. Off by default; a separate, previewed, approved action. -->
     <UnboundDot v-if="sub === 'management' && data?.agent_managed" ref="dotCard" :server-id="serverId" @changed="upCard?.reloadDot()" />
     <UnboundUpstream v-if="sub === 'management' && data?.agent_managed" ref="upCard" :server-id="serverId" @changed="dotCard?.reload()" />
+    <!-- R6.3 C7: updates, release and removal of the Unbound AdGuard Admin installed. Every action is previewed and approved by hash. -->
+    <UnboundLifecycle v-if="sub === 'management' && data?.agent_managed && managed" :server-id="serverId" @changed="load" />
 
     <template v-if="o">
       <!-- six separate statements: one passing says nothing about the others -->

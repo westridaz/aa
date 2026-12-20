@@ -11,7 +11,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 from sqlmodel import select
 
-from .. import audit, unbound, unbound_adopt, unbound_config, unbound_dot, unbound_install, unbound_upstream
+from .. import audit, unbound, unbound_adopt, unbound_config, unbound_dot, unbound_install, unbound_life, unbound_upstream
 from ..capabilities import agent_capabilities
 from ..deps import CurrentUser, RequireAdmin, SessionDep, cap_dep
 from ..models import Agent, Server, UnboundObservation
@@ -323,6 +323,120 @@ async def config_operation(server_id: int, op_id: str, _: CurrentUser, session: 
     try:
         return await unbound_config.reconcile_op(session, server, op_id)
     except unbound_config.Invalid as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+# --------------------------------------------------------------------------- #
+# R6.3 C7: operator-controlled lifecycle of a managed Unbound (update, release, remove configuration, uninstall)
+# --------------------------------------------------------------------------- #
+class LifeCheckRequest(BaseModel):
+    refresh_index: bool = False
+
+
+class LifePreviewRequest(BaseModel):
+    kind: str
+
+
+class LifeApplyRequest(BaseModel):
+    preview_hash: str
+    confirm: Optional[str] = None
+
+
+def _life_fail(exc: unbound_life.Invalid) -> HTTPException:
+    return HTTPException(status_code=409, detail=str(exc))
+
+
+@router.get("/lifecycle")
+def life_read(server_id: int, _: CurrentUser, session: SessionDep):
+    return unbound_life.view(session, _server(session, server_id))
+
+
+@router.post("/lifecycle/refresh")
+async def life_refresh(server_id: int, user: RequireAdmin, session: SessionDep):
+    try:
+        return await unbound_life.refresh(session, _server(session, server_id))
+    except unbound_life.Invalid as exc:
+        raise _life_fail(exc)
+
+
+@router.post("/lifecycle/check-updates")
+async def life_check(server_id: int, body: LifeCheckRequest, user: RequireAdmin, session: SessionDep, request: Request):
+    """Reads installed and offered versions. The package index is refreshed (apt-get update) only when `refresh_index` is true."""
+    server = _server(session, server_id)
+    try:
+        out = await unbound_life.check_updates(session, server, body.refresh_index, user.username)
+    except unbound_life.Invalid as exc:
+        raise _life_fail(exc)
+    audit.record(user.username, "unbound.lifecycle.check_updates", server.name, f"refresh_index={body.refresh_index}", request)
+    return out
+
+
+@router.post("/lifecycle/preview")
+async def life_preview(server_id: int, body: LifePreviewRequest, user: RequireAdmin, session: SessionDep, request: Request):
+    server = _server(session, server_id)
+    try:
+        out = await unbound_life.preview(session, server, body.kind, user.username)
+    except unbound_life.Invalid as exc:
+        raise _life_fail(exc)
+    audit.record(user.username, "unbound.lifecycle.preview", server.name, f"kind={body.kind}", request)
+    return out
+
+
+@router.post("/lifecycle/preview/cancel")
+async def life_cancel_preview(server_id: int, user: RequireAdmin, session: SessionDep, request: Request):
+    server = _server(session, server_id)
+    try:
+        out = unbound_life.cancel_preview(session, server, user.username)
+    except unbound_life.Invalid as exc:
+        raise _life_fail(exc)
+    audit.record(user.username, "unbound.lifecycle.preview_cancel", server.name, "", request)
+    return out
+
+
+@router.post("/lifecycle/withdraw")
+async def life_withdraw(server_id: int, user: RequireAdmin, session: SessionDep, request: Request):
+    """Turns the managed Unbound off in the desired state. Nothing is removed from the host."""
+    server = _server(session, server_id)
+    try:
+        out = await unbound_life.withdraw(session, server, user.username)
+    except unbound_life.Invalid as exc:
+        audit.record(user.username, "unbound.lifecycle.refused", server.name, f"withdraw: {str(exc)[:160]}", request)
+        raise _life_fail(exc)
+    audit.record(user.username, "unbound.lifecycle.withdraw", server.name, "managed Unbound turned off in the desired state", request)
+    return out
+
+
+@router.post("/lifecycle/resume")
+async def life_resume(server_id: int, user: RequireAdmin, session: SessionDep, request: Request):
+    server = _server(session, server_id)
+    try:
+        out = unbound_life.resume(session, server, user.username)
+    except unbound_life.Invalid as exc:
+        raise _life_fail(exc)
+    audit.record(user.username, "unbound.lifecycle.resume", server.name, "", request)
+    return out
+
+
+@router.post("/lifecycle/apply", status_code=202)
+async def life_apply(server_id: int, body: LifeApplyRequest, user: RequireAdmin, session: SessionDep, request: Request):
+    """202: the action is STARTED, not done. Read `open_operation` (or GET .../lifecycle/operations/{id}) for its outcome."""
+    server = _server(session, server_id)
+    try:
+        out = await unbound_life.apply(session, server, body.preview_hash, body.confirm, user.username)
+    except unbound_life.Invalid as exc:
+        audit.record(user.username, "unbound.lifecycle.refused", server.name, str(exc)[:200], request)
+        raise _life_fail(exc)
+    op = (out.get("operations") or [{}])[0]
+    audit.record(user.username, f"unbound.lifecycle.{op.get('kind')}", server.name, f"preview={body.preview_hash[:12]} operation={op.get('id')}", request)
+    return out
+
+
+@router.get("/lifecycle/operations/{op_id}")
+async def life_operation(server_id: int, op_id: str, _: CurrentUser, session: SessionDep):
+    server = _server(session, server_id)
+    try:
+        return await unbound_life.reconcile_op(session, server, op_id)
+    except unbound_life.Invalid as exc:
         raise HTTPException(status_code=404, detail=str(exc))
 
 

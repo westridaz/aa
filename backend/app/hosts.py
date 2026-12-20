@@ -1086,13 +1086,14 @@ async def reconcile_agent(agent_id: int) -> AgentOutcome | None:
 
 async def _drive_unbound(agent_id: int) -> None:
     """R6.3 C2: one step of an Unbound installation the operator asked for and approved. A no-op for every other host."""
-    from . import unbound_adopt, unbound_config, unbound_dot, unbound_install, unbound_upstream
+    from . import unbound_adopt, unbound_config, unbound_dot, unbound_install, unbound_life, unbound_upstream
 
     try:
         with Session(engine) as session:
             await unbound_install.drive_agent(session, agent_id)
             await unbound_adopt.poll_agent(session, agent_id)  # C3: read-only status of an adopted host; reports drift, never repairs
             await unbound_config.poll_agent(session, agent_id)  # C4: settles open configuration operations by reading, refreshes the document
+            await unbound_life.poll_agent(session, agent_id)  # C7: settles an open lifecycle action by reading; never starts one
             await unbound_dot.push_agent(session, agent_id)  # C6: sends the operator's DoT wish (off unless asked and authorized), remembers the status
             await unbound_upstream.reconcile_agent(session, agent_id)  # C5-R1: settles an open AdGuard upstream operation by READING AdGuard Home
     except Exception:  # noqa: BLE001 - never lets this break a reconcile

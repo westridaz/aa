@@ -584,6 +584,9 @@ class UnboundConfig(SQLModel, table=True):
     # R6.3 C6: the operator's wish for the local DNS-over-TLS listener of this Unbound (see app.unbound_dot): enabled (default False), the name
     # AdGuard Home will dial, and the last status the agent gave. Null means "never asked": DoT stays off.
     dot: Optional[dict] = Field(default=None, sa_type=JSON)
+    # R6.3 C7: the operator-controlled lifecycle of a managed Unbound (see app.unbound_life): the last package facts, the last preview, the
+    # operation records and the history. Null means "never used".
+    life: Optional[dict] = Field(default=None, sa_type=JSON)
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
 

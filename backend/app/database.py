@@ -70,6 +70,7 @@ _ADDED_COLUMNS = {
         "upstream": "JSON",
         "upstream_rev": "INTEGER DEFAULT 0",
         "dot": "JSON",
+        "life": "JSON",
     },
     "server": {
         "tls_cert": "TEXT",

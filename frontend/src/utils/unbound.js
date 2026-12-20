@@ -574,3 +574,58 @@ export const dotNameProblem = (name) => {
 }
 // A DoT integration may only be withdrawn by the operator, in this order: first the upstream (restore), then DoT.
 export const dotCanDisable = (view) => !!view?.desired?.enabled && view.can_disable !== false
+
+// ---- R6.3 C7: the lifecycle of a managed Unbound (update, release, remove configuration, uninstall) -----------------------------------
+export const LIFE_KINDS = [
+  ['update', 'Update Unbound packages'],
+  ['release', 'Stop managing (keep running)'],
+  ['remove_config', 'Remove managed configuration'],
+  ['uninstall', 'Uninstall'],
+]
+export const LIFE_ENDING = ['release', 'remove_config', 'uninstall']
+export const LIFE_CONFIRM = 'uninstall unbound'
+
+// What the agent concluded, in words that never say more than it did. "done" is the only success; a rollback that was not complete is a failure.
+export function lifeOutcome(op) {
+  const o = op?.outcome || ''
+  if (!op) return ['', 'neutral']
+  if (!o) return ['Running', 'warn']
+  const map = {
+    done: ['Done', 'ok'],
+    rolled_back: ['Failed and rolled back', 'warn'],
+    config_restored_package_kept: ['Failed; configuration restored, new package kept', 'warn'],
+    failed: ['Failed', 'bad'],
+    refused: ['Refused', 'bad'],
+    stale: ['Stale — nothing changed', 'neutral'],
+    abandoned: ['Abandoned — nothing changed', 'neutral'],
+    not_started: ['Never started — nothing changed', 'neutral'],
+  }
+  return map[o] || ['Unknown outcome', 'neutral']
+}
+
+// One honest sentence per package about going back to the previous version. Available is stated only when the agent said so.
+export function lifeRollbackText(pkg) {
+  const r = pkg?.rollback
+  if (!r) return 'Not known'
+  return r.available ? 'A package rollback is available (simulated, not guaranteed)' : 'No package rollback available'
+}
+
+export function lifePackageRows(pv) {
+  return (pv?.packages || []).map((p) => ({ name: p.name, from: p.from, to: p.to, rollback: lifeRollbackText(p), rollbackOk: !!p.rollback?.available, detail: p.rollback?.detail || '' }))
+}
+
+// Every refusal in one list: the agent's and the manager's.
+export function lifeRefusals(pv) {
+  return [...(pv?.refusals || []), ...(pv?.manager_refusals || [])]
+}
+
+export function lifeCanApprove(pv, typed) {
+  if (!pv || !pv.allowed || lifeRefusals(pv).length) return false
+  if (pv.kind === 'uninstall') return typed === LIFE_CONFIRM
+  return true
+}
+
+export function lifeOffers(view) {
+  if (!view || !view.available) return []
+  return LIFE_KINDS.filter(([k]) => k === 'update' || LIFE_ENDING.includes(k))
+}

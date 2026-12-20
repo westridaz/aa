@@ -5,7 +5,9 @@ Run from backend/ with the backend's environment (it reads the manager's CA from
 {"agent_port", "adguard_port", "ctl_port"} and serves until killed. Nothing here is a measurement of a real host: the real flow against a
 real AdGuard Home, agent and Unbound is the live acceptance.
 """
+import copy
 import json
+import pathlib
 import ssl
 import sys
 import tempfile
@@ -18,7 +20,15 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
-from app.pki import get_pki, sign_agent_csr
+from app.pki import get_pki, sign_agent_csr, spec_hash
+
+# R6.3 C7: the lifecycle documents are the agent's own goldens (written by the agent's tests), so the synthetic host answers the real contract.
+LIFE_DIR = pathlib.Path(__file__).resolve().parents[2] / "agent" / "internal" / "unboundlife" / "testdata"
+
+
+def life_doc(name):
+    return json.loads((LIFE_DIR / f"life_{name}.golden.json").read_text())
+
 
 OPERATOR = ["https://dns.example.net/dns-query", "[/corp.lan/]10.0.0.53"]
 REQUIRED = ["config_valid", "process_running", "sockets_expected", "no_port53", "no_external_listener", "trust_anchor", "resolution",
@@ -36,6 +46,9 @@ S = {
     # R6.3 C6: what the synthetic agent says about the DoT listener and where the DoT name leads
     "dot_listening": True, "dot_plain_ok": True, "dot_fp": "ab" * 32, "dot_days": 30, "dot_addrs": ["127.0.0.1"], "dot_name": "unbound.c6.test",
     "dot_log": [],
+    # R6.3 C7: the lifecycle of the managed Unbound as the synthetic agent reports it
+    "life_preview": "preview_update",   # preview_update | preview_update_no_rollback
+    "life_ops": {}, "life_log": [], "life_held": None, "life_stale": False,
 }
 
 
@@ -83,6 +96,10 @@ class Agent(Quiet):
     def do_PUT(self):
         req = self.body()
         with LOCK:
+            if self.path == "/v1/unbound":
+                S["life_held"] = spec_hash(req)
+                S["life_log"].append(["put_spec", req])
+                return self.send_json(202, {"accepted": True, "hash": S["life_held"]})
             if self.path == "/v1/unbound-dot":
                 S["dot_log"].append(["put", req])
                 return self.send_json(200, {})
@@ -91,6 +108,23 @@ class Agent(Quiet):
     def do_POST(self):
         req = self.body()
         with LOCK:
+            if self.path == "/v1/unbound/lifecycle/check-updates":
+                S["life_log"].append(["check", req])
+                return self.send_json(200, {**life_doc("facts"), "note": "the package index was refreshed" if req.get("refresh") else "the package index was not refreshed; the versions below are what this host already knew", "refreshed": bool(req.get("refresh"))})
+            if self.path == "/v1/unbound/lifecycle/preview":
+                S["life_log"].append(["preview", req])
+                name = S["life_preview"] if req["kind"] == "update" else "preview_uninstall"
+                pv = life_doc(name)
+                pv["kind"] = req["kind"]
+                return self.send_json(200, pv)
+            if self.path == "/v1/unbound/lifecycle/apply":
+                S["life_log"].append(["apply", req])
+                if S["life_stale"]:
+                    return self.send_json(409, {"error": "stale: the plan changed since the preview"})
+                op = life_doc("operation_done")
+                op.update(id=req["operation_id"], kind=req["kind"], phase="installing", outcome="", detail="", rollback=None)
+                S["life_ops"][req["operation_id"]] = op
+                return self.send_json(202, op)
             if self.path == "/v1/unbound-dot/resolution":
                 addrs = S["dot_addrs"]
                 ok = bool(addrs) and all(a.startswith("127.") or a == "::1" for a in addrs)
@@ -99,6 +133,16 @@ class Agent(Quiet):
         self.send_json(404, {"error": "synthetic agent: not implemented"})
 
     def do_GET(self):
+        if self.path == "/v1/unbound":
+            with LOCK:
+                return self.send_json(200, {"desired_hash": S["life_held"]})
+        if self.path == "/v1/unbound/lifecycle":
+            with LOCK:
+                return self.send_json(200, life_doc("facts"))
+        if self.path.startswith("/v1/unbound/lifecycle/operations/"):
+            with LOCK:
+                op = S["life_ops"].get(self.path.rsplit("/", 1)[1])
+                return self.send_json(200, op) if op else self.send_json(404, {"error": "not found"})
         if self.path in ("/v1/unbound-dot/check", "/v1/unbound-dot"):
             with LOCK:
                 return self.send_json(200, dot_check())
@@ -154,10 +198,14 @@ class Ctl(Quiet):
         req = self.body()
         with LOCK:
             for k, v in req.items():
-                if k == "reset":
+                if k == "life_finish":      # {"id": ..., "as": "done"|"rolled_back"}: the synthetic agent finishes an action
+                    op = S["life_ops"][v["id"]]
+                    op.update(copy.deepcopy(life_doc("operation_done" if v["as"] == "done" else "operation_rolled_back")), id=v["id"], kind=op["kind"])
+                elif k == "reset":
                     S.update(list=list(OPERATOR), file="", test="ok", write="ok", failing_check="", proof="ok", zones=[], zones_complete=True, views=0,
                              config_hash="a" * 64, dns_addresses=["10.9.9.9"], dns_port=53, log=[], proofs=0, read_down_after_write=False,
-                             dot_listening=True, dot_plain_ok=True, dot_fp="ab" * 32, dot_days=30, dot_addrs=["127.0.0.1"], dot_log=[])
+                             dot_listening=True, dot_plain_ok=True, dot_fp="ab" * 32, dot_days=30, dot_addrs=["127.0.0.1"], dot_log=[],
+                             life_preview="preview_update", life_ops={}, life_log=[], life_held=None, life_stale=False)
                 else:
                     S[k] = v
         self.send_json(200, {"ok": True})

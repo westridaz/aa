@@ -455,3 +455,45 @@ test('the upstream request carries the DoT transport and no port or IPv6 choice'
   assert.deepEqual(upRequest({ action: 'add', port: 5335, ipv6: false }), { action: 'add', port: 5335, ipv6: false, confirm_replace: false })
   assert.deepEqual(upRequest({ action: 'restore', transport: 'dot' }), { action: 'restore' })
 })
+
+// ---- R6.3 C7 ----------------------------------------------------------------------------------------------------------------------
+import { lifeOutcome, lifeRollbackText, lifePackageRows, lifeRefusals, lifeCanApprove, lifeOffers, LIFE_CONFIRM, LIFE_KINDS } from './unbound.js'
+
+test('C7: only "done" is a success; a rollback that did not restore the packages is not called one', () => {
+  assert.deepEqual(lifeOutcome({ outcome: 'done' }), ['Done', 'ok'])
+  assert.equal(lifeOutcome({ outcome: '' })[0], 'Running')
+  assert.equal(lifeOutcome({ outcome: 'config_restored_package_kept' })[1], 'warn')
+  assert.equal(lifeOutcome({ outcome: 'failed' })[1], 'bad')
+  for (const o of ['stale', 'abandoned', 'not_started']) assert.match(lifeOutcome({ outcome: o })[0], /nothing changed/)
+  assert.equal(lifeOutcome({ outcome: 'something new' })[0], 'Unknown outcome')
+})
+
+test('C7: package rollback is stated only as the host found it and never as a guarantee', () => {
+  assert.match(lifeRollbackText({ rollback: { available: true } }), /simulated, not guaranteed/)
+  assert.equal(lifeRollbackText({ rollback: { available: false } }), 'No package rollback available')
+  assert.equal(lifeRollbackText({}), 'Not known')
+  const rows = lifePackageRows({ packages: [{ name: 'unbound', from: '1', to: '2', rollback: { available: false, detail: 'gone' } }] })
+  assert.deepEqual(rows[0], { name: 'unbound', from: '1', to: '2', rollback: 'No package rollback available', rollbackOk: false, detail: 'gone' })
+  assert.deepEqual(lifePackageRows(null), [])
+})
+
+test('C7: an action can be approved only from an allowed preview without refusals, and an uninstall also needs the typed phrase', () => {
+  const ok = { allowed: true, kind: 'update', refusals: [], manager_refusals: [] }
+  assert.equal(lifeCanApprove(ok, ''), true)
+  assert.equal(lifeCanApprove(null, ''), false)
+  assert.equal(lifeCanApprove({ ...ok, allowed: false }, ''), false)
+  assert.equal(lifeCanApprove({ ...ok, manager_refusals: ['DoT is on'] }, ''), false)
+  assert.deepEqual(lifeRefusals({ refusals: ['a'], manager_refusals: ['b'] }), ['a', 'b'])
+  const un = { ...ok, kind: 'uninstall' }
+  assert.equal(lifeCanApprove(un, 'yes'), false)
+  assert.equal(lifeCanApprove(un, 'Uninstall Unbound'), false)
+  assert.equal(lifeCanApprove(un, LIFE_CONFIRM), true)
+})
+
+test('C7: the four actions are offered only where the lifecycle is available, and there is no general upgrade among them', () => {
+  assert.deepEqual(LIFE_KINDS.map(([k]) => k), ['update', 'release', 'remove_config', 'uninstall'])
+  assert.deepEqual(lifeOffers({ available: false }), [])
+  assert.deepEqual(lifeOffers(null), [])
+  assert.equal(lifeOffers({ available: true }).length, 4)
+  assert.ok(!LIFE_KINDS.some(([k, l]) => /upgrade|purge|autoremove/i.test(k + l)))
+})
