@@ -8,9 +8,6 @@ services:
     # Names for your NAS boxes that work without DNS, so a remote backup can use "nas-1" or "nas-2"
     # instead of an IP address. Change NAS_NAME / NAS_IP and NAS2_NAME / NAS2_IP in .env (the
     # defaults are below), then docker compose up -d.
-    extra_hosts:
-      - "${NAS_NAME:-nas-1}:${NAS_IP:-10.0.40.10}"
-      - "${NAS2_NAME:-nas-2}:${NAS2_IP:-10.0.40.20}"
     environment:
       DATABASE_URL: sqlite:////data/adguard_admin.db
       SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY in .env}
