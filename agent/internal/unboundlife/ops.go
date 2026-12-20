@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"adguard-admin/agent/internal/roles/unbound"
@@ -58,12 +59,21 @@ type Preview struct {
 	Steps         []string     `json:"steps"`
 	Packages      []PkgPlan    `json:"packages,omitempty"`
 	Remove        []string     `json:"remove,omitempty"`
+	Retained      []Retained   `json:"retained_packages,omitempty"` // recorded packages that an uninstall leaves installed, and why
 	Security      bool         `json:"security_update"`
 	Policy        Policy       `json:"policy"`
 	ConfigCheck   *ConfigCheck `json:"config_check,omitempty"`
 	ConfigRestore string       `json:"config_rollback"` // what happens to the configuration if verification fails
 	PackageRoll   string       `json:"package_rollback"`
 	Confirm       string       `json:"confirm_phrase,omitempty"`
+}
+
+// Retained is a package the installation record names that an uninstall does not touch: a dependency outside the Unbound family, or a package
+// that was on the host before. It stays installed; the version is what the inventory shows now ("" when it is not installed any more).
+type Retained struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
+	Why     string `json:"why"`
 }
 
 var (
@@ -91,12 +101,13 @@ func hashOf(p Preview, f Facts) string {
 		Kind     string
 		Packages []PkgPlan
 		Remove   []string
+		Retained []Retained
 		Steps    []string
 		Policy   string
 		Config   string
 		Phase    string
 		Effect   *ConfigCheck
-	}{p.Kind, p.Packages, p.Remove, p.Steps, f.Policy.Digest, f.ConfigDigest, f.Phase, p.ConfigCheck})
+	}{p.Kind, p.Packages, p.Remove, p.Retained, p.Steps, f.Policy.Digest, f.ConfigDigest, f.Phase, p.ConfigCheck})
 	return sum(string(b))
 }
 
@@ -301,20 +312,65 @@ func (e Env) planUninstall(ctx context.Context, p *Preview, f Facts, rec *unboun
 	for _, pk := range f.Packages {
 		installedNow[pk.Name] = pk.Installed
 	}
+	invNow, ierr := e.inventory(ctx)
+	if ierr != nil {
+		refuse("the package inventory could not be read: " + ierr.Error())
+		return
+	}
+	pre := map[string]bool{}
+	for _, n := range rec.Preexisting {
+		pre[n] = true
+		if !pkgNameRe.MatchString(n) {
+			refuse("the installation record names the pre-existing package " + strconv.Quote(n) + ", which is not a valid package name; refused")
+		}
+	}
+	held := map[string]bool{}
+	for _, h := range f.Policy.Held {
+		held[h] = true
+	}
+	// Only a recorded package of the Unbound family that is installed now is eligible for removal. Every other valid recorded name (a dependency that
+	// came with the installation, a package that was there before) is kept and listed; a malformed name is refused, whatever it is.
 	var rm []string
+	seen := map[string]bool{}
+	keep := func(n, why string) {
+		p.Retained = append(p.Retained, Retained{Name: n, Version: strings.SplitN(invNow[n], " [", 2)[0], Why: why})
+	}
 	for _, n := range rec.Installed {
-		if !IsFamily(n) || !pkgNameRe.MatchString(n) {
-			refuse("the installation record names " + n + ", which is not an Unbound package; refused")
+		if !pkgNameRe.MatchString(n) {
+			refuse("the installation record names " + strconv.Quote(n) + ", which is not a valid package name; refused")
 			continue
 		}
-		if _, ok := installedNow[n]; ok {
+		if seen[n] {
+			continue
+		}
+		seen[n] = true
+		switch {
+		case pre[n]:
+			keep(n, "it was on this host before the installation and is never removed")
+		case !IsFamily(n):
+			keep(n, "a dependency recorded with the installation that is not an Unbound package; it stays installed (no autoremove)")
+		default:
+			if _, ok := installedNow[n]; !ok {
+				continue
+			}
+			if held[n] {
+				refuse(n + " is on hold on this host; the hold is not changed, so it is not removed")
+				continue
+			}
 			rm = append(rm, n)
 		}
 	}
+	for _, n := range rec.Preexisting {
+		if pkgNameRe.MatchString(n) && !seen[n] {
+			seen[n] = true
+			keep(n, "it was on this host before the installation and is never removed")
+		}
+	}
 	sort.Strings(rm)
+	sort.Slice(p.Retained, func(i, j int) bool { return p.Retained[i].Name < p.Retained[j].Name })
 	p.Remove = rm
 	if len(p.Refusals) == 0 && len(rm) == 0 {
-		refuse("none of the packages this installation added is installed any more; there is nothing to remove")
+		refuse("none of the Unbound packages this installation added is installed any more; there is nothing to remove")
 	}
 	e.refuseIfDoTOpen(ctx, refuse)
 	if len(p.Refusals) > 0 {
@@ -336,7 +392,12 @@ func (e Env) planUninstall(ctx context.Context, p *Preview, f Facts, rec *unboun
 		p.Warnings = append(p.Warnings, "/etc/resolv.conf points only at a loopback address; name resolution on this host may stop working when Unbound is removed. The file is not changed by this action")
 	}
 	p.Warnings = append(p.Warnings, "packages that were already on the host before this installation, and packages installed only as dependencies, are left in place; no autoremove is run, configuration files of purged packages are not purged")
-	p.Steps = []string{"back up the Unbound configuration files (no private keys)", "remove exactly: " + strings.Join(rm, ", ") + " (apt-get remove, not purge, no autoremove)", "leave /etc/resolv.conf, systemd-resolved and policy-rc.d untouched", "archive the installation record"}
+	kept := []string{}
+	for _, r := range p.Retained {
+		kept = append(kept, r.Name)
+	}
+	p.Steps = []string{"back up the Unbound configuration files (no private keys)", "remove exactly: " + strings.Join(rm, ", ") + " (apt-get remove, not purge, no autoremove)",
+		"leave installed: " + map[bool]string{true: strings.Join(kept, ", "), false: "(nothing else is recorded)"}[len(kept) > 0], "leave /etc/resolv.conf, systemd-resolved and policy-rc.d untouched", "archive the installation record"}
 }
 
 func resolvLoopbackOnly(s string) bool {
@@ -368,15 +429,16 @@ const (
 
 // Op is the durable record of one action.
 type Op struct {
-	ID       string   `json:"id"`
-	Kind     string   `json:"kind"`
-	Request  Request  `json:"request"`
-	Phase    string   `json:"phase"`
-	Outcome  string   `json:"outcome,omitempty"`
-	Detail   string   `json:"detail,omitempty"`
-	Preview  *Preview `json:"preview,omitempty"`
-	Backup   string   `json:"backup_dir,omitempty"`
-	Rollback *RollOut `json:"rollback,omitempty"`
+	ID       string     `json:"id"`
+	Kind     string     `json:"kind"`
+	Request  Request    `json:"request"`
+	Phase    string     `json:"phase"`
+	Outcome  string     `json:"outcome,omitempty"`
+	Detail   string     `json:"detail,omitempty"`
+	Preview  *Preview   `json:"preview,omitempty"`
+	Backup   string     `json:"backup_dir,omitempty"`
+	Rollback *RollOut   `json:"rollback,omitempty"`
+	Retained []Retained `json:"retained_packages,omitempty"` // an uninstall: recorded packages left installed, as approved
 	// Inventory is what the package inventory showed before and after: the exact differences, and the ones nobody asked for.
 	Inventory *InvReport `json:"inventory,omitempty"`
 	// PackageFiles are the previous package files fetched before an update, the only thing a package rollback installs from.

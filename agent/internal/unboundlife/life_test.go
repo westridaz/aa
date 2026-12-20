@@ -162,7 +162,7 @@ func (h *host) Run(ctx context.Context, name string, args ...string) ([]byte, []
 			}
 			return []byte(b.String()), nil, nil
 		}
-		for _, n := range []string{"unbound", "unbound-anchor", "dns-root-data"} {
+		for _, n := range []string{"unbound", "unbound-anchor", "dns-root-data", "libunbound8"} {
 			if _, ok := h.installed[n]; ok {
 				b.WriteString(n + "\t" + h.st(n) + "\n")
 			}
@@ -771,14 +771,22 @@ func TestUninstallRefusals(t *testing.T) {
 	}
 }
 
-func TestUninstallRefusesRecordNamingForeignPackage(t *testing.T) {
-	_, env := newHost(t)
+// Modified historical test (disclosed in docs/design/encrypted-dns-r63-c7.md section 20): before the second live run a valid recorded package outside the Unbound
+// family made the whole uninstall refuse. Now such a package is kept and listed, and never removed; only a malformed name refuses (life_uninstall_deps_test.go).
+func TestUninstallNeverRemovesARecordedPackageOutsideTheFamily(t *testing.T) {
+	h, env := newHost(t)
 	rec, _ := unbound.LoadRecord(env.StateDir)
 	rec.Installed = []string{"unbound", "openssh-server"}
 	must(t, rec.Save(env.StateDir))
 	pv, _ := env.Preview(context.Background(), KindUninstall)
-	if pv.Allowed || len(pv.Remove) != 1 {
+	if !pv.Allowed || len(pv.Remove) != 1 || pv.Remove[0] != "unbound" || len(pv.Retained) != 1 || pv.Retained[0].Name != "openssh-server" {
 		t.Fatalf("%+v", pv)
+	}
+	op, _, err := request(t, env, KindUninstall, "op-foreign-001", nil)
+	must(t, err)
+	op, _ = env.Run(context.Background(), op.ID)
+	if _, ok := h.installed["openssh-server"]; !ok || op.Outcome != OutDone {
+		t.Fatalf("%+v", op)
 	}
 }
 

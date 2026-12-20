@@ -42,7 +42,7 @@ func offer(t *testing.T, tags string, originals bool) {
 
 func realEnv(t *testing.T) Env {
 	state := t.TempDir()
-	rec := &unbound.Record{Version: 1, Phase: unbound.PhaseReady, Installed: []string{"unbound", "unbound-anchor", "libunbound8"}}
+	rec := &unbound.Record{Version: 1, Phase: unbound.PhaseReady, Installed: []string{"libevent-2.1-7t64", "libhiredis1.1.0", "libunbound8", "unbound", "unbound-anchor"}, Preexisting: []string{"libc6"}}
 	must(t, rec.Save(state))
 	return Env{Root: "/", R: execx.Real{}, StateDir: state, SpecEnabled: func() bool { return false }, Window: 2 * time.Second, Poll: 200 * time.Millisecond,
 		Verify: func(ctx context.Context) Verification { return Verification{Ready: true, Detail: "shim: not evidence"} }}

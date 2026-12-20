@@ -1,6 +1,6 @@
 {
   "kind": "uninstall",
-  "hash": "5d0859de6ad6429d5be17591acebb10d36218450a7c638d43ebe65b892225309",
+  "hash": "0d02051377d8e83a2652887898753a3de6fe26164b64a4999127ad5e97f41554",
   "allowed": true,
   "refusals": [],
   "warnings": [
@@ -11,6 +11,7 @@
   "steps": [
     "back up the Unbound configuration files (no private keys)",
     "remove exactly: dns-root-data, unbound, unbound-anchor (apt-get remove, not purge, no autoremove)",
+    "leave installed: (nothing else is recorded)",
     "leave /etc/resolv.conf, systemd-resolved and policy-rc.d untouched",
     "archive the installation record"
   ],

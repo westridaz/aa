@@ -79,6 +79,7 @@ func (e Env) Run(ctx context.Context, id string) (*Op, error) {
 		return e.finish(o, OutRefused, "the plan is refused now: "+strings.Join(pv.Refusals, "; ")+"; nothing was changed"), nil
 	}
 	o.Packages = pv.Packages
+	o.Retained = pv.Retained
 	switch o.Kind {
 	case KindUpdate:
 		return e.runUpdate(ctx, o), nil
@@ -542,7 +543,15 @@ func (e Env) runUninstall(ctx context.Context, o *Op, rm []string) *Op {
 	if err := e.archiveRecord("uninstalled"); err != nil {
 		return e.finish(o, OutFailed, "the packages were removed but the installation record could not be archived: "+err.Error()+". Operator attention is needed")
 	}
-	return e.finish(o, OutDone, "removed "+strings.Join(rm, ", ")+"; the package inventory shows no other change; a backup of the configuration is kept in the agent's state directory; no package was purged and no autoremove was run."+note)
+	kept := ""
+	if len(o.Retained) > 0 {
+		var ks []string
+		for _, k := range o.Retained {
+			ks = append(ks, k.Name+" "+k.Version)
+		}
+		kept = " Kept installed, as approved and unchanged in the inventory: " + strings.Join(ks, ", ") + "."
+	}
+	return e.finish(o, OutDone, "removed "+strings.Join(rm, ", ")+"; the package inventory shows no other change; a backup of the configuration is kept in the agent's state directory; no package was purged and no autoremove was run."+kept+note)
 }
 
 // mutating says whether an operation in this phase may already have changed the host.
