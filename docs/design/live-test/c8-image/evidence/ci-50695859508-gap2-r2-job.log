@@ -1,0 +1,520 @@
+﻿2026-12-20T23:39:00.3459473Z Current runner version: '2.338.2'
+##[group]Runner Image Provisioner
+Hosted Compute Agent
+Version: 20261111.635
+Commit: b8a594ea514ff44cadb5342986c68b1eac6e22ed
+Build Date: 2026-11-11T01:49:01Z
+Worker ID: {4bd4cbe5-665e-4d4f-bbc7-dd1e5d08a27c}
+Region: westus2
+Cloud: Azure
+##[endgroup]
+##[group]Operating System
+Ubuntu
+24.04.5
+LTS
+##[endgroup]
+##[group]Runner Image
+Image: ubuntu-24.04
+Version: 20261129.29.1
+Included Software: https://github.com/actions/runner-images/blob/ubuntu24/20261129.29/images/ubuntu/Ubuntu2404-Readme.md
+Image Release: https://github.com/actions/runner-images/releases/tag/ubuntu24%2F20261129.29
+##[endgroup]
+##[group]GITHUB_TOKEN Permissions
+Actions: read
+Contents: read
+Metadata: read
+Packages: read
+##[endgroup]
+Secret source: Actions
+Cache mode: write
+Prepare workflow directory
+Prepare all required actions
+Getting action download info
+Download action repository 'actions/checkout@v4' (SHA:11d5960a326750d5838078e36cf38b85af677262)
+Complete job name: C8 GAP-2 clean-guest acceptance (ubuntu-24.04 runner, pinned images, Ubuntu 24.04 QEMU guest)
+##[group]Run actions/checkout@v4
+with:
+  ref: cbb99b1344c0c92d6293fd7c6f5000f50a2844b3
+  repository: westridaz/aa
+  token: ***
+  ssh-strict: true
+  ssh-user: git
+  persist-credentials: true
+  clean: true
+  sparse-checkout-cone-mode: true
+  fetch-depth: 1
+  fetch-tags: false
+  show-progress: true
+  lfs: false
+  submodules: false
+  set-safe-directory: true
+  allow-unsafe-pr-checkout: false
+env:
+  APPROVED_SOURCE: cbb99b1344c0c92d6293fd7c6f5000f50a2844b3
+  OLD_IMAGE: ghcr.io/westridaz/aa@sha256:beee9a1bce9eca56765fb4523c9f9a6fb61fee0894cf5c844ac4a6a2682eb24f
+  NEW_IMAGE: ghcr.io/westridaz/aa@sha256:1cc655038db6983f5ea8216776b90fba4d3a033761ac7e4ac12a07ce7d40f2a7
+  GUEST_IMAGE_URL: https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img
+##[endgroup]
+Syncing repository: westridaz/aa
+##[group]Getting Git version info
+Working directory is '/home/runner/work/aa/aa'
+[command]/usr/bin/git version
+git version 2.56.1
+##[endgroup]
+Temporarily overriding HOME='/home/runner/work/_temp/40db0f2f-492e-4f40-bb58-ccc4eade9f49' before making global git config changes
+Adding repository directory to the temporary git global config as a safe directory
+[command]/usr/bin/git config --global --add safe.directory /home/runner/work/aa/aa
+Deleting the contents of '/home/runner/work/aa/aa'
+##[group]Initializing the repository
+[command]/usr/bin/git init /home/runner/work/aa/aa
+hint: Using 'master' as the name for the initial branch. This default branch name
+hint: will change to "main" in Git 3.0. To configure the initial branch name
+hint: to use in all of your new repositories, which will suppress this warning,
+hint: call:
+hint:
+hint: 	git config --global init.defaultBranch <name>
+hint:
+hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+hint: 'development'. The just-created branch can be renamed via this command:
+hint:
+hint: 	git branch -m <name>
+hint:
+hint: Disable this message with "git config set advice.defaultBranchName false"
+Initialized empty Git repository in /home/runner/work/aa/aa/.git/
+[command]/usr/bin/git remote add origin https://github.com/westridaz/aa
+##[endgroup]
+##[group]Disabling automatic garbage collection
+[command]/usr/bin/git config --local gc.auto 0
+##[endgroup]
+##[group]Setting up auth
+[command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+[command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+[command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+[command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+[command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+[command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+[command]/usr/bin/git config --local http.https://github.com/.extraheader AUTHORIZATION: basic ***
+##[endgroup]
+##[group]Fetching the repository
+[command]/usr/bin/git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin cbb99b1344c0c92d6293fd7c6f5000f50a2844b3
+From https://github.com/westridaz/aa
+ * branch            cbb99b1344c0c92d6293fd7c6f5000f50a2844b3 -> FETCH_HEAD
+##[endgroup]
+##[group]Determining the checkout info
+##[endgroup]
+[command]/usr/bin/git sparse-checkout disable
+[command]/usr/bin/git config --local --unset-all extensions.worktreeConfig
+##[group]Checking out the ref
+[command]/usr/bin/git checkout --progress --force cbb99b1344c0c92d6293fd7c6f5000f50a2844b3
+Note: switching to 'cbb99b1344c0c92d6293fd7c6f5000f50a2844b3'.
+
+You are in 'detached HEAD' state. You can look around, make experimental
+changes and commit them, and you can discard any commits you make in this
+state without impacting any branches by switching back to a branch.
+
+If you want to create a new branch to retain commits you create, you may
+do so (now or later) by using -c with the switch command. Example:
+
+  git switch -c <new-branch-name>
+
+Or undo this operation with:
+
+  git switch -
+
+Turn off this advice by setting config variable advice.detachedHead to false
+
+HEAD is now at cbb99b1 C8-R2: pin the GAP-2 harness to the C8-R2 candidate, observe the agent terminal record on an ambiguous apply [skip ci]
+##[endgroup]
+[command]/usr/bin/git log -1 --format=%H
+cbb99b1344c0c92d6293fd7c6f5000f50a2844b3
+##[group]Run [ "$(git rev-parse HEAD)" = "$APPROVED_SOURCE" ] || { echo "checkout is not the approved source"; exit 1; }
+[36;1m[ "$(git rev-parse HEAD)" = "$APPROVED_SOURCE" ] || { echo "checkout is not the approved source"; exit 1; }[0m
+shell: /usr/bin/bash -e {0}
+env:
+  APPROVED_SOURCE: cbb99b1344c0c92d6293fd7c6f5000f50a2844b3
+  OLD_IMAGE: ghcr.io/westridaz/aa@sha256:beee9a1bce9eca56765fb4523c9f9a6fb61fee0894cf5c844ac4a6a2682eb24f
+  NEW_IMAGE: ghcr.io/westridaz/aa@sha256:1cc655038db6983f5ea8216776b90fba4d3a033761ac7e4ac12a07ce7d40f2a7
+  GUEST_IMAGE_URL: https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img
+##[endgroup]
+##[group]Run bash docs/design/live-test/c8-image/c8-image.sh "$OLD_IMAGE" "$NEW_IMAGE" "$GUEST_IMAGE_URL"
+[36;1mbash docs/design/live-test/c8-image/c8-image.sh "$OLD_IMAGE" "$NEW_IMAGE" "$GUEST_IMAGE_URL"[0m
+shell: /usr/bin/bash -e {0}
+env:
+  APPROVED_SOURCE: cbb99b1344c0c92d6293fd7c6f5000f50a2844b3
+  OLD_IMAGE: ghcr.io/westridaz/aa@sha256:beee9a1bce9eca56765fb4523c9f9a6fb61fee0894cf5c844ac4a6a2682eb24f
+  NEW_IMAGE: ghcr.io/westridaz/aa@sha256:1cc655038db6983f5ea8216776b90fba4d3a033761ac7e4ac12a07ce7d40f2a7
+  GUEST_IMAGE_URL: https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img
+  GITHUB_TOKEN: ***
+  C8_MODE: gap2-clean
+##[endgroup]
+== harness self-tests (stdlib only; they must pass before anything runs)
+----------------------------------------------------------------------
+Ran 93 tests in 0.451s
+
+OK
+== images (pinned by digest; identities are judged by the verify-images phase, not just printed)
+image new ghcr.io/westridaz/aa@sha256:1cc655038db6983f5ea8216776b90fba4d3a033761ac7e4ac12a07ce7d40f2a7  id=sha256:6927dee9a34246e68ded33cae53d14270b54f3b05afc12f8572611a2ac32f047  created=2026-12-20T23:25:35.269288785Z
+
+Running kernel seems to be up-to-date.
+
+No services need to be restarted.
+
+No containers need to be restarted.
+
+No user sessions are running outdated binaries.
+
+No VM guests are running outdated hypervisor (qemu) binaries on this host.
+== guest: Ubuntu 24.04.5 LTS 6.8.0-155-generic systemd 
+== prep 23:39:51: apt-get update -q
+== prep rc=0 23:40:04
+Get:48 http://security.ubuntu.com/ubuntu noble-security/multiverse amd64 c-n-f Metadata [468 B]
+Fetched 34.2 MB in 4s (7681 kB/s)
+Reading package lists...
+== prep 23:40:04: apt-get -y -q -o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confold upgrade
+== prep rc=0 23:40:21
+Processing triggers for install-info (7.1-3build2) ...
+Processing triggers for libc-bin (2.39-0ubuntu8.13) ...
+packages have been installed but needrestart is suspended
+== prep 23:40:21: apt-get update -q
+== prep rc=0 23:40:23
+Hit:3 http://archive.ubuntu.com/ubuntu noble-updates InRelease
+Hit:4 http://archive.ubuntu.com/ubuntu noble-backports InRelease
+Reading package lists...
+== prep 23:40:23: apt-get -y -q -o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confold upgrade
+== prep rc=0 23:40:23
+Reading state information...
+Calculating upgrade...
+0 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.
+== prep 23:40:23: apt-get install -y -q -o DPkg::Lock::Timeout=300 --no-install-recommends python3 iproute2 ca-certificates
+== prep rc=0 23:40:24
+ca-certificates is already the newest version (20261130ubuntu0.24.04.1).
+ca-certificates set to manually installed.
+0 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.
+== holds: 
+== host prep: upgrading libevent-2.1-7t64
+libhiredis1.1.0
+unbound
+dns-root-data
+libunbound8
+unbound-anchor
+== prep 23:40:25: apt-get -y -q -o DPkg::Lock::Timeout=300 install --only-upgrade libevent-2.1-7t64 libhiredis1.1.0 unbound dns-root-data libunbound8 unbound-anchor
+== prep rc=0 23:40:25
+Skipping libunbound8, it is not installed and only upgrades are requested.
+Skipping unbound-anchor, it is not installed and only upgrades are requested.
+0 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.
+libevent-2.1-7t64:
+  Installed: (none)
+  Candidate: 2.1.12-stable-9ubuntu2.3
+  Version table:
+     2.1.12-stable-9ubuntu2.3 500
+        500 http://archive.ubuntu.com/ubuntu noble-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu noble-security/main amd64 Packages
+     2.1.12-stable-9ubuntu2 500
+        500 http://archive.ubuntu.com/ubuntu noble/main amd64 Packages
+libhiredis1.1.0:
+  Installed: (none)
+  Candidate: 1.2.0-6ubuntu3
+=================== phase verify-images
+=== phase verify-images
+PASS: e4ac12a07ce7d40f2a7 is among the image's RepoDigests
+PASS: new image: agent 0.6.0-rc1-dev.ef5c1b606bfb stamped 4ddd2995ff9d, linux/amd64 136a5f7e9a67
+=== phase verify-images: 2 PASS, 0 FAIL: 2 checks passed (minimum 2)
+=================== phase gap2-seed
+=== phase gap2-seed
+PASS: prerequisite: a zone for the provisioned server was created (201)
+PASS: provisioning token created by the candidate manager, agent port 18443 == 18443 (200)
+=== phase gap2-seed: 2 PASS, 0 FAIL: 2 checks passed (minimum 2)
+== enrol the fresh guest with the candidate manager's own one-line install command (the command and its token are not printed)
+[0;31m[adguard-admin][0m Warning: the control plane is reached over plain HTTP; the enrollment token and the issued certificate are visible on the network. Put it behind HTTPS.
+[0;32m[adguard-admin][0m Downloading the agent for linux/amd64 ...
+[0;32m[adguard-admin][0m Installed 0.6.0-rc1-dev.ef5c1b606bfb
+[0;32m[adguard-admin][0m Enrolling with the control plane ...
+warning: enrolling over plain HTTP; the token and certificate are readable on the wire
+enrolled as "c8-guest" (agent id 1); certificate valid until 2027-12-20T23:40:30Z
+[0;32m[adguard-admin][0m Installing the systemd service ...
+Created symlink /etc/systemd/system/multi-user.target.wants/adguard-admin-agent.service → /etc/systemd/system/adguard-admin-agent.service.
+[0;32m[adguard-admin][0m Agent is running on 0.0.0.0:18443.
+[0;32m[adguard-admin][0m Done. The control plane will now install and configure this host's roles; watch the Hosts page.
+=================== phase gap2-provision
+=== phase gap2-provision
+PASS: prerequisite: the fresh guest's agent enrolled with the candidate manager
+PASS: the enrolled agent's port is the token's port 18443: 18443
+PASS: the guest agent really listens on 18443
+PASS: the guest runs the candidate image's stamped agent: 0.6.0-rc1-dev.ef5c1b606bfb (expected 0.6.0-rc1-dev.ef5c1b606bfb)
+PASS: prerequisite: AdGuard Home was installed by the agent and the manager sees the server online
+PASS: the provisioned AdGuard Home answers real DNS on port 53
+PASS: no Unbound package is installed on the fresh guest
+PASS: no /etc/unbound and no unbound.service unit exist: Unbound was never installed here
+PASS: the agent holds no Unbound installation record or state directory
+PASS: no apt transaction in the guest's history ever named Unbound
+PASS: the manager has never managed an Unbound on this server (lifecycle unavailable, 'not_managed')
+=== phase gap2-provision: 11 PASS, 0 FAIL: 11 checks passed (minimum 11)
+=================== phase gap2-fixture
+=== phase gap2-fixture
+PASS: the operator's own Unbound is running
+PASS: the operator's configuration is valid (unbound-checkconf)
+PASS: the fixture listens on the plain DNS port 5335 and the DoT port 8535
+PASS: the operator's DoT certificate is served
+EVIDENCE operator_fixture: {"dot_serial": "serial=320EDC6AA10DAE833D0B1989A2FF4191C14E01C4", "dpkg_log": "27939", "listeners": "tcp 127.0.0.1:5335;tcp 127.0.0.1:8535;tcp [::1]:5335;tcp [::1]:8535;udp 127.0.0.1:5335;udp 127.0.0.1:8535;udp [::1]:5335;udp [::1]:8535;", "resolv": "ebdf560272a77357195c39e98340b77e18c8a8ce2025ee950e9e0c7b01467ab8", "service": "MainPID=4320 ActiveEnterTimestamp=Sun 2026-12-20 23:41:12 UTC", "tree": "b83cccf6667b1a7667d0ea94c2d5fe75fef38fddf1f66ebe1fb4ea602bbd8705"}
+=== phase gap2-fixture: 4 PASS, 0 FAIL: 4 checks passed (minimum 4)
+=================== phase gap2
+=== phase gap2
+PASS: discovered, unmanaged, adoption available: discovered_unmanaged None
+PASS: discovery changed nothing on the host
+EVIDENCE preview_conflict_request: {"level": "fragment", "options": {"hide-version": "yes", "msg-cache-size": "64m", "prefetch": "yes"}, "override": {}}
+EVIDENCE preview_conflict_response: {"available": true, "body_type": "dict", "fragment": "", "fragment_contains_msg_cache_size_64m": false, "fragment_sha256": "", "fragment_type": "str", "http_status": 200, "included_by": ["/etc/unbound/unbound.conf"], "level": "fragment", "needs_restart": false, "notes": [], "options": [{"current": "no", "name": "hide-version", "reason": "", "requested": "yes", "status": "new"}, {"current": "4194304", "name": "msg-cache-size", "reason": "", "requested": "64m", "status": "new"}, {"current": "no", "name": "prefetch", "reason": "the operator sets prefetch to no in /etc/unbound/unbound.conf.d/10-operator.conf:16; that file is not changed, so approve the override or remove the option", "requested": "yes", "status": "conflict"}], "preview_hash": "5902d5502000ebdb63f7784f641f890f305e373f7ded23921a3e9498e6568592", "preview_keys": ["at", "by", "request", "response"], "preview_outdated": false, "preview_type": "dict", "refusals": ["prefetch: the operator sets prefetch to no in /etc/unbound/unbound.conf.d/10-operator.conf:16; that file is not changed, so approve the override or remove the option"], "refusals_equal_empty_list": false, "refusals_type": "list", "request": {"level": "fragment", "options": {"hide-version": "yes", "msg-cache-size": "64m", "prefetch": "yes"}, "override": {}}, "response_keys": ["allowed_options", "duplicates", "fragment", "fragment_path", "fragment_sha256", "included_by", "level", "needs_restart", "notes", "observed_hash", "operator_hash", "options", "preview_hash", "refusals", "state", "untouched", "will_reload"], "response_type": "dict", "state": "discovered_unmanaged", "top_level_keys": ["adopted", "approval", "available", "capability", "history", "level", "never", "preview", "preview_outdated", "record", "refusal", "result", "server_id", "state", "status"], "will_reload": true}
+PASS: prefetch conflicts with the operator's value and blocks without an override: 200 ['prefetch: the operator sets prefetch to no in /etc/unbound/unbound.conf.d/10-operator.conf:16; that file is not changed, so approve the override or remove the option']
+EVIDENCE preview_override_request: {"level": "fragment", "options": {"hide-version": "yes", "msg-cache-size": "64m", "prefetch": "yes"}, "override": {"prefetch": true}}
+EVIDENCE preview_override_response: {"available": true, "body_type": "dict", "fragment": "# Managed by AdGuard Admin (adoption of an existing Unbound).\n# Operator files are not changed. Delete this file, or release the adoption, to stop managing these options.\nserver:\n    hide-version: yes\n    msg-cache-size: 64m\n    prefetch: yes\n", "fragment_contains_msg_cache_size_64m": true, "fragment_sha256": "44b910fa14d46cd91d711fee6e6fbc3633482225a99b5dd662136a861e4c1682", "fragment_type": "str", "http_status": 200, "included_by": ["/etc/unbound/unbound.conf"], "level": "fragment", "needs_restart": false, "notes": [], "options": [{"current": "no", "name": "hide-version", "reason": "", "requested": "yes", "status": "new"}, {"current": "4194304", "name": "msg-cache-size", "reason": "", "requested": "64m", "status": "new"}, {"current": "no", "name": "prefetch", "reason": "", "requested": "yes", "status": "override"}], "preview_hash": "1b68007b309198395c0f0a9162f68e0917881671cc40e96d9a0b3c877be3410b", "preview_keys": ["at", "by", "request", "response"], "preview_outdated": false, "preview_type": "dict", "refusals": [], "refusals_equal_empty_list": true, "refusals_type": "list", "request": {"level": "fragment", "options": {"hide-version": "yes", "msg-cache-size": "64m", "prefetch": "yes"}, "override": {"prefetch": true}}, "response_keys": ["allowed_options", "duplicates", "fragment", "fragment_path", "fragment_sha256", "included_by", "level", "needs_restart", "notes", "observed_hash", "operator_hash", "options", "preview_hash", "refusals", "state", "untouched", "will_reload"], "response_type": "dict", "state": "discovered_unmanaged", "top_level_keys": ["adopted", "approval", "available", "capability", "history", "level", "never", "preview", "preview_outdated", "record", "refusal", "result", "server_id", "state", "status"], "will_reload": true}
+PASS: the exact fragment is shown (override accepted)
+PASS: the preview wrote nothing
+PASS: prerequisite: discovery, the conflict refusal, the exact fragment preview and an untouched host: only then is the adoption applied
+FAIL: fragment adoption (real reload): http 200 state 'discovered_unmanaged'
+PASS: adoption did not change PID, start time, operator files, DoT certificate, listeners or resolver: []
+FAIL: the real daemon's effective msg-cache-size is the approved one
+FAIL: manager state is adopted_fragment and managed stays false: ('discovered_unmanaged', 0)
+EVIDENCE adoption_apply_http: {"status": 200, "body": {"server_id": 1, "available": true, "refusal": null, "capability": {"name": "resolver.unbound.adopt.v1", "listed": true}, "state": "discovered_unmanaged", "adopted": false, "status": {"state": "drifted", "reasons": ["The agent could not undo the change after its verification failed: the fragment may still be in effect and the host needs the operator.", "dnssec-failed.org over tcp at 127.0.0.1:5335: no answer after the change [timeout after 20010 ms]", "dnssec-failed.org over udp at 127.0.0.1:5335: no answer after the change [timeout after 20003 ms]", "dnssec-failed.org over tcp at [::1]:5335: no answer after the change [timeout after 20000 ms]", "dnssec-failed.org over udp at [::1]:5335: no answer after the change [timeout after 20013 ms]", "ROLLBACK FAILED, remove the fragment by hand (the rollback record is /var/lib/adguard-admin-agent/unbound/adopt-backups/20261220T234323Z-ec86612a/manifest.json): dnssec-failed.org over tcp at 127.0.0.1:5335: no answer after the change [timeout after 20001 ms]", "dnssec-failed.org over udp at 127.0.0.1:5335: no answer after the change [timeout after 20000 ms]", "dnssec-failed.org over tcp at [::1]:5335: no answer after the change [timeout after 20000 ms]", "dnssec-failed.org over udp at [::1]:5335: no answer after the change [timeout after 20001 ms]"], "at": "2026-12-20T23:50:49.883650+00:00"}, "level": "fragment", "preview": {"request": {"level": "fragment", "options": {"msg-cache-size": "64m", "hide-version": "yes", "prefetch": "yes"}, "override": {"prefetch": true}}, "response": {"level": "fragment", "state": "discovered_unmanaged", "observed_hash": "ec86612a9c6a3564c01e3607d043aca23d5e01bf6f2c323c97ff13228cf11c40", "operator_hash": "2458cec826fe50ff47cb6f8a4a45f214e56a35276a614f61e302c930ec787bd5", "preview_hash": "1b68007b309198395c0f0a9162f68e0917881671cc40e96d9a0b3c877be3410b", "refusals": [], "options": [{"name": "hide-version", "requested": "yes", "current": "no", "status": "new", "where": "", "reason": ""}, {"name": "msg-cache-size", "requested": "64m", "current": "4194304", "status": "new", "where": "", "reason": ""}, {"name": "prefetch", "requested": "yes", "current": "no", "status": "override", "where": "/etc/unbound/unbound.conf.d/10-operator.conf:16", "reason": ""}], "fragment": "# Managed by AdGuard Admin (adoption of an existing Unbound).\n# Operator files are not changed. Delete this file, or release the adoption, to stop managing these options.\nserver:\n    hide-version: yes\n    msg-cache-size: 64m\n    prefetch: yes\n", "fragment_path": "/etc/unbound/unbound.conf.d/zz-adguard-admin-adopted.conf", "fragment_sha256": "44b910fa14d46cd91d711fee6e6fbc3633482225a99b5dd662136a861e4c1682", "duplicates": [{"option": "access-control", "kind": "accumulates", "where": ["/etc/unbound/unbound.conf.d/10-operator.conf:19 = 127.0.0.0/8 allow", "/etc/unbound/unbound.conf.d/10-operator.conf:20 = ::1/128 allow"]}, {"option": "interface", "kind": "accumulates", "where": ["/etc/unbound/
+EVIDENCE adoption_view: {"adopted": false, "approval": null, "available": true, "capability": {"listed": true, "name": "resolver.unbound.adopt.v1"}, "history": [{"action": "preview", "at": "2026-12-20T23:41:26.125143+00:00", "by": "admin", "detail": "prefetch: the operator sets prefetch to no in /etc/unbound/unbound.conf.d/10-operator.conf:16; that file is not changed, so approve the override or remove the option", "result": "refused"}, {"action": "preview", "at": "2026-12-20T23:41:29.615536+00:00", "by": "admin", "detail": "", "result": "ok"}, {"action": "apply", "at": "2026-12-20T23:50:49.883668+00:00", "by": "admin", "detail": "The agent could not undo the change after its verification failed: the fragment may still be in effect and the host needs the operator.; dnssec-failed.org over tcp at 127.0.0.1:5335: no answer after the change [timeout after 20010 ms]; dnssec-failed.", "result": "drifted"}], "level": "fragment", "never": ["restart Unbound", "change an operator file", "replace a certificate", "change a listener or port", "change AdGuard Home upstreams"], "preview": {"at": "2026-12-20T23:41:29.615517+00:00", "by": "admin", "request": {"level": "fragment", "options": {"hide-version": "yes", "msg-cache-size": "64m", "prefetch": "yes"}, "override": {"prefetch": true}}, "response": {"allowed_options": ["cache-max-ttl", "cache-min-ttl", "harden-dnssec-stripped", "harden-glue", "hide-identity", "hide-version", "msg-cache-size", "prefetch", "prefetch-key", "qname-minimisation", "rrset-cache-size", "verbosity"], "duplicates": [{"kind": "accumulates", "option": "access-control", "where": ["/etc/unbound/unbound.conf.d/10-operator.conf:19 = 127.0.0.0/8 allow", "/etc/unbound/unbound.conf.d/10-operator.conf:20 = ::1/128 allow"]}, {"kind": "accumulates", "option": "interface", "where": ["/etc/unbound/unbound.conf.d/10-operator.conf:3 = 127.0.0.1", "/etc/unbound/unbound.conf.d/10-operator.conf:4 = ::1", "/etc/unbound/unbound.conf.d/10-operator.conf:5 = 127.0.0.1@8535", "/etc/unbound/unbound.conf.d/10-operator.conf:6 = ::1@8535"]}], "fragment": "# Managed by AdGuard Admin (adoption of an existing Unbound).\n# Operator files are not changed. Delete this file, or release the adoption, to stop managing these options.\nserver:\n    hide-version: yes\n    msg-cache-size: 64m\n    prefetch: yes\n", "fragment_path": "/etc/unbound/unbound.conf.d/zz-adguard-admin-adopted.conf", "fragment_sha256": "44b910fa14d46cd91d711fee6e6fbc3633482225a99b5dd662136a861e4c1682", "included_by": ["/etc/unbound/unbound.conf"], "level": "fragment", "needs_restart": false, "notes": [], "observed_hash": "ec86612a9c6a3564c01e3607d043aca23d5e01bf6f2c323c97ff13228cf11c40", "operator_hash": "2458cec826fe50ff47cb6f8a4a45f214e56a35276a614f61e302c930ec787bd5", "options": [{"current": "no", "name": "hide-version", "reason": "", "requested": "yes", "status": "new", "where": ""}, {"current": "4194304", "name": "msg-cache-size", "reason": "", "requested": "64m", "status": "new", "where": ""}, {"current": "no", "name": 
+EVIDENCE unbound_journal:
+Dec 20 23:41:08 ubuntu systemd[1]: Starting unbound.service - Unbound DNS server...
+Dec 20 23:41:08 ubuntu unbound-helper[3936]: Updating /var/lib/unbound/root.key from /usr/share/dns/root.key
+Dec 20 23:41:08 ubuntu (unbound)[3942]: unbound.service: Referenced but unset environment variable evaluates to an empty string: DAEMON_OPTS
+Dec 20 23:41:08 ubuntu unbound[3942]: [3942:0] notice: init module 0: subnetcache
+Dec 20 23:41:08 ubuntu unbound[3942]: [3942:0] notice: init module 1: validator
+Dec 20 23:41:08 ubuntu unbound[3942]: [3942:0] notice: init module 2: iterator
+Dec 20 23:41:08 ubuntu unbound[3942]: [3942:0] info: start of service (unbound 1.19.2).
+Dec 20 23:41:08 ubuntu systemd[1]: Started unbound.service - Unbound DNS server.
+Dec 20 23:41:10 ubuntu unbound[3942]: [3942:0] info: generate keytag query _ta-4f66-9728. NULL IN
+Dec 20 23:41:11 ubuntu systemd[1]: Stopping unbound.service - Unbound DNS server...
+Dec 20 23:41:11 ubuntu unbound[3942]: [3942:0] info: service stopped (unbound 1.19.2).
+Dec 20 23:41:11 ubuntu unbound[3942]: [3942:0] info: server stats for thread 0: 0 queries, 0 answers from cache, 0 recursions, 0 prefetch, 0 rejected by ip ratelimiting
+Dec 20 23:41:11 ubuntu unbound[3942]: [3942:0] info: server stats for thread 0: requestlist max 0 avg 0 exceeded 0 jostled 0
+Dec 20 23:41:11 ubuntu systemd[1]: unbound.service: Deactivated successfully.
+Dec 20 23:41:11 ubuntu systemd[1]: Stopped unbound.service - Unbound DNS server.
+Dec 20 23:41:12 ubuntu systemd[1]: Starting unbound.service - Unbound DNS server...
+Dec 20 23:41:12 ubuntu (unbound)[4320]: unbound.service: Referenced but unset environment variable evaluates to an empty string: DAEMON_OPTS
+Dec 20 23:41:12 ubuntu unbound[4320]: [4320:0] notice: init module 0: subnetcache
+Dec 20 23:41:12 ubuntu unbound[4320]: [4320:0] notice: init module 1: validator
+Dec 20 23:41:12 ubuntu unbound[4320]: [4320:0] notice: init module 2: iterator
+Dec 20 23:41:12 ubuntu unbound[4320]: [4320:0] info: start of service (unbound 1.19.2).
+Dec 20 23:41:12 ubuntu systemd[1]: Started unbound.service - Unbound DNS server.
+Dec 20 23:41:12 ubuntu unbound[4320]: [4320:0] info: generate keytag query _ta-4f66-9728. NULL IN
+Dec 20 23:43:23 ubuntu systemd[1]: Reloading unbound.service - Unbound DNS server...
+Dec 20 23:43:23 ubuntu unbound[4320]: [4320:0] info: service stopped (unbound 1.19.2).
+Dec 20 23:43:23 ubuntu unbound[4320]: [4320:0] info: server stats for thread 0: 13 queries, 7 answers from cache, 6 recursions, 0 prefetch, 0 rejected by ip ratelimiting
+Dec 20 23:43:23 ubuntu unbound[4320]: [4320:0] info: server stats for thread 0: requestlist max 5 avg 2.33333 exceeded 0 jostled 0
+Dec 20 23:43:23 ubuntu unbound[4320]: [4320:0] info: average recursion processing time 0.107545 sec
+Dec 20 23:43:23 ubuntu unbound[4320]: [4320:0] info: histogram of recursion processing times
+Dec 20 23:43:23 ubuntu unbound[4320]: [4320:0] info: [25%]=0 median[50%]=0 [75%]=0
+Dec 20 23:43:23 ubuntu unbound[4320]: [4320:0] info: lower(secs) upper(secs) recursions
+Dec 20 23:43:23 ubuntu unbound[4320]: [4320:0] info:    0.065536    0.131072 1
+Dec 20 23:43:23 ubuntu unbound[4320]: [4320:0] notice: Restart of unbound 1.19.2.
+Dec 20 23:43:23 ubuntu unbound[4320]: [4320:0] notice: init module 0: subnetcache
+Dec 20 23:43:23 ubuntu unbound[4320]: [4320:0] warning: subnetcache: prefetch is set but not working for data originating from the subnet module cache.
+Dec 20 23:43:23 ubuntu unbound[4320]: [4320:0] notice: init module 1: validator
+Dec 20 23:43:23 ubuntu unbound[4320]: [4320:0] notice: init module 2: iterator
+Dec 20 23:43:23 ubuntu unbound[4320]: [4320:0] info: start of service (unbound 1.19.2).
+Dec 20 23:43:23 ubuntu systemd[1]: Reloaded unbound.service - Unbound DNS server.
+Dec 20 23:43:35 ubuntu unbound[4320]: [4320:0] info: generate keytag query _ta-4f66-9728. NULL IN
+Dec 20 23:47:03 ubuntu systemd[1]: Reloading unbound.service - Unbound DNS server...
+Dec 20 23:47:03 ubuntu unbound[4320]: [4320:0] info: serv
+EVIDENCE agent_journal_unbound_and_adoption:
+
+EVIDENCE unbound_conf_dir:
+total 20
+drwxr-xr-x 2 root root 4096 2026-12-20 23:47:03.859463987 +0000 .
+drwxr-xr-x 3 root root 4096 2026-12-20 23:41:11.508821732 +0000 ..
+-rw-r--r-- 1 root root  797 2026-12-20 23:41:11.271817647 +0000 10-operator.conf
+-rw-r--r-- 1 root root  195 2026-05-05 15:06:03.000000000 +0000 remote-control.conf
+-rw-r--r-- 1 root root  190 2025-12-02 15:32:42.000000000 +0000 root-auto-trust-anchor-file.conf
+EVIDENCE fragment:
+cat: /etc/unbound/unbound.conf.d/zz-adguard-admin-adopted.conf: No such file or directory
+EVIDENCE unbound_state:
+active
+unbound-checkconf: no errors in /etc/unbound/unbound.conf
+EVIDENCE agent_terminal_record: {"adopted_at": "2026-12-20T23:41:34Z", "approved_by": "admin", "attempt_id": "c2c3547439db88f78a2a1e616800ae47", "backup": {"bytes": 0, "created": "2026-12-20T23:43:23Z", "files": 8, "id": "20261220T234323Z-ec86612a", "path": "/var/lib/adguard-admin-agent/unbound/adopt-backups/20261220T234323Z-ec86612a/manifest.json", "sha256": "28b55459423e286c450f3a4ac79e52b0ce3b5dbdc959b2b6ef7aac0f84941b17"}, "fragment_sha256": "44b910fa14d46cd91d711fee6e6fbc3633482225a99b5dd662136a861e4c1682", "history": [{"action": "adopt", "at": "2026-12-20T23:50:44Z", "detail": "dnssec-failed.org over tcp at 127.0.0.1:5335: no answer after the change [timeout after 20010 ms]; dnssec-failed.org over udp at 127.0.0.1:5335: no answer after the change [timeout after 20003 ms]; dnssec-failed.org over tcp at [::1]:5335: no answer after the change [timeout after 20000 ms]; dnssec-failed.org over udp at [::1]:5335: no answer after the change [timeout after 20013 ms]; ROLLBACK FAILED, remove the fragment by hand (the rollback record is /var/lib/adguard-admin-agent/unbound/adopt-backups/20261220T234323Z-ec86612a/manifest.json): dnssec-failed.org over tcp at 127.0.0.1:5335: no answer after the change [timeout after 20001 ms]; dnssec-failed.org over udp at 127.0.0.1:5335: no answer after the change [timeout after 20000 ms]; dnssec-failed.org over tcp at [::1]:5335: no answer after the change [timeout after 20000 ms]; dnssec-failed.org over udp at [::1]:5335: no answer after the change [timeout after 20001 ms]", "result": "rollback_failed"}], "last_known_good": {"exists": false, "sha256": ""}, "level": "fragment", "observed_hash": "ec86612a9c6a3564c01e3607d043aca23d5e01bf6f2c323c97ff13228cf11c40", "operator_hash": "2458cec826fe50ff47cb6f8a4a45f214e56a35276a614f61e302c930ec787bd5", "options": {"hide-version": "yes", "msg-cache-size": "64m", "prefetch": "yes"}, "preview_hash": "1b68007b309198395c0f0a9162f68e0917881671cc40e96d9a0b3c877be3410b", "schema": 1, "state": "drifted"}
+EVIDENCE manager_adoption_view_after_observation: {"adopted": false, "approval": null, "available": true, "capability": {"listed": true, "name": "resolver.unbound.adopt.v1"}, "history": [{"action": "preview", "at": "2026-12-20T23:41:26.125143+00:00", "by": "admin", "detail": "prefetch: the operator sets prefetch to no in /etc/unbound/unbound.conf.d/10-operator.conf:16; that file is not changed, so approve the override or remove the option", "result": "refused"}, {"action": "preview", "at": "2026-12-20T23:41:29.615536+00:00", "by": "admin", "detail": "", "result": "ok"}, {"action": "apply", "at": "2026-12-20T23:50:49.883668+00:00", "by": "admin", "detail": "The agent could not undo the change after its verification failed: the fragment may still be in effect and the host needs the operator.; dnssec-failed.org over tcp at 127.0.0.1:5335: no answer after the change [timeout after 20010 ms]; dnssec-failed.", "result": "drifted"}], "level": "fragment", "never": ["restart Unbound", "change an operator file", "replace a certificate", "change a listener or port", "change AdGuard Home upstreams"], "preview": {"at": "2026-12-20T23:41:29.615517+00:00", "by": "admin", "request": {"level": "fragment", "options": {"hide-version": "yes", "msg-cache-size": "64m", "prefetch": "yes"}, "override": {"prefetch": true}}, "response": {"allowed_options": ["cache-max-ttl", "cache-min-ttl", "harden-dnssec-stripped", "harden-glue", "hide-identity", "hide-version", "msg-cache-size", "prefetch", "prefetch-key", "qname-minimisation", "rrset-cache-size", "verbosity"], "duplicates": [{"kind": "accumulates", "option": "access-control", "where": ["/etc/unbound/unbound.conf.d/10-operator.conf:19 = 127.0.0.0/8 allow", "/etc/unbound/unbound.conf.d/10-operator.conf:20 = ::1/128 allow"]}, {"kind": "accumulates", "option": "interface", "where": ["/etc/unbound/unbound.conf.d/10-operator.conf:3 = 127.0.0.1", "/etc/unbound/unbound.conf.d/10-operator.conf:4 = ::1", "/etc/unbound/unbound.conf.d/10-operator.conf:5 = 127.0.0.1@8535", "/etc/unbound/unbound.conf.d/10-operator.conf:6 = ::1@8535"]}], "fragment": "# Managed by AdGuard Admin (adoption of an existing Unbound).\n# Operator files are not changed. Delete this file, or release the adoption, to stop managing these options.\nserver:\n    hide-version: yes\n    msg-cache-size: 64m\n    prefetch: yes\n", "fragment_path": "/etc/unbound/unbound.conf.d/zz-adguard-admin-adopted.conf", "fragment_sha256": "44b910fa14d46cd91d711fee6e6fbc3633482225a99b5dd662136a861e4c1682", "included_by": ["/etc/unbound/unbound.conf"], "level": "fragment", "needs_restart": false, "notes": [], "observed_hash": "ec86612a9c6a3564c01e3607d043aca23d5e01bf6f2c323c97ff13228cf11c40", "operator_hash": "2458cec826fe50ff47cb6f8a4a45f214e56a35276a614f61e302c930ec787bd5", "options": [{"current": "no", "name": "hide-version", "reason": "", "requested": "yes", "status": "new", "where": ""}, {"current": "4194304", "name": "msg-cache-size", "reason": "", "requested": "64m", "status": "new", "where": ""}, {"current": "no", "name": "prefetch", "reason": "", "requested": "yes", "status": "override", "where": "/etc/unbound/unbound.conf.d/10-operator.conf:16"}], "preview_hash": "1b68007b309198395c0f0a9162f68e0917881671cc40e96d9a0b3c877be3410b", "refusals": [], "state": "discovered_unmanaged", "untouched": [{"path": "/etc/unbound/unbound.conf", "sha256": "8808b474175ff8eeebecbf407f9091fd73f65c4a43a6ee212e8ae2d9f80778f8"}, {"path": "/etc/unbound/unbound.conf.d/10-operator.conf", "sha256": "8454755468d6104b891c9f61a546e5b938de58124ae484ed64107995162581ea"}, {"path": "/etc/unbound/unbound.conf.d/remote-control.conf", "sha256": "1477242c56d9b5c78be39ce53f0b88e98bfe0408be467dc4b6fde18b6b8cc106"}, {"path": "/etc/unbound/unbound.conf.d/root-auto-trust-anchor-file.conf", "sha256": "00db494e7801e7f7010117531d42abdc6678dd9095c66bfbdb2a00aa32633b2c"}], "will_reload": true}}, "preview_outdated": false, "record": {"adopted_at": "2026-12-20T23:41:34Z", "approved_by": "admin", "attempt_id": "c2c3547439db88f78a2a1e616800ae47", "back
+EVIDENCE terminal_observation: terminal record observed
+FAIL: prerequisite: the fragment adoption succeeded: only then are the lifecycle refusals and the release checked
+FAIL: gap2: prerequisite failed: the fragment adoption succeeded: only then are the lifecycle refusals and the release checked
+=== phase gap2: 7 PASS, 5 FAIL: 5 failed of 12
+  FAIL: fragment adoption (real reload): http 200 state 'discovered_unmanaged'
+  FAIL: the real daemon's effective msg-cache-size is the approved one
+  FAIL: manager state is adopted_fragment and managed stays false: ('discovered_unmanaged', 0)
+  FAIL: prerequisite: the fragment adoption succeeded: only then are the lifecycle refusals and the release checked
+  FAIL: gap2: prerequisite failed: the fragment adoption succeeded: only then are the lifecycle refusals and the release checked
+=================== evidence (the enrolment token is redacted)
+2026-12-20 23:48:04,728 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/adguard/api/control/stats "HTTP/1.1 200 OK"
+INFO:     127.0.0.1:38390 - "GET /api/health HTTP/1.1" 200 OK
+2026-12-20 23:48:09,716 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/unbound/adopt "HTTP/1.1 200 OK"
+2026-12-20 23:48:14,722 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/unbound/adopt "HTTP/1.1 200 OK"
+2026-12-20 23:48:19,726 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/unbound/adopt "HTTP/1.1 200 OK"
+2026-12-20 23:48:24,732 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/unbound/adopt "HTTP/1.1 200 OK"
+2026-12-20 23:48:29,736 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/unbound/adopt "HTTP/1.1 200 OK"
+2026-12-20 23:48:34,742 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/unbound/adopt "HTTP/1.1 200 OK"
+2026-12-20 23:48:34,748 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/info "HTTP/1.1 200 OK"
+2026-12-20 23:48:34,772 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/health "HTTP/1.1 200 OK"
+2026-12-20 23:48:34,773 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/adguard "HTTP/1.1 200 OK"
+2026-12-20 23:48:34,845 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/adguard/api/control/status "HTTP/1.1 200 OK"
+2026-12-20 23:48:34,906 INFO httpx: HTTP Request: POST https://127.0.0.1:18443/v1/adguard/api/control/version.json "HTTP/1.1 200 OK"
+2026-12-20 23:48:34,967 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/adguard/api/control/rewrite/list "HTTP/1.1 200 OK"
+2026-12-20 23:48:35,035 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/adguard/api/control/stats "HTTP/1.1 200 OK"
+INFO:     127.0.0.1:51416 - "GET /api/health HTTP/1.1" 200 OK
+2026-12-20 23:48:39,749 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/unbound/adopt "HTTP/1.1 200 OK"
+2026-12-20 23:48:44,753 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/unbound/adopt "HTTP/1.1 200 OK"
+2026-12-20 23:48:49,758 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/unbound/adopt "HTTP/1.1 200 OK"
+2026-12-20 23:48:54,764 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/unbound/adopt "HTTP/1.1 200 OK"
+2026-12-20 23:48:59,769 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/unbound/adopt "HTTP/1.1 200 OK"
+2026-12-20 23:49:04,773 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/unbound/adopt "HTTP/1.1 200 OK"
+2026-12-20 23:49:05,048 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/info "HTTP/1.1 200 OK"
+2026-12-20 23:49:05,072 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/health "HTTP/1.1 200 OK"
+2026-12-20 23:49:05,074 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/adguard "HTTP/1.1 200 OK"
+2026-12-20 23:49:05,145 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/adguard/api/control/status "HTTP/1.1 200 OK"
+2026-12-20 23:49:05,206 INFO httpx: HTTP Request: POST https://127.0.0.1:18443/v1/adguard/api/control/version.json "HTTP/1.1 200 OK"
+2026-12-20 23:49:05,267 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/adguard/api/control/rewrite/list "HTTP/1.1 200 OK"
+2026-12-20 23:49:05,334 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/adguard/api/control/stats "HTTP/1.1 200 OK"
+INFO:     127.0.0.1:37122 - "GET /api/health HTTP/1.1" 200 OK
+2026-12-20 23:49:09,777 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/unbound/adopt "HTTP/1.1 200 OK"
+2026-12-20 23:49:14,782 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/unbound/adopt "HTTP/1.1 200 OK"
+2026-12-20 23:49:19,785 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/unbound/adopt "HTTP/1.1 200 OK"
+2026-12-20 23:49:24,790 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/unbound/adopt "HTTP/1.1 200 OK"
+2026-12-20 23:49:29,795 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/unbound/adopt "HTTP/1.1 200 OK"
+2026-12-20 23:49:34,801 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/unbound/adopt "HTTP/1.1 200 OK"
+2026-12-20 23:49:35,347 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/info "HTTP/1.1 200 OK"
+2026-12-20 23:49:35,367 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/health "HTTP/1.1 200 OK"
+2026-12-20 23:49:35,368 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/adguard "HTTP/1.1 200 OK"
+2026-12-20 23:49:35,439 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/adguard/api/control/status "HTTP/1.1 200 OK"
+2026-12-20 23:49:35,500 INFO httpx: HTTP Request: POST https://127.0.0.1:18443/v1/adguard/api/control/version.json "HTTP/1.1 200 OK"
+2026-12-20 23:49:35,561 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/adguard/api/control/rewrite/list "HTTP/1.1 200 OK"
+2026-12-20 23:49:35,628 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/adguard/api/control/stats "HTTP/1.1 200 OK"
+INFO:     127.0.0.1:50974 - "GET /api/health HTTP/1.1" 200 OK
+2026-12-20 23:49:39,805 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/unbound/adopt "HTTP/1.1 200 OK"
+2026-12-20 23:49:44,811 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/unbound/adopt "HTTP/1.1 200 OK"
+2026-12-20 23:49:49,816 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/unbound/adopt "HTTP/1.1 200 OK"
+2026-12-20 23:49:54,821 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/unbound/adopt "HTTP/1.1 200 OK"
+2026-12-20 23:49:59,826 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/unbound/adopt "HTTP/1.1 200 OK"
+2026-12-20 23:50:04,831 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/unbound/adopt "HTTP/1.1 200 OK"
+2026-12-20 23:50:05,641 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/info "HTTP/1.1 200 OK"
+2026-12-20 23:50:05,660 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/health "HTTP/1.1 200 OK"
+2026-12-20 23:50:05,662 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/adguard "HTTP/1.1 200 OK"
+2026-12-20 23:50:05,733 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/adguard/api/control/status "HTTP/1.1 200 OK"
+2026-12-20 23:50:05,793 INFO httpx: HTTP Request: POST https://127.0.0.1:18443/v1/adguard/api/control/version.json "HTTP/1.1 200 OK"
+2026-12-20 23:50:05,854 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/adguard/api/control/rewrite/list "HTTP/1.1 200 OK"
+2026-12-20 23:50:05,922 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/adguard/api/control/stats "HTTP/1.1 200 OK"
+INFO:     127.0.0.1:54264 - "GET /api/health HTTP/1.1" 200 OK
+2026-12-20 23:50:09,837 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/unbound/adopt "HTTP/1.1 200 OK"
+2026-12-20 23:50:14,843 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/unbound/adopt "HTTP/1.1 200 OK"
+2026-12-20 23:50:19,849 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/unbound/adopt "HTTP/1.1 200 OK"
+2026-12-20 23:50:24,853 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/unbound/adopt "HTTP/1.1 200 OK"
+2026-12-20 23:50:29,858 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/unbound/adopt "HTTP/1.1 200 OK"
+2026-12-20 23:50:34,862 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/unbound/adopt "HTTP/1.1 200 OK"
+2026-12-20 23:50:35,936 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/info "HTTP/1.1 200 OK"
+2026-12-20 23:50:35,957 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/health "HTTP/1.1 200 OK"
+2026-12-20 23:50:35,960 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/adguard "HTTP/1.1 200 OK"
+2026-12-20 23:50:36,031 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/adguard/api/control/status "HTTP/1.1 200 OK"
+2026-12-20 23:50:36,092 INFO httpx: HTTP Request: POST https://127.0.0.1:18443/v1/adguard/api/control/version.json "HTTP/1.1 200 OK"
+2026-12-20 23:50:36,154 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/adguard/api/control/rewrite/list "HTTP/1.1 200 OK"
+2026-12-20 23:50:36,222 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/adguard/api/control/stats "HTTP/1.1 200 OK"
+INFO:     127.0.0.1:44692 - "GET /api/health HTTP/1.1" 200 OK
+2026-12-20 23:50:39,868 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/unbound/adopt "HTTP/1.1 200 OK"
+2026-12-20 23:50:44,872 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/unbound/adopt "HTTP/1.1 200 OK"
+2026-12-20 23:50:49,882 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/unbound/adopt "HTTP/1.1 200 OK"
+2026-12-20 23:50:49,890 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/info "HTTP/1.1 200 OK"
+2026-12-20 23:50:50,113 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/resolver/unbound "HTTP/1.1 200 OK"
+INFO:     127.0.0.1:38940 - "POST /api/servers/1/unbound/adopt/apply HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37862 - "GET /api/servers/1/unbound/adopt HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37868 - "GET /api/servers/1/unbound/adopt HTTP/1.1" 200 OK
+Dec 20 23:40:30 ubuntu systemd[1]: Started adguard-admin-agent.service - AdGuard Admin host agent.
+Dec 20 23:40:30 ubuntu adguard-admin-agent[3035]: 2026/12/20 23:40:30 listening on 0.0.0.0:18443 (mTLS)
+=================== evidence: unbound on the guest (journal and process state)
+Dec 20 23:41:12 ubuntu (unbound)[4320]: unbound.service: Referenced but unset environment variable evaluates to an empty string: DAEMON_OPTS
+Dec 20 23:41:12 ubuntu unbound[4320]: [4320:0] notice: init module 0: subnetcache
+Dec 20 23:41:12 ubuntu unbound[4320]: [4320:0] notice: init module 1: validator
+Dec 20 23:41:12 ubuntu unbound[4320]: [4320:0] notice: init module 2: iterator
+Dec 20 23:41:12 ubuntu unbound[4320]: [4320:0] info: start of service (unbound 1.19.2).
+Dec 20 23:41:12 ubuntu systemd[1]: Started unbound.service - Unbound DNS server.
+Dec 20 23:41:12 ubuntu unbound[4320]: [4320:0] info: generate keytag query _ta-4f66-9728. NULL IN
+Dec 20 23:43:23 ubuntu systemd[1]: Reloading unbound.service - Unbound DNS server...
+Dec 20 23:43:23 ubuntu unbound[4320]: [4320:0] info: service stopped (unbound 1.19.2).
+Dec 20 23:43:23 ubuntu unbound[4320]: [4320:0] info: server stats for thread 0: 13 queries, 7 answers from cache, 6 recursions, 0 prefetch, 0 rejected by ip ratelimiting
+Dec 20 23:43:23 ubuntu unbound[4320]: [4320:0] info: server stats for thread 0: requestlist max 5 avg 2.33333 exceeded 0 jostled 0
+Dec 20 23:43:23 ubuntu unbound[4320]: [4320:0] info: average recursion processing time 0.107545 sec
+Dec 20 23:43:23 ubuntu unbound[4320]: [4320:0] info: histogram of recursion processing times
+Dec 20 23:43:23 ubuntu unbound[4320]: [4320:0] info: [25%]=0 median[50%]=0 [75%]=0
+Dec 20 23:43:23 ubuntu unbound[4320]: [4320:0] info: lower(secs) upper(secs) recursions
+Dec 20 23:43:23 ubuntu unbound[4320]: [4320:0] info:    0.065536    0.131072 1
+Dec 20 23:43:23 ubuntu unbound[4320]: [4320:0] notice: Restart of unbound 1.19.2.
+Dec 20 23:43:23 ubuntu unbound[4320]: [4320:0] notice: init module 0: subnetcache
+Dec 20 23:43:23 ubuntu unbound[4320]: [4320:0] warning: subnetcache: prefetch is set but not working for data originating from the subnet module cache.
+Dec 20 23:43:23 ubuntu unbound[4320]: [4320:0] notice: init module 1: validator
+Dec 20 23:43:23 ubuntu unbound[4320]: [4320:0] notice: init module 2: iterator
+Dec 20 23:43:23 ubuntu unbound[4320]: [4320:0] info: start of service (unbound 1.19.2).
+Dec 20 23:43:23 ubuntu systemd[1]: Reloaded unbound.service - Unbound DNS server.
+Dec 20 23:43:35 ubuntu unbound[4320]: [4320:0] info: generate keytag query _ta-4f66-9728. NULL IN
+Dec 20 23:47:03 ubuntu systemd[1]: Reloading unbound.service - Unbound DNS server...
+Dec 20 23:47:03 ubuntu unbound[4320]: [4320:0] info: service stopped (unbound 1.19.2).
+Dec 20 23:47:03 ubuntu unbound[4320]: [4320:0] info: server stats for thread 0: 14 queries, 3 answers from cache, 11 recursions, 0 prefetch, 0 rejected by ip ratelimiting
+Dec 20 23:47:03 ubuntu unbound[4320]: [4320:0] info: server stats for thread 0: requestlist max 10 avg 4.90909 exceeded 0 jostled 0
+Dec 20 23:47:03 ubuntu unbound[4320]: [4320:0] info: average recursion processing time 0.304514 sec
+Dec 20 23:47:03 ubuntu unbound[4320]: [4320:0] info: histogram of recursion processing times
+Dec 20 23:47:03 ubuntu unbound[4320]: [4320:0] info: [25%]=0 median[50%]=0 [75%]=0
+Dec 20 23:47:03 ubuntu unbound[4320]: [4320:0] info: lower(secs) upper(secs) recursions
+Dec 20 23:47:03 ubuntu unbound[4320]: [4320:0] info:    0.262144    0.524288 1
+Dec 20 23:47:03 ubuntu unbound[4320]: [4320:0] notice: Restart of unbound 1.19.2.
+Dec 20 23:47:03 ubuntu unbound[4320]: [4320:0] notice: init module 0: subnetcache
+Dec 20 23:47:03 ubuntu unbound[4320]: [4320:0] notice: init module 1: validator
+Dec 20 23:47:03 ubuntu unbound[4320]: [4320:0] notice: init module 2: iterator
+Dec 20 23:47:03 ubuntu unbound[4320]: [4320:0] info: start of service (unbound 1.19.2).
+Dec 20 23:47:03 ubuntu systemd[1]: Reloaded unbound.service - Unbound DNS server.
+Dec 20 23:47:16 ubuntu unbound[4320]: [4320:0] info: generate keytag query _ta-4f66-9728. NULL IN
+active
+total 20
+drwxr-xr-x 2 root root 4096 Dec 20 23:47 .
+drwxr-xr-x 3 root root 4096 Dec 20 23:41 ..
+-rw-r--r-- 1 root root  797 Dec 20 23:41 10-operator.conf
+-rw-r--r-- 1 root root  195 May  5  2026 remote-control.conf
+-rw-r--r-- 1 root root  190 Dec  2  2025 root-auto-trust-anchor-file.conf
+
+Start-Date: 2026-12-15  12:57:02
+Commandline: apt-get install -qqy grub-pc shim-signed
+Install: mokutil:amd64 (0.6.0-2build3, automatic), grub-efi-amd64-signed:amd64 (1.202.5+2.12-1ubuntu7.3, automatic), grub-efi-amd64-bin:amd64 (2.12-1ubuntu7.3, automatic), efibootmgr:amd64 (18-1build2, automatic), shim-signed:amd64 (1.58+15.8-0ubuntu1)
+End-Date: 2026-12-15  12:57:04
+
+Start-Date: 2026-12-20  23:40:07
+Commandline: apt-get -y -q -o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confold upgrade
+Requested-By: tester (1000)
+Upgrade: dpkg:amd64 (1.22.6ubuntu6.6, 1.22.6ubuntu6.7), python3.12:amd64 (3.12.3-1ubuntu0.18, 3.12.3-1ubuntu0.19), perl:amd64 (5.38.2-3.2ubuntu0.7, 5.38.2-3.2ubuntu0.9), vim:amd64 (2:9.1.0016-1ubuntu7.20, 2:9.1.0016-1ubuntu7.22), xxd:amd64 (2:9.1.0016-1ubuntu7.20, 2:9.1.0016-1ubuntu7.22), libpython3
+End-Date: 2026-12-20  23:40:20
+
+Start-Date: 2026-12-20  23:41:06
+Commandline: apt-get install -y -q -o DPkg::Lock::Timeout=300 --no-install-recommends unbound unbound-anchor dns-root-data openssl ca-certificates
+Requested-By: tester (1000)
+Install: libhiredis1.1.0:amd64 (1.2.0-6ubuntu3, automatic), unbound-anchor:amd64 (1.19.2-1ubuntu3.12), libunbound8:amd64 (1.19.2-1ubuntu3.12, automatic), libevent-2.1-7t64:amd64 (2.1.12-stable-9ubuntu2.3, automatic), unbound:amd64 (1.19.2-1ubuntu3.12), dns-root-data:amd64 (2024071801~ubuntu0.24.04.1
+End-Date: 2026-12-20  23:41:09
+=================== phase results
+PHASE gap2 rc=1
+PHASE gap2-fixture rc=0
+PHASE gap2-provision rc=0
+PHASE gap2-seed rc=0
+PHASE verify-images rc=0
+=================== verdict (every mandatory phase must have passed; a phase that never ran counts as missing)
+RESULT: FAILED: mandatory phases not passed or not run: ['gap2']
+RESULT: FAILED (at least one phase failed, was skipped or is missing)
+##[error]Process completed with exit code 1.
+Post job cleanup.
+[command]/usr/bin/git version
+git version 2.56.1
+Temporarily overriding HOME='/home/runner/work/_temp/4e750619-d2e9-451a-be2a-635f55095f8f' before making global git config changes
+Adding repository directory to the temporary git global config as a safe directory
+[command]/usr/bin/git config --global --add safe.directory /home/runner/work/aa/aa
+[command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+[command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+[command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+http.https://github.com/.extraheader
+[command]/usr/bin/git config --local --unset-all http.https://github.com/.extraheader
+[command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+[command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+[command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+Cleaning up orphan processes
+Terminate orphan process: pid (2995) (qemu-system-x86_64)
+##[warning]Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@v4. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/
