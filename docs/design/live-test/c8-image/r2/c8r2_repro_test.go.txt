@@ -1,0 +1,120 @@
+//go:build c8r2
+
+package unboundadopt
+
+// C8-R2 deterministic reproductions (NOT part of the regression inventory: built only with `-tags c8r2`).
+// The runner, discovery and DNS fakes below honour the context the way the real ones do (exec.CommandContext and the DNS client both fail at
+// once on a cancelled context); the shared test fakes ignore it, which is why the existing suite never saw the defect.
+// Each test states the DESIRED behaviour; the ones named ...Defect fail on the current implementation.
+
+import (
+	"context"
+	"errors"
+	"os"
+	"testing"
+	"time"
+
+	"adguard-admin/agent/internal/execx"
+	"adguard-admin/agent/internal/roles/unbound"
+	"adguard-admin/agent/internal/unbounddisc"
+)
+
+type ctxRunner struct{ inner execx.Runner }
+
+func (c ctxRunner) Run(ctx context.Context, name string, args ...string) ([]byte, []byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err // exec.CommandContext refuses to start a program on a cancelled context
+	}
+	return c.inner.Run(ctx, name, args...)
+}
+func (c ctxRunner) RunInput(ctx context.Context, in []byte, name string, args ...string) ([]byte, []byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	return c.inner.RunInput(ctx, in, name, args...)
+}
+func (c ctxRunner) LookPath(n string) (string, error) { return c.inner.LookPath(n) }
+
+// disconnecting makes the harness honour the request context and cancels it after `afterSleeps` verification polls, as a manager whose
+// 300 s read timeout expired does (net/http cancels r.Context() when the peer closes the connection).
+func disconnecting(h *harness, cancel context.CancelFunc, afterSleeps int) {
+	h.env.R = ctxRunner{h.fake}
+	d, q := h.env.Discover, h.env.Query
+	h.env.Discover = func(ctx context.Context) unbounddisc.Observation {
+		if ctx.Err() != nil {
+			return unbounddisc.Observation{} // a cancelled discovery returns nothing usable
+		}
+		return d(ctx)
+	}
+	h.env.Query = func(ctx context.Context, n, a, name string, x bool) (unbound.Reply, error) {
+		if err := ctx.Err(); err != nil {
+			return unbound.Reply{}, err
+		}
+		return q(ctx, n, a, name, x)
+	}
+	n := 0
+	h.env.Sleep = func(time.Duration) {
+		if n++; n == afterSleeps {
+			cancel()
+		}
+	}
+}
+
+// DEFECT 1/2: the manager's timeout (client disconnect) in the middle of the verification window is read as "the service changed" and a healthy
+// adoption is rolled back; and the rollback cannot reload because its context is the cancelled request context.
+func TestC8R2_ClientDisconnectDuringVerificationMustNotRollBackAHealthyAdoptionDefect(t *testing.T) {
+	h := newHarness(t)
+	req := h.approve(t, h.fragReq(map[string]string{"msg-cache-size": "64m", "hide-version": "yes"}))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	disconnecting(h, cancel, 1)
+	res, err := h.env.Apply(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.State != StateFragment {
+		t.Fatalf("a healthy adoption was not completed after the client went away: state %q, problems %v", res.State, res.Problems)
+	}
+}
+
+// DEFECT 2: whatever the verdict, the host must end in a state the agent can stand behind: if the fragment file is gone, Unbound has been
+// reloaded after it was removed (otherwise the running resolver still has the fragment while the files say it does not).
+func TestC8R2_RollbackAfterDisconnectMustReloadAfterRemovingTheFragmentDefect(t *testing.T) {
+	h := newHarness(t)
+	h.badAnswer = true // a genuine verification failure, so that a rollback is the right outcome
+	req := h.approve(t, h.fragReq(map[string]string{"msg-cache-size": "64m", "hide-version": "yes"}))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	disconnecting(h, cancel, 1)
+	res, err := h.env.Apply(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, statErr := os.Stat(h.real(FragmentPath))
+	fragmentGone := errors.Is(statErr, os.ErrNotExist)
+	if res.State != StateRecovered {
+		t.Fatalf("the rollback did not complete: state %q (drifted = ROLLBACK FAILED), problems %v", res.State, res.Problems)
+	}
+	if fragmentGone && h.reloads < 2 {
+		t.Fatalf("the fragment file was removed but Unbound was reloaded only %d time(s): the running resolver still has the fragment", h.reloads)
+	}
+}
+
+// CHARACTERISATION (passes today): the terminal record IS written even when the request context was cancelled, and Status reports it, so a
+// manager that asks afterwards can learn the outcome. This answers whether the agent's terminal record exists.
+func TestC8R2_TheTerminalRecordIsWrittenEvenWhenTheClientHasGone(t *testing.T) {
+	h := newHarness(t)
+	req := h.approve(t, h.fragReq(map[string]string{"msg-cache-size": "64m", "hide-version": "yes"}))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	disconnecting(h, cancel, 1)
+	res, err := h.env.Apply(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := h.env.Status(context.Background())
+	if st.Record == nil || st.Record.PreviewHash != req.PreviewHash {
+		t.Fatalf("no terminal record bound to the approved preview: %+v", st)
+	}
+	t.Logf("result state %q; Status state %q; record state %q; problems %v", res.State, st.State, st.Record.State, res.Problems)
+}
