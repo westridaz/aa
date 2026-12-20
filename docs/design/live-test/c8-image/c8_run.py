@@ -210,6 +210,7 @@ def gap2_seed():
 def gap2_provision():
     """The fresh guest enrols with the candidate manager and gets AdGuard Home; it must never have hosted a managed Unbound (state is proven, not assumed)."""
     a = api()
+    prepare_network()
     ag = wait(lambda: next((x for x in (a.get("/api/agents")[1] or []) if x.get("name") == SERVER), None), 900, 10)
     prereq(ag, "the fresh guest's agent enrolled with the candidate manager")
     ok(ag.get("port") == L.AGENT_PORT, f"the enrolled agent's port is the token's port {L.AGENT_PORT}: {ag.get('port')}")
@@ -474,8 +475,69 @@ def asnap():
     }
 
 
+def prepare_network():
+    """The previously qualified network preparation of the C3 harness (`hermetic_v6()` in reconcile/recon_live.py), run INSIDE the disposable guest only (through hx; nothing on the
+    runner, the manager, a firewall or the LAN is touched). These guests have IPv6 addresses and a router advertisement but no IPv6 route to the internet, so every query a
+    do-ip6 resolver sends to an IPv6 authoritative address is a silent black hole (C4 section 15, runs 50240071801, 50242315642, 50243656147, 50245020463, 50252190615). The
+    command stops accepting router advertisements and replaces the IPv6 default route by an immediate `unreachable`; ::1 and every IPv4 route are untouched. Idempotent."""
+    facts = lambda: {"ip4_routes": hx("ip -4 route show", check=False)[:600], "ip6_routes": hx("ip -6 route show", check=False)[:900],  # noqa: E731
+                     "ip6_lo": hx("ip -6 addr show dev lo", check=False)[:300], "accept_ra_all": hx("sysctl -n net.ipv6.conf.all.accept_ra", check=False)}
+    before = facts()
+    hx(L.c3_hermetic_v6_command(), check=False)
+    after = facts()
+    ev("network_preparation_before", before); ev("network_preparation_after", after)
+    return after
+
+
+def probe(kind, addr, name, tcp, cd=False):
+    o = hx(L.probe_command(addr, name, tcp, cd=cd), check=False)
+    good, why = L.judge_dns_probe("bogus_cd" if cd else kind, o)
+    p = L.parse_dig(o)
+    out("EVIDENCE dns_probe: " + json.dumps({"addr": addr, "proto": "tcp" if tcp else "udp", "name": name, "cd": cd, "status": p["status"], "flags": sorted(p["flags"]),
+                                              "answers": p["answers"], "wall_ms": p["wall_ms"], "tail": o[-160:] if p["no_response"] else ""}, sort_keys=True))
+    return good, why
+
+
+def probe_matrix(label):
+    """Timed queries for a valid and a DNSSEC-bogus name over TCP and UDP on BOTH loopback addresses (plus the bogus name with checking disabled). Each one is a recorded check."""
+    results = []
+    for addr in L.LOOPBACKS:
+        for tcp in (False, True):
+            proto = "tcp" if tcp else "udp"
+            for kind, name, cd, what in (("valid", L.PROBE_NAMES["valid"], False, "validates (NOERROR, AD, an answer)"),
+                                         ("bogus", L.PROBE_NAMES["bogus"], False, "is a genuine SERVFAIL"),
+                                         ("bogus", L.PROBE_NAMES["bogus"], True, "answers when checking is disabled, so the SERVFAIL is validation")):
+                good, why = probe(kind, addr, name, tcp, cd)
+                results.append(ok(good, f"{label}: {name} over {proto} on {addr} {what}: {why}"))
+    return all(results)
+
+
+def fixture_preflight():
+    """BLOCKING preflight of the operator fixture (the qualified C3 preparation is applied first): routes, upstream reachability, loopback listeners and timed DNS queries,
+    cold after a reload (cache dropped, as the agent's reload does) and warm. A timeout is never an answer and never DNSSEC rejection (L.judge_dns_probe)."""
+    res = []
+    ev("preflight_ip4_routes", hx("ip -4 route show", check=False)[:600]); ev("preflight_ip6_routes", hx("ip -6 route show", check=False)[:900])
+    ev("preflight_ip6_addr", hx("ip -6 addr show", check=False)[:900])
+    g, why = L.judge_v6_unreachable(hx("ip -6 route get 2001:503:ba3e::2:30 2>&1; true", check=False))
+    res.append(ok(g, f"preflight: {why}"))
+    ss = hx("ss -H -lntu", check=False)
+    g, why = L.judge_loopback_listeners(ss, hx("ip -6 addr show dev lo", check=False))
+    res.append(ok(g, f"preflight: IPv6 loopback is intact and the fixture listens with TCP and UDP on 127.0.0.1 and ::1 port 5335: {why}"))
+    for tcp in (False, True):
+        o = hx(f"dig +time=5 +tries=1 +norecurse {'+tcp' if tcp else ''} @{L.ROOT_V4} . NS 2>&1; true", check=False); p = L.parse_dig(o)
+        out("EVIDENCE upstream_probe: " + json.dumps({"server": L.ROOT_V4, "proto": "tcp" if tcp else "udp", "status": p["status"], "answers": p["answers"], "tail": o[-160:] if p["no_response"] else ""}, sort_keys=True))
+        res.append(ok(p["status"] == "NOERROR" and p["answers"] >= 1, f"preflight: the IPv4 upstream {L.ROOT_V4} answers the root NS query over {'tcp' if tcp else 'udp'}: {p['status']} answers {p['answers']}"))
+    out("EVIDENCE cache_reload: " + hx("systemctl reload unbound 2>&1; sleep 2; systemctl is-active unbound", check=False))
+    res.append(probe_matrix("cold (just after a reload)"))
+    res.append(probe_matrix("warm (second pass)"))
+    if not all(res):
+        out("EVIDENCE preflight_unbound_journal:\n" + hx("journalctl -u unbound --no-pager -n 40", check=False)[:4000])
+    prereq(all(res), "the fixture network and DNSSEC preflight passed (genuine validation and genuine SERVFAIL, cold and warm, TCP and UDP, both loopbacks): only then is the adoption prepared")
+
+
 def gap2_fixture():
     """The operator installs and configures Unbound by hand, exactly as the qualified C3 harness does (plain DNS 5335, DoT 8535). No agent involved."""
+    prepare_network()
     hx("""export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
 apt-get install -y -q -o DPkg::Lock::Timeout=300 --no-install-recommends unbound unbound-anchor dns-root-data openssl ca-certificates >/dev/null
 systemctl stop unbound || true""", timeout=900)
@@ -488,6 +550,7 @@ unbound-checkconf >/dev/null && systemctl enable unbound >/dev/null 2>&1; system
     ok("no errors" in hx("unbound-checkconf 2>&1", check=False), "the operator's configuration is valid (unbound-checkconf)")
     ok(bool(listeners(5335)) and bool(listeners(8535)), "the fixture listens on the plain DNS port 5335 and the DoT port 8535")
     ok("serial=" in hx("echo | openssl s_client -connect 127.0.0.1:8535 -servername x 2>/dev/null | openssl x509 -noout -serial", check=False), "the operator's DoT certificate is served")
+    fixture_preflight()
     snap = asnap(); save(gap2_before=snap); ev("operator_fixture", snap)
 
 
@@ -540,6 +603,7 @@ def adoption_diagnostics(a, base, code, body):
 
 
 def gap2():
+    prepare_network()
     a = api(); st = state(); sid = st["server_id"]; base = f"/api/servers/{sid}/unbound"; before = st["gap2_before"]
     frag_present = lambda: hx(f"test -e {FRAG} && echo yes || true")  # noqa: E731
     code, _ = a.post(f"{base}/discover"); time.sleep(4)

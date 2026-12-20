@@ -98,6 +98,56 @@ class World:
         return {"upstreams": ["9.9.9.9"], "rewrites": list(self.rewrites), "resolv": "r"}
 
 
+class NetGuest:
+    """A fake disposable guest for the fixture's network and DNSSEC preflight. `flaws` names what is wrong with its network or resolver."""
+    def __init__(self, host, flaws=()):
+        self.h, self.flaws, self.cmds = host, set(flaws), []
+        self.prepared, self.since_reload = False, 99
+
+    def probe(self, cmd):
+        import re as _re
+        name = "dnssec-failed.org" if "dnssec-failed.org" in cmd else "cloudflare.com"
+        cd = " +cd " in cmd
+        addr = _re.search(r"@(\S+)", cmd).group(1)
+        self.since_reload += 1
+        cold = self.since_reload <= 12
+        timeout = ("\n;; communications error to %s#5335: timed out\n;; no servers could be reached\nDIG_RC=9\nWALL_MS=20010\n" % addr)
+        if name == "cloudflare.com":
+            if "valid_timeout" in self.flaws: return timeout
+            ad = "" if "valid_without_ad" in self.flaws else " ad"
+            return f";; ->>HEADER<<- status: NOERROR\n;; flags: qr rd ra{ad};\n;; ANSWER: 2\nDIG_RC=0\nWALL_MS={1500 if cold else 40}\n"
+        if cd:
+            if "no_cd_answer" in self.flaws: return ";; ->>HEADER<<- status: SERVFAIL\n;; flags: qr rd ra;\n;; ANSWER: 0\nDIG_RC=0\nWALL_MS=900\n"
+            return ";; ->>HEADER<<- status: NOERROR\n;; flags: qr rd ra;\n;; ANSWER: 1\nDIG_RC=0\nWALL_MS=700\n"
+        if "bogus_timeout" in self.flaws or ("cold_bogus_timeout" in self.flaws and cold): return timeout
+        if "bogus_resolves" in self.flaws: return ";; ->>HEADER<<- status: NOERROR\n;; flags: qr rd ra ad;\n;; ANSWER: 1\nDIG_RC=0\nWALL_MS=100\n"
+        if "bogus_slow" in self.flaws: return ";; ->>HEADER<<- status: SERVFAIL\n;; flags: qr rd ra;\n;; ANSWER: 0\nDIG_RC=0\nWALL_MS=21000\n"
+        return f";; ->>HEADER<<- status: SERVFAIL\n;; flags: qr rd ra;\n;; ANSWER: 0\nDIG_RC=0\nWALL_MS={1100 if cold else 30}\n"
+
+    def hx(self, cmd, **k):
+        self.cmds.append(cmd)
+        if "accept_ra=0" in cmd and "unreachable default" in cmd:
+            self.prepared = "no_effect" not in self.flaws; return ""
+        if cmd.startswith("ip -6 route get"):
+            return "RTNETLINK answers: Network is unreachable" if self.prepared and "v6_blackhole" not in self.flaws else "2001:503:ba3e::2:30 via fe80::1 dev eth0 src fd00::2"
+        if cmd.startswith("ip -6 addr show dev lo"):
+            return "" if "no_ipv6_lo" in self.flaws else "1: lo: <LOOPBACK,UP>\n    inet6 ::1/128 scope host"
+        if cmd.startswith("ss -H -lntu"):
+            rows = [("tcp", "LISTEN", "127.0.0.1:5335"), ("udp", "UNCONN", "127.0.0.1:5335"), ("tcp", "LISTEN", "[::1]:5335"), ("udp", "UNCONN", "[::1]:5335"), ("tcp", "LISTEN", "127.0.0.1:8535")]
+            if "no_udp6_listener" in self.flaws: rows.remove(("udp", "UNCONN", "[::1]:5335"))
+            if "no_tcp4_listener" in self.flaws: rows.remove(("tcp", "LISTEN", "127.0.0.1:5335"))
+            return "\n".join(f"{p} {st} 0 0 {a} 0.0.0.0:*" for p, st, a in rows)
+        if "@198.41.0.4" in cmd:
+            return ";; communications error: timed out\n;; no servers could be reached" if "upstream_down" in self.flaws else ";; ->>HEADER<<- status: NOERROR\n;; flags: qr aa rd; ANSWER: 13"
+        if "date +%s%N" in cmd:
+            return self.probe(cmd)
+        if cmd.startswith("systemctl reload unbound"):
+            self.since_reload = 0; return "active"
+        if "unbound-checkconf 2>&1" in cmd: return "unbound-checkconf: no errors in /etc/unbound/unbound.conf"
+        if "openssl s_client" in cmd: return "serial=01"
+        return self.h.hx(cmd, **k)
+
+
 class Sim(unittest.TestCase):
     def setUp(self):
         self.d = Path(tempfile.mkdtemp()); self.stack = []
@@ -271,13 +321,9 @@ class Sim(unittest.TestCase):
         self.assertEqual(len(applied), 1)
 
     def test_gap2_fixture_and_gap2_through_the_wrapper(self):
-        h = F.Host(); api = F.FakeApi(h)
-        def hx(cmd, **k):
-            if "unbound-checkconf 2>&1" in cmd: return "unbound-checkconf: no errors in /etc/unbound/unbound.conf"
-            if "openssl s_client" in cmd: return "serial=01"
-            return h.hx(cmd, **k)
+        h = F.Host(); api = F.FakeApi(h); g = NetGuest(h)
         self.patch(); self.seeded()
-        with mock.patch.object(R, "hx", hx), mock.patch.object(R, "asnap", h.asnap):
+        with mock.patch.object(R, "hx", g.hx), mock.patch.object(R, "asnap", h.asnap):
             self.assert_exact("gap2-fixture", self.pre("gap2-fixture"))
         with mock.patch.object(R, "api", lambda: api), mock.patch.object(R, "hx", h.hx), mock.patch.object(R, "asnap", h.asnap), mock.patch.object(R, "dns_ok", lambda *a, **k: True), \
                 mock.patch.object(R, "server_db_state", lambda: ("adopted_fragment", 0)):
@@ -390,6 +436,86 @@ class Sim(unittest.TestCase):
             self.assertIn(needle, out)
         self.assertLess(out.index("EVIDENCE preview_override_response"), out.index("FAIL: the exact fragment is shown"))     # recorded BEFORE it is judged
         self.assertFalse([c for c in api.calls if c[1].endswith("/adopt/apply")], "the gate still stops the adoption")
+
+    # ---- the fixture's network preparation and blocking DNSSEC preflight (run 50695859508 omitted the qualified C3 preparation)
+    def run_fixture(self, flaws=()):
+        h = F.Host(); g = NetGuest(h, flaws)
+        self.clean(); self.patch(); self.seeded()
+        with mock.patch.object(R, "hx", g.hx), mock.patch.object(R, "asnap", h.asnap):
+            rc, out, n = self.run_phase("gap2-fixture", self.pre("gap2-fixture"))
+        return rc, out, n, g
+
+    def test_the_c8_harness_applies_the_qualified_c3_network_preparation_inside_the_guest_only(self):
+        cmd = L.c3_hermetic_v6_command()
+        self.assertIn("accept_ra=0", cmd); self.assertIn("ip -6 route replace unreachable default", cmd)
+        for forbidden in ("iptables", "ip6tables", "nft", "ufw", "ip -4", "dev lo", "ip link", "ip addr", "ip -6 addr", "systemctl"):
+            self.assertNotIn(forbidden, cmd, forbidden)                  # no firewall, no IPv4 route, no loopback, no address change
+        src = (HERE.parent / "reconcile" / "recon_live.py").read_text()
+        self.assertIn(cmd[:80], src.replace('"\n       "', ""))                  # it IS the qualified command, read from its source
+        h = F.Host(); g = NetGuest(h)
+        self.clean(); self.patch(); self.seeded()
+        with mock.patch.object(R, "hx", g.hx), mock.patch.object(R, "asnap", h.asnap), \
+                mock.patch.object(R.subprocess, "run", side_effect=AssertionError("the preparation must go through the guest shell only")):
+            R.prepare_network()
+        self.assertTrue(g.prepared); self.assertIn(cmd, g.cmds)
+
+    def test_the_preparation_runs_before_unbound_is_installed_and_before_any_probe(self):
+        rc, out, n, g = self.run_fixture()
+        self.assertEqual(rc, 0, out); self.assertEqual(n, L.cfg()[0]["gap2-fixture"])
+        prep = next(i for i, c in enumerate(g.cmds) if "unreachable default" in c)
+        inst = next(i for i, c in enumerate(g.cmds) if "apt-get install" in c)
+        first_probe = next(i for i, c in enumerate(g.cmds) if "date +%s%N" in c)
+        self.assertLess(prep, inst); self.assertLess(inst, first_probe)
+
+    def test_the_preflight_covers_both_loopbacks_both_transports_both_names_cold_and_warm(self):
+        rc, out, n, g = self.run_fixture()
+        probes = [c for c in g.cmds if "date +%s%N" in c]
+        self.assertEqual(len(probes), 24)                                    # 2 addresses x 2 transports x 3 queries x (cold + warm)
+        for addr in ("@127.0.0.1", "@::1"):
+            for tr in (" +tcp ", None):
+                for name in ("cloudflare.com", "dnssec-failed.org"):
+                    self.assertTrue([c for c in probes[:12] if addr + " " in c and name in c and ((" +tcp " in c) == (tr is not None))], (addr, tr, name))
+        self.assertEqual(len([c for c in probes if " +cd " in c]), 8)
+        self.assertTrue(any(c.startswith("systemctl reload unbound") for c in g.cmds))
+        reload_at = next(i for i, c in enumerate(g.cmds) if c.startswith("systemctl reload unbound")); self.assertLess(reload_at, g.cmds.index(probes[0]))
+        for k in ("EVIDENCE preflight_ip4_routes", "EVIDENCE preflight_ip6_routes", "EVIDENCE upstream_probe", "EVIDENCE dns_probe", "EVIDENCE cache_reload", "EVIDENCE network_preparation_before"):
+            self.assertIn(k, out, k)
+
+    def test_every_network_or_dnssec_defect_blocks_the_fixture_and_the_adoption(self):
+        for flaw in ("no_effect", "v6_blackhole", "no_ipv6_lo", "no_udp6_listener", "no_tcp4_listener", "upstream_down", "valid_timeout", "valid_without_ad",
+                     "bogus_timeout", "cold_bogus_timeout", "bogus_resolves", "bogus_slow", "no_cd_answer"):
+            with self.subTest(flaw=flaw):
+                self.d = Path(tempfile.mkdtemp())
+                rc, out, n, g = self.run_fixture((flaw,))
+                self.assertEqual(rc, 1, flaw)
+                self.assertFalse(R.state()["passed"].get("gap2-fixture"), flaw)
+                self.assertNotIn("gap2_before", R.state(), flaw)             # nothing downstream may start from a failed fixture
+                self.assertIn("prerequisite: the fixture network and DNSSEC preflight passed", out)
+
+    def test_a_timeout_is_never_a_dnssec_rejection(self):
+        timeout = ";; communications error to 127.0.0.1#5335: timed out\n;; no servers could be reached\nDIG_RC=9\nWALL_MS=20010"
+        for kind in ("valid", "bogus", "bogus_cd"):
+            good, why = L.judge_dns_probe(kind, timeout)
+            self.assertFalse(good, kind); self.assertIn("never counted", why)
+        self.assertFalse(L.judge_dns_probe("bogus", "")[0])
+        self.assertFalse(L.judge_dns_probe("bogus", "status: SERVFAIL\nflags: qr rd ra;\nANSWER: 0")[0])           # no wall time: not measured, not a pass
+        self.assertFalse(L.judge_dns_probe("bogus", "status: SERVFAIL\nflags: qr rd ra;\nANSWER: 0\nWALL_MS=20001")[0])
+        self.assertTrue(L.judge_dns_probe("bogus", "status: SERVFAIL\nflags: qr rd ra;\nANSWER: 0\nWALL_MS=20000")[0])
+        self.assertFalse(L.judge_dns_probe("bogus", "status: SERVFAIL\nflags: qr rd ra ad;\nANSWER: 0\nWALL_MS=5")[0])   # AD on a SERVFAIL is not a genuine rejection
+        self.assertFalse(L.judge_dns_probe("bogus", "status: REFUSED\nflags: qr rd;\nANSWER: 0\nWALL_MS=5")[0])
+        self.assertFalse(L.judge_dns_probe("valid", "status: NOERROR\nflags: qr rd ra;\nANSWER: 1\nWALL_MS=5")[0])       # no AD
+
+    def test_the_fixture_failure_keeps_the_gap2_phase_from_running(self):
+        rc, out, n, g = self.run_fixture(("bogus_timeout",))
+        self.assertEqual(rc, 1)
+        self.assertEqual(L.prereq_missing("gap2", R.state()["passed"]), ["gap2-fixture"])
+
+    def test_the_fixture_commands_touch_no_firewall_and_no_operator_file_beyond_the_fixture(self):
+        rc, out, n, g = self.run_fixture()
+        for c in g.cmds:
+            for forbidden in ("iptables", "ip6tables", "nft ", "ufw", "unbound-control", "ip route add", "ip route del", "ip route replace default"):
+                self.assertNotIn(forbidden, c, forbidden)
+
 
     def test_every_mandatory_phase_is_simulated_here(self):
         src = Path(__file__).read_text()

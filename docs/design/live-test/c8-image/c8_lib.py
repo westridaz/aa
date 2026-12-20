@@ -289,7 +289,7 @@ def judge_image_ref(inspect_json, pinned: str) -> tuple[bool, str]:
 # wrapper and asserts equality, so a floor that could never be met (a phase that can never pass) or one that hides a check that stopped running cannot be committed.
 MIN_CHECKS = {"verify-images": 4, "gap3-seed": 1, "wait-provisioned": 9, "gap3-backup": 3, "gap3-verify": 6, "gap3-live": 19,
               "chain-install": 16, "chain-config-and-stability": 7, "mark-reboot": 2, "chain-after-reboot": 10, "chain-uninstall": 24,
-              "gap2-fixture": 4, "gap2": 23}
+              "gap2-fixture": 33, "gap2": 23}
 MANDATORY = list(MIN_CHECKS)
 PREREQ = {"gap3-seed": ["verify-images"], "wait-provisioned": ["gap3-seed"], "gap3-backup": ["wait-provisioned"], "gap3-verify": ["gap3-backup"],
           "gap3-live": ["gap3-verify"], "chain-install": ["gap3-live"], "chain-config-and-stability": ["chain-install"], "mark-reboot": ["chain-config-and-stability"],
@@ -297,7 +297,7 @@ PREREQ = {"gap3-seed": ["verify-images"], "wait-provisioned": ["gap3-seed"], "ga
 
 
 # ---- the focused GAP-2 acceptance on a FRESH guest (C8_MODE=gap2-clean): GAP-1 and GAP-3 are NOT repeated (their evidence is run 50682861431)
-MIN_CHECKS_G2 = {"verify-images": 2, "gap2-seed": 2, "gap2-provision": 11, "gap2-fixture": 4, "gap2": 23}
+MIN_CHECKS_G2 = {"verify-images": 2, "gap2-seed": 2, "gap2-provision": 11, "gap2-fixture": 33, "gap2": 23}
 MANDATORY_G2 = list(MIN_CHECKS_G2)
 PREREQ_G2 = {"gap2-seed": ["verify-images"], "gap2-provision": ["gap2-seed"], "gap2-fixture": ["gap2-provision"], "gap2": ["gap2-fixture"]}
 
@@ -351,6 +351,96 @@ def c3_fixture(path: Path | None = None) -> dict:
             out[node.targets[0].id] = ast.literal_eval(node.value)
     return out
 
+
+
+def c3_hermetic_v6_command(path: Path | None = None) -> str:
+    """The guest shell command of the qualified C3 harness's `hermetic_v6()` (`reconcile/recon_live.py`), read from its source without executing it, so the preparation is
+    the previously qualified one and not a retyped copy. It makes the missing IPv6 egress of the disposable host explicit (accept_ra off, the IPv6 default route replaced by an
+    immediate `unreachable`); IPv6 loopback and the IPv4 routes are not touched."""
+    tree = ast.parse((path or (_HERE.parent / "reconcile" / "recon_live.py")).read_text())
+    for fn in tree.body:
+        if isinstance(fn, ast.FunctionDef) and fn.name == "hermetic_v6":
+            for node in ast.walk(fn):
+                if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "hx" and node.args:
+                    cmd = ast.literal_eval(node.args[0])
+                    if isinstance(cmd, str):
+                        return cmd
+    raise ValueError("hermetic_v6() with its hx command was not found in the qualified harness")
+
+
+# ------------------------------------------------------------------------------------------------------------------------------- the fixture's network and DNSSEC preflight
+PROBE_LIMIT_MS = 20000      # the agent's own per-probe wait (run 50695859508 recorded "timeout after ~20000 ms"): an answer later than this is invisible to its verification
+PROBE_NAMES = {"valid": "cloudflare.com", "bogus": "dnssec-failed.org"}
+LOOPBACKS = ("127.0.0.1", "::1")
+ROOT_V4 = "198.41.0.4"      # a.root-servers.net, IPv4: the upstream reachability probe (plain DNS over UDP and TCP)
+
+
+def probe_command(addr: str, name: str, tcp: bool, port: int = 5335, cd: bool = False, limit_s: int = PROBE_LIMIT_MS // 1000) -> str:
+    """One timed query as run INSIDE the guest: the wall time is measured by the guest's own clock and printed as WALL_MS= after dig's output."""
+    flags = " ".join(f for f in ("+tcp" if tcp else "", "+cd" if cd else "") if f)
+    return (f"s=$(date +%s%N); dig +time={limit_s} +tries=1 +dnssec +adflag {flags} -p {port} @{addr} {name} A 2>&1; rc=$?; "
+            f"e=$(date +%s%N); echo \"DIG_RC=$rc\"; echo \"WALL_MS=$(( (e-s)/1000000 ))\"; true")
+
+
+def parse_dig(out: str) -> dict:
+    """Facts of one dig run. `status` is None when the resolver sent no DNS response at all (timeout, refusal to connect, communications error)."""
+    m = re.search(r"status:\s*([A-Z]+)", out or "")
+    fl = re.search(r"flags:\s*([a-z ]*);", out or "")
+    an = re.search(r"ANSWER:\s*(\d+)", out or "")
+    wall = re.search(r"WALL_MS=(\d+)", out or "")
+    return {"status": m.group(1) if m else None, "flags": set(fl.group(1).split()) if fl else set(), "answers": int(an.group(1)) if an else 0,
+            "wall_ms": int(wall.group(1)) if wall else None, "no_response": m is None}
+
+
+def judge_dns_probe(kind: str, out: str, limit_ms: int = PROBE_LIMIT_MS) -> tuple[bool, str]:
+    """kind: valid (NOERROR + AD + an answer), bogus (a genuine SERVFAIL: no answer, no AD) or bogus_cd (checking disabled: NOERROR + an answer, which proves the SERVFAIL
+    above was DNSSEC validation and not a dead path). A timeout, a missing response or a late answer is NEVER a pass, and never counts as DNSSEC rejection."""
+    p = parse_dig(out)
+    if p["no_response"]:
+        return False, f"no DNS response at all (timeout or transport failure), wall {p['wall_ms']} ms: never counted as an answer or as DNSSEC rejection"
+    if p["wall_ms"] is None:
+        return False, "the wall time was not measured"
+    if p["wall_ms"] > limit_ms:
+        return False, f"{p['status']} after {p['wall_ms']} ms, later than the {limit_ms} ms the agent's verification waits"
+    if kind == "valid":
+        good = p["status"] == "NOERROR" and "ad" in p["flags"] and p["answers"] >= 1
+        return good, f"{p['status']} flags {sorted(p['flags'])} answers {p['answers']} in {p['wall_ms']} ms" + ("" if good else " (needs NOERROR, AD and an answer)")
+    if kind == "bogus":
+        good = p["status"] == "SERVFAIL" and "ad" not in p["flags"] and p["answers"] == 0
+        return good, f"{p['status']} flags {sorted(p['flags'])} answers {p['answers']} in {p['wall_ms']} ms" + ("" if good else " (needs a genuine SERVFAIL without answer or AD)")
+    if kind == "bogus_cd":
+        good = p["status"] == "NOERROR" and p["answers"] >= 1
+        return good, f"{p['status']} answers {p['answers']} in {p['wall_ms']} ms with checking disabled" + ("" if good else " (needs NOERROR and an answer: otherwise the SERVFAIL is not proven to be validation)")
+    return False, f"unknown probe kind {kind!r}"
+
+
+def parse_listeners(ss_out: str) -> set[tuple[str, str, int]]:
+    """(proto, address, port) of every listening socket in `ss -H -lntu` output; IPv6 addresses without brackets."""
+    found = set()
+    for line in (ss_out or "").splitlines():
+        f = line.split()
+        if len(f) < 5 or f[0] not in ("tcp", "udp"):
+            continue
+        host, _, port = f[4].rpartition(":")
+        if port.isdigit():
+            found.add((f[0], host.strip("[]"), int(port)))
+    return found
+
+
+def judge_loopback_listeners(ss_out: str, ip6_lo: str, port: int = 5335) -> tuple[bool, str]:
+    """IPv6 loopback must survive the preparation and the fixture must listen with BOTH TCP and UDP on BOTH loopback addresses."""
+    have = parse_listeners(ss_out)
+    want = {(pr, a, port) for pr in ("tcp", "udp") for a in LOOPBACKS}
+    missing = sorted(want - have)
+    lo6 = "::1" in (ip6_lo or "")
+    return (not missing and lo6), (f"::1 on lo: {lo6}; missing listeners: {missing or 'none'}")
+
+
+def judge_v6_unreachable(route_get_out: str) -> tuple[bool, str]:
+    """After the preparation an IPv6 destination fails IMMEDIATELY (kernel `unreachable`), not by timeout, which is how a v4-only host behaves."""
+    t = (route_get_out or "").lower()
+    good = "unreachable" in t
+    return good, ("IPv6 egress fails at once (unreachable)" if good else f"IPv6 egress is not explicitly unreachable: {route_get_out[:160]!r}")
 
 # ------------------------------------------------------------------------------------------------------------------------------- uninstall and reboot judges (C7 helpers reused)
 REMOVED_OK_STATES = ("rc", "un", "pn", "")      # config files remain / purged-or-never configured / not installed at all: legitimate dpkg states after `remove`

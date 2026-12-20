@@ -116,7 +116,7 @@ if [ "$MODE" = gap2-clean ]; then
       if [ "$enrol_rc" = 0 ]; then phase gap2-provision 3000; else echo "FAIL: the enrolment command failed on the guest (exit $enrol_rc): nothing further is run"; rc=1; fi
     fi
   fi
-  if require gap2-provision; then phase gap2-fixture 1200; fi
+  if require gap2-provision; then phase gap2-fixture 1800; fi
   if require gap2-fixture; then phase gap2 3600; fi
 else
 # ----------------------------------------------------------------------------------------------------------------- GAP-3 part 1: the EARLIER release, synthetic data, real provisioning
@@ -153,7 +153,7 @@ if require gap3-verify gap3-live; then
   if require chain-after-reboot; then phase chain-uninstall 1800; fi
 fi
 # ----------------------------------------------------------------------------------------------------------------- GAP-2: separately prepared operator-owned Unbound
-if require chain-uninstall; then phase gap2-fixture 1200; fi
+if require chain-uninstall; then phase gap2-fixture 1800; fi
 if require gap2-fixture; then phase gap2 3600; fi
 fi
 
