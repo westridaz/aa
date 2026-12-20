@@ -169,9 +169,24 @@ class World:
                 refusals.append("withdraw first")
         if kind == "release" and not self.withdrawn:
             refusals.append("still managed")
-        return {"allowed": not refusals and not mref, "refusals": refusals, "manager_refusals": mref, "packages": pk, "hash": "h", "remove": list(UPDATED) if kind == "uninstall" else None,
-                "retained_packages": ([] if self.f.get("no_retained_listed") else [{"name": n, "version": v, "why": "dependency"} for n, v in sorted(DEPS.items())]) if kind == "uninstall" else None,
+        return {"allowed": not refusals and not mref, "refusals": refusals, "manager_refusals": mref, "packages": pk, "hash": "h", "remove": ((list(UPDATED) + (["dns-root-data"] if self.f.get("plan_removes_extra") else [])) if kind == "uninstall" else None),
+                "retained_packages": self.retained(kind),
+                "_unused": ([] if self.f.get("no_retained_listed") else [{"name": n, "version": v, "why": "dependency"} for n, v in sorted(DEPS.items())]) if kind == "uninstall" else None,
                 "package_rollback": "x"}
+
+    def retained(self, kind):
+        if kind != "uninstall":
+            return None
+        if self.f.get("no_retained_listed"):
+            return []
+        items = [{"name": n, "version": v, "why": "dependency"} for n, v in sorted(DEPS.items())]
+        if self.f.get("plan_misses_a_dependency"):
+            items = items[:1]
+        if self.f.get("plan_wrong_retained_version"):
+            items[0] = dict(items[0], version="0.0")
+        if self.f.get("plan_overlap"):
+            items.append({"name": "unbound", "version": "1.0", "why": "x"})
+        return items
 
     def rollback_avail(self):
         return not (self.repo[0] == "2" and not self.repo[1])
@@ -383,9 +398,18 @@ class Steps(unittest.TestCase):
         self.assertIn("libhiredis1.1.0", w.fam)
         self.assertNotIn("unbound", w.fam)
 
+    def test_an_unexpected_plan_is_never_applied(self):
+        for flaw, needle in (("plan_removes_extra", "removal list must be exactly"), ("plan_misses_a_dependency", "must list every recorded dependency"),
+                             ("plan_wrong_retained_version", "listed with the version installed now"), ("plan_overlap", "both removed and retained")):
+            w, r, out, code = self._focused(**{flaw: True})
+            self.assertTrue(any(needle in f for f in r.failures), (flaw, r.failures))
+            self.assertFalse(w.ended, flaw)
+            self.assertIn("unbound", w.fam, flaw)
+            self.assertEqual(code, 1, flaw)
+
     def test_the_focused_uninstall_run_fails_for_each_wrong_outcome(self):
         cases = {"removes_dependency": "exactly the recorded Unbound packages were removed",
-                 "no_retained_listed": "lists every recorded dependency",
+                 "no_retained_listed": "must list every recorded dependency",
                  "no_kept_evidence": "evidence lists the dependencies that stayed",
                  "record_without_deps": "would not exercise the corrected case",
                  "no_backup": "configuration backup",
