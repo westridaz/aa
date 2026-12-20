@@ -147,6 +147,17 @@ class ShellSetup(unittest.TestCase):
         self.assertRegex(SH, r'require gap3-verify && start_mgr "\$NEW"')                  # a failed migration verification never starts the candidate
         self.assertIn("managed_state", RUN)
 
+    def test_adoption_calls_get_a_long_timeout_and_unbound_evidence_is_collected(self):
+        seen = {}
+
+        class A:
+            def post(s, p, body=None, **k):
+                seen.update(k); return 200, {}
+        with mock.patch.object(R, "state", lambda: {"server_id": 1}), mock.patch.object(R.time, "sleep", lambda s: None):
+            R.apost(A(), "apply", {})
+        self.assertGreaterEqual(seen.get("timeout", 0), 300)
+        self.assertIn("journalctl -u unbound", SH)
+
     def test_phase_simulation_is_part_of_the_self_tests(self):
         self.assertIn("test_c8_phases_sim", SH)
 

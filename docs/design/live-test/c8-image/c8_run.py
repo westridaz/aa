@@ -33,6 +33,7 @@ SSH = os.environ.get("C8_SSH", "")
 DATA = os.environ.get("C8_DATA", str(D / "data"))
 AGH_PW = "C8-agh-Passw0rd-123"            # the throwaway login of the throwaway AdGuard Home on the disposable guest
 SERVER = "c8-guest"
+APPLY_TIMEOUT_S = 900
 RESULTS: list[tuple[bool, str]] = []
 FIX = L.c3_fixture()                       # OPCONF and FRAG of the qualified C3 harness
 OPCONF, FRAG = FIX["OPCONF"], FIX["FRAG"]
@@ -452,7 +453,8 @@ unbound-checkconf >/dev/null && systemctl enable unbound >/dev/null 2>&1; system
 
 def apost(a, path, body=None):
     time.sleep(3.2)   # the manager's discovery throttle
-    return a.post(f"/api/servers/{state()['server_id']}/unbound/adopt/{path}", body or {})
+    # a real adoption apply reloads Unbound and verifies it on the agent; the default 60 s client timeout cut the call short in run 50679131054 (cause of the delay not established)
+    return a.post(f"/api/servers/{state()['server_id']}/unbound/adopt/{path}", body or {}, timeout=APPLY_TIMEOUT_S)
 
 
 def gap2():

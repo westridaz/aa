@@ -143,6 +143,8 @@ if require gap2-fixture; then phase gap2 1800; fi
 echo "=================== evidence (the enrolment token is redacted)"
 docker logs c8mgr 2>&1 | red | tail -n 80 | cut -c1-300
 ssh_ "sudo journalctl -u adguard-admin-agent --no-pager | tail -n 80" | red | cut -c1-300
+echo "=================== evidence: unbound on the guest (journal and process state)"
+ssh_ "sudo journalctl -u unbound --no-pager | tail -n 40; systemctl is-active unbound; ls -la /etc/unbound/unbound.conf.d/; ss -H -lntup | grep -i unbound" 2>&1 | cut -c1-300
 ssh_ "sudo cat /var/log/apt/history.log" | cut -c1-300 | tail -n 60
 stop_mgr; ssh_ "sudo shutdown -h now" || true
 echo "=================== phase results"; for p in "${!PH[@]}"; do echo "PHASE $p rc=${PH[$p]}"; done | sort
