@@ -14,9 +14,9 @@ Not used: TEST-DNS, TEST-LB, TEST-UNBOUND, CLEAN-DNS, CLEAN-LB, NPMplus, DEV, an
 
 | Real (the product) | Fixture of this VM (disclosed; not product behaviour) |
 |---|---|
-| the manager code (routes, database, `AgentClient` over mutual TLS) | a **local apt repository** (`file:/var/lib/c7-repo`, `[trusted=yes]`) made from the distribution's own Unbound packages **repackaged under other version numbers** (`+c7.N`) so apt has a real update and a real downgrade to run |
+| the manager code (routes, database, `AgentClient` over mutual TLS) | a **local apt repository** (`file:/var/lib/c7-repo`, `[trusted=yes]`) made from the distribution's own Unbound packages **repackaged under other version numbers** (`+c7.N`) so apt has a real update and a real downgrade to run. The variants are built **once from the immutable original package files** (downloaded once, read-only, SHA-256 in `MANIFEST.json`; `c7_repo.py originals|build|repo`), never from installed packages; one variant carries a real, installable extra package (`c7-extra-package`) |
 | the stamped agent, its Unbound installation, its lifecycle package | injected `postinst` scripts (one that fails, one that waits) in repackaged packages: the real dpkg fails or is interrupted for real |
-| every `apt-get` / `dpkg` transaction of the update, rollback and uninstall | `apt-mark hold` (an operator hold), one extra Unbound listener file, one `dpkg --configure -a` / `apt-get install -f` repair after a deliberately broken package |
+| every `apt-get` / `dpkg` transaction of the update, rollback and uninstall | `apt-mark hold` (an operator hold), one extra Unbound listener file, and the repair after a deliberately broken package: the **original package files are installed again with `dpkg -i`** and the state is then measured (family at its baseline versions, every package cleanly installed, `dpkg --audit` empty); a failed repair fails every later step |
 | a real AdGuard Home (pinned release) read by the manager | AdGuard Home's own upstream list set by the harness to the cases being refused |
 
 The `[trusted=yes]` line exists because a throwaway repository with its own signing key would prove nothing more; the product's safety options (`AllowUnauthenticated=false`, `AllowInsecureRepositories=false`) apply to the distribution archives, and the run record states this.
@@ -28,15 +28,19 @@ The `[trusted=yes]` line exists because a throwaway repository with its own sign
 | 0 | start | lifecycle offered; Unbound active; dpkg orders `+c7.N` after the real version |
 | 1 | check for updates | without the explicit request the package index files are byte-for-byte unchanged; with it they are refreshed and the candidate is seen |
 | 2 | update | preview allowed, only Unbound-family packages, rollback stated available; outcome `done`; **the full inventory differs in exactly the approved version changes** |
-| 3 | failed update (real dpkg failure) | outcome `rolled_back`, the downgrade was re-validated right before running, **the inventory afterwards equals the one before**, Unbound verified |
-| 4 | no rollback available (installed version offered by no archive) | preview says so; the outcome is **not** `rolled_back` and no identical inventory is claimed |
-| 5 | unexpected installation | an update that would pull another package is refused at the preview; the host is unchanged |
+| 3 | failed update (real dpkg failure), previous version retained in the local repository | outcome `rolled_back`, the downgrade was re-validated right before running, **the inventory afterwards equals the one before**, Unbound verified |
+| 4 | no rollback available | the installed local-only version is installed with `dpkg -i`, the repository does not hold it and `apt-get download` of it **fails** (a precondition: otherwise the step fails); preview says so; the outcome is `failed` or `config_restored_package_kept` (a missing outcome fails), never `rolled_back`; a half-configured package is reported present with its dpkg state, never as removed; the fixture is then repaired and measured |
+| 5 | unexpected installation | precondition: real `apt-get -s install` of the new versions shows `Inst c7-extra-package` (installable); the update is refused at the preview and the refusal names it; the host is unchanged |
 | 6 | operator hold | a held package is refused, with the reason |
 | 7 | AdGuard Home evidence | withdrawal is requested **and** confirmed by the agent; uninstall is refused for a manual plain upstream, a manual DoT upstream, a domain-scoped upstream, and when AdGuard Home cannot be read |
 | 8 | remove configuration | refused for an external listener in what would remain, and for the port AdGuard Home holds |
 | 9 | interrupted update | the agent is killed inside the real transaction: the operation is settled from the host, never `done` or `rolled_back`, and the transaction is not started again |
 | 10 | uninstall | typed confirmation; **the inventory shows exactly the recorded packages removed**; ownership ends only after the agent says `done`; AdGuard Home keeps the operator's list |
 | 11 | never touched | operating-system update policy files and holds unchanged; every logged `apt-get` command (read from `/var/log/apt/history.log`, written by apt) is an exact update, an exact downgrade or the recorded removal; no purge, no autoremove, no upgrade |
+
+**Health** after every step means: the unit is active **and** Unbound answers a real DNS query (NOERROR with an answer) **and** the family packages are cleanly installed at the expected versions. A missing operation outcome, a failed prerequisite or a failed fixture repair is a FAIL, never a skipped check.
+
+**Validated before dispatch (`c7-preflight.sh`)**: the helpers' self-tests (34, with the whole step list run against a simulated host that is also made wrong in eight ways to prove the harness fails), variants built from originals, real apt against private configurations for the retained-previous-version and no-previous-package repositories, and the real lifecycle code against real apt/dpkg (`go test -tags c7real`).
 
 Remove-configuration success and its failed-rollback paths, release, and the manager's lost-answer handling are **not** run live: the first would need AdGuard Home off port 53, and all
 are covered by tests with scripted hosts. This is stated in the run record.

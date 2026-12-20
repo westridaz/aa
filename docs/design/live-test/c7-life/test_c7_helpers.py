@@ -5,10 +5,31 @@ import unittest
 
 import c7_helpers as h
 
+REAL = "c7cap-fail\t1.0\tiF \nc7cap-held\t1.0\thi \nc7cap-ok\t1.0\tii \nc7cap-unp\t1.0\tiU \n"
 INV_A = "unbound\t1.19.2-1ubuntu3.3\tii \nunbound-anchor\t1.19.2-1ubuntu3.3\tii \nlibc6\t2.39-0ubuntu8.3\tii \nleftover\t1.0\trc \n"
 
 
 class Inventory(unittest.TestCase):
+    def test_real_dpkg_states(self):
+        """Output captured from the real dpkg (agent/internal/unboundlife/testdata/dpkg_states_captured.txt has the same lines)."""
+        inv = h.parse_inventory(REAL)
+        self.assertEqual(inv, {"c7cap-fail": "1.0 [iF]", "c7cap-held": "1.0", "c7cap-ok": "1.0", "c7cap-unp": "1.0 [iU]"})
+        self.assertEqual(set(h.unclean(inv)), {"c7cap-fail", "c7cap-unp"})
+        with self.assertRaises(ValueError):
+            h.parse_inventory("unbound\t1.0\tzzzz\n")
+
+    def test_multiarch_names_and_family(self):
+        inv = h.native({"libunbound8:amd64": "1", "libfoo:i386": "2", "unbound": "3"}, "amd64")
+        self.assertEqual(inv, {"libunbound8": "1", "libfoo:i386": "2", "unbound": "3"})
+        self.assertTrue(h.is_family("libunbound8:amd64") and h.is_family("unbound-anchor") and not h.is_family("libc6"))
+
+    def test_simulation_and_dns_helpers(self):
+        self.assertEqual(h.simulation_installs("Inst unbound [1] (2 localhost [amd64])\nConf unbound (2)\nInst c7-extra-package (1.0 localhost [all])\n"),
+                         ["unbound", "c7-extra-package"])
+        self.assertTrue(h.dns_answer_ok(0, 1))
+        for rc, n in ((None, 0), (0, 0), (2, 0), (3, 0)):
+            self.assertFalse(h.dns_answer_ok(rc, n))
+
     def test_only_installed_packages_count(self):
         inv = h.parse_inventory(INV_A)
         self.assertEqual(set(inv), {"unbound", "unbound-anchor", "libc6"})
@@ -40,6 +61,27 @@ class Inventory(unittest.TestCase):
 
 
 class Rollback(unittest.TestCase):
+    def test_a_missing_or_unknown_outcome_is_never_a_pass(self):
+        a = h.parse_inventory(INV_A)
+        for o in ("", None, "done", "stale", "refused", "unknown"):
+            self.assertFalse(h.judge_not_rolled_back(o or "", False, a, dict(a))[0], o)
+        self.assertFalse(h.judge_rolled_back(a, dict(a), "")[0])
+
+    def test_a_partially_installed_package_is_not_an_absent_one(self):
+        a = h.parse_inventory("unbound\t1.0\tii \n")
+        b = h.parse_inventory("unbound\t2.0\tiF \n")
+        self.assertEqual(h.diff_inventory(a, b), [{"name": "unbound", "from": "1.0", "to": "2.0 [iF]"}])
+        self.assertTrue(h.judge_not_absent(h.diff_inventory(a, b), "unbound")[0])
+        self.assertFalse(h.judge_not_absent([{"name": "unbound", "from": "1.0", "to": ""}], "unbound")[0])
+        self.assertFalse(h.judge_not_absent([], "unbound")[0])
+
+    def test_the_family_is_clean_only_at_baseline_and_without_a_state(self):
+        base = {"unbound": "1.0", "libunbound8": "1.0"}
+        self.assertTrue(h.clean_family(dict(base), base)[0])
+        self.assertFalse(h.clean_family({"unbound": "1.0 [iF]", "libunbound8": "1.0"}, base)[0])
+        self.assertFalse(h.clean_family({"unbound": "1.0"}, base)[0])
+        self.assertFalse(h.clean_family({"unbound": "1.0+c7.1", "libunbound8": "1.0"}, base)[0])
+
     def test_rolled_back_needs_an_identical_inventory(self):
         a = h.parse_inventory(INV_A)
         self.assertTrue(h.judge_rolled_back(a, dict(a), "rolled_back")[0])
@@ -50,7 +92,7 @@ class Rollback(unittest.TestCase):
         a = h.parse_inventory(INV_A)
         self.assertFalse(h.judge_not_rolled_back("rolled_back", True, a, dict(a, unbound="N"))[0])
         self.assertFalse(h.judge_not_rolled_back("failed", True, a, dict(a, unbound="N"))[0])
-        self.assertTrue(h.judge_not_rolled_back("config_only", False, a, dict(a, unbound="N"))[0])
+        self.assertTrue(h.judge_not_rolled_back("config_restored_package_kept", False, a, dict(a, unbound="N"))[0])
         self.assertTrue(h.judge_not_rolled_back("failed", False, a, dict(a, unbound="N"))[0])
 
 

@@ -16,7 +16,7 @@ echo "== agent: $(/usr/local/bin/adguard-admin-agent version 2>&1 | head -2 | tr
 echo "== AdGuard Home: $("$agh" --version 2>&1 | head -1) sha256 $(sha256sum "$agh" | cut -c1-64)"
 echo "== before: listeners on 53 5335 8535"; sudo ss -H -lntup | grep -E ':(53|5335|8535|3000) ' || echo "(none)"
 echo "== harness self-tests (stdlib only; they must pass before anything touches this VM)"
-( cd "$live" && python3 -m unittest -v test_c7_helpers 2>&1 | tail -n 5 ) || { echo "harness self-tests FAILED: nothing was run"; exit 1; }
+( cd "$live" && python3 -m unittest -v test_c7_helpers test_c7_steps_sim 2>&1 | tail -n 5 ) || { echo "harness self-tests FAILED: nothing was run"; exit 1; }
 sudo apt-get install -y -q --no-install-recommends dpkg-dev bind9-dnsutils openssl > /dev/null 2>&1 || true
 python3 "$c5live/agh-start.py" "$agh" "$T/c5/agh" "c5-agh-Passw0rd-123" || exit 1
 cd "$repo/backend"; rc=0

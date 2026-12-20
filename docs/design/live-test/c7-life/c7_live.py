@@ -12,8 +12,6 @@ Phases:  prepare   check the starting point and take the baselines
 
 Every EVIDENCE value is copied from the output that produced it; a retry is reported as a retry.
 """
-import asyncio
-import hashlib
 import json
 import os
 import subprocess
@@ -28,14 +26,15 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 D = Path(os.environ["RECON_DIR"])
 C7 = Path(os.environ.get("C7_DIR", str(D.parent / "c7")))
-REPO = Path("/var/lib/c7-repo")
-LOCAL = Path("/var/lib/c7-local")
+REPO = Path("/var/lib/c7-repo")            # the repository the VM offers (reassembled per step from the files below)
+ORIG = Path("/var/lib/c7-originals")      # the original package files: downloaded once, read-only, SHA-256 in MANIFEST.json
+BUILT = Path("/var/lib/c7-built")          # the repackaged variants: each built once from ORIG, never rebuilt
 PHASE = sys.argv[1] if len(sys.argv) > 1 else "steps"
 THROWAWAY = "recon-Passw0rd-123"
 AGH_PW = "c5-agh-Passw0rd-123"
 OPERATOR = ["9.9.9.9", "[/corp.lan/]10.0.0.53"]
 OPERATING_SYSTEM_POLICY = ["/etc/apt/apt.conf.d/20auto-upgrades", "/etc/apt/apt.conf.d/50unattended-upgrades", "/etc/apt/preferences", "/etc/resolv.conf"]
-FIXTURES = ["install -y -f -q"]   # the only apt-get line this harness runs after the baseline (the repair of a half-configured package); any other is judged
+FIXTURES = []   # this harness runs no apt-get transaction after the baseline (its fixtures use dpkg -i); every logged apt-get command is judged
 
 PHASE_ONLY = PHASE == "selftest"
 if not PHASE_ONLY:
@@ -44,7 +43,7 @@ if not PHASE_ONLY:
                        "ADMIN_PASSWORD": THROWAWAY, "PUBLIC_BASE_URL": "http://testserver", "FRONTEND_URL": "http://testserver",
                        "CORS_ORIGINS": "http://testserver", "SYNC_INTERVAL_SECONDS": "86400", "PKI_DIR": str(D / "pki"), "AGENT_BIN_DIR": str(D / "agent-bin")})
     from fastapi.testclient import TestClient
-    from sqlmodel import Session
+    from sqlmodel import Session, select
 
     from app.database import engine
     from app.main import app
@@ -56,6 +55,24 @@ import c7_helpers as h  # noqa: E402
 
 R = h.Report()
 ok, E = R.ok, R.evidence
+
+
+class Skip(Exception):
+    """A step that cannot continue: the failure has already been recorded, and nothing after it is claimed."""
+
+
+FIX = {"ok": True}          # the host is in the known clean state (the family at its baseline versions, every package cleanly installed)
+
+
+def prereq(cond, msg):
+    """A failed prerequisite is a FAIL of the step, never a skipped check that leaves a later 'pass' standing."""
+    if not cond:
+        ok(False, f"prerequisite failed: {msg}; the rest of this step was not executed")
+        raise Skip(msg)
+
+
+def need_fixture():
+    prereq(FIX["ok"], "the host is not in its known clean state (an earlier repair failed)")
 
 
 def sh(cmd, timeout=900):
@@ -106,8 +123,38 @@ def agh_set(upstreams):
     return agh("POST", "/control/dns_config", cfg)[0] == 200
 
 
+def dns(name, port=5335, host="127.0.0.1"):
+    """One real DNS query. (rcode, number of answers), or (None, 0) when nothing answered."""
+    import socket
+    import struct
+    m = struct.pack(">HHHHHH", int(time.time()) & 0xffff, 0x0100, 1, 0, 0, 0) + b"".join(bytes([len(p)]) + p.encode() for p in name.split(".")) + b"\x00" + struct.pack(">HH", 1, 1)
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.settimeout(8)
+    try:
+        s.sendto(m, (host, port))
+        r = s.recv(1500)
+        return r[3] & 15, struct.unpack(">H", r[6:8])[0]
+    except OSError:
+        return None, 0
+    finally:
+        s.close()
+
+
+def arch():
+    return hx("dpkg --print-architecture")
+
+
 def inventory():
-    return h.parse_inventory(hx("dpkg-query -W -f '${binary:Package}\\t${Version}\\t${db:Status-Abbrev}\\n'"))
+    """The whole package inventory with dpkg states (a half-configured package is present, as `version [iF]`), multi-arch names as apt prints them."""
+    return h.native(h.parse_inventory(hx("dpkg-query -W -f '${binary:Package}\\t${Version}\\t${db:Status-Abbrev}\\n'")), arch())
+
+
+def family_now():
+    return h.family_of(inventory())
+
+
+def baseline():
+    return json.loads((C7 / "baseline.json").read_text())
 
 
 def policy_hashes():
@@ -119,12 +166,27 @@ def policy_hashes():
     return out
 
 
-def family_versions():
-    return {n: v for n, v in inventory().items() if h.is_family(n)}
+def unbound_active():
+    rc, o, _ = sh("systemctl is-active unbound")
+    return rc == 0 and o == "active"
 
 
-def repo(variant):
-    hx(f"python3 {HERE}/c7_repo.py build {REPO} {variant}")
+def healthy(label, expect_family=None):
+    """Not just an active unit: Unbound ANSWERS a real query, and the packages are in the state the step expects (clean, at the expected versions)."""
+    active = unbound_active()
+    rc, n = dns("a.root-servers.net", 5335)
+    answered = h.dns_answer_ok(rc, n)
+    fam = family_now()
+    unclean = h.unclean(fam)
+    exp = expect_family
+    pk_ok, pk_why = (h.clean_family(fam, exp) if exp else (not unclean, "no family package is in a dpkg state other than cleanly installed" if not unclean else f"unclean: {unclean}"))
+    E(f"{label}_health", {"unit_active": active, "dns_rcode": rc, "dns_answers": n, "family": fam})
+    return ok(active and answered and pk_ok, f"{label}: the unit is active AND Unbound answers a real query (rcode {rc}, {n} answers) AND the packages are as expected ({pk_why})")
+
+
+def set_repo(tags, originals=True):
+    """Assemble the local repository from the immutable files: only the choice of files changes."""
+    hx(f"python3 {HERE}/c7_repo.py repo {REPO} {ORIG} {BUILT} {tags}" + (" --originals" if originals else ""))
     hx(f"echo 'deb [trusted=yes] file:{REPO} ./' > /etc/apt/sources.list.d/c7-local.list")
 
 
@@ -147,26 +209,40 @@ def refresh_index():
 
 
 def run_op(kind, confirm=None, timeout=900):
-    """Approve the stored preview and wait for the agent's outcome, read through the manager (never assumed). Returns (status, record or error)."""
+    """Approve the stored preview and wait for the agent's outcome, read through the manager (never assumed). Returns (status, record or None)."""
     pv = view()["preview"]["response"]
     body = {"preview_hash": pv["hash"]}
     if confirm is not None:
         body["confirm"] = confirm
     c, j = call("POST", "/lifecycle/apply", body)
     if c != 202:
-        return c, j
+        return c, None
     op_id = j["open_operation"]["id"] if j.get("open_operation") else j["operations"][0]["id"]
-    rec = h.wait_outcome(lambda: call("GET", f"/lifecycle/operations/{op_id}")[1], timeout, every=5, log=print)
-    return c, rec
+    return c, h.wait_outcome(lambda: call("GET", f"/lifecycle/operations/{op_id}")[1], timeout, every=5, log=print)
+
+
+def outcome_of(rec):
+    """The agent's outcome, or '' when there is none. Every step that needs one checks it first: a missing outcome is a failure, not a value to compare."""
+    return (rec or {}).get("outcome") or ""
 
 
 def wait_phase(op_id, phase, timeout=120):
     return h.poll(lambda: (call("GET", f"/lifecycle/operations/{op_id}")[1] or {}).get("phase") == phase, timeout, 1.0, log=None)
 
 
-def unbound_ok():
-    rc, o, _ = sh("systemctl is-active unbound")
-    return rc == 0 and o == "active"
+def repair_fixture():
+    """Back to the known clean state, reliably: the ORIGINAL package files are installed over whatever is there (a half-configured package included), then the
+    state is measured, not assumed. A failed repair stops every later step from claiming anything."""
+    sh("pkill -9 -f '[a]pt-get' ; sleep 2")
+    rc, out, err = sh(f"dpkg -i --force-confold {ORIG}/*.deb")
+    sh("systemctl restart unbound; sleep 2")
+    fam = family_now()
+    good, why = h.clean_family(fam, baseline()["family"])
+    audit = hx("dpkg --audit")
+    FIX["ok"] = bool(good and audit == "" and unbound_active())
+    E("repair", {"dpkg_rc": rc, "dpkg_tail": (out + err)[-300:], "family": fam, "dpkg_audit": audit})
+    ok(FIX["ok"], "the fixture was repaired to its known clean state: " + why + ("" if audit == "" else f"; dpkg --audit still reports: {audit[:200]}"))
+    return FIX["ok"]
 
 
 # =========================================================================================================== prepare
@@ -176,214 +252,254 @@ def prepare():
         sv.url, sv.username, sv.password_enc, sv.dns_port = "http://127.0.0.1:3000", "admin", encrypt_secret(AGH_PW), 53
         s.add(sv)
         s.commit()
-        cfg = s.exec(__import__("sqlmodel").select(UnboundConfig)).first()
+        cfg = s.exec(select(UnboundConfig)).first()
         ok(cfg is not None and cfg.managed, "the manager manages this Unbound (installed by the agent)")
     hx("apt-get install -y -q --no-install-recommends dpkg-dev bind9-dnsutils > /dev/null 2>&1 || true")
     ok(agh_set(OPERATOR), "the real AdGuard Home has the operator's upstream list")
     E("os_release", hx(". /etc/os-release; echo $PRETTY_NAME"))
     E("agent_version", hx("/usr/local/bin/adguard-admin-agent version 2>&1 | head -2"))
-    E("unbound_family_installed", family_versions())
+    fam = family_now()
+    names = sorted(n for n in fam if n in ("unbound", "unbound-anchor", "libunbound8"))
+    ok(names == ["libunbound8", "unbound", "unbound-anchor"] and not h.unclean(fam), f"the Unbound family is installed cleanly before anything is changed: {fam}")
+    if not R.failures:
+        # the originals are downloaded ONCE, now, while exactly the installed versions are what is installed; every variant is built from these files
+        hx(f"python3 {HERE}/c7_repo.py originals {ORIG} {' '.join(names)}")
+        for tag in ("0", "1", "2", "3", "5"):
+            hx(f"python3 {HERE}/c7_repo.py build {ORIG} {BUILT} {tag}")
+        E("originals_manifest", json.loads((ORIG / "MANIFEST.json").read_text()))
+        ok(unbound_active() and h.dns_answer_ok(*dns("a.root-servers.net", 5335)), "before the run Unbound is active and answers a real query")
     (C7).mkdir(parents=True, exist_ok=True)
     # What the package manager logged BEFORE this point (the product's own installation of Unbound, this harness's setup) is not judged by the last step.
     offset = int(hx("wc -c < /var/log/apt/history.log"))
-    (C7 / "baseline.json").write_text(json.dumps({"policy": policy_hashes(), "inventory": inventory(), "history_offset": offset}, indent=1))
+    (C7 / "baseline.json").write_text(json.dumps({"policy": policy_hashes(), "family": fam, "inventory": inventory(), "history_offset": offset}, indent=1))
     E("baseline_policy_files", policy_hashes())
+    if R.failures:
+        raise SystemExit("prepare failed: " + "; ".join(R.failures))
 
 
 # =========================================================================================================== steps
 def step0():
     v = view()
     ok(v["available"] is True, "the lifecycle is offered for this managed Unbound (capability listed)")
-    inv = inventory()
-    E("start_inventory_family", {n: x for n, x in inv.items() if h.is_family(n)})
-    ok(unbound_ok(), "Unbound is active")
+    healthy("start", baseline()["family"])
     rc, o, _ = sh("dpkg --compare-versions 1.0 lt 1.0+c7.1 && echo lower")
     ok(o == "lower", "dpkg orders the harness's version tag after the real version (+c7.N sorts higher)")
 
 
 def step1_check_updates():
-    repo("good")
-    hx("ls -l --time-style=+%s /var/lib/apt/lists | sha256sum | cut -c1-16 > /tmp/c7-lists-before")
+    need_fixture()
+    set_repo("1")
+    before = hx("find /var/lib/apt/lists -type f -printf '%p %s %T@\\n' | sort | sha256sum | cut -c1-16")
     c, j = call("POST", "/lifecycle/check-updates", {"refresh_index": False})
     ok(c == 200 and "not refreshed" in (j.get("check") or {}).get("note", ""), "without an explicit request the package index is not refreshed")
-    after = hx("ls -l --time-style=+%s /var/lib/apt/lists | sha256sum | cut -c1-16")
-    ok(after == hx("cat /tmp/c7-lists-before"), "the package index files did not change on a check without refresh")
+    ok(before == hx("find /var/lib/apt/lists -type f -printf '%p %s %T@\\n' | sort | sha256sum | cut -c1-16"), "the package index files did not change on a check without refresh")
     j = refresh_index()
     ok("refreshed" in (j.get("check") or {}).get("note", ""), "with the explicit request the index is refreshed")
-    facts = j["facts"]
-    E("facts_after_refresh", {p["name"]: {"installed": p["installed"], "candidate": p["candidate"]} for p in facts["packages"]})
-    cand = {p["name"]: p["candidate"] for p in facts["packages"] if p.get("candidate")}
-    ok(any("+c7.1" in c_ for c_ in cand.values()), "the check sees the update candidate offered by the local repository")
+    cand = {p["name"]: p["candidate"] for p in j["facts"]["packages"] if p.get("candidate")}
+    E("candidates_after_refresh", cand)
+    want = h.tagged(baseline()["family"]["unbound"], "1")
+    ok(cand.get("unbound") == want, f"the check sees exactly the update candidate offered by the local repository ({want})")
 
 
 def step2_update_and_inventory():
+    need_fixture()
     before = inventory()
-    fam = family_versions()
     pv = preview("update")
-    ok(pv["allowed"], "the update preview is allowed")
+    prereq(pv["allowed"], "the update preview must be allowed: " + "; ".join(pv.get("refusals") or []))
     plan = {p["name"]: (p["from"], p["to"]) for p in pv["packages"]}
     E("preview_plan", plan)
     ok(all(p["rollback"]["available"] for p in pv["packages"]), "every package states that its previous version is still offered")
-    ok(set(plan) <= {n for n in fam if h.is_family(n)}, "the plan names only packages of the Unbound family")
+    ok(set(plan) == set(baseline()["family"]), "the plan names exactly the Unbound family packages and nothing else")
     c, rec = run_op("update")
     E("update_operation", {k: (rec or {}).get(k) for k in ("outcome", "detail", "phase")})
-    ok(c == 202 and rec and rec["outcome"] == "done", "the update ended with the agent's outcome done")
-    after = inventory()
-    good, why = h.judge_update(before, after, plan)
+    prereq(outcome_of(rec) != "", "the update must end with an outcome the agent reported")
+    ok(c == 202 and outcome_of(rec) == "done", "the update ended with the agent's outcome done")
+    good, why = h.judge_update(before, inventory(), plan)
     h.claim(R, good, "update_inventory", why)
     ok(good, "the package inventory shows exactly the approved version changes and nothing else: " + why)
-    ok(unbound_ok(), "Unbound is active after the update")
-    return before
+    healthy("after_update", {n: v[1] for n, v in plan.items()})
 
 
 def step3_failed_update_rolls_back():
-    repo("fail")
+    need_fixture()
+    set_repo("1,2")
     refresh_index()
     before = inventory()
+    plan_before = family_now()
     pv = preview("update")
-    ok(pv["allowed"] and all(p["rollback"]["available"] for p in pv["packages"]), "the update to the failing package is allowed and its rollback is available")
+    prereq(pv["allowed"], "the update to the failing package must be allowed: " + "; ".join(pv.get("refusals") or []))
+    ok(all(p["rollback"]["available"] for p in pv["packages"]), "the rollback is available: the installed version is retained in the local repository")
     c, rec = run_op("update")
     E("failed_update_operation", {k: (rec or {}).get(k) for k in ("outcome", "detail")})
     E("failed_update_rollback", (rec or {}).get("rollback"))
-    after = inventory()
-    good, why = h.judge_rolled_back(before, after, (rec or {}).get("outcome", ""))
+    prereq(outcome_of(rec) != "", "the failing update must end with an outcome the agent reported")
+    good, why = h.judge_rolled_back(before, inventory(), outcome_of(rec))
     h.claim(R, good, "real_rollback", why)
     ok(good, "real dpkg failed in the postinst script and the agent's rollback restored the earlier packages: " + why)
-    ok(unbound_ok(), "Unbound is active and verified after the real rollback")
-    ok((rec or {}).get("rollback", {}).get("revalidation", "").startswith("the downgrade plan was checked again"), "the downgrade plan was checked again right before it ran")
+    ok(((rec or {}).get("rollback") or {}).get("revalidation", "").startswith("the downgrade plan was checked again"), "the downgrade plan was checked again right before it ran")
+    healthy("after_rollback", plan_before)
 
 
 def step4_no_rollback_available():
-    hx("systemctl stop unbound || true")
-    hx(f"python3 {HERE}/c7_repo.py local {LOCAL} && dpkg -i {LOCAL}/*.deb")      # installs the +c7.0 packages: offered by NO archive
-    hx("systemctl start unbound || true")
-    repo("fail")
+    need_fixture()
+    hx(f"systemctl stop unbound || true; dpkg -i {BUILT}/0/*.deb")       # installs the +c7.0 packages: offered by NO archive and NOT in the repository
+    set_repo("2", originals=False)
     refresh_index()
+    base_v = baseline()["family"]["unbound"]
+    local_v = h.tagged(base_v, "0")
+    prereq(h.family_of(inventory()).get("unbound") == local_v, f"the local-only {local_v} must be what is installed")
+    rc, _, err = sh(f"cd $(mktemp -d) && apt-get download unbound={local_v}")
+    prereq(rc != 0, f"apt must not be able to fetch the installed {local_v} from anywhere (it could: the 'no previous package' case would not be real)")
+    ok(local_v not in hx(f"ls {REPO}"), "the repository does not hold the installed version")
     before = inventory()
     pv = preview("update")
+    prereq(pv["allowed"], "the update to the failing package must be allowed: " + "; ".join(pv.get("refusals") or []))
     unavailable = [p["name"] for p in pv["packages"] if not p["rollback"]["available"]]
-    ok(pv["allowed"] and unavailable, "the preview says plainly that no package rollback is available: " + ", ".join(unavailable))
+    ok(len(unavailable) == len(pv["packages"]) and unavailable, "the preview says plainly that no package rollback is available for any package: " + ", ".join(unavailable))
     E("no_rollback_preview_text", pv.get("package_rollback"))
     c, rec = run_op("update")
-    outcome = (rec or {}).get("outcome", "")
-    good, why = h.judge_not_rolled_back(outcome, bool(((rec or {}).get("rollback") or {}).get("inventory_matches")), before, inventory())
+    E("no_rollback_operation", {k: (rec or {}).get(k) for k in ("outcome", "detail")})
+    prereq(outcome_of(rec) != "", "the update must end with an outcome the agent reported")
+    after = inventory()
+    good, why = h.judge_not_rolled_back(outcome_of(rec), bool(((rec or {}).get("rollback") or {}).get("inventory_matches")), before, after)
     h.claim(R, good, "no_false_rollback", why)
     ok(good, "without an available rollback the outcome is not reported as a rollback: " + why)
-    hx("dpkg --configure -a || true; apt-get install -y -f -q > /dev/null 2>&1 || true")   # fixture repair of the half-configured package, not product behaviour
-    repo("good")
-    refresh_index()
+    ch = ((rec or {}).get("inventory") or {}).get("changes") or []
+    if after.get("unbound", "").endswith("[iF]"):
+        good2, why2 = h.judge_not_absent(ch, "unbound")
+        ok(good2, "the half-configured package is reported as present with its dpkg state, never as removed: " + why2)
+    repair_fixture()
 
 
 def step5_unexpected_installation_refused():
-    repo("extra")
+    need_fixture()
+    set_repo("3")
     refresh_index()
+    v3 = h.tagged(baseline()["family"]["unbound"], "3")
+    specs = " ".join(f"{n}={v3}" for n in sorted(baseline()["family"]))
+    rc, out, _ = sh(f"apt-get -s install {specs}")
+    prereq(rc == 0 and "c7-extra-package" in h.simulation_installs(out), "real apt must be able to install the extra package (an unsatisfiable dependency would prove nothing): " + out[-200:])
     before = inventory()
     pv = preview("update")
-    ok(pv["allowed"] is False, "an update that would also install an unexpected package is refused at the preview")
+    ok(pv["allowed"] is False and "c7-extra-package" in " ".join(pv.get("refusals") or []), "an update that would also install a real, installable extra package is refused at the preview, and the refusal names it")
     E("unexpected_install_refusals", pv.get("refusals"))
     ok(inventory() == before, "the host was not changed by the refused preview")
-    repo("good")
-    refresh_index()
+    healthy("after_unexpected_refusal", baseline()["family"])
 
 
 def step6_hold_refused():
+    need_fixture()
+    set_repo("1")
     hx("apt-mark hold unbound")                                                     # fixture: an operator hold
-    refresh_index()
-    pv = preview("update")
-    ok(pv["allowed"] is False and "hold" in " ".join(pv.get("refusals") or []).lower(), "a held package is never updated, and the refusal says why")
-    hx("apt-mark unhold unbound")                                                   # fixture undone
+    try:
+        refresh_index()
+        prereq("unbound" in hx("apt-mark showhold"), "the hold must be in place")
+        fam = family_now()
+        ok(not h.unclean(fam) and fam.get("unbound") == baseline()["family"]["unbound"], "a held package is still present and clean (a hold is not an absence): " + str(fam))
+        pv = preview("update")
+        ok(pv["allowed"] is False and "hold" in " ".join(pv.get("refusals") or []).lower(), "a held package is never updated, and the refusal says why")
+    finally:
+        hx("apt-mark unhold unbound")                                               # fixture undone
+    ok("unbound" not in hx("apt-mark showhold"), "the fixture hold was removed again")
 
 
 def step7_adguard_evidence():
+    need_fixture()
     status, j = call("POST", "/lifecycle/preview", {"kind": "release"})
     ok(status == 200 and j["preview"]["response"]["allowed"] is False, "with the managed Unbound still on, an ending action is refused")
     c, j = call("POST", "/lifecycle/withdraw")
-    ok(c == 200 and j["withdrawn"] is True and j["withdrawal"]["confirmed"], "withdraw: requested and confirmed by the agent, and Unbound still runs")
-    E("withdrawal", j["withdrawal"])
-    ok(unbound_ok(), "nothing was removed by the withdrawal")
-    for label, ups in (("manual_plain", ["127.0.0.1:5335"]), ("manual_dot", ["tls://127.0.0.1:8535"]), ("scoped", ["[/lan/]127.0.0.1:5335", "9.9.9.9"])):
-        ok(agh_set(ups), f"fixture: AdGuard Home's own upstreams are set to {label}")
+    prereq(c == 200, "the withdrawal must be accepted: " + str(j)[:200])
+    ok(j["withdrawn"] is True and bool((j.get("withdrawal") or {}).get("confirmed")), "withdraw: requested and confirmed by the agent")
+    E("withdrawal", j.get("withdrawal"))
+    healthy("after_withdraw", baseline()["family"])
+    try:
+        for label, ups in (("manual_plain", ["127.0.0.1:5335"]), ("manual_dot", ["tls://127.0.0.1:8535"]), ("scoped", ["[/lan/]127.0.0.1:5335", "9.9.9.9"])):
+            prereq(agh_set(ups), f"fixture: AdGuard Home's own upstreams must be set to {label}")
+            pv = preview("uninstall")
+            ok(pv["allowed"] is False and any("this Unbound" in r for r in pv["manager_refusals"]), f"uninstall is refused when AdGuard Home actually uses it ({label})")
+            E(f"adguard_refusal_{label}", pv["manager_refusals"])
+        sh("systemctl stop c5-agh")                                                 # fixture: AdGuard Home cannot be read
         pv = preview("uninstall")
-        ok(pv["allowed"] is False and any("this Unbound" in r for r in pv["manager_refusals"]), f"uninstall is refused when AdGuard Home actually uses it ({label})")
-        E(f"adguard_refusal_{label}", pv["manager_refusals"])
-    rc, _, _ = sh("systemctl stop c5-agh")                                          # fixture: AdGuard Home cannot be read
-    pv = preview("uninstall")
-    ok(pv["allowed"] is False and any("could not be read" in r for r in pv["manager_refusals"]), "when AdGuard Home cannot be read the evidence is unavailable and the action is refused")
-    hx("systemctl start c5-agh")
-    h.poll(lambda: agh("GET", "/control/dns_info")[0] == 200, 60, 2.0)
-    ok(agh_set(OPERATOR), "fixture: the operator's upstream list is back")
+        ok(pv["allowed"] is False and any("could not be read" in r for r in pv["manager_refusals"]), "when AdGuard Home cannot be read the evidence is unavailable and the action is refused")
+    finally:
+        sh("systemctl start c5-agh")
+        h.poll(lambda: agh("GET", "/control/dns_info")[0] == 200, 60, 2.0)
+        ok(agh_set(OPERATOR), "fixture: AdGuard Home runs again with the operator's upstream list")
 
 
 def step8_remove_config_refusals():
+    need_fixture()
     hx("printf 'server:\\n    interface: 0.0.0.0\\n' > /etc/unbound/unbound.conf.d/zz-c7-external.conf")        # fixture
+    try:
+        pv = preview("remove_config")
+        ok(pv["allowed"] is False and "non-loopback" in " ".join(pv["refusals"]), "removing the fragment is refused when what remains would listen on an external address")
+        E("external_listener_refusals", pv["refusals"])
+    finally:
+        hx("rm -f /etc/unbound/unbound.conf.d/zz-c7-external.conf")
     pv = preview("remove_config")
-    ok(pv["allowed"] is False and "non-loopback" in " ".join(pv["refusals"]), "removing the fragment is refused when what remains would listen on an external address")
-    E("external_listener_refusals", pv["refusals"])
-    hx("rm -f /etc/unbound/unbound.conf.d/zz-c7-external.conf")
-    pv = preview("remove_config")
-    conflict = " ".join(pv["refusals"] + pv.get("manager_refusals", []))
-    ok(pv["allowed"] is False, "removing the fragment is refused here: without it Unbound would use its default port, which AdGuard Home holds")
-    E("port_conflict_refusals", conflict)
-    c, j = call("POST", "/lifecycle/preview/cancel")
+    text = " ".join(pv["refusals"] + pv.get("manager_refusals", []))
+    ok(pv["allowed"] is False and "53" in text, "removing the fragment is refused here, and the refusal names the port AdGuard Home holds")
+    E("port_conflict_refusals", text)
+    call("POST", "/lifecycle/preview/cancel")
+    healthy("after_remove_config_refusals", baseline()["family"])
 
 
 def step9_interrupted_update():
-    repo("slow")
+    need_fixture()
+    set_repo("5")
     refresh_index()
-    before = inventory()
     pv = preview("update")
-    ok(pv["allowed"], "the update to the slow package is allowed")
-    pvh = view()["preview"]["response"]["hash"]
-    c, j = call("POST", "/lifecycle/apply", {"preview_hash": pvh})
-    ok(c == 202, "approved")
+    prereq(pv["allowed"], "the update to the slow package must be allowed: " + "; ".join(pv.get("refusals") or []))
+    c, j = call("POST", "/lifecycle/apply", {"preview_hash": view()["preview"]["response"]["hash"]})
+    prereq(c == 202, "the approval must be accepted: " + str(j)[:200])
     op_id = j["open_operation"]["id"]
     reached = wait_phase(op_id, "installing", 180)
-    ok(reached, "the agent is inside the real package transaction")
-    if reached:
-        pid = hx("systemctl show -p MainPID --value adguard-admin-agent")
-        hx(f"kill -9 {pid}")                                                         # the agent dies in the middle of the transaction
-        rec = h.wait_outcome(lambda: call("GET", f"/lifecycle/operations/{op_id}")[1], 300, every=5, log=print)
-        E("interrupted_operation", {k: (rec or {}).get(k) for k in ("outcome", "detail", "phase")})
-        ok(rec is not None and rec["outcome"] in ("failed", "abandoned"), "the interrupted operation was settled by reading the host, not guessed")
-        ok(rec is not None and rec["outcome"] != "done" and rec["outcome"] != "rolled_back", "an interrupted operation is never reported as done or rolled back")
-        starts = [c_ for c_ in h.commandlines(hx("cat /var/log/apt/history.log")) if "install" in c_ and "+c7.5" in c_]
-        ok(len(starts) <= 1, "the transaction was not started a second time after the agent restarted")
-    hx("dpkg --configure -a || true; apt-get install -y -f -q > /dev/null 2>&1 || true")   # fixture repair
-    repo("good")
-    refresh_index()
-    E("inventory_after_repair", {n: x for n, x in inventory().items() if h.is_family(n)})
+    prereq(reached, "the agent must be inside the real package transaction")
+    pid = hx("systemctl show -p MainPID --value adguard-admin-agent")
+    prereq(pid not in ("", "0"), "the agent's process id must be known")
+    hx(f"kill -9 {pid}")                                                            # the agent dies in the middle of the transaction
+    rec = h.wait_outcome(lambda: call("GET", f"/lifecycle/operations/{op_id}")[1], 300, every=5, log=print)
+    E("interrupted_operation", {k: (rec or {}).get(k) for k in ("outcome", "detail", "phase")})
+    ok(outcome_of(rec) in ("failed", "abandoned"), "the interrupted operation was settled by reading the host (failed or abandoned), not guessed: " + repr(outcome_of(rec)))
+    starts = [c_ for c_ in h.commandlines(hx("cat /var/log/apt/history.log")) if "install" in c_ and "+c7.5" in c_]
+    ok(len(starts) <= 1, f"the transaction was not started a second time after the agent restarted ({len(starts)} logged)")
+    repair_fixture()
 
 
 def step10_uninstall():
-    ok(agh_set(OPERATOR), "AdGuard Home has the operator's list")
+    need_fixture()
+    prereq(agh_set(OPERATOR), "AdGuard Home must have the operator's list")
     before = inventory()
     pv = preview("uninstall")
-    ok(pv["allowed"], "the uninstall preview is allowed (withdrawn, DoT off, AdGuard Home does not use Unbound)")
+    prereq(pv["allowed"], "the uninstall preview must be allowed (withdrawn, DoT off, AdGuard Home does not use Unbound): " + "; ".join((pv.get("refusals") or []) + (pv.get("manager_refusals") or [])))
     E("uninstall_remove_list", pv.get("remove"))
     c, rec = run_op("uninstall", confirm="uninstall unbound")
     E("uninstall_operation", {k: (rec or {}).get(k) for k in ("outcome", "detail")})
-    ok(rec is not None and rec["outcome"] == "done", "the uninstall ended with the agent's outcome done")
-    after = inventory()
+    prereq(outcome_of(rec) != "", "the uninstall must end with an outcome the agent reported")
+    ok(outcome_of(rec) == "done", "the uninstall ended with the agent's outcome done")
     removed = {n: (before[n], "") for n in (pv.get("remove") or [])}
-    good, why = h.judge_update(before, after, removed)
+    good, why = h.judge_update(before, inventory(), removed)
     h.claim(R, good, "uninstall_inventory", why)
     ok(good, "exactly the recorded packages were removed and nothing else changed: " + why)
     c, j = call("GET", "/lifecycle")
-    ok(c == 200 and j.get("ended"), "the manager's ownership ended only after the agent said done")
-    code, _ = agh("GET", "/control/dns_info")
-    ok(code == 200 and agh("GET", "/control/dns_info")[1]["upstream_dns"] == OPERATOR, "AdGuard Home still has the operator's list and answers")
+    ok(c == 200 and bool(j.get("ended")), "the manager's ownership ended only after the agent said done")
+    code, dd = agh("GET", "/control/dns_info")
+    ok(code == 200 and dd["upstream_dns"] == OPERATOR, "AdGuard Home still has the operator's list and answers")
+    rc, n = dns("example.com", 53)
+    ok(h.dns_answer_ok(rc, n), f"AdGuard Home answers a real query after the uninstall (rcode {rc}, {n} answers)")
 
 
 def step11_never_touched():
-    base = json.loads((C7 / "baseline.json").read_text())
+    base = baseline()
     changed = h.never_touched(base["policy"], policy_hashes())
     ok(not changed, "the operating-system update policy and holds are unchanged: " + (", ".join(changed) or "no difference"))
     hist = hx(f"tail -c +{int(base['history_offset']) + 1} /var/log/apt/history.log")
+    cmds = h.commandlines(hist)
+    prereq(len(cmds) > 0, "the package manager's own log must show the product's transactions (an empty log would prove nothing)")
     good, bad = h.judge_history(hist, FIXTURES)
-    E("apt_history_commands_judged", h.commandlines(hist))
+    E("apt_history_commands_judged", cmds)
     ok(good, "every package-manager transaction the product ran was an exact update, an exact downgrade or the recorded removal: " + (", ".join(bad) or "none else"))
     ok("purge" not in hist.lower(), "no purge was ever run")
-    ok(hx("grep -rn 'control-enable' /etc/unbound/ 2>/dev/null | head -3 || true") is not None, "the distribution's remote-control file was not touched by the product (read-only look)")
 
 
 STEPS = [step0, step1_check_updates, step2_update_and_inventory, step3_failed_update_rolls_back, step4_no_rollback_available, step5_unexpected_installation_refused,
@@ -396,15 +512,18 @@ def steps():
         t0 = time.time()
         try:
             fn()
+        except Skip:
+            pass                                                                    # already recorded as a FAIL
         except SystemExit:
             raise
         except Exception as exc:  # noqa: BLE001
             ok(False, f"{fn.__name__} crashed: {type(exc).__name__}: {str(exc)[:300]}")
         print(f"-- {fn.__name__}: {time.time() - t0:.0f} s")
-    print(f"\nRESULT: {R.passes} PASS, {len(R.failures)} FAIL")
+    executed = R.passes + len(R.failures)
+    print(f"\nRESULT: {R.passes} PASS, {len(R.failures)} FAIL ({executed} checks)")
     for f in R.failures:
         print("  FAIL:", f)
-    sys.exit(1 if R.failures else 0)
+    sys.exit(1 if R.failures or R.passes < 40 else 0)
 
 
 if __name__ == "__main__":

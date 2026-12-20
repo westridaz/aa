@@ -1,0 +1,284 @@
+"""The WHOLE step list of c7_live.py run against a simulated host and manager (stdlib only, no root, no package manager). It does not test the product; it tests
+that the harness passes a correct world and cannot pass a broken one: missing outcomes, a dead resolver, a failed repair, a rollback that is not really unavailable."""
+import importlib
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+TMP = Path(tempfile.mkdtemp())
+os.environ["RECON_DIR"] = str(TMP / "recon")
+sys.argv = ["c7_live.py", "selftest"]
+L = importlib.import_module("c7_live")
+
+BASE = {"unbound": "1.0", "unbound-anchor": "1.0", "libunbound8": "1.0"}
+
+
+class World:
+    def __init__(self, **flaws):
+        self.f = flaws
+        self.fam = dict(BASE)
+        self.tag = None            # the tag the family was last moved to
+        self.repo = ("", True)
+        self.op = {}
+        self.holds = set()
+        self.withdrawn = False
+        self.ended = False
+        self.agh_ok = True
+        self.agh_up = ["9.9.9.9", "[/corp.lan/]10.0.0.53"]
+        self.pol = {p: "x" for p in L.OPERATING_SYSTEM_POLICY}
+        self.hist = ""
+        self.cur = None
+        self.n = 0
+        self.fragment = False
+        self.pv = {}
+        self.kind = None
+
+    # ------------------------------------------------------------------ host
+    def sh(self, cmd, timeout=900):
+        c = cmd
+        if "dpkg -i" in c and "c7-originals" in c:                      # the repair
+            if not self.f.get("repair_fails"):
+                self.fam = dict(BASE)
+            return 0, "", ""
+        if "dpkg -i" in c and "c7-built" in c and "/0/" in c:
+            self.fam = {n: v + "+c7.0" for n, v in BASE.items()}
+            return 0, "", ""
+        if c.startswith("cd $(mktemp -d) && apt-get download"):
+            return (0, "", "") if self.f.get("previous_downloadable") else (100, "", "E: Can't find a source to download version")
+        if c.startswith("apt-get -s install"):
+            return (0, "Inst unbound [1] (2 x [amd64])\n" + ("" if self.f.get("extra_not_installable") else "Inst c7-extra-package (1.0 x [all])\n"), "") if "+c7.3" in c else (0, "", "")
+        if c.startswith("ls "):
+            return 0, "Packages\n" + ("unbound_1.0+c7.0_amd64.deb" if self.f.get("local_in_repo") else ""), ""
+        if "zz-c7-external" in c:
+            self.fragment = "printf" in c
+            return 0, "", ""
+        if c == "systemctl stop c5-agh":
+            self.agh_ok = False
+            return 0, "", ""
+        if c == "systemctl start c5-agh":
+            self.agh_ok = True
+            return 0, "", ""
+        if "dpkg --audit" in c:
+            return 0, "", ""
+        if c.startswith("systemctl is-active"):
+            return (0, "active", "") if not self.f.get("unit_dead") else (3, "inactive", "")
+        if c.startswith("dpkg --compare-versions"):
+            return 0, "lower", ""
+        if "apt-mark showhold" in c:
+            return 0, " ".join(sorted(self.holds)), ""
+        if c.startswith("apt-mark hold"):
+            self.holds.add("unbound")
+            return 0, "", ""
+        if c.startswith("apt-mark unhold"):
+            self.holds.discard("unbound")
+            return 0, "", ""
+        if "systemctl show -p MainPID" in c:
+            return 0, "4242", ""
+        if "wc -c <" in c:
+            return 0, "0", ""
+        if "tail -c +" in c or "cat /var/log/apt/history.log" in c:
+            return 0, self.hist, ""
+        if "sha256sum" in c and "test -f" in c:
+            p = c.split("test -f ")[1].split(" ")[0]
+            return 0, self.pol.get(p, "absent"), ""
+        if "find /var/lib/apt/lists" in c:
+            return 0, "abc", ""
+        if "dpkg --print-architecture" in c:
+            return 0, "amd64", ""
+        if "dpkg-query" in c:
+            return 0, "", ""
+        return 0, "", ""
+
+    def hx(self, cmd, timeout=900):
+        rc, out, err = self.sh(cmd, timeout)
+        if rc:
+            raise SystemExit(f"FAILED on host: {cmd}")
+        return out
+
+    def inventory(self):
+        return dict(self.fam)
+
+    def unbound_active(self):
+        return not self.f.get("unit_dead")
+
+    def dns(self, name, port=5335, host="127.0.0.1"):
+        if self.f.get("dns_dead") and port == 5335:
+            return None, 0
+        if self.f.get("dns_servfail") and port == 5335:
+            return 2, 0
+        return 0, 2
+
+    # ------------------------------------------------------------------ manager
+    def preview_resp(self, kind):
+        pk = [{"name": n, "from": v, "to": (v + f"+c7.{self.repo[0].split(chr(44))[0]}" if self.repo[0] else v), "rollback": {"available": self.rollback_avail()}} for n, v in sorted(self.fam.items())]
+        refusals, mref = [], []
+        if kind == "update":
+            if self.repo[0] == "3" and not self.f.get("extra_not_refused"):
+                refusals.append("the plan would also install c7-extra-package (1.0); only the Unbound packages may change")
+            if "unbound" in self.holds:
+                refusals.append("unbound is on hold")
+        if kind == "remove_config":
+            refusals.append("a non-loopback listener would remain" if self.fragment else "port 53 is held by AdGuard Home")
+        if kind == "uninstall":
+            if self.agh_up and any("5335" in u or "8535" in u for u in self.agh_up):
+                mref.append("AdGuard Home uses this Unbound")
+            if not self.agh_ok:
+                mref.append("AdGuard Home's upstreams could not be read")
+            if not self.withdrawn:
+                refusals.append("withdraw first")
+        if kind == "release" and not self.withdrawn:
+            refusals.append("still managed")
+        return {"allowed": not refusals and not mref, "refusals": refusals, "manager_refusals": mref, "packages": pk, "hash": "h", "remove": sorted(BASE) if kind == "uninstall" else None,
+                "package_rollback": "x"}
+
+    def rollback_avail(self):
+        return not (self.repo[0] == "2" and not self.repo[1])
+
+    def call(self, method, path, body=None):
+        if path == "/lifecycle" and method == "GET":
+            return 200, {"available": True, "ended": self.ended, "preview": {"response": self.pv}}
+        if path == "/lifecycle/preview":
+            self.kind = body["kind"]
+            self.pv = self.preview_resp(self.kind)
+            return 200, {"preview": {"response": self.pv}}
+        if path == "/lifecycle/check-updates":
+            note = "refreshed" if body.get("refresh_index") else "not refreshed"
+            return 200, {"check": {"note": note}, "facts": {"packages": [{"name": "unbound", "candidate": "1.0+c7.1"}]}}
+        if path == "/lifecycle/withdraw":
+            self.withdrawn = True
+            return 200, {"withdrawn": True, "withdrawal": {"confirmed": True}}
+        if path == "/lifecycle/preview/cancel":
+            return 200, {}
+        if path == "/lifecycle/apply":
+            self.n += 1
+            self.cur = f"op{self.n}"
+            self.run(self.kind)
+            return 202, {"open_operation": {"id": self.cur}}
+        if path.startswith("/lifecycle/operations/"):
+            return 200, self.op.get(path.rsplit("/", 1)[1], {})
+        raise AssertionError((method, path))
+
+    def run(self, kind):
+        rec = {"phase": "done", "outcome": None, "detail": ""}
+        if kind == "update":
+            t = self.repo[0]
+            cmd = "Commandline: apt-get install --only-upgrade --no-remove -y unbound=1\n"
+            if t == "1":
+                self.fam = {n: v + "+c7.1" for n, v in BASE.items()}
+                rec["outcome"] = "done"
+            elif t == "1,2" or t == "2":
+                if self.rollback_avail():
+                    rec.update(outcome="rolled_back", rollback={"revalidation": "the downgrade plan was checked again right before it ran"})
+                else:
+                    self.fam = {**self.fam, "unbound": self.fam["unbound"] + " [iF]"}
+                    rec.update(outcome="failed", inventory={"changes": [{"name": "unbound", "from": "1.0+c7.0", "to": "1.0+c7.0 [iF]"}]})
+            elif t == "5":
+                rec.update(outcome="failed")
+                self.fam = {**self.fam, "unbound": self.fam["unbound"] + " [iF]"}
+            self.hist += cmd
+            if self.f.get("no_outcome"):
+                rec["outcome"] = None
+        elif kind == "uninstall":
+            if self.ended is False:
+                self.hist += "Commandline: apt-get remove --no-remove -y unbound\n"
+                self.fam = {}
+                self.ended = True
+                rec["outcome"] = None if self.f.get("no_outcome") else "done"
+        self.op[self.cur] = rec
+
+    def agh_call(self, method, path, body=None):
+        if not self.agh_ok:
+            raise OSError("down")
+        if path == "/control/dns_info":
+            return 200, {"upstream_dns": list(self.agh_up)}
+        return 200, None
+
+    def agh_set(self, ups):
+        self.agh_up = list(ups)
+        return True
+
+
+def run_steps(**flaws):
+    w = World(**flaws)
+    L.R = L.h.Report()
+    L.ok, L.E = L.R.ok, L.R.evidence
+    L.FIX["ok"] = True
+    L.C7 = Path(tempfile.mkdtemp(dir=TMP))
+    (L.C7 / "baseline.json").write_text(json.dumps({"policy": dict(w.pol, holds=""), "family": BASE, "inventory": BASE, "history_offset": 0}))
+    L.sh, L.hx, L.call, L.agh, L.agh_set, L.dns = w.sh, w.hx, w.call, w.agh_call, w.agh_set, w.dns
+    L.inventory, L.family_now = w.inventory, lambda: L.h.family_of(w.inventory())
+    L.unbound_active, L.policy_hashes = w.unbound_active, lambda: dict(w.pol, holds="")
+    L.sid = lambda: 1
+
+    def set_repo(tags, originals=True):
+        w.repo = (tags, originals)
+    L.set_repo = set_repo
+    L.REPO = TMP / "repo"
+    L.wait_phase = lambda op_id, phase, timeout=120: True
+    orig_wait = L.h.wait_outcome
+    L.h.wait_outcome = lambda read_op, timeout, clock=None, every=3.0, log=None: (lambda r: r if r and r.get("outcome") else None)(read_op())
+    L.time.sleep = lambda s: None
+    try:
+        for fn in L.STEPS:
+            try:
+                fn()
+            except L.Skip:
+                pass
+            except Exception as exc:  # noqa: BLE001  (what steps() does: a crash is a recorded FAIL)
+                L.ok(False, f"{fn.__name__} crashed: {type(exc).__name__}: {exc}")
+    finally:
+        L.h.wait_outcome = orig_wait
+    return w, L.R
+
+
+class Steps(unittest.TestCase):
+    def test_a_correct_world_passes_every_check(self):
+        w, r = run_steps()
+        self.assertEqual(r.failures, [], r.failures)
+        self.assertGreaterEqual(r.passes, 45)
+
+    def test_missing_operation_outcomes_cannot_pass(self):
+        w, r = run_steps(no_outcome=True)
+        self.assertTrue(any("must end with an outcome" in f for f in r.failures), r.failures)
+        self.assertFalse(any("rollback restored" in f for f in r.failures if False))
+        for needle in ("the update ended with the agent's outcome done",):
+            self.assertTrue(any(needle in f or "outcome" in f for f in r.failures))
+
+    def test_a_dead_resolver_is_not_healthy_even_if_the_unit_is_active(self):
+        for flaw in ({"dns_dead": True}, {"dns_servfail": True}):
+            w, r = run_steps(**flaw)
+            self.assertTrue(any("answers a real query" in f for f in r.failures), (flaw, r.failures))
+
+    def test_an_inactive_unit_fails(self):
+        w, r = run_steps(unit_dead=True)
+        self.assertTrue(r.failures)
+
+    def test_a_failed_repair_fails_the_following_steps_instead_of_passing_them(self):
+        w, r = run_steps(repair_fails=True)
+        self.assertTrue(any("repaired" in f for f in r.failures), r.failures)
+        self.assertTrue(any("not in its known clean state" in f for f in r.failures), r.failures)
+
+    def test_a_rollback_that_is_actually_available_invalidates_the_no_rollback_case(self):
+        w, r = run_steps(previous_downloadable=True)
+        self.assertTrue(any("could not be fetched" in f or "apt must not be able to fetch" in f for f in r.failures), r.failures)
+
+    def test_an_extra_package_that_is_not_installable_invalidates_the_dependency_case(self):
+        w, r = run_steps(extra_not_installable=True)
+        self.assertTrue(any("real apt must be able to install the extra package" in f for f in r.failures), r.failures)
+
+    def test_an_extra_package_that_is_not_refused_fails(self):
+        w, r = run_steps(extra_not_refused=True)
+        self.assertTrue(any("extra" in f for f in r.failures), r.failures)
+
+    def test_the_local_repository_holding_the_installed_version_is_caught(self):
+        w, r = run_steps(local_in_repo=True)
+        self.assertTrue(any("does not hold the installed version" in f for f in r.failures), r.failures)
+
+
+if __name__ == "__main__":
+    unittest.main()

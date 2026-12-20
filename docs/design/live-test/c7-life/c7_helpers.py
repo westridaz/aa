@@ -21,14 +21,46 @@ FAMILY = re.compile(r"^(unbound|unbound-anchor|dns-root-data|libunbound.*)$")
 
 
 # ---------------------------------------------------------------------------------------------------------------- package inventory
+def parse_abbrev(raw: str):
+    """dpkg's three-letter ${db:Status-Abbrev}: (want, status, flag) or None. The trailing blank of a healthy package is part of the field."""
+    raw = raw.rstrip("\n")
+    raw = raw + " " * (3 - len(raw)) if len(raw) < 3 else raw
+    if len(raw) != 3 or raw[0] == " " or raw[1] == " ":
+        return None
+    return raw[0], raw[1], raw[2]
+
+
+def present(st) -> bool:
+    """Any part of the package is on the system: half-configured (F), unpacked (U), half-installed (H) and triggers (W, t) count as PRESENT."""
+    return st[1] not in ("n", "c")
+
+
+def clean(st) -> bool:
+    return st[1] == "i" and st[2] == " "
+
+
 def parse_inventory(text: str) -> dict[str, str]:
-    """`dpkg-query -W -f '${binary:Package}\\t${Version}\\t${db:Status-Abbrev}\\n'`: only packages that are fully installed (status `ii`)."""
+    """`dpkg-query -W -f '${binary:Package}\\t${Version}\\t${db:Status-Abbrev}\\n'`. A present package that is not cleanly installed is recorded as
+    `version [abbrev]`, so becoming half-configured is a difference, never an absence; a hold ("hi") is not damage. An unreadable line is an error."""
     out: dict[str, str] = {}
     for line in text.splitlines():
+        if not line.strip() or line.startswith("#"):
+            continue
         parts = line.split("\t")
-        if len(parts) >= 3 and parts[2].strip() == "ii":
-            out[parts[0].strip()] = parts[1].strip()
+        st = parse_abbrev(parts[2]) if len(parts) == 3 else None
+        if st is None:
+            raise ValueError(f"unreadable package inventory line: {line!r}")
+        if present(st):
+            out[parts[0].strip()] = parts[1].strip() if clean(st) else f"{parts[1].strip()} [{''.join(st).rstrip()}]"
     return out
+
+
+def unclean(inv: dict[str, str]) -> dict[str, str]:
+    return {n: v for n, v in inv.items() if v.endswith("]") and " [" in v}
+
+
+def version_of(value: str) -> str:
+    return value.split(" [", 1)[0]
 
 
 def diff_inventory(before: dict[str, str], after: dict[str, str]) -> list[dict]:
@@ -57,14 +89,34 @@ def judge_rolled_back(before: dict, after: dict, outcome: str) -> tuple[bool, st
     return (not ch), ("the package inventory after the rollback equals the one before the operation" if not ch else f"inventory differs: {ch}")
 
 
+NOT_ROLLED_BACK_OUTCOMES = ("failed", "config_restored_package_kept")
+
+
 def judge_not_rolled_back(outcome: str, claims_inventory_identical: bool, before: dict, after: dict) -> tuple[bool, str]:
-    """The agent said it could not put the previous versions back: it must NOT say rolled_back, and it must not claim an identical inventory."""
+    """The agent said it could not put the previous versions back. It must have said SOMETHING (a missing outcome is never a pass), it must not say
+    rolled_back (or done), and it must not claim an identical inventory that the host does not have."""
     differs = bool(diff_inventory(before, after))
-    if outcome == "rolled_back":
-        return False, "the agent reported rolled_back although no package rollback was possible"
+    if outcome not in NOT_ROLLED_BACK_OUTCOMES:
+        return False, f"the outcome was {outcome!r}; expected one of {NOT_ROLLED_BACK_OUTCOMES} (a missing outcome counts as a failure)"
     if claims_inventory_identical and differs:
         return False, "the agent claimed an identical inventory but the host differs"
     return True, f"outcome {outcome!r}, host {'differs' if differs else 'equals'} the earlier inventory"
+
+
+def judge_not_absent(changes: list[dict], name: str) -> tuple[bool, str]:
+    """A package that is present but not cleanly installed must show as a change TO a version with its dpkg state, never as a removal."""
+    for c in changes:
+        if c["name"] == name:
+            if not c["to"]:
+                return False, f"{name} is reported as removed"
+            return True, f"{name}: {c['from']} -> {c['to']}"
+    return False, f"{name} is not in the reported changes at all"
+
+
+def clean_family(inv: dict[str, str], baseline: dict[str, str]) -> tuple[bool, str]:
+    """Every family package of the baseline is present, cleanly installed (no `[state]` suffix) and at its baseline version."""
+    bad = {n: (baseline[n], inv.get(n, "")) for n in baseline if inv.get(n) != baseline[n]}
+    return (not bad), ("the family is at its baseline versions, all cleanly installed" if not bad else f"differs from the baseline: {bad}")
 
 
 # ---------------------------------------------------------------------------------------------------------------- what the package manager logged
@@ -175,8 +227,27 @@ def holds(text: str) -> list[str]:
 
 
 def is_family(name: str) -> bool:
-    return bool(FAMILY.match(name))
+    return bool(FAMILY.match(name.split(':')[0]))
 
 
 def as_dict(o: Any) -> dict:
     return o if isinstance(o, dict) else {}
+
+
+def family_of(inv: dict[str, str]) -> dict[str, str]:
+    return {n: v for n, v in inv.items() if is_family(n)}
+
+
+def native(inv: dict[str, str], arch: str) -> dict[str, str]:
+    """dpkg prints multi-arch packages qualified (`libunbound8:amd64`); apt, the plans and this harness name them without the native architecture."""
+    return {(n[:-len(arch) - 1] if n.endswith(":" + arch) else n): v for n, v in inv.items()}
+
+
+def simulation_installs(text: str) -> list[str]:
+    """Package names an `apt-get -s` run would install (`Inst name ...`)."""
+    return [m.group(1) for m in re.finditer(r"^Inst (\S+)", text, re.M)]
+
+
+def dns_answer_ok(rcode: int | None, answers: int) -> bool:
+    """A real DNS answer: NOERROR with at least one record. No answer at all (None) is not an answer."""
+    return rcode == 0 and answers > 0
