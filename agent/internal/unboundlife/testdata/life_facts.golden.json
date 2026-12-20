@@ -1,0 +1,93 @@
+{
+  "checked_at": "2026-12-20T12:00:00Z",
+  "facts": {
+    "managed": true,
+    "phase": "ready",
+    "packages": [
+      {
+        "name": "dns-root-data",
+        "installed": "2024071801~ubuntu0.24.04.1",
+        "candidate": "2024071801~ubuntu0.24.04.1",
+        "held": false,
+        "security": false,
+        "versions": [
+          {
+            "version": "2024071801~ubuntu0.24.04.1",
+            "sources": [
+              {
+                "suite": "noble-updates",
+                "security": false
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "unbound",
+        "installed": "1.19.2-1ubuntu3.3",
+        "candidate": "1.19.2-1ubuntu3.12",
+        "held": false,
+        "security": true,
+        "versions": [
+          {
+            "version": "1.19.2-1ubuntu3.12",
+            "sources": [
+              {
+                "suite": "noble-security",
+                "security": true
+              }
+            ]
+          },
+          {
+            "version": "1.19.2-1ubuntu3.3",
+            "sources": [
+              {
+                "suite": "noble-updates",
+                "security": false
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "unbound-anchor",
+        "installed": "1.19.2-1ubuntu3.3",
+        "candidate": "1.19.2-1ubuntu3.12",
+        "held": false,
+        "security": true,
+        "versions": [
+          {
+            "version": "1.19.2-1ubuntu3.12",
+            "sources": [
+              {
+                "suite": "noble-security",
+                "security": true
+              }
+            ]
+          },
+          {
+            "version": "1.19.2-1ubuntu3.3",
+            "sources": [
+              {
+                "suite": "noble-updates",
+                "security": false
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "policy": {
+      "held": [],
+      "unattended_upgrades_installed": true,
+      "unattended_upgrades_unit": "enabled",
+      "apt_periodic": {
+        "APT::Periodic::Unattended-Upgrade": "1",
+        "APT::Periodic::Update-Package-Lists": "1"
+      },
+      "digest": "8ce72a60d10fa4db05b6fbd06c02efefcc96700c229fb5f106fb0ecd40f11e7d"
+    },
+    "index_checked_at": "2026-12-20T11:00:00Z",
+    "config_digest": "85ac6623cef4524e449c3cf1901ce79ddadd0b8bde896c21ff131c96636a32f2"
+  }
+}

@@ -74,7 +74,7 @@ func (r *Role) Converge(ctx context.Context, spec any, _ string, report roles.Re
 	if !s.Enabled {
 		if installed {
 			return roles.Outcome{}, roles.Deterministic(roles.ClassPolicy, "unbound_install",
-				errors.New("removing a managed Unbound is not part of this release; see the C2 document for the manual removal steps"))
+				errors.New("turning the managed Unbound off in the desired state does not remove it; end the installation with an explicit lifecycle action (release, remove configuration or uninstall, R6.3 C7)"))
 		}
 		return roles.Outcome{Enabled: false}, nil
 	}

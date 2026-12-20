@@ -127,7 +127,7 @@ func hashOf(p Preview, f Facts) string {
 }
 
 func (e Env) unattendedWarning(p Policy) []string {
-	var w []string
+	w := []string{}
 	if p.UnattendedInstalled {
 		w = append(w, "unattended-upgrades is installed on this host (unit "+p.UnattendedEnabled+"); AdGuard Admin neither enables nor disables it, and it may still upgrade Unbound by its own policy")
 	}

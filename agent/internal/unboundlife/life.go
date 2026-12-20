@@ -264,7 +264,7 @@ func (e Env) policyDigest(held []string) string {
 var periodicRe = regexp.MustCompile(`^\s*(APT::Periodic::[A-Za-z-]+)\s+"([^"]*)"`)
 
 func (e Env) policy(ctx context.Context) Policy {
-	p := Policy{Periodic: map[string]string{}, UnattendedEnabled: "unknown"}
+	p := Policy{Held: []string{}, Periodic: map[string]string{}, UnattendedEnabled: "unknown"}
 	if out, err := e.run(ctx, "apt-mark", "showhold"); err == nil {
 		for _, l := range strings.Fields(out) {
 			p.Held = append(p.Held, l)

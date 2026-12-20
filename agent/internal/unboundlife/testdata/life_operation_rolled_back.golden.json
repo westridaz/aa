@@ -1,0 +1,95 @@
+{
+  "id": "op-golden-0002",
+  "kind": "update",
+  "request": {
+    "operation_id": "op-golden-0002",
+    "kind": "update",
+    "preview_hash": "9fa52f605f0bd224ae9b1e27e66c6d0fc7733ea8671c7b4cba347694a5d7eda3",
+    "confirm": "",
+    "approved_by": "admin"
+  },
+  "phase": "done",
+  "outcome": "rolled_back",
+  "detail": "the update failed (env: exit 100 dpkg: error processing) and was rolled back; Unbound verifies on the previous versions",
+  "preview": {
+    "kind": "update",
+    "hash": "9fa52f605f0bd224ae9b1e27e66c6d0fc7733ea8671c7b4cba347694a5d7eda3",
+    "allowed": true,
+    "refusals": [],
+    "warnings": [
+      "unattended-upgrades is installed on this host (unit enabled); AdGuard Admin neither enables nor disables it, and it may still upgrade Unbound by its own policy"
+    ],
+    "steps": [
+      "copy the Unbound configuration files",
+      "install exactly the listed versions with apt-get install --only-upgrade",
+      "check the configuration, restart Unbound and verify it fully",
+      "on a failed verification: if verification fails the previous package versions are installed again (offered by the archive and simulated now; not guaranteed)"
+    ],
+    "packages": [
+      {
+        "name": "unbound",
+        "from": "1.19.2-1ubuntu3.3",
+        "to": "1.19.2-1ubuntu3.12",
+        "rollback": {
+          "available": true,
+          "basis": "apt-get -s",
+          "detail": "version 1.19.2-1ubuntu3.3 is still offered by a configured archive and the exact-version reinstall simulated cleanly; this is a simulation, not a guarantee"
+        }
+      },
+      {
+        "name": "unbound-anchor",
+        "from": "1.19.2-1ubuntu3.3",
+        "to": "1.19.2-1ubuntu3.12",
+        "rollback": {
+          "available": true,
+          "basis": "apt-get -s",
+          "detail": "version 1.19.2-1ubuntu3.3 is still offered by a configured archive and the exact-version reinstall simulated cleanly; this is a simulation, not a guarantee"
+        }
+      }
+    ],
+    "security_update": true,
+    "policy": {
+      "held": [],
+      "unattended_upgrades_installed": true,
+      "unattended_upgrades_unit": "enabled",
+      "apt_periodic": {
+        "APT::Periodic::Unattended-Upgrade": "1",
+        "APT::Periodic::Update-Package-Lists": "1"
+      },
+      "digest": "8ce72a60d10fa4db05b6fbd06c02efefcc96700c229fb5f106fb0ecd40f11e7d"
+    },
+    "config_rollback": "the configuration files are copied first and put back if verification fails",
+    "package_rollback": "if verification fails the previous package versions are installed again (offered by the archive and simulated now; not guaranteed)"
+  },
+  "backup_dir": "\u003cbackup\u003e",
+  "rollback": {
+    "packages_restored": true,
+    "config_restored": true,
+    "verified_after": true,
+    "detail": "previous package versions installed again, configuration restored, Unbound verified"
+  },
+  "packages": [
+    {
+      "name": "unbound",
+      "from": "1.19.2-1ubuntu3.3",
+      "to": "1.19.2-1ubuntu3.12",
+      "rollback": {
+        "available": true,
+        "basis": "apt-get -s",
+        "detail": "version 1.19.2-1ubuntu3.3 is still offered by a configured archive and the exact-version reinstall simulated cleanly; this is a simulation, not a guarantee"
+      }
+    },
+    {
+      "name": "unbound-anchor",
+      "from": "1.19.2-1ubuntu3.3",
+      "to": "1.19.2-1ubuntu3.12",
+      "rollback": {
+        "available": true,
+        "basis": "apt-get -s",
+        "detail": "version 1.19.2-1ubuntu3.3 is still offered by a configured archive and the exact-version reinstall simulated cleanly; this is a simulation, not a guarantee"
+      }
+    }
+  ],
+  "started_at": "2026-12-20T12:00:00Z",
+  "ended_at": "2026-12-20T12:00:01Z"
+}

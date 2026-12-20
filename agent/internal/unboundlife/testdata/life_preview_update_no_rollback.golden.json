@@ -1,0 +1,51 @@
+{
+  "kind": "update",
+  "hash": "bbe3800799a5e0d182fd82cc881f564f36865062b4d298df8c40c5f5b1467740",
+  "allowed": true,
+  "refusals": [],
+  "warnings": [
+    "unattended-upgrades is installed on this host (unit enabled); AdGuard Admin neither enables nor disables it, and it may still upgrade Unbound by its own policy",
+    "a package rollback is not available for this update"
+  ],
+  "steps": [
+    "copy the Unbound configuration files",
+    "install exactly the listed versions with apt-get install --only-upgrade",
+    "check the configuration, restart Unbound and verify it fully",
+    "on a failed verification: a package rollback is not available; if verification fails only the configuration is put back and the new package stays installed"
+  ],
+  "packages": [
+    {
+      "name": "unbound",
+      "from": "1.19.2-1ubuntu3.3",
+      "to": "1.19.2-1ubuntu3.12",
+      "rollback": {
+        "available": false,
+        "basis": "apt version table",
+        "detail": "version 1.19.2-1ubuntu3.3 is no longer offered by any configured archive; a package rollback is not available"
+      }
+    },
+    {
+      "name": "unbound-anchor",
+      "from": "1.19.2-1ubuntu3.3",
+      "to": "1.19.2-1ubuntu3.12",
+      "rollback": {
+        "available": false,
+        "basis": "apt version table",
+        "detail": "version 1.19.2-1ubuntu3.3 is no longer offered by any configured archive; a package rollback is not available"
+      }
+    }
+  ],
+  "security_update": true,
+  "policy": {
+    "held": [],
+    "unattended_upgrades_installed": true,
+    "unattended_upgrades_unit": "enabled",
+    "apt_periodic": {
+      "APT::Periodic::Unattended-Upgrade": "1",
+      "APT::Periodic::Update-Package-Lists": "1"
+    },
+    "digest": "8ce72a60d10fa4db05b6fbd06c02efefcc96700c229fb5f106fb0ecd40f11e7d"
+  },
+  "config_rollback": "the configuration files are copied first and put back if verification fails",
+  "package_rollback": "a package rollback is not available; if verification fails only the configuration is put back and the new package stays installed"
+}

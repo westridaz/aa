@@ -1,7 +1,9 @@
 package unboundlife
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -729,5 +731,79 @@ func TestEndingActionsRefuseWhileTheDesiredStateStillAsksForUnbound(t *testing.T
 	}
 	if pv, _ := env.Preview(context.Background(), KindUpdate); !pv.Allowed {
 		t.Fatalf("an update does not need the desired state off: %+v", pv)
+	}
+}
+
+// The documents the manager's tests read. The manager's fake agent answers with exactly these, so the two sides cannot drift apart.
+func TestContractDocuments(t *testing.T) {
+	h, env := newHost(t)
+	_ = h
+	ctx := context.Background()
+	pvUpdate, _ := env.Preview(ctx, KindUpdate)
+	facts := env.Facts(ctx)
+	facts.IndexCheckedAt = "2026-12-20T11:00:00Z" // the directory time of a temporary directory is not part of the contract
+	op, _, err := request(t, env, KindUpdate, "op-golden-0001", nil)
+	must(t, err)
+	op, _ = env.Run(ctx, op.ID)
+	op.Backup = "<backup>"
+	// a second, failing update gives the rolled-back record
+	h2, env2 := newHost(t)
+	h2.failUpdate = true
+	op2, _, err := request(t, env2, KindUpdate, "op-golden-0002", nil)
+	must(t, err)
+	op2, _ = env2.Run(ctx, op2.ID)
+	op2.Backup = "<backup>"
+	// no package rollback available
+	h3, env3 := newHost(t)
+	h3.archive["unbound"] = []string{"1.19.2-1ubuntu3.12"}
+	h3.archive["unbound-anchor"] = []string{"1.19.2-1ubuntu3.12"}
+	pvNoRoll, _ := env3.Preview(ctx, KindUpdate)
+	_, env4 := newHost(t)
+	pvUninstall, _ := env4.Preview(ctx, KindUninstall)
+	for name, v := range map[string]any{
+		"life_facts.golden.json": map[string]any{"facts": facts, "checked_at": "2026-12-20T12:00:00Z"}, "life_preview_update.golden.json": pvUpdate,
+		"life_preview_update_no_rollback.golden.json": pvNoRoll, "life_preview_uninstall.golden.json": pvUninstall,
+		"life_operation_done.golden.json": op, "life_operation_rolled_back.golden.json": op2} {
+		b, _ := json.MarshalIndent(v, "", "  ")
+		b = []byte(strings.ReplaceAll(string(b), strings.TrimPrefix(env.Root, ""), "<root>"))
+		b = append(b, '\n')
+		path := filepath.Join("testdata", name)
+		if os.Getenv("UPDATE_GOLDEN") == "1" {
+			must(t, os.MkdirAll("testdata", 0o755))
+			must(t, os.WriteFile(path, b, 0o644))
+			continue
+		}
+		want, err := os.ReadFile(path)
+		if err != nil || !bytes.Equal(want, b) {
+			t.Fatalf("%s differs from the contract document; if the change is intended, regenerate with UPDATE_GOLDEN=1 and update the manager side", name)
+		}
+	}
+}
+
+// The interface iterates these lists; a null (a nil Go slice) would break it. They are always arrays.
+func TestListsThePageIteratesAreNeverNull(t *testing.T) {
+	_, env := newHost(t)
+	env.R.(*host).held = nil
+	ctx := context.Background()
+	for _, k := range []string{KindUpdate, KindRelease, KindRemoveConfig, KindUninstall} {
+		pv, _ := env.Preview(ctx, k)
+		b, _ := json.Marshal(pv)
+		for _, f := range []string{"refusals", "warnings", "steps"} {
+			if strings.Contains(string(b), `"`+f+`":null`) {
+				t.Fatalf("%s: %s is null: %s", k, f, b)
+			}
+		}
+	}
+	b, _ := json.Marshal(env.Facts(ctx))
+	for _, f := range []string{"packages", "held", "apt_periodic"} {
+		if strings.Contains(string(b), `"`+f+`":null`) {
+			t.Fatalf("facts: %s is null: %s", f, b)
+		}
+	}
+	// a host with no unattended-upgrades and no holds
+	_, env2 := newHost(t)
+	b, _ = json.Marshal(env2.Facts(ctx))
+	if strings.Contains(string(b), ":null") {
+		t.Fatalf("facts contain a null: %s", b)
 	}
 }

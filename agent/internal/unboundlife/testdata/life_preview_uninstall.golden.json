@@ -1,0 +1,36 @@
+{
+  "kind": "uninstall",
+  "hash": "7ec9f1ba6fc909a35eac6dbbca2507c425a06b8b930b917a9c088035b20bf213",
+  "allowed": true,
+  "refusals": [],
+  "warnings": [
+    "unattended-upgrades is installed on this host (unit enabled); AdGuard Admin neither enables nor disables it, and it may still upgrade Unbound by its own policy",
+    "/etc/resolv.conf points only at a loopback address; name resolution on this host may stop working when Unbound is removed. The file is not changed by this action",
+    "packages that were already on the host before this installation, and packages installed only as dependencies, are left in place; no autoremove is run, configuration files of purged packages are not purged"
+  ],
+  "steps": [
+    "back up the Unbound configuration files (no private keys)",
+    "remove exactly: dns-root-data, unbound, unbound-anchor (apt-get remove, not purge, no autoremove)",
+    "leave /etc/resolv.conf, systemd-resolved and policy-rc.d untouched",
+    "archive the installation record"
+  ],
+  "remove": [
+    "dns-root-data",
+    "unbound",
+    "unbound-anchor"
+  ],
+  "security_update": false,
+  "policy": {
+    "held": [],
+    "unattended_upgrades_installed": true,
+    "unattended_upgrades_unit": "enabled",
+    "apt_periodic": {
+      "APT::Periodic::Unattended-Upgrade": "1",
+      "APT::Periodic::Update-Package-Lists": "1"
+    },
+    "digest": "8ce72a60d10fa4db05b6fbd06c02efefcc96700c229fb5f106fb0ecd40f11e7d"
+  },
+  "config_rollback": "a backup of the configuration files is kept; removed packages are not reinstalled automatically",
+  "package_rollback": "not applicable",
+  "confirm_phrase": "uninstall unbound"
+}
