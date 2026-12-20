@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import secrets
 from typing import Any
 
 import httpx
@@ -123,6 +124,7 @@ class Record(_M):
     observed_hash: str = Field(default="", max_length=64)
     operator_hash: str = Field(default="", max_length=64)
     preview_hash: str = Field(default="", max_length=64)
+    attempt_id: str = Field(default="", max_length=64)
     fragment_sha256: str = Field(default="", max_length=64)
     options: dict[str, str] = Field(default_factory=dict)
     backup: Backup = Field(default_factory=Backup)
@@ -258,16 +260,38 @@ def _may_have_run(exc: AgentError) -> bool:
     return exc.status_code is None and not isinstance(exc.__cause__, (httpx.ConnectError, httpx.ConnectTimeout))
 
 
-async def _outcome(url: str, expect: set[str], preview_hash: str | None = None) -> dict | None:
+APPLY_OUTCOMES = {"observed_only", "adopted_fragment", "rolled_back", "drifted"}   # the terminal states of ONE apply attempt
+
+
+def _apply_outcome_from(rec: dict) -> dict:
+    """The result of an apply, rebuilt from the agent's own terminal record. The state is the RECORD's state (what the apply ended in, durable),
+    never the status's observed state: a later drift of an adopted host is not the outcome of this attempt."""
+    state = rec["state"]
+    detail = next((h.get("detail", "") for h in reversed(rec.get("history") or []) if h.get("action") == "adopt"), "")
+    problems = [p for p in detail.split("; ") if p] if state in ("rolled_back", "drifted") else []
+    if state == "rolled_back":
+        problems = ["The agent undid the change after its own verification failed; the host is as it was.", *problems]
+    elif state == "drifted":
+        problems = ["The agent could not undo the change after its verification failed: the fragment may still be in effect and the host needs the operator.", *problems]
+    return {"state": state, "changed": state in ("observed_only", "adopted_fragment"), "rolled_back": state == "rolled_back", "problems": problems[:40],
+            "backup": rec["backup"], "record": rec}
+
+
+async def _outcome(url: str, expect: set[str], preview_hash: str | None = None, attempt_id: str | None = None) -> dict | None:
     """The agent did not answer in time (or the connection dropped). It may still be working or may have finished, so the manager does not
-    guess: it asks the agent's status until the agent says what the outcome was, and returns it in the shape of a result, or None."""
+    guess: it asks the agent's status until the agent says what the outcome was, and returns it in the shape of a result, or None.
+    With an attempt id (apply), only the terminal record written for THAT attempt counts: an older record with the same preview hash, or a record
+    from an agent that does not know attempt ids, is never taken for it."""
     waited = 0.0
     while True:
         try:
             async with AgentClient(url, timeout=15.0) as client:
                 st = _parse(Status, await client.unbound_adopt("status"))
             rec = st.get("record")
-            if rec and st["state"] in expect and (preview_hash is None or rec["preview_hash"] == preview_hash):
+            if attempt_id is not None:
+                if rec and rec["state"] in expect and rec["attempt_id"] == attempt_id and rec["preview_hash"] == preview_hash:
+                    return _apply_outcome_from(rec)
+            elif rec and st["state"] in expect and (preview_hash is None or rec["preview_hash"] == preview_hash):
                 problems = []
                 if st["state"] == "rolled_back":
                     problems = ["The agent undid the change after its own verification failed; the host is as it was."]
@@ -294,9 +318,10 @@ async def apply(session: Session, server: Server, preview_hash: str, actor: str)
         raise Stale("The preview changed; review the current preview and approve that.")
     if pv["refusals"]:
         raise Invalid("The preview has refusals; nothing can be adopted until they are resolved.")
-    body = {**stored["request"], "observed_hash": pv["observed_hash"], "preview_hash": pv["preview_hash"], "approved_by": actor[:80]}
+    attempt_id = secrets.token_hex(16)   # names THIS approval; the agent stores it in its terminal record
+    body = {**stored["request"], "observed_hash": pv["observed_hash"], "preview_hash": pv["preview_hash"], "approved_by": actor[:80], "attempt_id": attempt_id}
     adoption["approval"] = {"by": actor, "at": utcnow().isoformat(), "preview_hash": pv["preview_hash"], "observed_hash": pv["observed_hash"],
-                            "level": pv["level"]}
+                            "level": pv["level"], "attempt_id": attempt_id}
     url = agent.url
     session.commit()
     try:
@@ -305,7 +330,7 @@ async def apply(session: Session, server: Server, preview_hash: str, actor: str)
     except AgentError as exc:
         raw = None
         if _may_have_run(exc):
-            raw = await _outcome(url, {"observed_only", "adopted_fragment"}, pv["preview_hash"])
+            raw = await _outcome(url, APPLY_OUTCOMES, pv["preview_hash"], attempt_id)   # asked, never re-sent: the mutation is not repeated
             if raw is None:
                 _note(adoption, "apply", "unknown", actor, _detail(exc))
                 _save(session, cfg, adoption)
@@ -330,6 +355,9 @@ async def apply(session: Session, server: Server, preview_hash: str, actor: str)
     else:
         # rolled_back (or a failed rollback, drifted): the host is as before, or needs the operator; nothing is claimed as adopted
         adoption.pop("approval", None)
+        if res["state"] == "drifted":
+            # a DURABLE failed rollback recorded by the agent for this attempt (not drift observed later): the operator must act
+            adoption["status"] = {"state": "drifted", "reasons": res["problems"][:10], "at": utcnow().isoformat()}
         _note(adoption, "apply", res["state"], actor, "; ".join(res["problems"])[:250])
     _save(session, cfg, adoption)
     await _refresh_observation(session, server, actor)

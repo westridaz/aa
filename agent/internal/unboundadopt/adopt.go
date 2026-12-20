@@ -40,6 +40,7 @@ type Record struct {
 	ObservedHash string            `json:"observed_hash"`
 	OperatorHash string            `json:"operator_hash"`
 	PreviewHash  string            `json:"preview_hash"`
+	AttemptID    string            `json:"attempt_id,omitempty"`
 	FragmentSHA  string            `json:"fragment_sha256"`
 	Options      map[string]string `json:"options"`
 	LKG          LKG               `json:"last_known_good"`
@@ -428,6 +429,10 @@ type Result struct {
 
 // Apply adopts at the approved level. The approval must match a fresh preview exactly; a changed host is refused as stale.
 func (e Env) Apply(ctx context.Context, req Request) (Result, error) {
+	// An approved mutation does not depend on the HTTP request that carried it: a client that goes away (the manager's read timeout) must not cancel
+	// the verification or the rollback. The operation has its own explicit budget; the rollback gets a separate one (recoveryContext).
+	ctx, cancel := e.operationContext(ctx)
+	defer cancel()
 	if req.ApprovedBy == "" || req.PreviewHash == "" || req.ObservedHash == "" {
 		return Result{}, fmt.Errorf("%w: an approval needs the preview hash, the observed hash and who approved", ErrRefused)
 	}
@@ -445,7 +450,7 @@ func (e Env) Apply(ctx context.Context, req Request) (Result, error) {
 		return Result{}, fmt.Errorf("%w: %s", ErrRefused, strings.Join(p.pv.Refusals, "; "))
 	}
 	rec := Record{Schema: 1, Level: req.Level, ApprovedBy: req.ApprovedBy, ObservedHash: p.pv.ObservedHash, OperatorHash: p.pv.OperatorHash,
-		PreviewHash: p.pv.PreviewHash, Options: map[string]string{}, History: nil}
+		PreviewHash: p.pv.PreviewHash, AttemptID: req.AttemptID, Options: map[string]string{}, History: nil}
 	if old, err := e.loadRecord(); err == nil {
 		rec.History = old.History
 	}
@@ -504,20 +509,38 @@ func (e Env) Apply(ctx context.Context, req Request) (Result, error) {
 		for k := range want {
 			ign[k] = true
 		}
-		_, rbErr := e.restoreFromBackup(ctx, bk, b, ign)
-		e.hist(&rec, "adopt", "rolled_back", strings.Join(problems, "; "))
+		// The verification may have used up (or lost) its deadline; the restoration has a budget of its own.
+		rctx, rcancel := e.recoveryContext(ctx)
+		_, rbErr := e.restoreFromBackup(rctx, bk, b, ign)
+		rcancel()
+		outcome := "rolled_back"
 		rec.State = StateRecovered
 		if rbErr != nil {
-			rec.State = StateDrifted
+			rec.State, outcome = StateDrifted, "rollback_failed"
 			problems = append(problems, "ROLLBACK FAILED, remove the fragment by hand (the rollback record is "+bk.Path+"): "+rbErr.Error())
 		}
-		_ = e.saveRecord(rec)
+		// the record keeps the real verification and rollback errors, so the manager can show them after a lost response
+		e.hist(&rec, "adopt", outcome, strings.Join(problems, "; "))
+		if err := e.saveRecord(rec); err != nil {
+			problems = append(problems, "THE TERMINAL RECORD COULD NOT BE SAVED ("+err.Error()+"): the outcome above is not recorded on this host")
+		}
 		return Result{State: rec.State, RolledBack: rbErr == nil, Problems: problems, Backup: bk, Record: rec}, nil
 	}
 	rec.State = StateFragment
 	e.hist(&rec, "adopt", "ok", "fragment written, reloaded and verified")
 	if err := e.saveRecord(rec); err != nil {
-		return Result{}, err
+		// An adoption that cannot be recorded must not stay in place unrecorded: undo it (with the recovery budget) and say so.
+		rctx, rcancel := e.recoveryContext(ctx)
+		ign := map[string]bool{}
+		for k := range want {
+			ign[k] = true
+		}
+		_, rbErr := e.restoreFromBackup(rctx, bk, b, ign)
+		rcancel()
+		if rbErr != nil {
+			return Result{}, fmt.Errorf("the adoption record could not be saved (%v) and undoing the change failed too (%v): remove the fragment by hand, the rollback record is %s", err, rbErr, bk.Path)
+		}
+		return Result{}, fmt.Errorf("the adoption record could not be saved (%v): the change was undone and the host is as it was", err)
 	}
 	return Result{State: rec.State, Changed: true, Problems: []string{}, Backup: bk, Record: rec}, nil
 }
@@ -554,6 +577,8 @@ func (e Env) restoreFragment(ctx context.Context, lkg LKG, b before, ignore map[
 
 // Rollback restores the state before the last adoption change.
 func (e Env) Rollback(ctx context.Context, req Request) (Result, error) {
+	ctx, cancel := e.operationContext(ctx)
+	defer cancel()
 	rec, err := e.loadRecord()
 	if err != nil || rec.State == "" {
 		return Result{}, fmt.Errorf("%w: nothing is adopted", ErrRefused)
@@ -590,6 +615,8 @@ func (e Env) Rollback(ctx context.Context, req Request) (Result, error) {
 
 // Release stops managing. The fragment stays unless remove_fragment is asked for; removing it is a reload with the same safeguards.
 func (e Env) Release(ctx context.Context, req Request) (Result, error) {
+	ctx, cancel := e.operationContext(ctx)
+	defer cancel()
 	rec, err := e.loadRecord()
 	if err != nil || rec.State == "" || rec.State == StateReleased {
 		return Result{}, fmt.Errorf("%w: nothing is adopted", ErrRefused)
@@ -620,7 +647,9 @@ func (e Env) Release(ctx context.Context, req Request) (Result, error) {
 			}
 			if len(problems) > 0 {
 				_ = writeAtomic(e.fs(FragmentPath), old, 0o644)
-				rerr := e.reload(ctx)
+				rctx, rcancel := e.recoveryContext(ctx)
+				rerr := e.reload(rctx)
+				rcancel()
 				e.hist(&rec, "release", "rolled_back", strings.Join(problems, "; "))
 				_ = e.saveRecord(rec)
 				if rerr != nil {

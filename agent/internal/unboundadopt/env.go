@@ -34,6 +34,8 @@ type Env struct {
 	Now   func() time.Time
 	// Window is how long the instance is watched after a reload; Poll is the interval.
 	Window, Poll time.Duration
+	// OperationBudget bounds one mutating action and RecoveryBudget the restoration that follows a failed one (zero: the defaults).
+	OperationBudget, RecoveryBudget time.Duration
 	// IsLoadBalancer refuses adoption on a load balancer.
 	IsLoadBalancer func() bool
 	// Arch is reported by discovery.
@@ -69,6 +71,38 @@ func (e Env) sleep(d time.Duration) {
 		return
 	}
 	time.Sleep(d)
+}
+
+// Budgets of a mutating action (apply, rollback, release). They are generous bounds, not tuned waits: the worst case of one verification is about
+// two minutes plus discovery, and an apply can need capture + verification + a verified rollback (see docs/design/live-test/c8-image/r2/budget.py).
+const (
+	defaultOperationBudget = 15 * time.Minute
+	defaultRecoveryBudget  = 5 * time.Minute
+)
+
+func (e Env) operationBudget() time.Duration {
+	if e.OperationBudget > 0 {
+		return e.OperationBudget
+	}
+	return defaultOperationBudget
+}
+
+func (e Env) recoveryBudget() time.Duration {
+	if e.RecoveryBudget > 0 {
+		return e.RecoveryBudget
+	}
+	return defaultRecoveryBudget
+}
+
+// operationContext detaches an approved mutation from the caller's cancellation (an HTTP client that went away) but never from time: the result
+// is bounded by the operation budget. Values of the parent (none are used here) are kept.
+func (e Env) operationContext(parent context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(parent), e.operationBudget())
+}
+
+// recoveryContext is a second, separate budget for restoring the operator's state, derived from nothing that can already be expired or cancelled.
+func (e Env) recoveryContext(parent context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(parent), e.recoveryBudget())
 }
 
 func (e Env) window() time.Duration {

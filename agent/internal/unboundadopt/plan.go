@@ -20,6 +20,9 @@ type Request struct {
 	PreviewHash    string            `json:"preview_hash"`
 	ApprovedBy     string            `json:"approved_by"`
 	RemoveFragment bool              `json:"remove_fragment"`
+	// AttemptID names ONE approval attempt (chosen by the manager). It is stored in the terminal record, so that after a lost response the manager
+	// can tell the outcome of THIS attempt from an older record that carries the same preview hash.
+	AttemptID string `json:"attempt_id,omitempty"`
 }
 
 // OptionPlan is one requested option, with what the host has now.

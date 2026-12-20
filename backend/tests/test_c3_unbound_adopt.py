@@ -39,11 +39,16 @@ class Wire:
     apply_timeout = False
     applied_silently = False
     silent_state = "adopted_fragment"
+    silent_status = None     # the status ENDPOINT's observed state, when it differs from the record's terminal state
+    silent_detail = ""       # the last history entry's detail (the agent's actual verification/rollback errors)
+    silent_attempt = None    # None: the attempt id the manager sent; "" or another value: an old or foreign record
+    last_attempt = ""
 
     @staticmethod
     def reset():
         Wire.calls, Wire.status, Wire.fail, Wire.apply_state = [], golden("status"), {}, None
         Wire.apply_timeout, Wire.applied_silently, Wire.silent_state = False, False, "adopted_fragment"
+        Wire.silent_status, Wire.silent_detail, Wire.silent_attempt, Wire.last_attempt = None, "", None, ""
 
     @staticmethod
     def route(req: httpx.Request) -> httpx.Response:
@@ -64,18 +69,23 @@ class Wire:
         if key == "GET /v1/unbound/adopt":
             if Wire.applied_silently:   # the apply finished on the host while the manager's request had already given up
                 st = golden("status")
-                st["state"] = Wire.silent_state
+                st["state"] = Wire.silent_status or Wire.silent_state
                 st["record"]["state"] = Wire.silent_state
+                st["record"]["attempt_id"] = Wire.last_attempt if Wire.silent_attempt is None else Wire.silent_attempt
+                if Wire.silent_detail:
+                    st["record"]["history"] = [{"at": "2026-12-21T00:00:00Z", "action": "adopt", "result": Wire.silent_state, "detail": Wire.silent_detail}]
                 return httpx.Response(200, json=st)
             return httpx.Response(200, json=Wire.status)
         if key == "POST /v1/unbound/adopt/preview":
             return httpx.Response(200, json=golden("preview_conflict" if "prefetch" in (body or {}).get("options", {}) else "preview"))
         if key == "POST /v1/unbound/adopt/apply" and Wire.apply_timeout:
+            Wire.last_attempt = body["attempt_id"]
             Wire.apply_timeout = False
             Wire.applied_silently = True
             raise httpx.ReadTimeout("the agent is still working")
         if key == "POST /v1/unbound/adopt/apply":
-            assert set(body) == {"level", "options", "override", "observed_hash", "preview_hash", "approved_by"}, body
+            # C8-R2 (modified historical assertion): the approval now also names its attempt (attempt_id), so a lost response can be matched to it
+            assert set(body) == {"level", "options", "override", "observed_hash", "preview_hash", "approved_by", "attempt_id"}, body
             res = golden("apply_result")
             if Wire.apply_state:
                 res["state"], res["rolled_back"], res["changed"] = Wire.apply_state, True, False
@@ -513,3 +523,91 @@ def test_a_refused_connection_is_not_waited_on(client, admin_headers, host, sess
     monkeypatch.setattr(unbound_adopt, "OUTCOME_WAIT", 3600.0)   # would hang the request if the manager waited
     r = client.post(url(host, "/apply"), json={"preview_hash": pv["preview_hash"]}, headers=admin_headers)
     assert r.status_code == 409 and "refused" in r.text and not [1 for m, p in agent_calls() if m == "GET" and p.endswith("/adopt")][1:]
+
+
+# ------------------------------------------------------------------ C8-R2: the outcome of a lost apply is recovered for THIS attempt, whatever it was
+def _lost_apply(client, admin_headers, host, state, **wire):
+    discovered(client, admin_headers, host)
+    pv = preview(client, admin_headers, host).json()["preview"]["response"]
+    Wire.apply_timeout, Wire.silent_state = True, state
+    for k, v in wire.items():
+        setattr(Wire, k, v)
+    return client.post(url(host, "/apply"), json={"preview_hash": pv["preview_hash"]}, headers=admin_headers)
+
+
+def _last(session):
+    return cfg_of(session).adoption["history"][-1]
+
+
+def test_a_lost_apply_is_never_sent_again(client, admin_headers, host):
+    _lost_apply(client, admin_headers, host, "rolled_back")
+    assert len([1 for m, p in agent_calls() if m == "POST" and p.endswith("/apply")]) == 1
+
+
+def test_a_rolled_back_outcome_of_this_attempt_is_recovered_with_the_real_errors(client, admin_headers, host, session):
+    detail = "cloudflare.com over udp at 127.0.0.1:53: no answer after the change; the service changed during the reload"
+    r = _lost_apply(client, admin_headers, host, "rolled_back", silent_detail=detail)
+    assert r.status_code == 200, r.text
+    assert cfg_of(session).state == "discovered_unmanaged" and cfg_of(session).managed is False
+    h = _last(session)
+    assert h["result"] == "rolled_back" and "no answer after the change" in h["detail"]
+    assert cfg_of(session).adoption["result"]["rolled_back"] is True and cfg_of(session).adoption["result"]["changed"] is False
+
+
+def test_a_durable_failed_rollback_is_drifted_needs_the_operator_and_is_never_adopted(client, admin_headers, host, session):
+    detail = "the service changed during the reload; ROLLBACK FAILED, remove the fragment by hand: reload: exit 1"
+    r = _lost_apply(client, admin_headers, host, "drifted", silent_detail=detail)
+    assert r.status_code == 200, r.text
+    cfg = cfg_of(session)
+    assert cfg.state != "adopted_fragment" and cfg.managed is False
+    assert _last(session)["result"] == "drifted" and "ROLLBACK FAILED" in _last(session)["detail"]
+    assert cfg.adoption["status"]["state"] == "drifted" and any("fragment may still be in effect" in x for x in cfg.adoption["status"]["reasons"])
+    assert cfg.adoption["result"]["changed"] is False
+
+
+def test_drift_observed_later_is_not_the_outcome_of_the_attempt(client, admin_headers, host, session):
+    # the attempt ended adopted (durable record), a later status observes drift: the attempt's outcome is still "adopted", the drift is reported by the status check
+    r = _lost_apply(client, admin_headers, host, "adopted_fragment", silent_status="drifted")
+    assert r.status_code == 200 and cfg_of(session).state == "adopted_fragment"
+
+
+@pytest.mark.parametrize("terminal", ["adopted_fragment", "rolled_back", "drifted"])
+def test_an_older_record_with_the_same_preview_hash_is_not_this_attempt(client, admin_headers, host, session, terminal):
+    r = _lost_apply(client, admin_headers, host, terminal, silent_attempt="an-older-attempt")
+    assert r.status_code == 409 and "could not be confirmed" in r.text
+    assert cfg_of(session).state == "discovered_unmanaged" and _last(session)["result"] == "unknown"
+
+
+@pytest.mark.parametrize("terminal", ["adopted_fragment", "rolled_back", "drifted"])
+def test_a_record_without_an_attempt_id_is_not_taken_for_this_attempt(client, admin_headers, host, session, terminal):
+    r = _lost_apply(client, admin_headers, host, terminal, silent_attempt="")      # an agent from before attempt ids
+    assert r.status_code == 409 and _last(session)["result"] == "unknown"
+
+
+def test_a_record_for_another_preview_is_not_this_attempt(client, admin_headers, host, session):
+    orig = Wire.route
+
+    def other_hash(req):
+        resp = orig(req)
+        if req.method == "GET" and req.url.path == "/v1/unbound/adopt":
+            d = json.loads(resp.content)
+            d["record"]["preview_hash"] = "f" * 64
+            return httpx.Response(200, json=d)
+        return resp
+    Wire.route = staticmethod(other_hash)
+    try:
+        r = _lost_apply(client, admin_headers, host, "rolled_back")
+    finally:
+        Wire.route = staticmethod(orig)
+    assert r.status_code == 409 and _last(session)["result"] == "unknown"
+
+
+def test_the_attempt_id_is_new_for_every_approval_and_kept_in_the_approval(client, admin_headers, host, session):
+    discovered(client, admin_headers, host)
+    approve(client, admin_headers, host)
+    client.post(url(host, "/rollback"), headers=admin_headers)
+    unbound.reset_throttle()
+    discovered(client, admin_headers, host)
+    approve(client, admin_headers, host)
+    ids = [b["attempt_id"] for m, p, b in Wire.calls if m == "POST" and p.endswith("/apply")]
+    assert len(ids) == 2 and ids[0] != ids[1] and all(len(i) == 32 for i in ids)
