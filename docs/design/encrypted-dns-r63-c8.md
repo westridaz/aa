@@ -10,12 +10,12 @@ Status: **documentation checkpoint on `testing/c8`, based on `dcbb6bf75c937b4861
 | C1 discovery (read-only) | closed | 2,145 events | TEST-DNS: core invariants, discovery results and remaining cases passed (operator-supplied, not independently captured) | `...-c1.md` sec 9, 14 |
 | C2 fresh native install | closed 2026-12-17 | head `844495271a`; Go 781, backend 1,284, e2e 79 | QEMU real-VM matrix (run `49876550207`) + runner VMs; TEST-UNBOUND live incl. reboot (operator-measured) | `...-c2.md` sec 5, 8, 16, 18 |
 | C3 adoption | qualified; live on TEST-DNS | 2,398 events | disposable live + reconcile jobs; TEST-DNS functional lifecycle operator-supplied; hash-only rollback record accepted with disclosures | `...-c3.md` sec 3, 9, 10 |
-| C4 managed configuration | qualified (C4-R1-S1 closed) | 2,566 events at C4-R1-S1; candidate `9d7be7e` | B1: 14 of 14 reconcile jobs, 2,828 live assertions; KMS Part A 12/12 isolation and 22/22 backup acceptance (operator-reported) | `...-c4.md` sec 15-17; `...-c5.md` sec 11 |
+| C4 managed configuration | qualified (C4-R1-S1 closed) | **2,524 events at C4-R1-S1** (corrected); candidate `9d7be7e` | B1: 14 of 14 reconcile jobs, 2,828 live assertions; KMS Part A 12/12 isolation and 22/22 backup acceptance (operator-reported) | `...-c4.md` sec 15-17; `...-c5.md` sec 11 |
 | C5 AdGuard upstream | **development-qualified** (C5-R2, `8398150`) | CI `50529333730` 8/8; **2,691 events** | run `50529333699`: 73 PASS, 0 FAIL (runs 1-5 failed first, all recorded) | `...-c5.md` sec 12-13 |
 | C6 local DoT | **development-qualified** (`60fb6cb`) | CI `50546218625` attempt 2, 8/8; **2,787 events** | run `50555111744`: 79 PASS, 2 FAIL (both harness assertions; corrected steps not run live); runs 1-2 unsuccessful attempts recorded | `...-c6.md` sec 11 |
 | C7 lifecycle | **development-qualified with a documented harness exception** (`dcbb6bf`) | CI `029a413` run `50638960948` 8/8, attempt 1; **2,909 events** (1,597 backend, 105 unit, 146 e2e, 1,030 Go, 31 self-tests) | run 1 `50629998790`: 38 PASS/5 FAIL; run 2 `50635724326`: 45 PASS/1 FAIL (product defect, fixed); run `50640931508`: aborted (harness path defect); run `50644486169`: **29 PASS/1 FAIL (stale `dns-root-data` assertion), accepted as an explicit exception, original result preserved, corrected assertion validated locally only** | `...-c7.md` sec 14-26 |
 
-The regression record only grows: 2,145 (C1) → 2,398 (C3) → 2,566 (C4-R1) → 2,691 (C5-R2) → 2,787 (C6) → 2,909 (C7). Events are counted by the method of each checkpoint document; the totals are not recomputed here.
+The regression record only grows: 2,145 (C1) → 2,398 (C3) → **2,524 (C4-R1-S1)** → **2,566 (initial C5)** → 2,691 (C5-R2) → 2,787 (C6) → **2,909 (C7, final baseline, preserved)**. *Correction (operator review of 2026-12-20): an earlier draft of this record attributed 2,566 to C4-R1-S1.* Events are counted by the method of each checkpoint document; the totals are not recomputed here.
 
 ### 1.1 Disclosed exceptions (all carried forward)
 - **C7:** stale `dns-root-data` harness assertion in run `50644486169` (29 PASS/1 FAIL, job conclusion `failure`; never relabelled); corrected harness not run live. Historical test renamed (`TestUninstallRefusesRecordNamingForeignPackage` → `TestUninstallNeverRemovesARecordedPackageOutsideTheFamily`), disclosed.
@@ -59,7 +59,7 @@ Containers are informational and never qualify a platform. **Support for C5-C7 f
 | F6 | AdGuard upstream add/replace/restore, lost-answer handling, loop refusal | C5 run `50529333699` | covered (Ubuntu 24.04 runner) |
 | F7 | Local DoT, renewal, withdrawal, expiry (synthetic certificates, TEST grant) | C6 run `50555111744` | covered with the C6 limits |
 | F8 | Update with exact versions, release, remove-config, withdraw, uninstall keeping dependencies | C7 runs (update 45 PASS; uninstall 29 PASS/1 exception) | covered with the C7 exception |
-| F9 | Whole chain F1-F8 from the **deployed manager image** with its reconcile loop, with one reboot after F7 | none (C5-C7 used an in-process manager) | **GAP-1** |
+| F9 | Plain-DNS chain F1-F5 and F8 from the **deployed manager image** with its background reconcile loop and one reboot (DoT F7 and upstream F6 excluded, C5/C6 evidence retained) | prepared: `c8-image/ACCEPTANCE-PLAN.md` | **GAP-1** (not yet run) |
 | F10 | Negative cases: existing Unbound, load balancer, old agent, viewer role | C2 runbook step 8; unit/e2e | covered |
 
 ### 3.2 Existing install (TEST-DNS class host with an operator-owned Unbound)
@@ -70,8 +70,8 @@ Containers are informational and never qualify a platform. **Support for C5-C7 f
 | E3 | Fragment adoption leaves operator files byte-identical; release; rollback record | C3 live + disposable; record accepted | covered |
 | E4 | Managed configuration of the adopted fragment | C4 `cfg-adopted` phases | covered (disposable) |
 | E5 | Upstream integration refused on a non-managed Unbound; refused with remote control enabled | C5 design and run 1 finding; unit tests | covered by tests; OR-1 open |
-| E6 | Lifecycle actions (update/uninstall/release) refused on an adopted, non-managed Unbound | unit and e2e tests only (`...-c7.md` sec 2 rule 7) | **GAP-2** (no live refusal) |
-| E7 | Final candidate on a host that already ran an earlier C-series release (upgrade over existing manager data and agent) | additive-migration unit tests; no recorded upgrade of real earlier data | **GAP-3** |
+| E6 | Lifecycle actions (update/uninstall/release) refused on an adopted, non-managed Unbound, with the C3 adoption/release workflow intact | unit and e2e tests only (`...-c7.md` sec 2 rule 7); live procedure prepared | **GAP-2** (not yet run) |
+| E7 | Final candidate over data and agent of an earlier release | additive-migration unit tests; local run of two real backend versions on one database (procedure validation, not acceptance); live procedure prepared | **GAP-3** (not yet run) |
 
 ## 4. Upgrade and rollback procedures (consolidated from the checkpoint records)
 **Upgrade (nothing is automatic):** pull the manager image by digest; start it (all new columns are nullable and added additively, no data rewritten); update agents through the existing agent update path; every Unbound feature stays off per host until an administrator enables it; older agents keep working and show *agent lacks capability*. Agent identity: the stamped `release/AGENT_COMMIT` must equal the `agent/` tree built.
@@ -83,25 +83,23 @@ Containers are informational and never qualify a platform. **Support for C5-C7 f
 - [ ] CVE-2026-154739 and CVE-2026-154740 reviewed by the operator (accept or fix); CVE-2026-91094 and CVE-2026-119586 resolved before 2027-01-15; release-security gate passes.
 - [ ] OR-1 designed, tested and live-verified.
 - [ ] Certificate activation decision (role lock, key exposure to the `unbound` group, production wildcard handling) taken by the operator; R-CERT checkpoint if wanted.
-- [ ] GAP-1 to GAP-3 (section 6) closed or explicitly accepted.
-- [ ] Platform claims limited to the matrix of section 2, or live evidence added.
+- [ ] GAP-1 to GAP-3 (section 6) closed by the combined run, or explicitly accepted.
+- [x] Platform claims limited to Ubuntu 24.04 for C5-C7 (operator decision 2026-12-20).
 - [x] Development qualification C0-C7 with disclosed exceptions (this document).
 - [ ] Operator review of `docs/unbound.md`, then release notes; merge/deployment only on separate operator authorization.
 
-## 6. Genuinely uncovered requirements and the minimal remaining acceptance plan (for approval; **nothing is run**)
-Reviewing sections 3.1 and 3.2 against the existing records, three requirements have no evidence:
+## 6. Genuinely uncovered requirements and the combined acceptance (procedure prepared; **nothing is run**)
+**Platform decision (operator, 2026-12-20 16:49):** Ubuntu 24.04 is accepted as the only live-evidenced platform for C5-C7; no additional distribution qualification run is planned (the optional Debian 13 run is dropped).
 
-| Gap | Why existing evidence does not cover it |
+Three requirements have no existing evidence and are covered by **one combined procedure on one disposable Ubuntu 24.04 QEMU guest**, specified in `docs/design/live-test/c8-image/ACCEPTANCE-PLAN.md` (exact pinned images, source, criteria and expected results):
+
+| Gap | Scope as approved |
 |---|---|
-| GAP-1 chain from the deployed image with a reboot | C5, C6 and C7 live runs drove the manager from source in-process without its reconcile loop; C2's reboot predates C5-C7 state |
-| GAP-2 live refusal of lifecycle actions on an adopted install | only unit and e2e tests |
-| GAP-3 upgrade over data from an earlier release | only additive-migration unit tests |
+| GAP-3 upgrade over earlier data | pinned earlier manager image with synthetic data and a preserved database backup, then the pinned candidate image: integrity, preserved records, additive migration, agent compatibility, unchanged host configuration |
+| GAP-1 chain from the deployed image | the pinned candidate image with its normal background reconciliation, **plain DNS lifecycle only**, with a real guest reboot. **Disclosed, not exercised through the image:** the DoT-enabled chain (C6 evidence retained) and AdGuard Home upstream integration (C5 evidence retained) |
+| GAP-2 live refusal on a non-managed install | a separately prepared operator-owned Unbound: C7 update, uninstall and release are refused with the host unchanged, while the legitimate C3 adoption and adoption-release workflow keeps working |
 
-Proposed minimal plan (each step needs your separate approval; none repeats C4-C7 acceptance, none touches TEST-DNS, TEST-LB, TEST-UNBOUND, CLEAN-* or NPMplus, firewalls or production):
-1. **Run A (one disposable QEMU or runner VM, existing C2 infrastructure):** start the manager **from the published candidate image digest** with its background loop and a database seeded by the **earlier release's** migration state (closes GAP-3 at the level of a seeded database); fresh install → config change → upstream add (TEST AdGuard Home) → check-updates → withdraw → reboot → verify Ready/withdrawn state persists → uninstall (the corrected `dns-root-data` assertion is exercised here for the first time). No new harness: a short sequence assembled from the existing C2/C5/C7 harness steps; its design is written and reviewed before any run. Closes GAP-1 and GAP-3.
-2. **Run B (same VM type, adopted install):** adopt a fixture manual Unbound, then attempt update, uninstall and release through the manager and require refusal with no change (hashes identical). Closes GAP-2. Can share the VM of run A if you prefer one run.
-3. **Platform claim:** either accept Ubuntu 24.04 as the only live-evidenced platform for C5-C7 (matrix as written), or authorize one Debian 13 run of the existing focused C7 harness. Recommended: accept as written; the claim is already limited in section 2.
-Not planned: any C4-C7 repeat, DEV/TEST host runs, certificate activation, OR-1 work (separate design checkpoint), blocker closure.
+Not planned: any C4-C7 repeat, DEV/TEST host runs, certificate activation or grants, OR-1 work, blocker closure. The procedure was validated locally only as far as the sandbox allows (see the plan, section 7); its first complete execution is the live run, after your review.
 
 ## 7. Explicit statements
 No live test, deployment, merge, push to `origin`, fork change, firewall change, existing TEST host change, security waiver, grant, protected-branch change or product change occurred in C8. `main` is at `f73bfe5`. Protected branches are unchanged.
