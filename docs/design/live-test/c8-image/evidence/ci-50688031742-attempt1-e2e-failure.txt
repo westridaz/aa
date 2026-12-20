@@ -1,0 +1,27 @@
+ok 20 - a host link to a host that is not known says so
+  ---
+  duration_ms: 325.4027
+  type: 'test'
+  ...
+# Subtest: provisioning advances by itself, without a reload or a click on Refresh
+not ok 21 - provisioning advances by itself, without a reload or a click on Refresh
+  ---
+  duration_ms: 1632.480327
+  type: 'test'
+  location: '/home/runner/work/aa/aa/frontend/e2e/provisioning.e2e.mjs:95:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    The input did not match the regular expression /2 of 5 stages complete — 40%/. Input:
+    
+    '1 of 5 stages complete — 20%'
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected:
+  actual: '1 of 5 stages complete — 20%'
+  operator: 'match'
+  stack: |-
+    TestContext.<anonymous> (file:///home/runner/work/aa/aa/frontend/e2e/provisioning.e2e.mjs:100:12)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3)
+  ...

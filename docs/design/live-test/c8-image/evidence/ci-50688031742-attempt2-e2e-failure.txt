@@ -1,0 +1,18 @@
+not ok 30 - dialogs, unsaved edits and scroll position survive refreshes
+  ---
+  duration_ms: 11075.518016
+  type: 'test'
+  location: '/home/runner/work/aa/aa/frontend/e2e/provisioning.e2e.mjs:263:1'
+  failureType: 'testCodeFailure'
+  error: 'the scroll position did not move (was 1987, now 2236)'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file:///home/runner/work/aa/aa/frontend/e2e/provisioning.e2e.mjs:283:12)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: manual Refresh works and a retry request is sent by an administrator and refused for a viewer
