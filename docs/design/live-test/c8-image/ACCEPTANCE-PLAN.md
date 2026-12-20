@@ -118,3 +118,7 @@ Change to `gap2`: successful fragment adoption (HTTP 200, state `adopted_fragmen
 Retained, unresolved product finding (not classified as a harness defect): in run 50682861431 fragment adoption failed (HTTP 409) on the same guest after a managed Unbound had been installed and uninstalled. Cause not established.
 
 Local validation: 89 stdlib tests, 10 real-backend tests, ruff, `bash -n`, workflow YAML parse. Approval sentence and marker are guarded by `c8-gap2-live-once.workflow.yml.txt` (branch `testing/c8-gap2-live-once`).
+
+### 0k. Result of the focused GAP-2 run 50685620173 (source a09bce3, head c1eea26): stopped by the harness self-tests, nothing was executed
+
+The guard passed. The job exported `C8_MODE=gap2-clean` to the whole script, including the harness self-test step; the self-tests exercise the combined profile and 19 of 89 failed (the same 89 pass locally with the variable unset; with `C8_MODE=gap2-clean` set locally the same 19 fail). The script stopped as designed: no image pull, no guest, no manager, no phase, no mutation. Cause: the harness self-test step inherits the mode variable; the profile selection itself was not at fault. No GAP-2 evidence exists from this run. Not retried (no automatic retries); CI and image-build runs for the head were cancelled. A new run needs a new approval and a fresh marker.
