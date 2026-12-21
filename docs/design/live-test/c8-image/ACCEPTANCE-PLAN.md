@@ -207,7 +207,7 @@ Harness change besides the pins: if the adoption apply is not a clean 200/adopte
 Self-tests: 93 passed with `env -u C8_MODE` as in the workflow preflight; ruff clean.
 
 Recorded limitations, NOT production-qualified, kept for separate review:
-1. **attempt_id compatibility:** the manager now sends and requires an `attempt_id` for apply-outcome recovery. An older agent ignores the field and writes no `attempt_id`, so after an ambiguous response the manager rejects its record (outcome stays unknown). Manager and agent must be upgraded together; mixed versions have only the pre-C8-R2 behaviour of an unconfirmed outcome.
+1. **attempt_id compatibility:** the manager now sends and requires an `attempt_id` for apply-outcome recovery. An older agent ignores the field and writes no `attempt_id`, so after an ambiguous response the manager rejects its record (outcome stays unknown). Manager and agent must be upgraded together; mixed versions have only the pre-C8-R2 behaviour of an unconfirmed outcome. **CORRECTION 2026-12-21 (the sentences above are kept as originally written and are wrong):** an older agent rejects the field. Its apply endpoint uses `DisallowUnknownFields` (`agent/internal/server/server.go`, verified at `testing/c4-r1-s1` 9d7be7e, whose `unboundadopt` has no `attempt_id` field), so it answers HTTP 400 before `Apply` runs; nothing is mutated, and the manager records a refusal. Mixed versions cannot adopt; see `encrypted-dns-r63-c8.md` section 8.4 item 1.
 2. **Release-rollback failure reporting:** the existing limitation in the release path (put-back reload failure reporting) is retained unchanged and unreviewed.
 Earlier GAP-1/GAP-3 evidence and the historical browser failures (run 50688031742, run 50640931497) are preserved.
 

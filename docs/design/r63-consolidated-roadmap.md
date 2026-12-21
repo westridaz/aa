@@ -72,3 +72,5 @@ See `fournine-zip-retirement-matrix.md`. The package is not marked obsolete unti
 ## 7. The remaining path to a release (added 21 December 2026)
 
 The single prioritized checklist is `encrypted-dns-r63-release-readiness.md`. In short, in the order proposed there (for operator confirmation): (1) the dated security items (two unreviewed SQLite CVEs, the two exceptions expiring 2027-01-15, a fresh scan) and the two operator decisions on certificate activation and OR-1; (2) B8, B5 and B2, the preconditions for trustworthy live evidence; (3) dual-stack encrypted interoperability, DoH external admin exposure, certificate renewal and generation race, client identity, multi-director and multi-backend HA, and DoQ/QUIC limits; (4) the production security assessment, the final-candidate re-qualification decision, the review of `docs/unbound.md` and release notes. The ten blockers all stay open, the finding register and the 49 TEST-only acceptances are unchanged, `main` stays at `f73bfe5`.
+
+Security remediation plan (proposal, 2026-12-21, no change applied): `encrypted-dns-r63-security-remediation-plan.md`.
