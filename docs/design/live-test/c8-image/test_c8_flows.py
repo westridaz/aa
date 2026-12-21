@@ -21,7 +21,7 @@ SNAP = {"service": "MainPID=7 ActiveEnterTimestamp=t", "tree": "t", "dot_serial"
 class Host:
     """Fake guest for GAP-2: the fragment exists only between adopt/apply and adopt/release."""
     def __init__(self, flaws=()):
-        self.frag, self.flaws, self.snap = False, set(flaws), dict(SNAP)
+        self.frag, self.flaws, self.snap, self.view_hist = False, set(flaws), dict(SNAP), []
 
     def hx(self, cmd, **k):
         if "unbound-checkconf -o msg-cache-size" in cmd:
@@ -30,6 +30,9 @@ class Host:
             return "yes" if self.frag else ""
         if "is-active" in cmd:
             return "active"
+        if cmd.startswith("cat /var/lib/adguard-admin-agent/unbound/adopt.json"):
+            hist = [{"action": "adopt", "result": "ok"}] + ([{"action": "release", "result": "ok"}] if "agent_released" in self.flaws else [])
+            return json.dumps({"state": "adopted_fragment", "attempt_id": "a" * 32, "history": hist})
         return ""
 
     def asnap(self):
@@ -46,7 +49,7 @@ class FakeApi:
     def get(self, p, **k):
         self.calls.append(("GET", p))
         if p.endswith("/unbound/adopt"):
-            return 200, {"state": "discovered_unmanaged", "available": True, "capability": {"listed": True}}
+            return 200, {"state": "discovered_unmanaged", "available": True, "capability": {"listed": True}, "history": list(self.h.view_hist)}
         if p.endswith("/lifecycle"):
             return 200, {"available": False, "refusal": "not_managed"}
         return 200, {}
@@ -65,6 +68,23 @@ class FakeApi:
             self.h.frag = True
             return 200, {"state": "adopted_fragment", "result": {"problems": []}, "record": {"backup": {"path": "/x"}}}
         if p.endswith("/adopt/release"):
+            self.rel = getattr(self, "rel", 0) + 1
+            lock = "The agent refused: another Unbound action is already running"
+            refuse = (("release_429_once" in self.flaws and self.rel == 1) or any(f in self.flaws for f in (
+                "release_429_always", "release_429_host_changed", "release_429_fragment_gone", "agent_released", "release_429_no_history")))
+            if refuse:
+                if "release_429_no_history" not in self.flaws:
+                    self.h.view_hist.append({"action": "release", "result": "refused", "detail": "another Unbound action is already running"})
+                if "release_429_host_changed" in self.flaws:
+                    self.h.flaws.add("host_changes")
+                if "release_429_fragment_gone" in self.flaws:
+                    self.h.frag = False
+                return 409, {"detail": lock}
+            if "release_unknown" in self.flaws:
+                self.h.view_hist.append({"action": "release", "result": "unknown", "detail": "the agent did not answer"})
+                return 409, {"detail": "The agent did not answer and its outcome could not be confirmed. Nothing is assumed: check the status on this page."}
+            if "release_other_409" in self.flaws:
+                return 409, {"detail": "The agent refused: something else"}
             if "release_broken" in self.flaws:
                 return 500, {}
             self.h.frag = False
@@ -78,7 +98,8 @@ class Gap2(unittest.TestCase):
         h = Host(flaws); api = FakeApi(h, flaws)
         with mock.patch.object(R, "state", lambda: {"server_id": 1, "gap2_before": dict(SNAP)}), mock.patch.object(R, "api", lambda: api), \
                 mock.patch.object(R, "hx", h.hx), mock.patch.object(R, "asnap", h.asnap), mock.patch.object(R, "dns_ok", lambda *a, **k: True), \
-                mock.patch.object(R, "server_db_state", lambda: db), mock.patch.object(R.time, "sleep", lambda s: None):
+                mock.patch.object(R, "server_db_state", lambda: db), mock.patch.object(R.time, "sleep", lambda s: self.sleeps.append(s)):
+            self.sleeps = []
             try:
                 R.gap2()
             except R.HostError:
@@ -104,6 +125,39 @@ class Gap2(unittest.TestCase):
 
     def test_wrong_manager_state_fails(self):
         self.assertTrue(any("adopted_fragment" in f for f in self.run_gap2(db=("adopted_fragment", 1))[0]))
+
+    # ---- run 50778976630: the agent refused the release with 429 (its lock was held); one more explicit request only when the first is PROVEN not to have started
+    def releases(self, api):
+        return [c for c in api.calls if c[0] == "POST" and c[1].endswith("/adopt/release")]
+
+    def test_a_refused_release_is_sent_once_more_after_the_wait_and_then_passes(self):
+        fails, n, api = self.run_gap2(flaws=("release_429_once",))
+        self.assertEqual(fails, [], fails); self.assertEqual(len(self.releases(api)), 2)
+        self.assertIn(L.RELEASE_WAIT_S, self.sleeps); self.assertGreater(L.RELEASE_WAIT_S, 30)             # longer than one convergence interval
+
+    def test_the_second_release_is_the_last_whatever_it_answers(self):
+        fails, n, api = self.run_gap2(flaws=("release_429_always",))
+        self.assertEqual(len(self.releases(api)), 2)                                                        # never a third
+        self.assertTrue(any("C3 release" in f for f in fails), fails)                                        # and the unchanged criterion still fails
+
+    def test_nothing_that_may_have_run_or_changed_is_ever_sent_again(self):
+        for flaw in ("release_unknown", "release_broken", "release_other_409", "release_429_host_changed", "release_429_fragment_gone", "agent_released", "release_429_no_history"):
+            with self.subTest(flaw=flaw):
+                fails, n, api = self.run_gap2(flaws=(flaw,))
+                self.assertEqual(len(self.releases(api)), 1, flaw)
+                self.assertTrue(any("C3 release" in f for f in fails), (flaw, fails))
+                self.assertNotIn(L.RELEASE_WAIT_S, self.sleeps, flaw)
+
+    def test_the_proof_needs_every_condition(self):
+        body = {"detail": "The agent refused: another Unbound action is already running"}
+        view = {"history": [{"action": "release", "result": "refused", "detail": "another Unbound action is already running"}]}
+        rec = {"state": "adopted_fragment", "history": [{"action": "adopt"}]}
+        good = lambda **k: L.release_not_started(*[k.get(x, d) for x, d in (("code", 409), ("body", body), ("view", view), ("rec", rec), ("same", True), ("frag", True), ("db", ("adopted_fragment", 0)))])  # noqa: E731
+        self.assertTrue(good()[0])
+        for k, v in (("code", 500), ("code", None), ("body", {"detail": "timeout"}), ("view", {"history": []}), ("rec", {"state": "released"}), ("rec", {"state": "adopted_fragment", "history": [{"action": "release"}]}),
+                     ("same", False), ("frag", False), ("db", ("discovered_unmanaged", 0))):
+            self.assertFalse(good(**{k: v})[0], (k, v))
+
 
 
 class Guest:

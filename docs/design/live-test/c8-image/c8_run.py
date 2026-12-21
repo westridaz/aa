@@ -659,6 +659,25 @@ def gap2():
     ok(asnap() == adopted and bool(frag_present()), "after all the refused C7 requests the host is exactly as after the adoption and the adopted fragment is still there")
     # the qualified C3 release with removal still works
     r, body = apost(a, "release", {"remove_fragment": True})
+    if r != 200:
+        # Run 50778976630: the agent refused the release with HTTP 429 (its Unbound lock was held by something else) BEFORE starting it. Exactly ONE more explicit request is allowed, after a
+        # bounded wait, and only if the first is PROVEN not to have started (L.release_not_started). An ambiguous or failed first request, or any change, is never retried.
+        raw_rec = hx(f"cat {AGENT_RECORD} 2>&1 | head -c 8000", check=False)
+        try:
+            agent_rec = json.loads(raw_rec)
+        except ValueError:
+            agent_rec = {"unparsed": raw_rec[:300]}
+        view1 = a.get(f"{base}/adopt")[1] or {}
+        good, why = L.release_not_started(r, body, view1, agent_rec, asnap() == adopted, bool(frag_present()), server_db_state())
+        out("EVIDENCE release_attempt_1: " + json.dumps({"http": r, "body": body, "manager_history_tail": (view1.get("history") or [])[-2:], "agent_state": agent_rec.get("state"),
+                                                         "agent_history_actions": [h.get("action") for h in agent_rec.get("history") or []], "proven_not_started": good, "why": why}, default=str, sort_keys=True)[:3000])
+        if good:
+            ok(True, f"the first release request is proven not to have started, so exactly one more explicit request is sent after {L.RELEASE_WAIT_S} s: {why}")
+            time.sleep(L.RELEASE_WAIT_S)
+            r, body = apost(a, "release", {"remove_fragment": True})
+            out("EVIDENCE release_attempt_2: " + json.dumps({"http": r, "body": body}, default=str, sort_keys=True)[:1500])
+        else:
+            out(f"EVIDENCE release_not_retried: {why}")
     gone, a2 = not frag_present(), asnap()
     ok(r == 200 and gone and a2 == before, f"the C3 release with removal leaves the operator's host untouched: http {r}, fragment gone {gone}, changed {[k for k in a2 if a2[k] != before[k]]}")
     ok(hx("systemctl is-active unbound", check=False) == "active" and dns_ok(5335), "the operator's Unbound is still running and answering on 5335")

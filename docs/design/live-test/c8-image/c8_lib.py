@@ -421,6 +421,30 @@ def judge_reload(out: str) -> tuple[bool, str]:
     return good, f"reload exit {rc.group(1) if rc else 'unknown'}, service {act.group(1) if act else 'unknown'}"
 
 
+RELEASE_REFUSED_TEXT = "another Unbound action is already running"      # the agent's 429 text (adoptAction: unboundMu.TryLock failed BEFORE the body is read or anything is changed)
+RELEASE_WAIT_S = 35                                                    # longer than one role convergence interval (30 s), the shortest holder of the lock known from the code
+
+
+def release_not_started(code, body, view, record, host_unchanged: bool, fragment_present: bool, db_state) -> tuple[bool, str]:
+    """May the harness send ONE more explicit release? Only if the first one is PROVEN not to have started: the manager says the agent refused it with the lock text (an HTTP 429 is
+    classified as a refusal by the manager, never as an unknown outcome), the manager's own history records that refusal, the agent's own record is still the adoption (no release
+    entry, same state) and the host, the fragment and the manager's state are exactly as they were. A timeout, a dropped connection, a 5xx, any other 409 text, an unknown outcome or
+    ANY sign of a change is never retried."""
+    text = json.dumps(body, sort_keys=True) if body is not None else ""
+    if code != 409 or RELEASE_REFUSED_TEXT not in text or "did not answer" in text or "could not be confirmed" in text:
+        return False, f"the response ({code}) is not the agent's explicit refusal because another Unbound action was running"
+    hist = (view or {}).get("history") or []
+    last = hist[-1] if hist else {}
+    if not (last.get("action") == "release" and last.get("result") == "refused" and RELEASE_REFUSED_TEXT in str(last.get("detail", ""))):
+        return False, f"the manager's own history does not end with that refusal: {last}"
+    rec = record or {}
+    if rec.get("state") != "adopted_fragment" or any(h.get("action") == "release" for h in rec.get("history") or []):
+        return False, f"the agent's own record is not the untouched adoption: state {rec.get('state')!r}"
+    if not host_unchanged or not fragment_present or tuple(db_state or ()) != ("adopted_fragment", 0):
+        return False, f"something changed: host unchanged {host_unchanged}, fragment present {fragment_present}, manager state {db_state}"
+    return True, "refused before it started: the agent's lock text, the manager's refusal entry, the agent's untouched record, the unchanged host, fragment and manager state"
+
+
 def parse_listeners(ss_out: str) -> set[tuple[str, str, int]]:
     """(proto, address, port) of every listening socket in `ss -H -lntu` output; IPv6 addresses without brackets."""
     found = set()
