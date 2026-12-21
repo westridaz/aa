@@ -1,6 +1,6 @@
-# R6.3 consolidated roadmap (recorded 17 December 2026)
+# R6.3 consolidated roadmap (recorded 17 December 2026; checkpoint states refreshed 21 December 2026 after the C8 closure)
 
-Status of this document: **requirements only, except C3 and C4**. Nothing below C3 is authorized or started. Each item is implemented only within a checkpoint the operator authorizes separately, and none of it changes the ten formal production release blockers (all stay open), the finding register, the 49 TEST-only acceptances or the two 2027-01-15 expiries.
+Status of this document: **requirements only for R-UI, R-CERT, R-PROV and R-RET; C0 to C8 are implemented and development-qualified (table below), none production-qualified**. Nothing below C3 is authorized or started. Each item is implemented only within a checkpoint the operator authorizes separately, and none of it changes the ten formal production release blockers (all stay open), the finding register, the 49 TEST-only acceptances or the two 2027-01-15 expiries.
 
 ## 1. Where the checkpoints stand
 
@@ -9,12 +9,12 @@ Status of this document: **requirements only, except C3 and C4**. Nothing below 
 | C0 | Real-binary verification in disposable environments | Done (`encrypted-dns-r63-c0-findings.md`) |
 | C1 | Read-only discovery of an existing Unbound | Closed, live-accepted on TEST-DNS (16 Dec 2026) |
 | C2 | Automated native installation on fresh hosts | Closed, live-accepted on TEST-UNBOUND (17 Dec 2026; `encrypted-dns-r63-c2.md` section 18) |
-| C3 | Adoption of an existing Unbound (observe, or one fragment file) | Implemented and qualified in CI; live acceptance on TEST-DNS pending (`encrypted-dns-r63-c3.md`) |
-| C4 | Managed Unbound configuration lifecycle | Implemented; disposable-host qualification in progress; operator review pending (`encrypted-dns-r63-c4.md`) |
+| C3 | Adoption of an existing Unbound (observe, or one fragment file) | Qualified in CI (2,398 events) and live on TEST-DNS (operator-supplied); re-exercised from the deployed image in C8 GAP-2 (run `50781053854`); `encrypted-dns-r63-c3.md`, `encrypted-dns-r63-c8.md` sections 1 and 8 |
+| C4 | Managed Unbound configuration lifecycle | Qualified (C4-R1-S1 closed, 2,524 events; candidate `9d7be7e`); `encrypted-dns-r63-c4.md` |
 | C5 | Upstream integration (AdGuard Home to Unbound) | **Development-qualified (C5-R2)** at documentation head `b07b856`, candidate `8398150`; NOT production-qualified. See `encrypted-dns-r63-c5.md` sections 12 and 13 |
 | C6 | DoT certificates for the local encrypted upstream | **Development-qualified** (candidate `60fb6cb`, live run 50555111744: 79 PASS, 2 FAIL, both harness assertions; `encrypted-dns-r63-c6.md` section 11); NOT production-qualified |
 | C7 | Update lifecycle | **Development-qualified with a documented harness exception** at `dcbb6bf` (CI `029a413`, 2,909 events; live run `50644486169` 29 PASS/1 FAIL preserved); `encrypted-dns-r63-c7.md` sections 22-26; NOT production-qualified |
-| C8 | Final qualification of the Unbound role | Documentation checkpoint on `testing/c8` (`encrypted-dns-r63-c8.md`, `docs/unbound.md`); minimal live acceptance plan awaiting approval; nothing run |
+| C8 | Final qualification of the Unbound role | **Development-qualified 2026-12-21 (operator approval), two-image scope; NOT production-qualified.** GAP-1/GAP-3: run `50682861431` on image `…@sha256:02bcc4f5…8457`; GAP-2: run `50781053854`, 72 of 72 checks, on the C8-R2 image `…@sha256:1cc65503…f2a7` (agent `0.6.0-rc1-dev.ef5c1b606bfb`); CI run `50694365977` on `8bec38d`, 2,933 events; every failed attempt retained. `encrypted-dns-r63-c8.md` section 8 |
 | R-UI | Resolver interface reorganization (section 2) | Requirement only |
 | R-CERT | NPMplus centralized certificate integration (section 3) | Requirement only; new formal checkpoint |
 | R-PROV | Improved fresh-host provisioning overview (section 4) | Requirement only |
@@ -68,3 +68,7 @@ CLEAN-DNS and CLEAN-LB stay **unchanged for now**. Reinstalling them as genuinel
 ## 6. Retirement of the original deployment package
 
 See `fournine-zip-retirement-matrix.md`. The package is not marked obsolete until every capability and every recovery procedure in the matrix is implemented, qualified and accepted.
+
+## 7. The remaining path to a release (added 21 December 2026)
+
+The single prioritized checklist is `encrypted-dns-r63-release-readiness.md`. In short, in the order proposed there (for operator confirmation): (1) the dated security items (two unreviewed SQLite CVEs, the two exceptions expiring 2027-01-15, a fresh scan) and the two operator decisions on certificate activation and OR-1; (2) B8, B5 and B2, the preconditions for trustworthy live evidence; (3) dual-stack encrypted interoperability, DoH external admin exposure, certificate renewal and generation race, client identity, multi-director and multi-backend HA, and DoQ/QUIC limits; (4) the production security assessment, the final-candidate re-qualification decision, the review of `docs/unbound.md` and release notes. The ten blockers all stay open, the finding register and the 49 TEST-only acceptances are unchanged, `main` stays at `f73bfe5`.
