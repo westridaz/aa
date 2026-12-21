@@ -547,6 +547,32 @@
      "reviewed": "R6.2.7 engineering review 2026-12-16; operator acceptance for ISOLATED TEST qualification only, given 2026-12-16 on the stated verification; NOT approved for production or any release",
      "expires": "2027-01-15",
      "reassess_when": "(1) Debian publishes a fixed libsqlite3-0 for Debian 13 (the check then fails by itself: a finding with a fix is never excusable), after which the library is upgraded and this entry deleted; (2) a sqlite3 shell, CLI or other SQLite tool is added to the image, or the base or entrypoint changes so that the release-security evidence step fails; (3) the application gains process execution, executescript, extension loading, or an import or recovery feature that runs SQL text or dump output (backend/tests/test_r627_sqlite_scope.py fails); (4) the advisory is amended to include the library, or exploitation is reported; (5) any use outside isolated TEST qualification, including any release candidate; or the expiry date passes (the check then fails). The expiry is never extended automatically."
+  },
+  {
+     "id": "CVE-2026-154739",
+     "package": "libsqlite3-0",
+     "installed": "3.46.1-7+deb13u2",
+     "fix_status": "affected, no Debian fix or upstream release containing a fix at scan time (affects SQLite through 3.55.0)",
+     "applicability": "limited",
+     "rationale": "Heap overflow in fts5ExprNearIsMatch() for a NEAR query on an FTS5 table with pgsz=65536 (denial of service or memory corruption; needs the ability to run SQL against an FTS5 table). SQLite is the application's database engine through Python's sqlite3 module.",
+     "mitigation": "FTS5 code is reached only through a declared virtual table. The application defines none and runs no MATCH query (tested). The one way untrusted SQLite data reaches the library is the administrator-only backup restore, which reads the stored schema from the raw bytes and refuses any file that declares a virtual table before any statement that could connect FTS5 runs (backend/app/backup.py, tested). Not a waiver of the finding: it stays open until Debian or SQLite ships a fix.",
+     "evidence": "backend/tests/test_backup.py::test_a_file_that_declares_a_virtual_table_is_refused_before_anything_touches_it; backend/tests/test_r63_sqlite_fts_scope.py (no FTS table or MATCH query in the backend; the schema it creates has no virtual table)",
+     "reviewed": "R6.3 security remediation review 2026-12-21; operator acceptance for ISOLATED TEST qualification only, given 2026-12-21 on the stated mitigation evidence; NOT approved for production; no automatic renewal; re-review by 2027-01-08",
+     "expires": "2027-01-15",
+     "reassess_when": "Re-review by 2027-01-08 (before the 2027-01-15 expiry). Renewal only by explicit new operator acceptance; there is no automatic renewal. Reassess immediately when Debian or SQLite publishes a fixed version, or if the application starts to declare an FTS table or run a MATCH query."
+  },
+  {
+     "id": "CVE-2026-154740",
+     "package": "libsqlite3-0",
+     "installed": "3.46.1-7+deb13u2",
+     "fix_status": "affected, no Debian fix or upstream release containing a fix at scan time (affects SQLite through 3.55.0)",
+     "applicability": "limited",
+     "rationale": "Heap overflow in fts5MergePrefixLists() for a crafted FTS5 index, triggered by a prefix MATCH (code execution possible). SQLite is the application's database engine through Python's sqlite3 module.",
+     "mitigation": "Same entry point and same mitigation as CVE-2026-154739: no FTS5 table and no MATCH query in the application, and an uploaded backup that declares a virtual table is refused before any statement that could parse its index (tested). Not a waiver of the finding: it stays open until Debian or SQLite ships a fix.",
+     "evidence": "backend/tests/test_backup.py::test_a_file_that_declares_a_virtual_table_is_refused_before_anything_touches_it; backend/tests/test_r63_sqlite_fts_scope.py (no FTS table or MATCH query in the backend; the schema it creates has no virtual table)",
+     "reviewed": "R6.3 security remediation review 2026-12-21; operator acceptance for ISOLATED TEST qualification only, given 2026-12-21 on the stated mitigation evidence; NOT approved for production; no automatic renewal; re-review by 2027-01-08",
+     "expires": "2027-01-15",
+     "reassess_when": "Re-review by 2027-01-08 (before the 2027-01-15 expiry). Renewal only by explicit new operator acceptance; there is no automatic renewal. Reassess immediately when Debian or SQLite publishes a fixed version, or if the application starts to declare an FTS table or run a MATCH query."
   }
  ]
 }

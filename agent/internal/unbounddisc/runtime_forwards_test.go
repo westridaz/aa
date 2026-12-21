@@ -24,16 +24,42 @@ func or1(t *testing.T, name string) string {
 	return string(b)
 }
 
-// controlHost is an adopted host with the stock remote control on, the captured zones in a file and the captured answers from the process.
+// controlHost is an adopted ordinary recursive host with the stock remote control on: no zone in any file, and the captured answers of a
+// real recursive Unbound (no forward zone; the root hints as the only stub).
 func controlHost(t *testing.T) *fixture {
 	t.Helper()
 	f := newFixture(t)
 	f.keepControl = true
-	f.mk("/etc/unbound/unbound.conf.d/zz-zones.conf", or1(t, "zones.conf.txt"), 0o644)
 	f.runtimeAnswers = true
+	f.forwardsOut = or1(t, "list_forwards_recursive.txt")
+	f.stubsOut = or1(t, "list_stubs_recursive.txt")
+	return f
+}
+
+// zonedHost is the same host with explicit forward and stub zones declared in a file (captured before the safety correction).
+func zonedHost(t *testing.T) *fixture {
+	t.Helper()
+	f := controlHost(t)
+	f.mk("/etc/unbound/unbound.conf.d/zz-zones.conf", or1(t, "zones.conf.txt"), 0o644)
 	f.forwardsOut = or1(t, "list_forwards_files.txt")
 	f.stubsOut = or1(t, "list_stubs_files.txt")
 	return f
+}
+
+// lineWith is the line of the captured output that holds a marker.
+func lineWith(s, marker string) string {
+	for _, l := range strings.Split(s, "\n") {
+		if strings.Contains(l, marker) {
+			return l + "\n"
+		}
+	}
+	return ""
+}
+
+// lastLine is the one line a runtime-only change added to the captured output.
+func lastLine(s string) string {
+	l := strings.Split(strings.TrimRight(s, "\n"), "\n")
+	return l[len(l)-1] + "\n"
 }
 
 func TestOR1ARunningProcessThatHoldsExactlyTheFilesIsVerifiedAndTheEvidenceComplete(t *testing.T) {
@@ -43,13 +69,13 @@ func TestOR1ARunningProcessThatHoldsExactlyTheFilesIsVerifiedAndTheEvidenceCompl
 		t.Fatalf("not complete: %+v", ev)
 	}
 	rt := ev.Runtime
-	if rt == nil || !rt.Attempted || !rt.Verified || rt.Reason != "" || !rt.RootHints || rt.Forwards != 2 || rt.Stubs != 3 || rt.SetSHA256 == "" || rt.CheckedAt == "" {
+	if rt == nil || !rt.Attempted || !rt.Verified || rt.Reason != "" || !rt.RootHints || rt.Forwards != 0 || rt.Stubs != 1 || rt.SetSHA256 == "" || rt.CheckedAt == "" {
 		t.Fatalf("runtime: %+v", rt)
 	}
 	if got := strings.Join(f.asked, "|"); got != "status|list_forwards|list_stubs" {
 		t.Fatalf("commands run: %s", got)
 	}
-	if !strings.Contains(rt.Scope, "not forward-tls-upstream") {
+	if !strings.Contains(rt.Scope, "forward-tls-upstream") || !strings.Contains(rt.Scope, "ordinary recursive") {
 		t.Fatalf("the result must say what is not proven: %q", rt.Scope)
 	}
 }
@@ -83,26 +109,67 @@ func notVerified(t *testing.T, ev ZoneEvidence, want string) {
 
 func TestOR1AForwardOnlyTheRunningProcessHoldsIsRefused(t *testing.T) {
 	f := controlHost(t)
-	f.forwardsOut = or1(t, "list_forwards_runtime_only.txt") // captured after `unbound-control forward_add runtime.example.test. 203.0.113.9`
+	f.forwardsOut = lastLine(or1(t, "list_forwards_runtime_only.txt")) // captured after `unbound-control forward_add runtime.example.test. 203.0.113.9`
 	notVerified(t, zonesFor(t, f), "holds the forward zone runtime.example.test. that no file declares")
 }
 
 func TestOR1AStubOnlyTheRunningProcessHoldsIsRefused(t *testing.T) {
 	f := controlHost(t)
-	f.stubsOut = or1(t, "list_stubs_runtime_only.txt") // captured after `unbound-control stub_add rtstub.example.test. 203.0.113.10`
+	f.stubsOut += lineWith(or1(t, "list_stubs_runtime_only.txt"), "rtstub.example.test.") // captured after `unbound-control stub_add rtstub.example.test. 203.0.113.10`
 	notVerified(t, zonesFor(t, f), "holds the stub zone rtstub.example.test. that no file declares")
 }
 
-func TestOR1AZoneTheFilesDeclareButTheProcessLacksIsRefused(t *testing.T) {
-	f := controlHost(t)
-	f.forwardsOut = ". IN forward 1.1.1.1 9.9.9.9 2606:4700:4700::1111\n"
-	notVerified(t, zonesFor(t, f), "does not hold it")
+// The safety correction: explicit forward or stub zones are never qualified while remote control is on, whatever the process holds, because
+// Unbound prints neither their ports nor forward-tls-upstream, forward-first and forward-no-cache. The refusal comes before anything is asked.
+func TestOR1ExplicitZonesAreRefusedEvenWhenTheProcessMatchesTheFiles(t *testing.T) {
+	f := zonedHost(t) // the captured answers of the process that runs exactly these files
+	ev := zonesFor(t, f)
+	notVerified(t, ev, "explicit forward or stub zones are declared (4)")
+	if len(f.asked) != 0 || len(ev.Runtime.Commands) != 0 {
+		t.Fatalf("nothing is asked of the process for a host with explicit zones: %v %v", f.asked, ev.Runtime.Commands)
+	}
 }
 
-func TestOR1DifferentTargetsAreRefused(t *testing.T) {
+func TestOR1EachKindOfExplicitZoneIsRefused(t *testing.T) {
+	for name, conf := range map[string]string{
+		"forward":                        "forward-zone:\n  name: \"corp.example.test\"\n  forward-addr: 192.0.2.53\n",
+		"forward with a port and a name": "forward-zone:\n  name: \".\"\n  forward-tls-upstream: yes\n  forward-addr: 9.9.9.9@853#dns.quad9.net\n",
+		"stub":                           "stub-zone:\n  name: \"corp.example.test\"\n  stub-addr: 192.0.2.54\n",
+		"stub for the root":              "stub-zone:\n  name: \".\"\n  stub-addr: 203.0.113.1\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := controlHost(t)
+			f.mk("/etc/unbound/unbound.conf.d/zz-one.conf", conf, 0o644)
+			notVerified(t, zonesFor(t, f), "explicit forward or stub zones are declared (1)")
+			if len(f.asked) != 0 {
+				t.Fatalf("asked: %v", f.asked)
+			}
+		})
+	}
+}
+
+// Control-disabled hosts are unchanged: explicit zones are qualified from the files exactly as before, and the process is never asked.
+func TestOR1ControlDisabledHostsKeepTheirBehaviour(t *testing.T) {
+	f := newFixture(t) // zonesFor turns the control channel off
+	f.mk("/etc/unbound/unbound.conf.d/zz-zones.conf", or1(t, "zones.conf.txt"), 0o644)
+	ev := zonesFor(t, f)
+	if !ev.Complete || len(ev.Zones) != 4 || ev.Runtime != nil || len(f.asked) != 0 {
+		t.Fatalf("complete=%v zones=%d runtime=%v asked=%v issues=%v", ev.Complete, len(ev.Zones), ev.Runtime, f.asked, ev.Issues)
+	}
+}
+
+func TestOR1TheRecursiveHostWithTheStandardRootHintsOnlyQualifies(t *testing.T) {
 	f := controlHost(t)
-	f.forwardsOut = strings.Replace(f.forwardsOut, "1.1.1.1", "203.0.113.77", 1)
-	notVerified(t, zonesFor(t, f), "different targets")
+	ev := zonesFor(t, f)
+	if !ev.Complete || len(ev.Zones) != 0 || ev.Runtime == nil || !ev.Runtime.Verified || !ev.Runtime.RootHints {
+		t.Fatalf("%+v %+v", ev, ev.Runtime)
+	}
+	// the same answer without any root hints line is also an ordinary recursive Unbound
+	g := controlHost(t)
+	g.stubsOut = ""
+	if ev := zonesFor(t, g); !ev.Complete || ev.Runtime.RootHints {
+		t.Fatalf("%+v", ev.Runtime)
+	}
 }
 
 func TestOR1TheRootHintsAreOnlyTheStandardOnes(t *testing.T) {
@@ -118,13 +185,6 @@ func TestOR1TheRootHintsAreOnlyTheStandardOnes(t *testing.T) {
 	h := controlHost(t)
 	h.stubsOut = strings.Replace(h.stubsOut, "M.ROOT-SERVERS.NET.", "evil.example.test.", 1)
 	notVerified(t, zonesFor(t, h), "stub zone . that no file declares")
-}
-
-func TestOR1ADeclaredStubForTheRootIsComparedLikeAnyOther(t *testing.T) {
-	f := controlHost(t)
-	f.mk("/etc/unbound/unbound.conf.d/zz-root.conf", "stub-zone:\n  name: \".\"\n  stub-addr: 203.0.113.1\n", 0o644)
-	f.stubsOut = strings.Replace(f.stubsOut, ". IN stub prime M.ROOT-SERVERS.NET.", ". IN stub prime M.ROOT-SERVERS.NET.", 1) // the root hints, not the declared stub
-	notVerified(t, zonesFor(t, f), "different targets")
 }
 
 func TestOR1TheChannelBeingUnreachableKeepsTheRefusal(t *testing.T) {

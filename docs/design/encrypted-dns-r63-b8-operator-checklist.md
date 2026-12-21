@@ -30,3 +30,5 @@ Run from the KMS host unless stated. Replace nothing with guesses: the container
 
 ## E. Remaining acceptance without touching the above
 The focused final-image acceptance, B5 and B2 run on **disposable isolated guests** (the C8 harness style), which never talk to the dev manager. For B2 first check, in the guest, that the kernel offers IPVS (`modprobe -n -v ip_vs` and `ls /proc/net/ip_vs` after loading it in the guest): this is not verified yet and must be before B2 is planned on a disposable guest.
+
+Update 2026-12-21: IPVS is not available in this workspace's kernel (`CONFIG_IP_VS is not set`, no module directory); for the runner and the guest it is not verified, and the combined acceptance (`encrypted-dns-r63-combined-acceptance.md`) begins with the IPVS gate and does not run B2 if it fails.

@@ -15,8 +15,9 @@ import (
 //
 // A host whose remote control is enabled (the stock distribution file says `control-enable: yes`) can have forward and stub zones that
 // exist only in the running process, so files alone cannot prove what Unbound does. This asks the running process, with two read-only
-// commands in addition to the status command, and calls the forwarding evidence complete only when the process holds exactly what the files
-// declare. It never changes, disables or reloads anything, and it never touches the operator's remote-control settings. Every doubt keeps the
+// commands in addition to the status command, and calls the forwarding evidence complete only for an ordinary recursive Unbound: no zone
+// declared in any file and nothing in the process but the standard root hints. A host with explicit forward or stub zones stays refused,
+// because Unbound does not print their ports or flags. It never changes, disables or reloads anything, and it never touches the operator's remote-control settings. Every doubt keeps the
 // refusal that existed before: the host stays refused.
 //
 // What the real commands print (captured on Ubuntu 24.04, Unbound 1.19.2, and kept in testdata/or1):
@@ -44,7 +45,7 @@ type RuntimeEvidence struct {
 	Scope     string   `json:"scope"` // what is and is not proven
 }
 
-const runtimeScope = "zone names and the addresses and host names they send queries to, at the moment of the check; not forward-tls-upstream, forward-first, forward-no-cache or ports, which Unbound does not print"
+const runtimeScope = "ordinary recursive Unbound only: no forward or stub zone is declared in any file and the running process holds none except the standard root hints, at the moment of the check; zones with ports or the forward-tls-upstream, forward-first and forward-no-cache flags are never qualified because Unbound does not print them"
 
 // runtimeZone is one zone as the running process holds it.
 type runtimeZone struct {
@@ -275,6 +276,12 @@ func verifyRuntime(ctx context.Context, env Env, c Config, fileZones []Zone) Run
 			}
 		}
 		return vals
+	}
+	// R6.3 OR-1 safety correction: only an ordinary recursive Unbound qualifies. A host that declares forward or stub zones is refused
+	// BEFORE anything is asked, because the running process does not print a zone's port or its forward-tls-upstream, forward-first and
+	// forward-no-cache flags, so what those zones really do cannot be verified by this check.
+	if len(fileZones) > 0 {
+		return fail("explicit forward or stub zones are declared (%d): the running Unbound does not print their ports or flags, so they cannot be verified while remote control is on; nothing was asked", len(fileZones))
 	}
 	if e := eff("control-enable"); len(e) == 0 || e[0] != "yes" {
 		return fail("the effective control-enable is not yes, so the running process cannot be asked")

@@ -1,0 +1,11 @@
+server:
+    interface: 127.0.0.1
+    port: 5398
+    username: ""
+    chroot: ""
+    directory: "/tmp/or1r"
+    pidfile: "/tmp/or1r/unbound.pid"
+    do-daemonize: yes
+    use-syslog: no
+    logfile: "/tmp/or1r/unbound.log"
+include: "/tmp/or1r/conf.d/*.conf"

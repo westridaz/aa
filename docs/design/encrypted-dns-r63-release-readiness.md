@@ -55,8 +55,8 @@ Each line waits for your approval. "Dev" means evidence on disposable or TEST ho
 
 **Stage 1: smallest code change (one candidate image)**
 - **L1 (implemented, see `encrypted-dns-r63-l1-release-lock.md`; one normal CI pending) Manager-side lock of encrypted DNS.** `encrypted.authorize()` refuses every protocol and scope, `active_grants()` returns nothing, the page shows "locked until R6.4", and a release check verifies that no grant row exists. Manager only: no agent change, so the agent identity and the C8-R2 agent qualification are not disturbed (verify before implementing). This is a restriction, not a feature. New tests are added; the 2,933 existing events stay and keep passing.
-- **S1** Two dated TEST-only register entries for CVE-2026-154739/154740 (needs your approval; the plan has the draft).
-- **S2** Renewal decision for the two entries expiring on 2027-01-15, by about 2027-01-08.
+- **S1** Two dated TEST-only register entries for CVE-2026-154739/154740: **approved 2026-12-21 and added** (isolated TEST only, expire 2027-01-15, re-review by 2027-01-08, no automatic renewal, not for production). Mitigation evidence confirmed: `test_backup.py::test_a_file_that_declares_a_virtual_table_is_refused_before_anything_touches_it` passes, `backup.py` refuses a virtual-table declaration before anything can connect FTS5, and the new `test_r63_sqlite_fts_scope.py` shows the backend has no FTS table or MATCH query and the schema it creates has no virtual table.
+- **S2** Re-review of the entries expiring on 2027-01-15 (dpkg 91094, sqlite 119586 and the two new SQLite entries) by **2027-01-08**; renewal only by an explicit new acceptance, never automatic.
 - **S3** Re-pin the base digest when Debian 13.9 or a trixie security update lands, then re-scan.
 
 **Stage 2: live evidence on TEST, on that candidate**

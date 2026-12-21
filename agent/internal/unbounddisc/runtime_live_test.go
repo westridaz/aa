@@ -9,7 +9,9 @@ import (
 )
 
 // R6.3 OR-1 live check: parse the output of the REAL unbound-control of a disposable Unbound instance. Run with
-//   OR1_CONF=/tmp/or1/unbound.conf go test -tags or1live -run TestOR1Live ./internal/unbounddisc/
+//
+//	OR1_CONF=/tmp/or1/unbound.conf go test -tags or1live -run TestOR1Live ./internal/unbounddisc/
+//
 // The instance is private (its own config, socket under /tmp); nothing under /etc is touched. The commands are the same two read-only words.
 func TestOR1LiveOutputParses(t *testing.T) {
 	conf := os.Getenv("OR1_CONF")
@@ -26,5 +28,13 @@ func TestOR1LiveOutputParses(t *testing.T) {
 			t.Fatalf("%s: real output rejected: %v\n%s", word, perr, out)
 		}
 		t.Logf("%s: %d zones parsed", word, len(zs))
+		for _, z := range zs {
+			if z.kind == "stub" && z.name == "." && !isRootHints(z) {
+				t.Fatalf("the real root hints were not recognised: %v", z.key())
+			}
+			if z.kind == "stub" && z.name == "." {
+				t.Log("the real root hints are recognised as the standard ones")
+			}
+		}
 	}
 }
