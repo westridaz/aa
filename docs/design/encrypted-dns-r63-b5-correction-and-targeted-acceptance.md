@@ -25,3 +25,20 @@ Regression inventory: the 3,012 events (1,073 Go PASS labels) of the earlier can
 - AdGuard Home pinned to `v1.0.3` on every guest: release archive installed before enrolment, SHA-256 checked against the release `checksums.txt`, version asserted. Disclosure: the agent's own installer-download path is therefore not exercised in this run.
 - Not covered live: the control-disabled Unbound case (needs editing the operator's `remote-control.conf`, excluded); unit tests only.
 - No second reboot, no C0-C8 repetition, no existing host, firewall, grant, certificate, waiver, merge or deployment. Branches to delete by the user (API refuses): see the earlier list plus `acceptance/b5-redfirst` and, after the run, `acceptance/r63t-once`.
+
+## 5. Result of the targeted live acceptance (run 50826827083, attempt 1, branch `acceptance/r63t-once`, head `e72cac8`, source `0ebc0a0`)
+Overall: **FAILED** (6 mandatory phases not passed). No retry was made. Verbatim phase results:
+
+| Passed | Failed |
+|---|---|
+| verify-images 4, gap3-seed 1, wait-provisioned 9, gap3-backup 3, gap3-verify 6, gap3-live 19 (agent update leg complete), a-seed 2, a-provision 11, **b5-diag 8/8**, **b5-fresh 8/8**, chain-install 16, chain-config-and-stability 7, mark-reboot 2, chain-after-reboot 10, c5-plain 11, c5-restore 5, ipvs-gate 8, b-seed 2, b-provision 11, gap2-fixture 34, gap2 23 | or1-managed 16/17, release-lock 14/16, chain-uninstall 23/24, or1 4/5, b2-rollback 16/18; b2-reboot not run (prerequisite b2-rollback failed) |
+
+**B5 (the target of the correction):** 180 s at 10 Hz on the corrected candidate: 171 one-hertz direct samples all 200, `not_ready_windows` 0, one invocation id, one YAML hash, no restart, role `ready` in every sample, proxy only 401/200 (no 503). AdGuard Home `v1.0.3` on every guest (pinned).
+
+Failures, exactly as logged (causes NOT established, none classified as a harness defect or a product defect):
+1. or1-managed: `the audit shows the agent executed only status, list_forwards and list_stubs...: []` (the agent reported the three commands; the audit evidence list was empty).
+2. release-lock: `eligible=False blockers=['agent_unconfirmed']` ("the agent does not report the grants it holds (upgrade it)") and `after the agent answers again ... eligible again` (evidence null).
+3. chain-uninstall: `unexpected apt transactions: ['apt-get install -y -q --no-install-recommends auditd']` (the line is the harness's own auditd install by the or1-managed phase, which in this ordering ran before the uninstall; the phase's apt expectations did not allow for it).
+4. or1 (guest B): manager-side script failed: `GET /v1/unbound/upstream-proof -> HTTP 409: there is no ready managed Unbound installation on this host` (guest B has only the operator's Unbound).
+5. b2-rollback: `the VIP answers real DNS` and `no half-applied transaction remains (journal closed)` failed; the other 16 checks passed.
+Each needs diagnosis before any further run; this report stops here for release-readiness review. B8 stays unverified; production security acceptance stays outstanding. Branch `acceptance/r63t-once` to be deleted by the user.
