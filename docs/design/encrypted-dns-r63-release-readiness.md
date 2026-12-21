@@ -1,52 +1,87 @@
-# R6.3 release-readiness checklist (after the C8 closure, 2026-12-21)
+# R6.3 staged delivery roadmap (revised scope, 2026-12-21)
 
-Status: **one prioritized checklist; everything is OPEN unless it says otherwise.** C0 to C8 are development-qualified (`encrypted-dns-r63-c8.md` sections 1 and 8); **none of this is production-qualified and nothing here is authorized**: no merge to `main` (stays at `f73bfe5`), no production deployment or activation, no DEV or existing-host change, no firewall change, no security waiver or acceptance, no certificate grant. `docs/release/finding-register.json` is not modified by this document.
+Status: **proposal awaiting operator approval.** This document replaces the earlier broad release checklist (it stays in git history, commit `4c214ce` and before). Nothing here is implemented, tested, deployed, merged or accepted: no merge to `main` (stays at `f73bfe5`), no production deployment or activation, no DEV or existing-host change, no firewall change, no security waiver or production security acceptance, no certificate grant, no protected-branch change. `docs/release/finding-register.json` is not modified. C0 to C8, the **2,933 qualified regression events** and all acceptance evidence (including every failed attempt) are preserved and not reopened.
 
-**How to read the order.** The documents I reviewed (`encrypted-dns-release-roadmap.md`, `encrypted-dns-r63-c8.md` section 1.2, `encrypted-dns-r627.md`, `r63-consolidated-roadmap.md`) list the ten blockers and their limits but do not rank them. The ranking below is **my proposal for operator confirmation**: (1) what has a date or is a decision only the operator can take, (2) what is needed before any other live evidence can be trusted, (3) what needs live evidence on TEST, (4) what can only be done last. Where a closing criterion is written in an earlier document it is quoted; where it is not, the item says so rather than inventing one.
+## 1. The revised scope
 
-## Priority 1: dated and operator-only decisions (start now)
+| Release | Content | State |
+|---|---|---|
+| **R6.3 (this release, frozen at C8)** | Managed Unbound (C1 discovery, C2 install, C3 adoption, C4 configuration lifecycle, C7 update lifecycle, C8 role qualification), the AdGuard-to-Unbound plain loopback upstream (C5, see decision D2) and ordinary DNS management (servers, zones, records, filters, load balancers and plain-DNS directors, provisioning, backups). **Encrypted DNS stays locked.** | to do: sections 3 to 5 |
+| R6.4 | Production certificate activation and DoT (C6 certificates, local DoT upstream, R-CERT) | deferred, locked |
+| R6.5 | DoH and DoQ | deferred, locked |
+| R6.6 | Advanced encrypted-DNS HA (multi-director and multi-backend encrypted services) | deferred, locked |
 
-- [ ] **P1.1 Release-security gate fails today** (expected shape `UNREVIEWED (fail): 2`, `RELEASE BLOCKERS (fail): 0`). CVE-2026-154739 and CVE-2026-154740 (`libsqlite3-0 3.46.1-7+deb13u2`, no fixed version) are **unreviewed: not accepted, not waived**. Needed: the operator reviews each (applicability and mitigation) or the base image moves to a fixed package. The register's own rule is that an entry is "accepted for TEST qualification only, never for release", so for a release the finding has to be fixed, not accepted.
-- [ ] **P1.2 Two TEST acceptances expire on 2027-01-15** (25 days from 2026-12-21, my count): CVE-2026-91094 and CVE-2026-119586. Needed before that date: a fixed package or a recorded re-review; otherwise the gate fails on that date.
-- [ ] **P1.3 Re-run the release-security scan on the release-candidate base image** after P1.1 and P1.2 and keep the result as evidence. The 49 register entries are TEST-only acceptances and stay that way; closing the gate for a release means the register has no entry the release depends on.
-- [ ] **P1.6 Security remediation plan (proposed 2026-12-21, awaiting approval).** `encrypted-dns-r63-security-remediation-plan.md`: no Debian 13 fix exists for any of the 13 CVEs; SQLite 154739/154740 have no upstream release fix; proposed steps R1 to R6, each needing operator approval; the production position for the 49 TEST-only acceptances (accept with evidence, require fixes, or change base) is an operator risk decision.
-- [ ] **P1.4 Certificate activation decision (operator)**, see the restrictions section below.
-- [ ] **P1.5 OR-1 design decision (operator)**, see the OR-1 section below.
+No new feature is added and no completed checkpoint is reopened. The R-UI, R-PROV, R-RET and R-CERT requirements in `r63-consolidated-roadmap.md` stay requirements only.
 
-## Priority 2: preconditions for trustworthy live evidence
+## 2. How the lock works today, and what that means for "demonstrably disabled"
 
-- [ ] **P2.1 B8, DEV isolation.** Open: dev manager network isolation not established and no audit evidence that production agents were not contacted. Closing criterion (`encrypted-dns-r0.md` section 4, quoted in the roadmap): evidence plus re-established isolation, **without touching the production manager or NPMplus**; the live KMS firewall is not to be modified. Do first: every later live run on DEV or TEST depends on trusting the isolation.
-- [ ] **P2.2 B5, fresh provisioning on web port 3000.** Corrected in R0; **live verification pending** (the C2 live runs fixed the related port-53 case, not this one).
-- [ ] **P2.3 B2, rollback and reboot.** Closing criterion (roadmap R1): one focused scripted live rollback test **and** one live reboot test, both must actually pass; no return to the extended manual programme. Around each reload record `ipvsadm -Ln --daemon` and `net.ipv4.vs.backup_only` before and after.
+Read from the code (not newly tested):
 
-## Priority 3: live evidence on TEST that the encrypted-DNS path still lacks
+- Every encrypted protocol is off unless an operator grant exists. The manager issues grants only through `POST /api/encrypted-dns/authorization/{protocol}` (admin only) into `EncryptedActivation`; `encrypted.active_grants()` is the single source the manager uses to push grants to agents (`hosts.py`) and to allow the local DoT upstream (`unbound_dot.py`).
+- On the agent, the compile-time flags `certificates.Available`, `keepalived` `dotAvailable`/`dohAvailable`/`doqAvailable`, `adguard.EncryptedListenersAvailable`, `adguard.DoHBackendAvailable` and `dohgateway.Available` are all `false`, **but** `keepalived.kindAvailable()` also returns true for an encrypted kind when `activation.Authorized(kind)` holds, i.e. when a grant has been delivered.
+- Therefore the features are **disabled by default but not inaccessible**: an administrator can still issue a grant (including scope `release`, up to 365 days), and the page `/encrypted-dns` and the zone configuration endpoint remain reachable.
 
-- [ ] **P3.1 Dual-stack encrypted interoperability.** Open blocker; closing evidence not specified in the documents reviewed: operator to define (real DoT, DoH and DoQ listeners over IPv4 and IPv6 through the real topology).
-- [ ] **P3.2 DoH external admin exposure.** Open blocker: the DoH gateway must expose only `/dns-query` and AdGuard administration must not be reachable through a VIP; operator to define the live check (R3 design, R6.2.6 live results are partial).
-- [ ] **P3.3 Certificate renewal and generation race.** Open blocker: renewal end to end through NPMplus, hot reload with last-known-good retention, and the AdGuard Home open-two-files certificate/key generation race retained from R5 (`encrypted-dns-r4.md`, `encrypted-dns-r5.md`). Depends on P1.4.
-- [ ] **P3.4 Client identity.** Open blocker; closing evidence not specified in the documents reviewed: operator to define.
-- [ ] **P3.5 Multi-director and multi-backend HA.** Open blocker; the HA acceptance requirements include the multi-director automatic-upgrade limitation recorded in `encrypted-dns-r627.md` (the TEST zone has one director) and established-connection revocation, whole-fleet restart persistence and failover.
-- [ ] **P3.6 DoQ/QUIC limits.** Open blocker: a real QUIC handshake with ALPN `doq` and a query against a real AdGuard Home listener on UDP 853 on each backend, IPv4 and IPv6, with the renewed certificate (`encrypted-dns-r4.md`).
+Consequence: a blocker can be deferred only if the release makes the grant path unreachable (item L1 below) and shows that no grant exists in the deployed database. Operator discipline ("do not click authorize") is not a demonstration.
 
-## Priority 4: last, depends on everything above
+## 3. The ten production blockers, individually
 
-- [ ] **P4.1 Production security assessment.** Open blocker; cannot honestly start before P1 to P3 settle what is in scope.
-- [ ] **P4.2 Final candidate re-qualification, operator decision.** C8 was qualified on two images (GAP-1/GAP-3 on the earlier one, GAP-2 on the C8-R2 candidate). Before a release the release-candidate image should either carry a fresh GAP-1/GAP-3 run or the operator records an explicit acceptance of the two-image scope. Recommendation only; not requested here.
-- [ ] **P4.3 Operator review of `docs/unbound.md`, then release notes; merge and deployment only on a separate operator authorization.**
+| # | Blocker | Applies to R6.3? | Reason | Closing evidence required (nothing waived) |
+|---|---|---|---|---|
+| 1 | **B2 rollback and reboot** | **Yes** | Plain-DNS directors (keepalived/IPVS reload) and the managed Unbound host are shipped; rollback and reboot recovery are rollback/data-integrity requirements. | One focused scripted live rollback test and one live reboot test, both must pass (`encrypted-dns-release-roadmap.md`); record `ipvsadm -Ln --daemon` and `net.ipv4.vs.backup_only` before and after each reload; the reboot test also covers a managed Unbound host. |
+| 2 | **B5 fresh provisioning on web port 3000** | **Yes** | Ordinary AdGuard provisioning; the C2 live runs fixed the port-53 case, not this one. | Live fresh-host provisioning on a disposable host with the corrected code. |
+| 3 | **B8 DEV isolation** | **Yes** | An isolation requirement and the precondition for trusting every later live result. | Evidence plus re-established isolation, **without touching the production manager, NPMplus or the live KMS firewall** (`encrypted-dns-r0.md` section 4). Operator-side network work; I cannot do it. |
+| 4 | Dual-stack encrypted interoperability | **Deferred (R6.4/R6.5)** | Concerns real DoT/DoH/DoQ listeners over IPv4 and IPv6. Managed Unbound listens on loopback only. | Condition: L1 and the lock audit (A1). |
+| 5 | DoH external admin exposure | **Deferred (R6.5)** | Needs the DoH gateway, which is locked. Plain-DNS VIP services carry DNS only. | Condition: L1, A1, and A2 (the plain-DNS service list exposes no admin port). |
+| 6 | Client identity | **Deferred (R6.5)** | The gap is client identity behind DoT/DoH/DoQ gateways. Plain DNS keeps client addresses (direct routing); Unbound sees AdGuard Home by design. | Condition: L1, A1. |
+| 7 | Certificate renewal and generation race | **Deferred (R6.4)** | Requires the certificate role (`certificates.Available = false`) and an activation grant; no certificate is used in R6.3. | Condition: L1, A1; the five trust domains stay separate; the FourNine/NPMplus sync is untouched. |
+| 8 | Multi-director and multi-backend HA | **Split.** Encrypted HA: deferred (R6.6). **Automatic agent upgrade with more than one director: applies** if R6.3 claims multi-director zones. | The recorded limitation (`encrypted-dns-r627.md` section 11) concerns upgrades, which are shipped and not encrypted-only. | Decision D4: either one two-director lab test of the upgrade path, or R6.3 states single-director zones only (and I verify the product does not silently allow what the release notes disclaim). |
+| 9 | DoQ/QUIC limits | **Deferred (R6.5)** | Needs a DoQ listener; locked. | Condition: L1, A1. |
+| 10 | Production security assessment | **Yes, narrowed** | The released surface is still the manager, the agent, the image and the Unbound role. | Assessment of the R6.3 surface with the encrypted features locked; includes the base-image findings (section 4, S1 to S3). Production acceptance remains your decision. |
 
-## Certificate activation restrictions (all in force)
+Also in scope, not numbered blockers: **OR-1** (read-only verification of forwarding and remote-control configuration, which gates the production qualification of C5) and the **two-image qualification scope of C8** (final-candidate decision). Both are in section 4.
 
-- The production certificate role lock is intact: `certificates.Available = false`.
-- The local DoT upstream works only under a **temporary TEST-scope `dot` grant**; no activation grant and no certificate use is authorized by C8.
-- No production wildcard key is on any runner.
-- Open production decision: the DoT key copy that is readable by the `unbound` group (`encrypted-dns-r63-c6.md` section 3).
-- Five trust domains stay separate and never share a key or CA: the public DNS wildcard certificate, the local Unbound DoT CA, the Management CA, the Internal Hop CA and the Agent CA.
-- If centralized certificate handling is wanted, it is the **R-CERT** checkpoint (requirements only, `r63-consolidated-roadmap.md` section 3); the NPMplus sync of the FourNine scripts is not interrupted meanwhile.
+## 4. The minimum remaining work, in order
 
-## OR-1 (outstanding, blocks the production qualification of C5)
+Each line waits for your approval. "Dev" means evidence on disposable or TEST hosts only.
 
-Read-only runtime verification of the forwarding and remote-control configuration of an Unbound. Standing constraints: do not disable Unbound remote control, do not use `unbound-control`, do not modify the distribution-managed `remote-control.conf`; a host with `control-enable: yes` stays refused for upstream integration. Needed: a design for a read-only check, tests, and live verification on a disposable host. No OR-1 work was done in C8.
+**Stage 0: decisions (no work, you decide)**
+- **D1** Approve this scope and the deferrals in section 3.
+- **D2** Is the plain loopback upstream (C5) part of R6.3? Recommended **yes**: it is what makes managed Unbound useful, and it is plain DNS. If yes, OR-1 (item V4) is required; if no, C5 would need to be locked, which is a change.
+- **D3** Production position on the base-image findings: accept with evidence, require fixes, or change base (`encrypted-dns-r63-security-remediation-plan.md` section 5). Your risk decision.
+- **D4** Multi-director upgrade: lab test, or single-director statement.
+- **D5** Final candidate: fresh GAP-1/GAP-3 on the release image, or an explicit acceptance of the two-image scope.
 
-## Known limitations to carry into the release notes (none closed)
+**Stage 1: smallest code change (one candidate image)**
+- **L1 Manager-side lock of encrypted DNS.** `encrypted.authorize()` refuses every protocol and scope, `active_grants()` returns nothing, the page shows "locked until R6.4", and a release check verifies that no grant row exists. Manager only: no agent change, so the agent identity and the C8-R2 agent qualification are not disturbed (verify before implementing). This is a restriction, not a feature. New tests are added; the 2,933 existing events stay and keep passing.
+- **S1** Two dated TEST-only register entries for CVE-2026-154739/154740 (needs your approval; the plan has the draft).
+- **S2** Renewal decision for the two entries expiring on 2027-01-15, by about 2027-01-08.
+- **S3** Re-pin the base digest when Debian 13.9 or a trixie security update lands, then re-scan.
 
-From `encrypted-dns-r63-c8.md` sections 1.2 and 8.4: the `attempt_id` field, which an older agent rejects (HTTP 400 from `DisallowUnknownFields`, nothing changed, apply refused), so manager and agent must be upgraded together; release and rollback failure reporting (including the "ROLLBACK FAILED" wording when only verification probes time out); the bare refusal when a background hold makes the agent answer 429; the C7 `retained_packages` reporting limitation; package rollback depending on the archive; standalone Unbound on a load balancer without a server record deferred; Ubuntu 24.04 the only live-evidenced platform for C5 to C8; the disposable-guest IPv6 preparation not being evidence for hosts with working IPv6; operator-supplied (not independently captured) evidence for C1 to C4; the two unclassified browser E2E findings of run `50688031742` (and C7 run `50640931497`); the disclosed C6 and C7 harness exceptions.
+**Stage 2: live evidence on TEST, on that candidate**
+- **V1** B8 isolation evidence (first; every later run depends on it).
+- **V2** B5 fresh provisioning on port 3000.
+- **V3** B2 scripted rollback test and reboot test.
+- **V4** OR-1: design of a read-only check, tests, one disposable-host run (if D2 is yes).
+- **V5** Multi-director upgrade lab test (if D4 chooses it).
+
+**Stage 3: audit and release candidate**
+- **A1** Read-only lock audit: list every API route, UI action and agent role that can reach DoT, DoH, DoQ or the certificate role, and show each is refused with L1 in place (existing lock tests plus the new ones).
+- **A2** Confirm the plain-DNS service list exposes DNS ports only.
+- **A3** Release-security run on the final image (target: `FIXABLE 0`, `UNREVIEWED 0`, `RELEASE BLOCKERS 0`) and the final-candidate qualification chosen in D5.
+- **A4** Production security assessment of the R6.3 surface (blocker 10).
+- **A5** Operator review of `docs/unbound.md`, release notes with the known limitations below; merge and deployment only on a separate authorization.
+
+## 5. Critical path
+
+D1 to D5, then L1 with S1, then V1 to V3 (V4 and V5 if chosen), then A1 to A5. L1 comes before the live runs so that the evidence is gathered on the image that will be released. The long poles are outside the code: the Debian fixes for the base-image findings (no date), the operator-side network work for B8, and the 2027-01-15 expiries.
+
+## 6. Restrictions kept in force
+
+- Production certificate role lock intact (`certificates.Available = false`); no activation grant and no certificate use. The temporary TEST-scope `dot` grant is a TEST artefact and is not part of the release (L1 and A1 cover its removal from any release database).
+- Open production decision for R6.4: the DoT key copy readable by the `unbound` group (`encrypted-dns-r63-c6.md` section 3).
+- Five trust domains stay separate and never share a key or CA: public DNS wildcard certificate, local Unbound DoT CA, Management CA, Internal Hop CA, Agent CA.
+- OR-1 is outstanding; do not disable Unbound remote control, do not use `unbound-control`, do not modify distribution-managed `remote-control.conf`; a host with `control-enable: yes` stays refused for upstream integration.
+
+## 7. Known limitations to carry into the R6.3 release notes (none closed)
+
+The `attempt_id` field, which an older agent rejects (HTTP 400 from `DisallowUnknownFields`, nothing changed, apply refused), so manager and agent are upgraded together; release and rollback failure reporting (including "ROLLBACK FAILED" wording when only verification probes time out); the bare refusal when a background hold makes the agent answer 429; the C7 `retained_packages` reporting limitation; package rollback depending on the archive; standalone Unbound on a load balancer without a server record deferred; Ubuntu 24.04 the only live-evidenced platform for C5 to C8; the disposable-guest IPv6 preparation not being evidence for hosts with working IPv6; operator-supplied (not independently captured) evidence for C1 to C4; the two unclassified browser E2E findings of run `50688031742` (and C7 run `50640931497`); the disclosed C6 and C7 harness exceptions; and the ten blockers and 49 TEST-only acceptances stay recorded as they are.

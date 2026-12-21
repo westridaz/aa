@@ -4,6 +4,8 @@ Status: **proposal only.** Written 2026-12-21 on `testing/c8`. Nothing in this d
 register entry, no new acceptance, no waiver, no scan, no CI run, no deployment, no merge, no protected-branch change. Certificate activation stays
 locked and OR-1 stays outstanding. The C0 to C8 evidence and the 2,933 qualified regression events are untouched.
 
+Scope note (revised 2026-12-21): R6.3 is now the reduced release (`encrypted-dns-r63-release-readiness.md`). The findings below sit in the base image and the manager database, not in the deferred encrypted features, so this plan applies unchanged to the reduced release.
+
 Inputs: `docs/release/finding-register.json` (49 entries), the release-security run `50694365918` (head `8bec38d`, Trivy 0.58.1, base
 `python:3.14-slim`, Debian 13.8, Trivy DB of 2026-12-20: 51 HIGH, 0 CRITICAL, **0 fixable, 2 unreviewed, 49 accepted for TEST only**), the gate
 (`.github/scripts/trivy_register.py`), and public vendor pages read on 2026-12-21 (Debian security tracker, upstream release notes, Alpine package

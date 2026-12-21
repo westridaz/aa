@@ -69,8 +69,6 @@ CLEAN-DNS and CLEAN-LB stay **unchanged for now**. Reinstalling them as genuinel
 
 See `fournine-zip-retirement-matrix.md`. The package is not marked obsolete until every capability and every recovery procedure in the matrix is implemented, qualified and accepted.
 
-## 7. The remaining path to a release (added 21 December 2026)
+## 7. The remaining path to a release (revised 21 December 2026)
 
-The single prioritized checklist is `encrypted-dns-r63-release-readiness.md`. In short, in the order proposed there (for operator confirmation): (1) the dated security items (two unreviewed SQLite CVEs, the two exceptions expiring 2027-01-15, a fresh scan) and the two operator decisions on certificate activation and OR-1; (2) B8, B5 and B2, the preconditions for trustworthy live evidence; (3) dual-stack encrypted interoperability, DoH external admin exposure, certificate renewal and generation race, client identity, multi-director and multi-backend HA, and DoQ/QUIC limits; (4) the production security assessment, the final-candidate re-qualification decision, the review of `docs/unbound.md` and release notes. The ten blockers all stay open, the finding register and the 49 TEST-only acceptances are unchanged, `main` stays at `f73bfe5`.
-
-Security remediation plan (proposal, 2026-12-21, no change applied): `encrypted-dns-r63-security-remediation-plan.md`.
+R6.3 is frozen at C8 and narrowed to managed Unbound and ordinary DNS management. Production certificate activation and DoT move to R6.4, DoH and DoQ to R6.5, advanced encrypted-DNS HA to R6.6; all stay locked. The staged delivery roadmap, the individual disposition of the ten blockers and the minimum remaining work are in `encrypted-dns-r63-release-readiness.md` (proposal, awaiting approval). The base-image findings are in `encrypted-dns-r63-security-remediation-plan.md`.
