@@ -1,6 +1,6 @@
-# R6.3 combined disposable-environment acceptance: OR-1, B5, B2 and the final-image checks (PREPARED, NOT RUN)
+# R6.3 combined disposable-environment acceptance: OR-1, B5, B2 and the final-image checks (APPROVED 2026-12-21, EXECUTION IN PROGRESS)
 
-Status: **prepared 2026-12-21, nothing executed.** It needs your approval and one candidate image built by normal CI. It does not touch the KMS firewall, any existing TEST/DEV/production host, NPMplus or the dev manager; it uses no grant, certificate or protected branch; it does not repeat C0 to C8. B8 historical contact stays **unverified** and is not addressed here (`encrypted-dns-r63-b8-operator-checklist.md`).
+Status: **approved by the operator 2026-12-21 14:43** for candidate `05167c1`, image digest `sha256:54ce96ce31ec3e14095dccd7a74fdf7a630d52289dfc0e5634d9c16f31bcb2f8`, including preparation of a disposable Ubuntu 24.04 guest with matching kernel modules or a supported generic kernel if IPVS is unavailable. It does not touch the KMS firewall, any existing TEST/DEV/production host, NPMplus or the dev manager; it uses no grant, certificate or protected branch; it does not repeat C0 to C8. B8 historical contact stays **unverified** and is not addressed here (`encrypted-dns-r63-b8-operator-checklist.md`).
 
 ## 0. IPVS availability, verified first
 
@@ -45,3 +45,14 @@ Every value is printed in the job log; retries and changed tests are disclosed; 
 
 ## 5. What I need from you before it runs
 Approval of this plan, the candidate image digest after CI, and a decision on the B2 guest if P0 finds no IPVS (section 0).
+
+## 6. As approved and as built (harness `docs/design/live-test/c8-image/`, mode `C8_MODE=r63`)
+- **One runner, two sequential disposable guests**, both Ubuntu 24.04 QEMU/KVM, no existing host, no firewall change, no grant, no certificate. Reused qualified C8 components: the runner driver recipe, `c8_run.py` phases (`verify-images`, `gap3-*`, `chain-*`, `gap2-*`), `c8_lib.py` judging (fail-closed floors and prerequisites), the C3 operator fixture and `recon-prep.sh`. New phases only: `c5-plain`, `c5-after-reboot`, `release-lock`, `c5-restore`, `ipvs-gate`, `b5-fresh`, `or1`, `b2-rollback`, `b2-reboot`.
+- **Guest 1** (earlier-release manager and agent, then the candidate): focused upgrade checks, not an empty database and not an already-current agent: earlier image seeded and enrolled, database backed up, the candidate image's own migration run on that database, the earlier agent upgraded to the stamped agent; then the managed Unbound chain, **real C5 plain upstream** (preview, apply, AdGuard Home list read back, 65 real queries whose query-log entries name `127.0.0.1:5335` as the answering upstream), a real reboot and the same resolution again, the release lock checks (authorization 403 for dot/doh/doq in both scopes, no grant row, no listener, eligibility with the agent stopped is NOT eligible and eligible again after restart), restore of the original upstream list, uninstall. Control-disabled OR-1 case is recorded here.
+- **Guest 2** (fresh, provisioned by the candidate manager): `ipvs-gate` first (real modules or real kernel preparation; a real `ipvsadm` service is created and listed; failure means B2 is reported not possible and is never simulated), B5 fresh provisioning on port 3000, operator Unbound with stock `remote-control.conf`, adoption flow, **OR-1** with an execve audit of every `unbound-control` call (ordinary recursive qualifies with only `status`/`list_forwards`/`list_stubs`; a run-time-only forward is refused and named; an explicit forward zone is refused with nothing asked; operator files byte-identical), then **B2** rollback and reboot against a real IPVS table.
+- Normal CI is not triggered: the one-time workflow lives on a branch outside `testing/**`, and its guard verifies that, relative to the candidate commit, only `docs/design/` differs, so the candidate (`agent/`, `backend/`, `frontend/`, `Dockerfile`, `release/`) is unchanged.
+- Inventory recorded from the operator: 3,012 regression events including 1,073 Go PASS labels. Browser e2e: both attempts of CI run `50807238241` are preserved (attempt 1: 1 of 146 failed; attempt 2: 146 of 146 passed); the attempt-1 cause is not established and is not classified as proven flaky.
+- Unchanged: B8 historical contact stays unverified; production security acceptance stays outstanding; ten production blockers stay open.
+
+## 7. Results
+(to be filled from the run log)

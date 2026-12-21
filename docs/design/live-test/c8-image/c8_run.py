@@ -182,7 +182,7 @@ def server_db_state():
 # ------------------------------------------------------------------------------------------------------------------------------ images
 def verify_images():
     for key in (("new",) if os.environ.get("C8_MODE") == "gap2-clean" else ("old", "new")):
-        exp = L.candidate() if (key == "new" and os.environ.get("C8_MODE") == "gap2-clean") else L.EXPECTED[key]
+        exp = L.candidate() if key == "new" else L.EXPECTED[key]    # the candidate of the selected profile (default profile: EXPECTED["new"], as before)
         try:
             insp = json.loads((D / f"inspect-{key}.json").read_text())
         except (OSError, ValueError):
@@ -311,11 +311,11 @@ def gap3_live():
     prereq(all(mandatory), "the candidate manager reaches the earlier agent, nothing Unbound-related happened and the AdGuard Home configuration is unchanged: only then is the agent updated")
     code, up = a.post(f"/api/agents/{aid}/update")
     ok(code == 200, f"the normal agent update path was used and answered HTTP 200 ({code})")
-    new = wait(lambda: (lambda x: x if x and x.get("version") == L.EXPECTED["new"]["agent_version"] and x.get("status") in ("online", "ok", "in_sync") else None)(mgr_agent(a, aid)), 400, 10)
+    new = wait(lambda: (lambda x: x if x and x.get("version") == L.candidate()["agent_version"] and x.get("status") in ("online", "ok", "in_sync") else None)(mgr_agent(a, aid)), 400, 10)
     ok(new, f"the agent runs the candidate image's exact agent build {L.EXPECTED['new']['agent_version']}: {(mgr_agent(a, aid) or {}).get('version')}")
-    ok(wait(lambda: L.EXPECTED["new"]["agent_version"] in hx("/usr/local/bin/adguard-admin-agent version 2>&1 || true"), 60, 5), "the agent binary on the guest reports the same build")
+    ok(wait(lambda: L.candidate()["agent_version"] in hx("/usr/local/bin/adguard-admin-agent version 2>&1 || true"), 60, 5), "the agent binary on the guest reports the same build")
     log = manager_log()
-    ok(len(re.findall(r"is updating to " + re.escape(L.EXPECTED["new"]["agent_version"]), log)) == 1, "exactly one agent update ran: the manual one (automatic agent updates are disabled)")
+    ok(len(re.findall(r"is updating to " + re.escape(L.candidate()["agent_version"]), log)) == 1, "exactly one agent update ran: the manual one (automatic agent updates are disabled)")
     ok(re.search(r'POST https://127\.0\.0\.1:' + str(L.AGENT_PORT) + r'/v1/self-update/confirm "HTTP/1\.1 200', log) is not None, "the manager recorded a successful upgrade confirmation (self-update/confirm answered 200)")
     ok(agh_config_facts() == before, "the AdGuard Home configuration is still unchanged after the agent update")
     ok(dns_ok(), "AdGuard Home still answers real DNS after both upgrades")
@@ -683,8 +683,395 @@ def gap2():
     ok(hx("systemctl is-active unbound", check=False) == "active" and dns_ok(5335), "the operator's Unbound is still running and answering on 5335")
 
 
+# ============================================================================================================================ R6.3 combined acceptance (C8_MODE=r63)
+# New phases only; the C8 phases above are reused unchanged. Every check is a real command on a real guest or a real call to the candidate manager; nothing is simulated.
+MGR = os.environ.get("C8_MGR", "c8mgr")
+MINE = "127.0.0.1:5335"
+KA_DIR = "/var/lib/adguard-admin-agent/keepalived"
+OR1_FILE = "/etc/unbound/unbound.conf.d/zz-or1-zone.conf"
+
+
+def mgr_py(code, args=(), timeout=300):
+    """Python run INSIDE the candidate manager container (its own code, database and keys). Returns the last JSON line it printed."""
+    r = subprocess.run(["docker", "exec", "-i", MGR, "python", "-", *args], input=code, capture_output=True, text=True, timeout=timeout)
+    if r.returncode != 0:
+        raise HostError(f"manager-side script failed rc={r.returncode}: {(r.stderr or r.stdout)[-400:]}")
+    lines = [ln for ln in r.stdout.splitlines() if ln.startswith("{")]
+    if not lines:
+        raise HostError("manager-side script printed no JSON: " + r.stdout[-300:])
+    return json.loads(lines[-1])
+
+
+PROOF_PY = '''
+import asyncio, json, sys
+from sqlmodel import Session, select
+from app.database import engine
+from app.models import Server
+from app import unbound_upstream as U
+with Session(engine) as s:
+    srv = s.exec(select(Server).where(Server.name == sys.argv[1])).first()
+    proof = asyncio.run(U.fetch_proof(s, srv))
+    reasons, rows = U.judge_forwarding(s, srv, proof.get("zones"), set(), 53)
+print(json.dumps({"zones": proof.get("zones"), "ready": (proof.get("verification") or {}).get("ready"), "reasons": reasons, "rows": rows}, default=str))
+'''
+ROWS_PY = '''
+import json
+from sqlmodel import Session, select
+from app.database import engine
+from app.models import Agent, EncryptedActivation, EncryptedZoneConfig
+with Session(engine) as s:
+    ag = s.exec(select(Agent)).all()
+    print(json.dumps({"activations": len(s.exec(select(EncryptedActivation)).all()), "enabled_configs": len([c for c in s.exec(select(EncryptedZoneConfig)).all() if c.enabled]),
+                      "agents": [{"name": a.name, "activation": (a.info or {}).get("activation"), "status": str(a.status)} for a in ag]}, default=str))
+'''
+
+
+def proof():
+    """The agent's own proof endpoint, fetched through the manager's real client (mutual TLS), and what the manager's own forwarding judge makes of it."""
+    return mgr_py(PROOF_PY, [SERVER], timeout=420)
+
+
+def zsum(z):
+    return {k: v for k, v in (z or {}).items() if k != "zones"} | {"zone_clauses": (z or {}).get("zones")}
+
+
+def agh_upstreams():
+    return list((agh("/control/dns_info") or {}).get("upstream_dns") or [])
+
+
+def c5_resolution(tag, n=60):
+    """n real queries through AdGuard Home on port 53; the query log then names the upstream that answered THESE queries (filtered by their unique names)."""
+    stamp, answered = int(time.time()), 0
+    for i in range(n):
+        o = dig(f"c5-{tag}-{i}-{stamp}.example.com")
+        answered += ("status: NOERROR" in o or "status: NXDOMAIN" in o)
+    for name in ("example.com", "example.net", "iana.org", "cloudflare.com", "kernel.org"):
+        answered += bool(dns_ok(53, name))
+    ql = (agh("/control/querylog?limit=500") or {}).get("data", [])
+    mine = [e for e in ql if str(((e.get("question") or {}).get("name")) or "").startswith(f"c5-{tag}-")]
+    return answered, n + 5, sorted({e.get("upstream") for e in mine if e.get("upstream")}), len(mine)
+
+
+def wait_guest(seconds=900):
+    end = time.time() + seconds
+    while time.time() < end:
+        try:
+            if subprocess.run(shlex.split(SSH) + ["true"], capture_output=True, timeout=20).returncode == 0:
+                return True
+        except subprocess.TimeoutExpired:
+            pass
+        time.sleep(5)
+    return False
+
+
+# ------------------------------------------------------------------------------------------------------------------------------ guest 1: C5 plain upstream, applied for real
+def c5_plain():
+    a = api(); st = state(); sid = st["server_id"]; base = f"/api/servers/{sid}/unbound/upstream"
+    before = agh_upstreams(); save(c5_before=before); ev("c5_agh_upstreams_before", before)
+    # the control-disabled case (a managed installation turns remote control off): evidence exactly as before OR-1, and nothing is asked of the process
+    pr = proof(); z = pr["zones"] or {}; ev("c5_proof_zones_control_disabled", zsum(z))
+    ok(hx("unbound-checkconf -o control-enable /etc/unbound/unbound.conf", check=False).strip() == "no", "the managed Unbound has remote control disabled (the control-disabled case)")
+    ok(z.get("complete") is True and z.get("config_valid") is True and z.get("zones") == [] and "runtime" not in z, "control-disabled host: the configuration is read completely, forwards nowhere, and carries no runtime question (behaviour unchanged by OR-1)")
+    ok(pr["reasons"] == [], f"the manager's own forwarding judge accepts the evidence: {pr['reasons']}")
+    v = a.get(base)[1] or {}; ev("c5_view_before", {k: v.get(k) for k in ("mode", "can_restore", "available", "refusal")})
+    ok(v.get("mode") == "off" and MINE not in before, f"the integration is off and AdGuard Home does not list {MINE} yet: mode {v.get('mode')!r}, list {before}")
+    code, pv = a.post(base + "/preview", {"action": "add", "port": 5335, "ipv6": False, "confirm_replace": False}, timeout=APPLY_TIMEOUT_S)
+    ev("c5_preview", {"code": code, "added": (pv or {}).get("added"), "after": (pv or {}).get("after"), "hash": (pv or {}).get("hash"), "proof_checks": ((pv or {}).get("proof") or {}).get("checks")})
+    prereq(code == 200 and (pv or {}).get("hash"), f"the C5 preview was produced by the candidate manager from a fresh proof of the host: {code}")
+    ok(pv.get("added") == [MINE] and pv.get("after") == before + [MINE], f"the preview shows exactly one added upstream, {MINE}, at the end of the list")
+    ok(agh_upstreams() == before, "the preview wrote nothing to AdGuard Home")
+    code, r = a.post(base + "/apply", {"preview_hash": pv["hash"]}, timeout=APPLY_TIMEOUT_S)
+    ev("c5_apply", {"code": code, "body": r})
+    ok(code == 200 and r.get("applied") and r.get("verified"), f"the plain upstream was applied and read back from AdGuard Home: {code} applied={r.get('applied')} verified={r.get('verified')}")
+    ok(agh_upstreams() == before + [MINE], f"AdGuard Home's real upstream list is the original plus {MINE}: {agh_upstreams()}")
+    answered, total, ups, seen = c5_resolution("a")
+    ev("c5_resolution_a", {"answered": answered, "total": total, "upstreams_in_query_log": ups, "log_entries_for_these_queries": seen})
+    ok(answered >= total - 2, f"real DNS resolution through AdGuard Home: {answered} of {total} queries answered")
+    ok(MINE in ups, f"the query log shows queries answered by the Unbound upstream {MINE}: {ups}")
+    ok(dns_ok(5335), "Unbound itself still answers on 127.0.0.1:5335")
+    v = a.get(base)[1] or {}; ok(v.get("mode") not in (None, "off"), f"the card shows the integration on: {v.get('mode')!r}")
+
+
+def c5_after_reboot():
+    a = api(); st = state(); sid = st["server_id"]; base = f"/api/servers/{sid}/unbound/upstream"
+    v = wait(lambda: (lambda x: x if x.get("mode") not in (None, "off") else None)(a.get(base)[1] or {}), 180, 10)
+    ok(v, f"the card still shows the integration on after the reboot: {(v or {}).get('mode')!r}")
+    ok(agh_upstreams() == st["c5_before"] + [MINE], f"AdGuard Home still lists {MINE} after the reboot: {agh_upstreams()}")
+    answered, total, ups, seen = c5_resolution("b")
+    ev("c5_resolution_after_reboot", {"answered": answered, "total": total, "upstreams_in_query_log": ups, "log_entries_for_these_queries": seen})
+    ok(answered >= total - 2, f"real DNS resolution after the reboot: {answered} of {total} queries answered")
+    ok(MINE in ups, f"queries made after the reboot were answered by {MINE}: {ups}")
+    ok(dns_ok(5335), "Unbound answers on 127.0.0.1:5335 after the reboot")
+
+
+def c5_restore():
+    a = api(); st = state(); sid = st["server_id"]; base = f"/api/servers/{sid}/unbound/upstream"
+    code, pv = a.post(base + "/preview", {"action": "restore", "port": None, "ipv6": False, "confirm_replace": False}, timeout=APPLY_TIMEOUT_S)
+    prereq(code == 200 and (pv or {}).get("hash"), f"a restore preview was produced: {code}")
+    ok(pv.get("after") == st["c5_before"], f"the restore preview returns exactly the original list: {pv.get('after')}")
+    code, r = a.post(base + "/apply", {"preview_hash": pv["hash"]}, timeout=APPLY_TIMEOUT_S)
+    ok(code == 200 and r.get("applied"), f"restore applied: {code} {r.get('applied')}")
+    ok(agh_upstreams() == st["c5_before"], f"AdGuard Home's list is the original again: {agh_upstreams()}")
+    ok((a.get(base)[1] or {}).get("mode") == "off" and dns_ok(), "the card shows the integration off and AdGuard Home answers")
+
+
+def release_lock():
+    a = api(); st = state(); base = "/api/encrypted-dns"
+    ov = a.get(base)[1] or {}
+    ok((ov.get("release_lock") or {}).get("locked") is True, f"the overview reports the release lock on: {ov.get('release_lock')}")
+    for proto in ("dot", "doh", "doq"):
+        for scope, days in (("test", 7), ("release", 30)):
+            code, j = a.post(f"{base}/authorization/{proto}", {"scope": scope, "days": days})
+            ok(code == 403 and "locked" in json.dumps(j).lower(), f"no authorization can be issued: {proto}/{scope} -> {code}")
+    rows = mgr_py(ROWS_PY); ev("release_lock_rows", rows)
+    ok(rows["activations"] == 0 and rows["enabled_configs"] == 0, f"no grant row and no enabled encrypted configuration exist in the database: {rows['activations']} / {rows['enabled_configs']}")
+    ok(all(not (x.get("activation")) for x in rows["agents"]), f"every agent reports that it holds no grant: {[(x['name'], x['activation']) for x in rows['agents']]}")
+    code, rep = a.get(base + "/release-eligibility"); ev("release_eligibility_clean", rep)
+    ok(code == 200 and rep.get("locked") is True and rep.get("eligible") is True and rep.get("blockers") == [],
+       f"with the managed Unbound and the plain C5 upstream active, the release is eligible and nothing blocks: eligible={rep.get('eligible')} blockers={[b.get('code') for b in rep.get('blockers') or []]}")
+    ok("withdraws a grant a host still holds" in (rep.get("restore_behaviour") or ""), "the eligibility report discloses the existing restore reconciliation behaviour")
+    bad = [ln for ln in hx("ss -H -lntup", check=False).splitlines() if re.search(r"[:\]](853|784|443|8853)\s", ln + " ")]
+    ok(not bad, f"no encrypted-DNS listener (853, 784, 443, 8853) exists on the guest: {bad}")
+    # the negative control the correction is about: a host that cannot be asked is NOT clear
+    hx("systemctl stop adguard-admin-agent")
+    seen = wait(lambda: (lambda r: r if r.get("eligible") is False and any(b.get("code") in ("agent_unconfirmed", "agent_stale") for b in r.get("blockers") or []) else None)(a.get(base + "/release-eligibility")[1] or {}), 300, 10)
+    ev("release_eligibility_agent_stopped", seen)
+    ok(seen, "with the host's agent stopped, the release is NOT eligible: the host is unconfirmed, never assumed clear")
+    hx("systemctl start adguard-admin-agent")
+    back = wait(lambda: (lambda r: r if r.get("eligible") is True else None)(a.get(base + "/release-eligibility")[1] or {}), 600, 10)
+    ev("release_eligibility_agent_back", back)
+    ok(back, "after the agent answers again (fresh observation) the release is eligible again")
+    ag = wait(lambda: (lambda x: x if x and x.get("status") in ("online", "ok", "in_sync") else None)(mgr_agent(a, st["agent_id"])), 300, 10)
+    ok(ag, "the manager sees the agent online again")
+    rows2 = mgr_py(ROWS_PY)
+    ok(rows2["activations"] == 0, "the checks created no grant")
+
+
+# ------------------------------------------------------------------------------------------------------------------------------ guest 2: the real IPVS gate
+def ipvs_facts():
+    return {"kernel": hx("uname -r"), "image_packages": hx("dpkg -l 'linux-image-*' 2>/dev/null | awk '/^ii/{print $2\"=\"$3}' | tr '\\n' ' '", check=False)[:500],
+            "module_files": hx("find /lib/modules/$(uname -r) -name 'ip_vs*.ko*' 2>/dev/null | wc -l", check=False), "proc_ip_vs": hx("ls /proc/net/ip_vs 2>&1; true", check=False),
+            "modprobe_dry_run": hx("modprobe -n -v ip_vs 2>&1; true", check=False)[:300]}
+
+
+def ipvs_loadable():
+    r = hx("modprobe ip_vs ip_vs_rr ip_vs_wrr ip_vs_wlc 2>&1; echo rc=$?", check=False)
+    return r.strip().endswith("rc=0") and hx("test -r /proc/net/ip_vs && echo yes || echo no", check=False) == "yes"
+
+
+def ipvs_gate():
+    """Real IPVS or nothing. Prepared on the DISPOSABLE guest only (authorised): matching kernel modules, else a supported generic kernel. No simulation, no existing host."""
+    before = ipvs_facts(); ev("ipvs_before", before); prepared = []
+    if not ipvs_loadable():
+        hx("export DEBIAN_FRONTEND=noninteractive; apt-get update -q >/dev/null 2>&1; apt-get install -y -q --no-install-recommends linux-modules-extra-$(uname -r) 2>&1 | tail -n 3", check=False, timeout=1500)
+        prepared.append("linux-modules-extra-" + before["kernel"])
+        if not ipvs_loadable():
+            hx("export DEBIAN_FRONTEND=noninteractive; apt-get install -y -q linux-image-generic linux-modules-extra-generic 2>&1 | tail -n 3", check=False, timeout=2400)
+            prepared.append("linux-image-generic")
+            hx("systemctl reboot", check=False); time.sleep(30)
+            prereq(wait_guest(900), "the guest came back after the kernel preparation")
+    after = ipvs_facts(); ev("ipvs_after", after); ev("ipvs_prepared_with", prepared)
+    ok(ipvs_loadable(), f"ip_vs, ip_vs_rr, ip_vs_wrr and ip_vs_wlc load in the guest kernel {after['kernel']} (real modules, prepared with: {prepared or 'nothing'})")
+    ok("IP Virtual Server" in hx("head -n 1 /proc/net/ip_vs", check=False), "/proc/net/ip_vs is served by the kernel's IPVS")
+    ok(hx("lsmod | grep -c '^ip_vs '", check=False).strip() not in ("", "0"), "lsmod lists ip_vs")
+    hx("export DEBIAN_FRONTEND=noninteractive; apt-get install -y -q --no-install-recommends ipvsadm >/dev/null 2>&1; true", timeout=900)
+    ok(hx("command -v ipvsadm >/dev/null && echo yes || echo no", check=False) == "yes", "ipvsadm is installed")
+    # a REAL virtual service in the REAL kernel table, then removed again
+    hx("ipvsadm -A -u 192.0.2.250:5353 -s rr && ipvsadm -a -u 192.0.2.250:5353 -r 192.0.2.251:5353 -g")
+    tab = hx("ipvsadm -Ln 2>&1", check=False); ev("ipvs_real_table", tab[:600])
+    hx("ipvsadm -C", check=False)
+    ok("192.0.2.250:5353" in tab and "192.0.2.251:5353" in tab and "Route" in tab, "a real virtual service with a real direct-routing server was created in the kernel's IPVS table and listed")
+    ok(hx("ipvsadm -Ln 2>&1 | grep -c 192.0.2.250", check=False).strip() == "0", "the test service was removed again (the table is empty)")
+    ok(hx("sysctl -n net.ipv4.vs.backup_only 2>&1", check=False).strip() in ("0", "1"), "net.ipv4.vs.backup_only is readable (the IPVS sysctl tree exists)")
+    ok(hx("uname -r", check=False) == after["kernel"], "the kernel did not change underneath the check")
+
+
+# ------------------------------------------------------------------------------------------------------------------------------ guest 2: B5
+def b5_fresh():
+    a = api(); st = state()
+    agh_j = hx("journalctl -u AdGuardHome --no-pager 2>&1", check=False); ag_j = hx("journalctl -u adguard-admin-agent --no-pager 2>&1", check=False)
+    ok(not re.search(r"address already in use", agh_j), "AdGuard Home's journal has no 'address already in use' (the port-3000 first-run conflict did not occur)")
+    ok(not re.search(r"checking address .*:3000.*address already in use", ag_j), "the agent's journal has no first-run bind error on port 3000")
+    ok(hx("systemctl is-active AdGuardHome", check=False) == "active", "AdGuard Home is active")
+    ok(dns_ok(), "AdGuard Home answers real DNS over UDP on port 53")
+    ok("status: NOERROR" in hx("dig +tcp +time=4 +tries=2 -p 53 @127.0.0.1 example.com 2>&1 || true"), "AdGuard Home answers real DNS over TCP on port 53")
+    web = hx("ss -H -lntp | grep -E ':3000[[:space:]]' || true", check=False); ev("port_3000_listener", web)
+    ok(web == "" or "AdGuardHome" in web, "port 3000 is closed or held by AdGuard Home itself, never by a leftover setup wizard")
+    status = agh("/control/status") or {}; ev("agh_status", {k: status.get(k) for k in ("running", "version", "dns_port", "http_port", "protection_enabled")})
+    ok(status.get("running") is True, "AdGuard Home reports running: the first-run wizard completed")
+    yml = "$(ls /opt/AdGuardHome/AdGuardHome.yaml /etc/AdGuardHome/AdGuardHome.yaml 2>/dev/null | head -n 1)"
+    y1 = hx(f"sha256sum {yml} | cut -c1-64", check=False); time.sleep(100); y2 = hx(f"sha256sum {yml} | cut -c1-64", check=False)
+    srv = next((s for s in (a.get("/api/servers")[1] or []) if s.get("name") == SERVER), {})
+    ok(bool(y1) and y1 == y2 and srv.get("status") in ("online", "in_sync"), f"two minutes of background reconciliation changed nothing in AdGuard Home's configuration and the manager shows it in sync: {srv.get('status')}")
+
+
+# ------------------------------------------------------------------------------------------------------------------------------ guest 2: OR-1
+def parse_ctl_calls(raw):
+    """auditd raw output -> [(audit uid of the origin, argv)] for every EXECVE record. Pure, so that it is unit-tested."""
+    calls = []
+    for blk in raw.split("----"):
+        e = re.search(r"type=EXECVE[^\n]*", blk)
+        if not e:
+            continue
+        m = re.search(r"auid=(\d+)", blk)
+        args = [(g[1] if g[1] else bytes.fromhex(g[2]).decode("utf-8", "replace")) for g in re.findall(r'a(\d+)=(?:"([^"]*)"|([0-9A-Fa-f]+))', e.group(0))]
+        calls.append((m.group(1) if m else "?", args))
+    return calls
+
+
+def ctl_calls():
+    """Every execution of unbound-control since the audit rule was set (auditd execve records, raw), with the audit uid of its origin: the agent's calls have the unset uid."""
+    return parse_ctl_calls(hx("ausearch -k or1 -r 2>&1; true", check=False, timeout=180))
+
+
+def agent_ctl_calls():
+    return [args for auid, args in ctl_calls() if auid == "4294967295" and args and args[0].endswith("unbound-control")]
+
+
+def or1():
+    a = api(); st = state()
+    hx("export DEBIAN_FRONTEND=noninteractive; apt-get install -y -q --no-install-recommends auditd >/dev/null 2>&1; true", timeout=900)
+    ok(hx("command -v auditctl >/dev/null && echo yes || echo no", check=False) == "yes", "auditd is installed on the disposable guest (it records every execve of unbound-control)")
+    hx("systemctl restart unbound; sleep 4")
+    prereq(hx("systemctl is-active unbound", check=False) == "active", "the operator's Unbound runs (restarted once so that every file is older than the process)")
+    keep = lambda: {p: hx(f"sha256sum {p} | cut -c1-64", check=False) for p in ("/etc/unbound/unbound.conf.d/remote-control.conf", "/etc/unbound/unbound.conf.d/10-operator.conf")}  # noqa: E731
+    k0 = keep(); ev("operator_files_before", k0)
+    ok(hx("unbound-checkconf -o control-enable /etc/unbound/unbound.conf", check=False).strip() == "yes" and hx("unbound-checkconf -o control-interface /etc/unbound/unbound.conf", check=False).strip() == "/run/unbound.ctl",
+       "the operator's Unbound has the stock remote control ON (control-enable: yes, control-interface /run/unbound.ctl): the case OR-1 is about")
+    hx("auditctl -D >/dev/null 2>&1; auditctl -w /usr/sbin/unbound-control -p x -k or1")
+    ok("or1" in hx("auditctl -l", check=False), "the audit rule for every execution of unbound-control is active")
+    # 1. ordinary recursive Unbound: qualifies, asking only the three read-only words
+    p1 = proof(); z1 = p1["zones"] or {}; rt1 = z1.get("runtime") or {}; ev("or1_recursive_proof", zsum(z1)); ev("or1_recursive_manager_judge", {"reasons": p1["reasons"], "rows": p1["rows"]})
+    ok(z1.get("complete") is True and z1.get("config_valid") is True and z1.get("zones") == [], "ordinary recursive Unbound with remote control on: the configuration is read completely and declares no zone")
+    ok(rt1.get("attempted") is True and rt1.get("verified") is True and rt1.get("root_hints") is True and rt1.get("forward_zones") == 0 and rt1.get("stub_zones") == 1,
+       f"the running process holds no forward zone and only the standard root hints: {json.dumps(rt1, sort_keys=True)[:400]}")
+    ok(rt1.get("commands") == ["unbound-control status", "unbound-control list_forwards", "unbound-control list_stubs"], f"the agent reports exactly the three read-only commands it ran: {rt1.get('commands')}")
+    ok(p1["reasons"] == [], f"the manager's own forwarding judge accepts it: {p1['reasons']}")
+    calls = agent_ctl_calls(); ev("or1_audit_agent_calls_recursive", calls)
+    ok(bool(calls) and all(len(c) == 2 and c[1] in ("status", "list_forwards", "list_stubs") for c in calls) and {"list_forwards", "list_stubs"} <= {c[1] for c in calls},
+       f"the audit shows the agent executed only status, list_forwards and list_stubs (no option, no other subcommand): {calls}")
+    h1 = z1.get("config_sha256")
+    # 2. a forward zone that exists only in the running process
+    hx("unbound-control forward_add runtime.example.test. 203.0.113.9")
+    p2 = proof(); z2 = p2["zones"] or {}; rt2 = z2.get("runtime") or {}; ev("or1_runtime_only_proof", zsum(z2))
+    ok(z2.get("complete") is False and rt2.get("verified") is False and "runtime.example.test." in (rt2.get("reason") or ""), f"a forward zone that only the running process holds is refused and named: {rt2.get('reason')!r}")
+    ok(p2["reasons"] != [], f"the manager's judge refuses it too: {p2['reasons'][:1]}")
+    hx("unbound-control forward_remove runtime.example.test.")
+    ok(hx("unbound-control list_forwards", check=False).strip() == "", "the real list_forwards is empty again")
+    p3 = proof(); z3 = p3["zones"] or {}
+    ok(z3.get("complete") is True and (z3.get("runtime") or {}).get("verified") is True, "after the run-time zone is removed the host qualifies again")
+    ok(z3.get("config_sha256") == h1, f"the same files and the same process give the same proof hash: {h1} == {z3.get('config_sha256')}")
+    # 3. explicit zones: refused before anything is asked
+    hx(f"cat > {OR1_FILE} <<'U'\nforward-zone:\n    name: \"corp.example.test.\"\n    forward-addr: 192.0.2.53\nU")
+    ok("no errors" in hx("unbound-checkconf 2>&1", check=False), "the operator-style configuration with an explicit forward zone is valid")
+    hx("systemctl restart unbound; sleep 4")
+    prereq(hx("systemctl is-active unbound", check=False) == "active", "Unbound restarted with the explicit zone")
+    n1 = len(agent_ctl_calls())
+    p4 = proof(); z4 = p4["zones"] or {}; rt4 = z4.get("runtime") or {}; ev("or1_explicit_zone_proof", zsum(z4))
+    ok(z4.get("complete") is False and rt4.get("attempted") is True and rt4.get("verified") is False and "explicit forward or stub zones are declared" in (rt4.get("reason") or ""),
+       f"an explicit forward zone with remote control on is refused with the explicit-zone reason: {rt4.get('reason')!r}")
+    ok(not rt4.get("commands"), "nothing was asked of the running process for that host (no command in the report)")
+    ok(len(agent_ctl_calls()) == n1, f"the audit confirms the agent executed no unbound-control at all for that proof ({n1} before, {len(agent_ctl_calls())} after)")
+    ok(p4["reasons"] != [], f"the manager's judge refuses it too: {p4['reasons'][:1]}")
+    hx(f"rm -f {OR1_FILE}; systemctl restart unbound; sleep 4")
+    p5 = proof(); z5 = p5["zones"] or {}
+    ok(z5.get("complete") is True and (z5.get("runtime") or {}).get("verified") is True, "with the explicit zone removed the host qualifies again")
+    k1 = keep()
+    ok(k1 == k0, f"the operator's remote-control.conf and 10-operator.conf are byte-identical before and after (the product never edited or disabled them): {k1 == k0}")
+    ok(hx("unbound-checkconf -o control-enable /etc/unbound/unbound.conf", check=False).strip() == "yes", "remote control is still enabled at the end (it was never disabled)")
+    hx("auditctl -D >/dev/null 2>&1; true", check=False)
+    ok(hx("systemctl is-active unbound", check=False) == "active", "the operator's Unbound is active at the end")
+
+
+# ------------------------------------------------------------------------------------------------------------------------------ guest 2: B2 (a real IPVS director)
+def lb_read(a, lid):
+    return a.get(f"/api/load-balancers/{lid}")[1] or {}
+
+
+def ka(path):
+    return hx(f"cat {KA_DIR}/{path} 2>/dev/null || true", check=False)
+
+
+def ka_sha(path):
+    return hx(f"sha256sum {path} 2>/dev/null | cut -c1-64", check=False)
+
+
+def ipvs_table():
+    return hx("ipvsadm -Ln 2>&1", check=False)
+
+
+def ka_snap():
+    return {"conf": ka_sha("/etc/keepalived/keepalived.conf"), "lkg": ka_sha(f"{KA_DIR}/lkg.conf"), "drained": ka("drained.json"), "table": ipvs_table(),
+            "daemon": hx("ipvsadm -L --daemon 2>&1", check=False), "backup_only": hx("sysctl -n net.ipv4.vs.backup_only 2>&1", check=False)}
+
+
+def b2_rollback():
+    import ipaddress
+    a = api(); st = state(); aid = st["agent_id"]
+    zid = next((z["id"] for z in (a.get("/api/zones")[1] or []) if z.get("slug") == "c8-gap2"), None)
+    prereq(zid, "the zone of the fresh guest exists")
+    iface = hx("ip -o route get 1.1.1.1 | sed -n 's/.* dev \\([^ ]*\\).*/\\1/p' | head -n 1")
+    addr = hx(f"ip -4 -o addr show dev {iface} | awk '{{print $4}}' | head -n 1"); net = ipaddress.ip_interface(addr).network
+    vipa = str(net.network_address + 200); vip = f"{vipa}/{net.prefixlen}"
+    ev("b2_network", {"iface": iface, "addr": addr, "vip": vip})
+    code, _ = a.call("PATCH", f"/api/zones/{zid}", {"vip": vip, "vrrp_router_id": 53}); ok(code == 200, f"the zone got the VIP {vip} ({code})")
+    code, lb = a.post("/api/load-balancers", {"name": "c8-director", "zone_id": zid, "agent_id": aid, "mode": "ipvs", "vrrp_priority": 150, "vip_interface": iface, "ipvs_algo": "wlc"})
+    prereq(code == 201 and (lb or {}).get("id"), f"an IPVS (direct routing) director was created for the guest: {code} {str(lb)[:160]}")
+    lid = lb["id"]; save(lb_id=lid, b2_vip=vipa, b2_iface=iface)
+    conv = wait(lambda: (lambda r: r if r.get("in_sync") and hx("systemctl is-active keepalived", check=False) == "active" and f"{vipa}:53" in ipvs_table() else None)(lb_read(a, lid)), 1500, 15)
+    ev("b2_converged_view", {k: (conv or lb_read(a, lid)).get(k) for k in ("status", "in_sync", "last_error", "desired_hash", "applied_hash", "mode", "ipvs_algo")})
+    prereq(conv, "the director converged by background reconciliation: keepalived installed and active, the manager in sync, the virtual service in the kernel table")
+    ok(re.search(rf"{re.escape(vipa)}:53\s+wlc", ipvs_table()) is not None, "the kernel table holds the virtual service on the VIP with the wlc scheduler")
+    ok(wait(lambda: vipa in hx(f"ip -4 -o addr show dev {iface}", check=False), 120, 5), f"the VIP {vipa} is held on {iface} (the single node became VRRP master)")
+    ok("status: NOERROR" in hx(f"dig +time=4 +tries=2 @{vipa} example.com 2>&1 || true"), "the VIP answers real DNS")
+    snap0 = ka_snap(); ev("b2_before_rollback", snap0); save(b2_snap0=snap0)
+    ok(bool(snap0["conf"]) and snap0["conf"] == snap0["lkg"], "the active configuration equals the last known good before the test")
+    # the fault: a reload that must fail (the previously scripted method: mask keepalived for this boot only)
+    hx("systemctl mask --runtime keepalived")
+    code, _ = a.call("PATCH", f"/api/load-balancers/{lid}", {"ipvs_algo": "rr"}); ok(code == 200, f"the scheduler change was requested ({code})")
+    failed = wait(lambda: (lambda r: r if (r.get("in_sync") is False and r.get("last_error")) else None)(lb_read(a, lid)), 480, 10)
+    ev("b2_failed_view", {k: (failed or lb_read(a, lid)).get(k) for k in ("status", "in_sync", "last_error", "desired_hash", "applied_hash")})
+    mid = ka_snap(); ev("b2_during_failure", mid)
+    ok(bool(failed), "the manager reports the failed application: not in sync, with the error")
+    ok(failed and failed.get("applied_hash") != failed.get("desired_hash"), "nothing was falsely reported as converged (applied hash differs from desired)")
+    ok(mid["conf"] == snap0["conf"], "the active configuration was restored byte for byte")
+    ok(ka("txn.json").strip() == "", "no half-applied transaction remains (journal closed)")
+    ok(mid["drained"] == snap0["drained"], "the drain state is preserved")
+    ok(re.search(rf"{re.escape(vipa)}:53\s+wlc", mid["table"]) is not None and mid["table"] == snap0["table"], "the kernel IPVS table is unchanged by the failed application")
+    ok(hx("systemctl is-active keepalived", check=False) == "active", "keepalived is still active")
+    hx("systemctl unmask --runtime keepalived")
+    done = wait(lambda: (lambda r: r if r.get("in_sync") and re.search(rf"{re.escape(vipa)}:53\s+rr", ipvs_table()) else None)(lb_read(a, lid)), 900, 15)
+    ok(bool(done), "after the fault is removed the director converges by itself to the new scheduler (rr in the kernel table, the manager in sync)")
+    snap1 = ka_snap(); ev("b2_after_recovery", snap1); save(b2_snap1=snap1)
+    ok(snap1["conf"] != snap0["conf"] and snap1["conf"] == snap1["lkg"], "the new configuration is now the last known good")
+
+
+def b2_reboot():
+    a = api(); st = state(); lid, vipa, iface = st["lb_id"], st["b2_vip"], st["b2_iface"]; pre = st["b2_snap1"]
+    prereq(pre and pre["conf"], "the director's pre-reboot state was recorded")
+    save(b2_reboot_at=time.time())
+    hx("systemctl reboot", check=False); time.sleep(30)
+    ok(wait_guest(900), "the guest came back after the reboot")
+    up = guest_uptime(); ok(up < time.time() - st["b2_reboot_at"] + 5, f"the guest really rebooted (uptime {int(up)} s)")
+    ready = wait(lambda: hx("systemctl is-active keepalived", check=False) == "active" and re.search(rf"{re.escape(vipa)}:53\s+rr", ipvs_table()) is not None, 600, 10)
+    ok(ready, "keepalived is active and the kernel IPVS table holds the virtual service again by itself, with the scheduler from before")
+    ok(wait(lambda: vipa in hx(f"ip -4 -o addr show dev {iface}", check=False), 120, 5), "the VIP is held again")
+    now = ka_snap(); ev("b2_after_reboot", now)
+    ok(now["conf"] == pre["conf"] and now["conf"] == now["lkg"], "the active configuration equals the pre-reboot one and the last known good")
+    ok(now["drained"] == pre["drained"], "the drain state is preserved across the reboot")
+    ok(re.sub(r"\s+", " ", now["table"]) == re.sub(r"\s+", " ", pre["table"]) or all(x in now["table"] for x in (f"{vipa}:53", "Route")), "the kernel IPVS table has the same virtual service and real server as before the reboot")
+    ok(now["backup_only"] == pre["backup_only"], f"net.ipv4.vs.backup_only is as before: {now['backup_only']!r}")
+    ok(hx("/usr/local/bin/adguard-admin-agent verify-services >/dev/null 2>&1; echo rc=$?", check=False).strip().endswith("rc=0"), "the agent's own verify-services passes: every configured virtual service is in the kernel table")
+    ok("status: NOERROR" in hx(f"dig +time=4 +tries=2 @{vipa} example.com 2>&1 || true"), "the VIP answers real DNS after the reboot")
+    boot_instant = time.time() - guest_uptime()
+    ok(wait(lambda: (lambda r: r if r.get("in_sync") and L.judge_fresh(str(r.get("last_synced")), boot_instant)[0] else None)(lb_read(a, lid)), 900, 15),
+       "the manager shows the director in sync only after a fresh observation made after the guest booted")
+    ok(hx("systemctl is-active AdGuardHome", check=False) == "active" and dns_ok(), "AdGuard Home answers after the reboot")
+
+
 PHASES = {f.__name__.replace("_", "-"): f for f in (verify_images, gap2_seed, gap2_provision, gap3_seed, wait_provisioned, gap3_backup, gap3_verify, gap3_live, chain_install, chain_config_and_stability,
-                                                   mark_reboot, chain_after_reboot, chain_uninstall, gap2_fixture, gap2)}
+                                                   mark_reboot, chain_after_reboot, chain_uninstall, gap2_fixture, gap2,
+                                                   c5_plain, c5_after_reboot, c5_restore, release_lock, ipvs_gate, b5_fresh, or1, b2_rollback, b2_reboot)}
 
 
 def finalize():

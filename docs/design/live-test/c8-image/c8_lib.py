@@ -248,13 +248,17 @@ EXPECTED = {
     # the C8-R1 corrected candidate (agent state-directory fix), used ONLY by the focused GAP-2 run; "new" stays the image of the GAP-1/GAP-3 evidence (run 50682861431)
     "gap2": {"image": "ghcr.io/westridaz/aa@sha256:1cc655038db6983f5ea8216776b90fba4d3a033761ac7e4ac12a07ce7d40f2a7",
              "agent_commit": "4ddd2995ff9dff68e5bd0414b42c382a7d3de44b", "agent_tree": "ef5c1b606bfb44c48fd310891f70dfdae50fd790", "agent_version": "0.6.0-rc1-dev.ef5c1b606bfb"},
+    # the R6.3 combined acceptance candidate (C8_MODE=r63): CI run 50807238241, image run 50807238133, candidate commit 05167c1, agent stamped to 88c9cfc (OR-1 safety correction)
+    "r63": {"image": "ghcr.io/westridaz/aa@sha256:54ce96ce31ec3e14095dccd7a74fdf7a630d52289dfc0e5634d9c16f31bcb2f8",
+            "agent_commit": "88c9cfcd0c49d66cdaba48b9f3a6d2d2a1385f4e", "agent_tree": "af01975dda58bc881e0f56e25a18314e94a49ca8", "agent_version": "0.6.0-rc1-dev.af01975dda58"},
 }
 
 
 def candidate() -> dict:
     """The identity of the candidate under test: the corrected image in the focused GAP-2 mode, otherwise the combined run's candidate."""
     import os
-    return EXPECTED["gap2" if os.environ.get("C8_MODE") == "gap2-clean" else "new"]
+    mode = os.environ.get("C8_MODE")
+    return EXPECTED["gap2" if mode == "gap2-clean" else "r63" if mode == "r63" else "new"]
 
 
 def judge_agent_identity(manifest, expect: dict, label: str) -> tuple[bool, str]:
@@ -302,11 +306,33 @@ MANDATORY_G2 = list(MIN_CHECKS_G2)
 PREREQ_G2 = {"gap2-seed": ["verify-images"], "gap2-provision": ["gap2-seed"], "gap2-fixture": ["gap2-provision"], "gap2": ["gap2-fixture"]}
 
 
+# ---- the R6.3 combined acceptance (C8_MODE=r63): ONE run, TWO disposable guests on one runner, in this order. Guest 2's phases do not depend on guest 1's outcome (only on the verified images).
+# Guest 1 (the focused database and agent UPGRADE from the earlier release, the managed plain-DNS chain, the REAL C5 plain upstream, a real reboot, the release lock):
+#   verify-images, gap3-*, chain-install, chain-config-and-stability, c5-plain, mark-reboot, chain-after-reboot, c5-after-reboot, release-lock, c5-restore, chain-uninstall
+# Guest 2 (a FRESH guest provisioned by the candidate: B5; the real operator Unbound with the stock remote control: OR-1; a real IPVS director: B2):
+#   ipvs-gate, gap2-seed, gap2-provision, b5-fresh, gap2-fixture, gap2, or1, b2-rollback, b2-reboot
+# The numbers are FLOORS (the least number of recorded checks that can honestly count as the phase having run); the phases of the C8 run keep their exact counts.
+MIN_CHECKS_R = {**{k: v for k, v in MIN_CHECKS.items() if k not in ("gap2-fixture", "gap2")},
+                "c5-plain": 12, "c5-after-reboot": 5, "release-lock": 14, "c5-restore": 5,
+                "ipvs-gate": 7, "gap2-seed": 2, "gap2-provision": 11, "b5-fresh": 8, "gap2-fixture": 34, "gap2": 23, "or1": 24, "b2-rollback": 14, "b2-reboot": 10}
+MANDATORY_R = ["verify-images", "gap3-seed", "wait-provisioned", "gap3-backup", "gap3-verify", "gap3-live", "chain-install", "chain-config-and-stability", "c5-plain", "mark-reboot",
+               "chain-after-reboot", "c5-after-reboot", "release-lock", "c5-restore", "chain-uninstall",
+               "ipvs-gate", "gap2-seed", "gap2-provision", "b5-fresh", "gap2-fixture", "gap2", "or1", "b2-rollback", "b2-reboot"]
+PREREQ_R = {"gap3-seed": ["verify-images"], "wait-provisioned": ["gap3-seed"], "gap3-backup": ["wait-provisioned"], "gap3-verify": ["gap3-backup"],
+            "gap3-live": ["gap3-verify"], "chain-install": ["gap3-live"], "chain-config-and-stability": ["chain-install"], "c5-plain": ["chain-config-and-stability"],
+            "mark-reboot": ["c5-plain"], "chain-after-reboot": ["mark-reboot"], "c5-after-reboot": ["chain-after-reboot"], "release-lock": ["c5-after-reboot"],
+            "c5-restore": ["release-lock"], "chain-uninstall": ["c5-restore"],
+            "ipvs-gate": [], "gap2-seed": ["verify-images"], "gap2-provision": ["gap2-seed", "ipvs-gate"], "b5-fresh": ["gap2-provision"],
+            "gap2-fixture": ["b5-fresh"], "gap2": ["gap2-fixture"], "or1": ["gap2"], "b2-rollback": ["or1"], "b2-reboot": ["b2-rollback"]}
+
+
 def cfg():
-    """(check minimums, mandatory phases, prerequisites) of the profile selected by C8_MODE (default: the combined run)."""
+    """(check minimums, mandatory phases, prerequisites) of the profile selected by C8_MODE (default: the C8 combined run)."""
     import os
     if os.environ.get("C8_MODE") == "gap2-clean":
         return MIN_CHECKS_G2, MANDATORY_G2, PREREQ_G2
+    if os.environ.get("C8_MODE") == "r63":
+        return MIN_CHECKS_R, MANDATORY_R, PREREQ_R
     return MIN_CHECKS, MANDATORY, PREREQ
 
 
