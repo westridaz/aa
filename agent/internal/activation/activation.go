@@ -92,6 +92,7 @@ type Store struct {
 
 	mu     sync.Mutex
 	grants map[string]Grant
+	loaded bool // the last Load or Replace of THIS process succeeded: the in-memory set is the verified content of the file
 }
 
 func (s *Store) now() time.Time {
@@ -153,8 +154,9 @@ func (s *Store) Load() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.grants = map[string]Grant{}
+	s.loaded = false
 	if _, err := os.Lstat(s.Path); errors.Is(err, os.ErrNotExist) {
-		return nil
+		return nil // an empty set that authorizes nothing, but NOT a confirmation: loaded stays false (see Confirmed)
 	}
 	if err := checkFile(s.Path); err != nil {
 		return err
@@ -175,6 +177,7 @@ func (s *Store) Load() error {
 		loaded[g.Kind] = g
 	}
 	s.grants = loaded
+	s.loaded = true
 	return nil
 }
 
@@ -203,6 +206,7 @@ func (s *Store) Replace(list []Grant) error {
 	for _, g := range list {
 		s.grants[g.Kind] = g
 	}
+	s.loaded = true
 	return nil
 }
 
@@ -219,7 +223,7 @@ func (s *Store) Authorized(kind string) bool {
 func (s *Store) Snapshot() []Grant {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var out []Grant
+	out := []Grant{} // an empty set is an empty list, never nil: it must serialize as [] and not as null
 	for _, g := range s.grants {
 		if g.Expires.After(s.now()) {
 			out = append(out, g)
@@ -256,4 +260,60 @@ func Grants() []Grant {
 		return s.Snapshot()
 	}
 	return nil
+}
+
+// Initialize creates an empty store file ("[]", 0600) when none exists, so a fresh host holds a valid, readable record that it has no grant. It never
+// replaces an existing file, readable or not.
+func (s *Store) Initialize() error {
+	if _, err := os.Lstat(s.Path); err == nil {
+		return nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return config.WriteFileAtomic(s.Path, []byte("[]\n"), 0o600)
+}
+
+// Confirmed returns the grants in force and true only when the store can be trusted RIGHT NOW: this process loaded or wrote it successfully AND the
+// file is still present, trusted (checkFile) and well formed. A missing, unreadable, corrupt, untrusted, never-loaded or nil store is not confirmed:
+// the answer is then (nil, false), which is never "no grants".
+func (s *Store) Confirmed() ([]Grant, bool) {
+	if s == nil {
+		return nil, false
+	}
+	s.mu.Lock()
+	loaded := s.loaded
+	s.mu.Unlock()
+	if !loaded {
+		return nil, false
+	}
+	if _, err := os.Lstat(s.Path); err != nil {
+		return nil, false
+	}
+	if err := checkFile(s.Path); err != nil {
+		return nil, false
+	}
+	raw, err := os.ReadFile(s.Path)
+	if err != nil {
+		return nil, false
+	}
+	var list []Grant
+	if err := json.Unmarshal(raw, &list); err != nil || list == nil {
+		return nil, false
+	}
+	for _, g := range list {
+		if g.validateShape() != nil {
+			return nil, false
+		}
+	}
+	return s.Snapshot(), true
+}
+
+// Reported is what the agent publishes as the grants it holds: a list (empty when the store is confirmed and holds none) or nil, which serializes as
+// null and means the agent cannot confirm its grants. Unknown state is never normalized to an empty list.
+func Reported() []Grant {
+	g, ok := current.Load().Confirmed()
+	if !ok {
+		return nil
+	}
+	return g
 }

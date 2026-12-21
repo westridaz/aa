@@ -1,6 +1,7 @@
 package activation
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -131,5 +132,110 @@ func TestACorruptFileFailsClosed(t *testing.T) {
 	}
 	if s.Authorized("dot") {
 		t.Fatal("a corrupt file authorized something")
+	}
+}
+
+// R6.3 L1 finding: an initialized store that holds no grant must be REPORTED as an empty list ([]), not as JSON null, because the manager reads
+// only a list as "the agent confirms it holds no grant". Missing, unreadable, corrupt or uninitialized state must stay unconfirmed (null).
+func jsonOf(t *testing.T, v any) string {
+	t.Helper()
+	raw, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+func TestAnEmptyButValidStoreSerializesAsAnEmptyList(t *testing.T) {
+	s := newStore(t)
+	if err := s.Initialize(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if got := jsonOf(t, s.Snapshot()); got != "[]" {
+		t.Fatalf("the snapshot of an empty store serialized as %s, want []", got)
+	}
+	g, ok := s.Confirmed()
+	if !ok || jsonOf(t, g) != "[]" {
+		t.Fatalf("an initialized valid empty store must be confirmed as []: %v %s", ok, jsonOf(t, g))
+	}
+}
+
+func TestEveryNonValidStateStaysUnconfirmed(t *testing.T) {
+	missing := newStore(t)
+	_ = missing.Load() // a missing file loads as an empty set, which is not a confirmation
+	if _, ok := missing.Confirmed(); ok {
+		t.Fatal("a missing store was confirmed")
+	}
+	corrupt := newStore(t)
+	os.WriteFile(corrupt.Path, []byte("{not json"), 0o600)
+	_ = corrupt.Load()
+	if _, ok := corrupt.Confirmed(); ok {
+		t.Fatal("a corrupt store was confirmed")
+	}
+	loose := newStore(t) // a file that anyone can write is untrusted
+	os.WriteFile(loose.Path, []byte("[]\n"), 0o666)
+	os.Chmod(loose.Path, 0o666)
+	_ = loose.Load()
+	if _, ok := loose.Confirmed(); ok {
+		t.Fatal("an untrusted (world-writable) store was confirmed")
+	}
+	unloaded := newStore(t) // initialized on disk but never loaded by this process
+	if err := unloaded.Initialize(); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := unloaded.Confirmed(); ok {
+		t.Fatal("a store this process never loaded was confirmed")
+	}
+	var nilStore *Store
+	if _, ok := nilStore.Confirmed(); ok {
+		t.Fatal("no store at all was confirmed")
+	}
+	Install(nil)
+	if Reported() != nil {
+		t.Fatal("with no installed store the report must be null (unconfirmed)")
+	}
+}
+
+func TestAStoreThatBecomesUnreadableAfterLoadingIsNoLongerConfirmed(t *testing.T) {
+	s := newStore(t)
+	if err := s.Initialize(); err != nil || s.Load() != nil {
+		t.Fatal("setup")
+	}
+	if _, ok := s.Confirmed(); !ok {
+		t.Fatal("setup: not confirmed")
+	}
+	os.Remove(s.Path)
+	if _, ok := s.Confirmed(); ok {
+		t.Fatal("a store whose file vanished stayed confirmed")
+	}
+	os.WriteFile(s.Path, []byte("garbage"), 0o600)
+	if _, ok := s.Confirmed(); ok {
+		t.Fatal("a store whose file became corrupt stayed confirmed")
+	}
+}
+
+func TestInitializeNeverOverwritesAnExistingStoreAndReportedCarriesLiveGrants(t *testing.T) {
+	s := newStore(t)
+	if err := s.Replace([]Grant{grant("dot", "test", time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := os.ReadFile(s.Path)
+	if err := s.Initialize(); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := os.ReadFile(s.Path)
+	if string(before) != string(after) {
+		t.Fatal("Initialize overwrote an existing store")
+	}
+	if err := s.Load(); err != nil {
+		t.Fatal(err)
+	}
+	Install(s)
+	t.Cleanup(func() { Install(nil) })
+	if got := Reported(); len(got) != 1 || got[0].Kind != "dot" {
+		t.Fatalf("a live grant must be reported: %v", got)
 	}
 }

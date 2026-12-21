@@ -38,6 +38,9 @@ func New(d config.Dirs, logger *log.Logger) *Role {
 		logger = log.New(os.Stderr, "activation: ", log.LstdFlags)
 	}
 	st := &act.Store{Path: act.PathIn(d)}
+	if err := st.Initialize(); err != nil { // a fresh host gets a valid empty record; an existing file (even a corrupt one) is never replaced
+		logger.Printf("cannot initialize the authorization store: %v", err)
+	}
 	if err := st.Load(); err != nil {
 		logger.Printf("%v: every encrypted protocol stays off", err)
 	}

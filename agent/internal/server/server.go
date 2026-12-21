@@ -189,7 +189,7 @@ func (s *Server) info(w http.ResponseWriter, r *http.Request) {
 		// R6.3: what the binary contains versus what the operator has authorized. A binary that
 		// contains a protocol does not run it: only an unexpired per-protocol grant does.
 		"artifact_capabilities": capabilities.Artifact(),
-		"activation":            activation.Grants(),
+		"activation":            activation.Reported(), // [] only for a confirmed empty store; null when unconfirmed
 	})
 }
 

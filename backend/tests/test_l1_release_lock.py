@@ -166,6 +166,7 @@ def test_a_host_that_reports_no_grants_is_confirmed_clean(session):
     lambda s: host(s, status=SyncStatus.offline, info={"activation": []}),                 # cannot be asked now
     lambda s: host(s, status=SyncStatus.online, info=None),                                 # never reported
     lambda s: host(s, status=SyncStatus.online, info={"desired_hashes": {}}),               # an agent that does not report its grants
+    lambda s: host(s, status=SyncStatus.online, info={"activation": None, "desired_hashes": {}}),  # R6.3: JSON null = the agent cannot confirm its store (never read as "no grants")
 ])
 def test_an_unconfirmed_host_blocks(session, make):
     make(session)
@@ -320,3 +321,16 @@ def test_the_correction_reads_and_reports_only_and_discloses_the_restore_behavio
     assert rep["eligible"] is False
     assert before == (encrypted.agent_grants(session), encrypted.activation_spec(session), encrypted.active_grants(session))
     assert "withdraws a grant a host still holds" in rep["restore_behaviour"]
+
+
+def test_the_agents_real_report_of_a_confirmed_empty_store_clears_and_null_does_not(session):
+    """The wire shape the agent sends: a fresh agent with a valid empty store reports [] (confirmed clean); an unconfirmed store reports null (blocks)."""
+    import json
+    clean = json.loads('{"activation": [], "desired_hashes": {}}')
+    host(session, info=clean)
+    assert encrypted_lock.release_eligibility(session)["eligible"] is True
+    other = json.loads('{"activation": null, "desired_hashes": {}}')
+    host(session, name="a-unknown", info=other)
+    rep = encrypted_lock.release_eligibility(session)
+    assert rep["eligible"] is False and "agent_unconfirmed" in codes(rep)
+    assert [b["subject"] for b in rep["blockers"] if b["code"] == "agent_unconfirmed"] == ["a-unknown"]
