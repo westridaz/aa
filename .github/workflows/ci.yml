@@ -230,7 +230,9 @@ jobs:
           # the background sync must not overwrite the agent-reported state the R6.2.2 tests seed, and the
           # seeding helper (frontend/e2e/seed.py) needs the same throwaway keys and database
           export SYNC_INTERVAL_SECONDS=86400
-          { echo "SECRET_KEY=$SECRET_KEY"; echo "FERNET_KEY=$FERNET_KEY"; echo "DATABASE_URL=$DATABASE_URL"; } >> "$GITHUB_ENV"
+          # R6.3 L1: the browser tests exercise the deferred encrypted-DNS workflow itself, so this throwaway backend runs with the release lock off
+          export ENCRYPTED_DNS_RELEASE_LOCK=false
+          { echo "SECRET_KEY=$SECRET_KEY"; echo "FERNET_KEY=$FERNET_KEY"; echo "DATABASE_URL=$DATABASE_URL"; echo "ENCRYPTED_DNS_RELEASE_LOCK=false"; } >> "$GITHUB_ENV"
           cd backend && nohup python -m uvicorn app.main:app --port 8000 > /tmp/uvicorn.log 2>&1 &
           for i in $(seq 1 40); do curl -fsS http://127.0.0.1:8000/api/health >/dev/null 2>&1 && break; sleep 1; done
           curl -fsS http://127.0.0.1:8000/api/health

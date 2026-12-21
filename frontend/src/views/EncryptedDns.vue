@@ -247,6 +247,7 @@ onBeforeUnmount(() => { poller.stop(); if (clockTimer) clearInterval(clockTimer)
       <div class="card-header"><button class="zone-toggle" :aria-expanded="authOpen" data-testid="auth-toggle" @click="authOpen = !authOpen"><span aria-hidden="true">{{ authOpen ? '▾' : '▸' }}</span><h2>{{ t('Operator authorization') }}</h2></button><span class="muted">{{ authSummary }}</span></div>
       <div v-if="authOpen" class="card-body">
         <p class="hint">{{ t('Each protocol is off until an administrator authorizes it, separately, for a limited time. A build that contains a protocol does not turn it on.') }}</p>
+        <div v-if="data?.release_lock?.locked" class="alert alert-error" data-testid="release-lock" role="status">{{ t('Encrypted DNS is locked in this release. DoT, DoH and DoQ are deferred to a later release, so no authorization can be issued. Existing authorizations are not changed; an administrator can still revoke them.') }}</div>
         <div class="table-wrap"><table>
           <thead><tr><th>{{ t('Protocol') }}</th><th>{{ t('Status') }}</th><th>{{ t('Scope') }}</th><th>{{ t('Expires') }}</th><th>{{ t('By') }}</th><th></th></tr></thead>
           <tbody>
@@ -269,7 +270,7 @@ onBeforeUnmount(() => { poller.stop(); if (clockTimer) clearInterval(clockTimer)
           <select v-model="authForm.scope" data-testid="auth-scope"><option value="test">{{ t('test') }}</option><option value="release">{{ t('release') }}</option></select>
           <input v-model.number="authForm.days" type="number" min="1" :max="authForm.scope === 'test' ? limits.test_days : limits.release_days" style="width:80px" />
           <span class="muted">{{ t('days') }}</span>
-          <button class="btn btn-primary" data-testid="authorize" :disabled="!!busy" @click="authorize">{{ t('Authorize') }}</button>
+          <button class="btn btn-primary" data-testid="authorize" :disabled="!!busy || !!data?.release_lock?.locked" @click="authorize">{{ t('Authorize') }}</button>
         </div>
       </div>
     </div>

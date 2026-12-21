@@ -1813,6 +1813,7 @@ export default {
   'Authorization applied': 'Autorisatie toegepast',
   'Authorization failed': 'Autoriseren mislukt',
   'Authorize': 'Autoriseren',
+  'Encrypted DNS is locked in this release. DoT, DoH and DoQ are deferred to a later release, so no authorization can be issued. Existing authorizations are not changed; an administrator can still revoke them.': 'Versleutelde DNS is in deze release vergrendeld. DoT, DoH en DoQ zijn uitgesteld naar een latere release, dus er kan geen autorisatie worden afgegeven. Bestaande autorisaties blijven ongewijzigd; een beheerder kan ze nog wel intrekken.',
   'Authorize {p} for {n} day(s) ({scope})? Directors and backends may then configure it once they are ready.': '{p} autoriseren voor {n} dag(en) ({scope})? Directors en backends mogen het dan inrichten zodra ze er klaar voor zijn.',
   'Authorized': 'Geautoriseerd',
   'Authorized.': 'Geautoriseerd.',

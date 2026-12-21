@@ -13,7 +13,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlmodel import select
 
-from .. import audit, encrypted, management, operations
+from .. import audit, encrypted, encrypted_lock, management, operations
 from ..capabilities import KIND_CAPABILITY, agent_capabilities
 from ..deps import CurrentUser, RequireAdmin, SessionDep, cap_dep
 from ..hosts import backend_address6
@@ -182,7 +182,14 @@ def overview(_: CurrentUser, session: SessionDep):
                       "authorized_by": g.authorized_by if g else None})
     zones = session.exec(select(Zone).order_by(Zone.name)).all()
     return {"authorization": authz, "zones": [zone_status(session, z) for z in zones],
+            "release_lock": {"locked": encrypted_lock.is_locked(), "message": encrypted_lock.LOCKED_MESSAGE},
             "limits": {"test_days": encrypted.MAX_DAYS["test"], "release_days": encrypted.MAX_DAYS["release"]}}
+
+
+@router.get("/release-eligibility")
+def release_eligibility(_: CurrentUser, session: SessionDep):
+    """R6.3 (L1): may this deployment be released with encrypted DNS locked? Read-only; revokes nothing, contacts no host."""
+    return encrypted_lock.release_eligibility(session)
 
 
 @router.get("/operations")
@@ -231,6 +238,9 @@ def put_config(zone_id: int, protocol: str, payload: ConfigIn, request: Request,
 def authorize(protocol: str, payload: AuthorizeIn, request: Request, admin: RequireAdmin, session: SessionDep):
     try:
         row = encrypted.authorize(session, protocol, scope=payload.scope, days=payload.days, by=admin.username)
+    except encrypted_lock.Locked as exc:
+        audit.record(admin.username, "encrypted.authorize_refused", protocol, "locked (R6.3)", request)
+        raise HTTPException(403, str(exc)) from None
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
     audit.record(admin.username, "encrypted.authorize", protocol, f"{row.scope} for {payload.days} days", request)

@@ -140,6 +140,9 @@ def active_grants(session: Session, now: datetime | None = None) -> dict[str, En
 
 
 def authorize(session: Session, protocol: str, *, scope: str, days: int, by: str, now: datetime | None = None) -> EncryptedActivation:
+    from . import encrypted_lock  # late: encrypted_lock imports this module
+    if encrypted_lock.is_locked():     # L1: the single place an authorization is created; refused whatever the protocol and scope
+        raise encrypted_lock.Locked(encrypted_lock.LOCKED_MESSAGE)
     if protocol not in PROTOCOLS:
         raise ValueError(f"unknown protocol {protocol!r}")
     if scope not in SCOPES:

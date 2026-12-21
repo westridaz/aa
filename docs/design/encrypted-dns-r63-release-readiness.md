@@ -1,6 +1,6 @@
 # R6.3 staged delivery roadmap (revised scope, 2026-12-21)
 
-Status: **proposal awaiting operator approval.** This document replaces the earlier broad release checklist (it stays in git history, commit `4c214ce` and before). Nothing here is implemented, tested, deployed, merged or accepted: no merge to `main` (stays at `f73bfe5`), no production deployment or activation, no DEV or existing-host change, no firewall change, no security waiver or production security acceptance, no certificate grant, no protected-branch change. `docs/release/finding-register.json` is not modified. C0 to C8, the **2,933 qualified regression events** and all acceptance evidence (including every failed attempt) are preserved and not reopened.
+Status: **scope and decisions D1 to D5 approved by the operator on 2026-12-21 (see section 4, Stage 0); L1 implemented (`encrypted-dns-r63-l1-release-lock.md`); OR-1 and B8 prepared for review only.** This document replaces the earlier broad release checklist (it stays in git history, commit `4c214ce` and before). Nothing here is implemented, tested, deployed, merged or accepted: no merge to `main` (stays at `f73bfe5`), no production deployment or activation, no DEV or existing-host change, no firewall change, no security waiver or production security acceptance, no certificate grant, no protected-branch change. `docs/release/finding-register.json` is not modified. C0 to C8, the **2,933 qualified regression events** and all acceptance evidence (including every failed attempt) are preserved and not reopened.
 
 ## 1. The revised scope
 
@@ -44,7 +44,9 @@ Also in scope, not numbered blockers: **OR-1** (read-only verification of forwar
 
 Each line waits for your approval. "Dev" means evidence on disposable or TEST hosts only.
 
-**Stage 0: decisions (no work, you decide)**
+**Stage 0: decisions (approved 2026-12-21)**
+- D1 approved (scope and deferrals). D2 approved: C5 plain loopback upstream is in R6.3; OR-1 is prepared as a proposal (`encrypted-dns-r63-or1-proposal.md`), not implemented. D3: stable Debian base retained; findings assessed individually, no blanket acceptance, no gate weakening. D4: single-director zones for R6.3, multi-director automatic upgrade deferred to R6.6, existing configurations preserved. D5: two-image qualification retained plus one focused final-image acceptance combined with B5 and B2 where their checks overlap; no repeat of C0 to C8.
+- Original wording of the decisions, kept for the record:
 - **D1** Approve this scope and the deferrals in section 3.
 - **D2** Is the plain loopback upstream (C5) part of R6.3? Recommended **yes**: it is what makes managed Unbound useful, and it is plain DNS. If yes, OR-1 (item V4) is required; if no, C5 would need to be locked, which is a change.
 - **D3** Production position on the base-image findings: accept with evidence, require fixes, or change base (`encrypted-dns-r63-security-remediation-plan.md` section 5). Your risk decision.
@@ -52,7 +54,7 @@ Each line waits for your approval. "Dev" means evidence on disposable or TEST ho
 - **D5** Final candidate: fresh GAP-1/GAP-3 on the release image, or an explicit acceptance of the two-image scope.
 
 **Stage 1: smallest code change (one candidate image)**
-- **L1 Manager-side lock of encrypted DNS.** `encrypted.authorize()` refuses every protocol and scope, `active_grants()` returns nothing, the page shows "locked until R6.4", and a release check verifies that no grant row exists. Manager only: no agent change, so the agent identity and the C8-R2 agent qualification are not disturbed (verify before implementing). This is a restriction, not a feature. New tests are added; the 2,933 existing events stay and keep passing.
+- **L1 (implemented, see `encrypted-dns-r63-l1-release-lock.md`; one normal CI pending) Manager-side lock of encrypted DNS.** `encrypted.authorize()` refuses every protocol and scope, `active_grants()` returns nothing, the page shows "locked until R6.4", and a release check verifies that no grant row exists. Manager only: no agent change, so the agent identity and the C8-R2 agent qualification are not disturbed (verify before implementing). This is a restriction, not a feature. New tests are added; the 2,933 existing events stay and keep passing.
 - **S1** Two dated TEST-only register entries for CVE-2026-154739/154740 (needs your approval; the plan has the draft).
 - **S2** Renewal decision for the two entries expiring on 2027-01-15, by about 2027-01-08.
 - **S3** Re-pin the base digest when Debian 13.9 or a trixie security update lands, then re-scan.

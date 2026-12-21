@@ -46,6 +46,11 @@ class Settings(BaseSettings):
     # local development — never set this in a deployment.
     allow_insecure_config: bool = False
 
+    # R6.3 release lock (L1): encrypted DNS (DoT, DoH, DoQ) cannot be authorized. A deployment setting only, no API
+    # changes it. TEST and development deployments that qualify the deferred features set it to false; a release check
+    # reports a deployment with the lock off as not eligible.
+    encrypted_dns_release_lock: bool = True
+
     # Bootstrap admin (created on first start if no users exist)
     admin_username: str = "admin"
     admin_password: str = "admin"

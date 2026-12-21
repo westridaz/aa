@@ -21,6 +21,7 @@ KEEP_MAX = 50_000
 ACTIONS = {
     "unbound.discover": "Ran a read-only Unbound discovery on a server",
     "encrypted.authorize": "Authorized an encrypted DNS protocol",
+    "encrypted.authorize_refused": "Refused to authorize an encrypted DNS protocol (release lock)",
     "encrypted.revoke": "Revoked an encrypted DNS authorization",
     "encrypted.config": "Changed a zone's encrypted DNS settings",
     "auth.login": "Signed in",

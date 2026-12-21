@@ -44,6 +44,24 @@ from app.sync import sync_manager  # noqa: E402
 ADMIN_PASSWORD = os.environ["ADMIN_PASSWORD"]
 
 
+# R6.3 L1: the suite runs with the release lock ON, the product default, so everything that is not the deferred
+# encrypted-DNS feature is proven to work locked. These modules exercise the deferred feature itself (they authorize
+# DoT/DoH/DoQ to test it) and therefore run with the lock off. Their assertions are unchanged.
+ENCRYPTED_FEATURE_MODULES = {
+    "test_c6_unbound_dot", "test_r623_manager_validation", "test_r61_activation_safety", "test_r622_operations",
+    "test_r6_encrypted", "test_r6_api", "test_r62_teardown",
+    # they build an encrypted zone with an authorization (through the helper in test_r6_encrypted)
+    "test_r621_legacy_runtime", "test_r625_upgrade", "test_r627_health_identity", "test_r627_upgrade", "test_r62_availability",
+}
+
+
+@pytest.fixture(autouse=True)
+def _release_lock(request, monkeypatch):
+    from app.config import get_settings
+    unlocked = request.module.__name__.rsplit(".", 1)[-1] in ENCRYPTED_FEATURE_MODULES
+    monkeypatch.setattr(get_settings(), "encrypted_dns_release_lock", not unlocked)
+
+
 @pytest.fixture
 def anyio_backend():
     """Pin async tests to asyncio.
