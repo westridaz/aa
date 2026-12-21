@@ -39,3 +39,9 @@ Management TLS, the agent plan for plain hosts (a test compares it locked and un
 ## 6. Not done
 
 No deployment, no merge, no change to any host or grant, no agent change. OR-1 and B8 are proposals only (`encrypted-dns-r63-or1-proposal.md`, `encrypted-dns-r63-b8-assessment.md`).
+
+## 7. Result of the one normal CI run
+
+CI run `50792089776` on `5c88451` (8 of 8 jobs success): backend **1,635 passed** (the 1,609 earlier backend events plus 26 new L1 tests; every earlier test passed unchanged, with the lock on except in the 12 modules that exercise the deferred feature); browser E2E **146 of 146** (the throwaway backend runs with the lock off, as the deferred-feature workflow it tests requires); frontend build and unit tests green; agent build and agent tests green with **no agent file changed**. On that basis the qualified inventory is the earlier 2,933 plus the 26 new backend events; I did not recount the Go and acceptance self-test events separately.
+
+The push also started two path-triggered workflows. `Build and publish image` succeeded (it publishes the branch image, which is not a deployment). `Release security assessment` failed with the **same shape as before**: `FIXABLE 0`, `UNREVIEWED 2` (CVE-2026-154739 and CVE-2026-154740), `RELEASE BLOCKERS 0`, `ACCEPTED FOR TEST ONLY 49`, 51 HIGH (Trivy's database was newer: 211 findings against 202, all of the difference below HIGH). Nothing was accepted or changed in the register.
