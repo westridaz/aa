@@ -1,0 +1,506 @@
+﻿2026-12-21T00:01:51.8031252Z Current runner version: '2.338.2'
+##[group]Runner Image Provisioner
+Hosted Compute Agent
+Version: 20261111.635
+Commit: b8a594ea514ff44cadb5342986c68b1eac6e22ed
+Build Date: 2026-11-11T01:49:01Z
+Worker ID: {7be3e529-344d-4e63-9778-a8848f1fcd4e}
+Region: westcentralus
+Cloud: Azure
+##[endgroup]
+##[group]Operating System
+Ubuntu
+24.04.5
+LTS
+##[endgroup]
+##[group]Runner Image
+Image: ubuntu-24.04
+Version: 20261129.29.1
+Included Software: https://github.com/actions/runner-images/blob/ubuntu24/20261129.29/images/ubuntu/Ubuntu2404-Readme.md
+Image Release: https://github.com/actions/runner-images/releases/tag/ubuntu24%2F20261129.29
+##[endgroup]
+##[group]GITHUB_TOKEN Permissions
+Actions: read
+Contents: read
+Metadata: read
+Packages: read
+##[endgroup]
+Secret source: Actions
+Cache mode: write
+Prepare workflow directory
+Prepare all required actions
+Getting action download info
+Download action repository 'actions/checkout@v4' (SHA:11d5960a326750d5838078e36cf38b85af677262)
+Complete job name: C8 GAP-2 clean-guest acceptance (ubuntu-24.04 runner, pinned images, Ubuntu 24.04 QEMU guest)
+##[group]Run actions/checkout@v4
+with:
+  ref: b86f7a7a6c09b36de04b9bf7333dd65006b3a4ed
+  repository: westridaz/aa
+  token: ***
+  ssh-strict: true
+  ssh-user: git
+  persist-credentials: true
+  clean: true
+  sparse-checkout-cone-mode: true
+  fetch-depth: 1
+  fetch-tags: false
+  show-progress: true
+  lfs: false
+  submodules: false
+  set-safe-directory: true
+  allow-unsafe-pr-checkout: false
+env:
+  APPROVED_SOURCE: b86f7a7a6c09b36de04b9bf7333dd65006b3a4ed
+  OLD_IMAGE: ghcr.io/westridaz/aa@sha256:beee9a1bce9eca56765fb4523c9f9a6fb61fee0894cf5c844ac4a6a2682eb24f
+  NEW_IMAGE: ghcr.io/westridaz/aa@sha256:1cc655038db6983f5ea8216776b90fba4d3a033761ac7e4ac12a07ce7d40f2a7
+  GUEST_IMAGE_URL: https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img
+##[endgroup]
+Syncing repository: westridaz/aa
+##[group]Getting Git version info
+Working directory is '/home/runner/work/aa/aa'
+[command]/usr/bin/git version
+git version 2.56.1
+##[endgroup]
+Temporarily overriding HOME='/home/runner/work/_temp/2dd71af5-4de1-4bbe-8ae0-d9689ed65d2a' before making global git config changes
+Adding repository directory to the temporary git global config as a safe directory
+[command]/usr/bin/git config --global --add safe.directory /home/runner/work/aa/aa
+Deleting the contents of '/home/runner/work/aa/aa'
+##[group]Initializing the repository
+[command]/usr/bin/git init /home/runner/work/aa/aa
+hint: Using 'master' as the name for the initial branch. This default branch name
+hint: will change to "main" in Git 3.0. To configure the initial branch name
+hint: to use in all of your new repositories, which will suppress this warning,
+hint: call:
+hint:
+hint: 	git config --global init.defaultBranch <name>
+hint:
+hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+hint: 'development'. The just-created branch can be renamed via this command:
+hint:
+hint: 	git branch -m <name>
+hint:
+hint: Disable this message with "git config set advice.defaultBranchName false"
+Initialized empty Git repository in /home/runner/work/aa/aa/.git/
+[command]/usr/bin/git remote add origin https://github.com/westridaz/aa
+##[endgroup]
+##[group]Disabling automatic garbage collection
+[command]/usr/bin/git config --local gc.auto 0
+##[endgroup]
+##[group]Setting up auth
+[command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+[command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+[command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+[command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+[command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+[command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+[command]/usr/bin/git config --local http.https://github.com/.extraheader AUTHORIZATION: basic ***
+##[endgroup]
+##[group]Fetching the repository
+[command]/usr/bin/git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin b86f7a7a6c09b36de04b9bf7333dd65006b3a4ed
+From https://github.com/westridaz/aa
+ * branch            b86f7a7a6c09b36de04b9bf7333dd65006b3a4ed -> FETCH_HEAD
+##[endgroup]
+##[group]Determining the checkout info
+##[endgroup]
+[command]/usr/bin/git sparse-checkout disable
+[command]/usr/bin/git config --local --unset-all extensions.worktreeConfig
+##[group]Checking out the ref
+[command]/usr/bin/git checkout --progress --force b86f7a7a6c09b36de04b9bf7333dd65006b3a4ed
+Note: switching to 'b86f7a7a6c09b36de04b9bf7333dd65006b3a4ed'.
+
+You are in 'detached HEAD' state. You can look around, make experimental
+changes and commit them, and you can discard any commits you make in this
+state without impacting any branches by switching back to a branch.
+
+If you want to create a new branch to retain commits you create, you may
+do so (now or later) by using -c with the switch command. Example:
+
+  git switch -c <new-branch-name>
+
+Or undo this operation with:
+
+  git switch -
+
+Turn off this advice by setting config variable advice.detachedHead to false
+
+HEAD is now at b86f7a7 C8: make the fixture's Unbound reload a blocking prerequisite before the cold-cache probes [skip ci]
+##[endgroup]
+[command]/usr/bin/git log -1 --format=%H
+b86f7a7a6c09b36de04b9bf7333dd65006b3a4ed
+##[group]Run [ "$(git rev-parse HEAD)" = "$APPROVED_SOURCE" ] || { echo "checkout is not the approved source"; exit 1; }
+[36;1m[ "$(git rev-parse HEAD)" = "$APPROVED_SOURCE" ] || { echo "checkout is not the approved source"; exit 1; }[0m
+shell: /usr/bin/bash -e {0}
+env:
+  APPROVED_SOURCE: b86f7a7a6c09b36de04b9bf7333dd65006b3a4ed
+  OLD_IMAGE: ghcr.io/westridaz/aa@sha256:beee9a1bce9eca56765fb4523c9f9a6fb61fee0894cf5c844ac4a6a2682eb24f
+  NEW_IMAGE: ghcr.io/westridaz/aa@sha256:1cc655038db6983f5ea8216776b90fba4d3a033761ac7e4ac12a07ce7d40f2a7
+  GUEST_IMAGE_URL: https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img
+##[endgroup]
+##[group]Run bash docs/design/live-test/c8-image/c8-image.sh "$OLD_IMAGE" "$NEW_IMAGE" "$GUEST_IMAGE_URL"
+[36;1mbash docs/design/live-test/c8-image/c8-image.sh "$OLD_IMAGE" "$NEW_IMAGE" "$GUEST_IMAGE_URL"[0m
+shell: /usr/bin/bash -e {0}
+env:
+  APPROVED_SOURCE: b86f7a7a6c09b36de04b9bf7333dd65006b3a4ed
+  OLD_IMAGE: ghcr.io/westridaz/aa@sha256:beee9a1bce9eca56765fb4523c9f9a6fb61fee0894cf5c844ac4a6a2682eb24f
+  NEW_IMAGE: ghcr.io/westridaz/aa@sha256:1cc655038db6983f5ea8216776b90fba4d3a033761ac7e4ac12a07ce7d40f2a7
+  GUEST_IMAGE_URL: https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img
+  GITHUB_TOKEN: ***
+  C8_MODE: gap2-clean
+##[endgroup]
+== harness self-tests (stdlib only; they must pass before anything runs)
+----------------------------------------------------------------------
+Ran 101 tests in 0.679s
+
+OK
+== images (pinned by digest; identities are judged by the verify-images phase, not just printed)
+image new ghcr.io/westridaz/aa@sha256:1cc655038db6983f5ea8216776b90fba4d3a033761ac7e4ac12a07ce7d40f2a7  id=sha256:6927dee9a34246e68ded33cae53d14270b54f3b05afc12f8572611a2ac32f047  created=2026-12-20T23:25:35.269288785Z
+
+Running kernel seems to be up-to-date.
+
+No services need to be restarted.
+
+No containers need to be restarted.
+
+No user sessions are running outdated binaries.
+
+No VM guests are running outdated hypervisor (qemu) binaries on this host.
+== guest: Ubuntu 24.04.5 LTS 6.8.0-155-generic systemd 
+== prep 00:04:21: apt-get update -q
+== prep rc=0 00:04:35
+Get:48 http://archive.ubuntu.com/ubuntu noble-backports/multiverse amd64 c-n-f Metadata [116 B]
+Fetched 34.2 MB in 6s (5893 kB/s)
+Reading package lists...
+== prep 00:04:35: apt-get -y -q -o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confold upgrade
+== prep rc=0 00:04:51
+Processing triggers for install-info (7.1-3build2) ...
+Processing triggers for libc-bin (2.39-0ubuntu8.13) ...
+packages have been installed but needrestart is suspended
+== prep 00:04:51: apt-get update -q
+== prep rc=0 00:04:52
+Hit:3 http://archive.ubuntu.com/ubuntu noble-backports InRelease
+Hit:4 http://security.ubuntu.com/ubuntu noble-security InRelease
+Reading package lists...
+== prep 00:04:52: apt-get -y -q -o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confold upgrade
+== prep rc=0 00:04:53
+Reading state information...
+Calculating upgrade...
+0 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.
+== prep 00:04:53: apt-get install -y -q -o DPkg::Lock::Timeout=300 --no-install-recommends python3 iproute2 ca-certificates
+== prep rc=0 00:04:53
+ca-certificates is already the newest version (20261130ubuntu0.24.04.1).
+ca-certificates set to manually installed.
+0 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.
+== holds: 
+== host prep: upgrading libevent-2.1-7t64
+libhiredis1.1.0
+unbound
+dns-root-data
+libunbound8
+unbound-anchor
+== prep 00:04:55: apt-get -y -q -o DPkg::Lock::Timeout=300 install --only-upgrade libevent-2.1-7t64 libhiredis1.1.0 unbound dns-root-data libunbound8 unbound-anchor
+== prep rc=0 00:04:55
+Skipping libunbound8, it is not installed and only upgrades are requested.
+Skipping unbound-anchor, it is not installed and only upgrades are requested.
+0 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.
+libevent-2.1-7t64:
+  Installed: (none)
+  Candidate: 2.1.12-stable-9ubuntu2.3
+  Version table:
+     2.1.12-stable-9ubuntu2.3 500
+        500 http://archive.ubuntu.com/ubuntu noble-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu noble-security/main amd64 Packages
+     2.1.12-stable-9ubuntu2 500
+        500 http://archive.ubuntu.com/ubuntu noble/main amd64 Packages
+libhiredis1.1.0:
+  Installed: (none)
+  Candidate: 1.2.0-6ubuntu3
+=================== phase verify-images
+=== phase verify-images
+PASS: e4ac12a07ce7d40f2a7 is among the image's RepoDigests
+PASS: new image: agent 0.6.0-rc1-dev.ef5c1b606bfb stamped 4ddd2995ff9d, linux/amd64 136a5f7e9a67
+=== phase verify-images: 2 PASS, 0 FAIL: 2 checks passed (minimum 2)
+=================== phase gap2-seed
+=== phase gap2-seed
+PASS: prerequisite: a zone for the provisioned server was created (201)
+PASS: provisioning token created by the candidate manager, agent port 18443 == 18443 (200)
+=== phase gap2-seed: 2 PASS, 0 FAIL: 2 checks passed (minimum 2)
+== enrol the fresh guest with the candidate manager's own one-line install command (the command and its token are not printed)
+[0;31m[adguard-admin][0m Warning: the control plane is reached over plain HTTP; the enrollment token and the issued certificate are visible on the network. Put it behind HTTPS.
+[0;32m[adguard-admin][0m Downloading the agent for linux/amd64 ...
+[0;32m[adguard-admin][0m Installed 0.6.0-rc1-dev.ef5c1b606bfb
+[0;32m[adguard-admin][0m Enrolling with the control plane ...
+warning: enrolling over plain HTTP; the token and certificate are readable on the wire
+enrolled as "c8-guest" (agent id 1); certificate valid until 2027-12-21T00:05:01Z
+[0;32m[adguard-admin][0m Installing the systemd service ...
+Created symlink /etc/systemd/system/multi-user.target.wants/adguard-admin-agent.service → /etc/systemd/system/adguard-admin-agent.service.
+[0;32m[adguard-admin][0m Agent is running on 0.0.0.0:18443.
+[0;32m[adguard-admin][0m Done. The control plane will now install and configure this host's roles; watch the Hosts page.
+=================== phase gap2-provision
+=== phase gap2-provision
+EVIDENCE network_preparation_before: {"accept_ra_all": "1", "ip4_routes": "default via 10.0.2.2 dev ens3 proto dhcp src 10.0.2.15 metric 100 \n10.0.2.0/24 dev ens3 proto kernel scope link src 10.0.2.15 metric 100 \n10.0.2.2 dev ens3 proto dhcp scope link src 10.0.2.15 metric 100 \n10.0.2.3 dev ens3 proto dhcp scope link src 10.0.2.15 metric 100", "ip6_lo": "1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN group default qlen 1000\n    inet6 ::1/128 scope host noprefixroute \n       valid_lft forever preferred_lft forever", "ip6_routes": "fe80::/64 dev ens3 proto kernel metric 256 pref medium\nfec0::/64 dev ens3 proto ra metric 100 expires 86348sec hoplimit 64 pref medium\ndefault via fe80::2 dev ens3 proto ra metric 100 expires 1748sec hoplimit 64 pref medium"}
+EVIDENCE network_preparation_after: {"accept_ra_all": "0", "ip4_routes": "default via 10.0.2.2 dev ens3 proto dhcp src 10.0.2.15 metric 100 \n10.0.2.0/24 dev ens3 proto kernel scope link src 10.0.2.15 metric 100 \n10.0.2.2 dev ens3 proto dhcp scope link src 10.0.2.15 metric 100 \n10.0.2.3 dev ens3 proto dhcp scope link src 10.0.2.15 metric 100", "ip6_lo": "1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN group default qlen 1000\n    inet6 ::1/128 scope host noprefixroute \n       valid_lft forever preferred_lft forever", "ip6_routes": "fe80::/64 dev ens3 proto kernel metric 256 pref medium\nfec0::/64 dev ens3 proto ra metric 100 expires 86347sec hoplimit 64 pref medium\nunreachable default dev lo metric 1 pref medium"}
+PASS: prerequisite: the fresh guest's agent enrolled with the candidate manager
+PASS: the enrolled agent's port is the token's port 18443: 18443
+PASS: the guest agent really listens on 18443
+PASS: the guest runs the candidate image's stamped agent: 0.6.0-rc1-dev.ef5c1b606bfb (expected 0.6.0-rc1-dev.ef5c1b606bfb)
+PASS: prerequisite: AdGuard Home was installed by the agent and the manager sees the server online
+PASS: the provisioned AdGuard Home answers real DNS on port 53
+PASS: no Unbound package is installed on the fresh guest
+PASS: no /etc/unbound and no unbound.service unit exist: Unbound was never installed here
+PASS: the agent holds no Unbound installation record or state directory
+PASS: no apt transaction in the guest's history ever named Unbound
+PASS: the manager has never managed an Unbound on this server (lifecycle unavailable, 'not_managed')
+=== phase gap2-provision: 11 PASS, 0 FAIL: 11 checks passed (minimum 11)
+=================== phase gap2-fixture
+=== phase gap2-fixture
+EVIDENCE network_preparation_before: {"accept_ra_all": "0", "ip4_routes": "default via 10.0.2.2 dev ens3 proto dhcp src 10.0.2.15 metric 100 \n10.0.2.0/24 dev ens3 proto kernel scope link src 10.0.2.15 metric 100 \n10.0.2.2 dev ens3 proto dhcp scope link src 10.0.2.15 metric 100 \n10.0.2.3 dev ens3 proto dhcp scope link src 10.0.2.15 metric 100", "ip6_lo": "1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN group default qlen 1000\n    inet6 ::1/128 scope host noprefixroute \n       valid_lft forever preferred_lft forever", "ip6_routes": "fe80::/64 dev ens3 proto kernel metric 256 pref medium\nfec0::/64 dev ens3 proto ra metric 100 expires 86312sec hoplimit 64 pref medium\nunreachable default dev lo metric 1 pref medium"}
+EVIDENCE network_preparation_after: {"accept_ra_all": "0", "ip4_routes": "default via 10.0.2.2 dev ens3 proto dhcp src 10.0.2.15 metric 100 \n10.0.2.0/24 dev ens3 proto kernel scope link src 10.0.2.15 metric 100 \n10.0.2.2 dev ens3 proto dhcp scope link src 10.0.2.15 metric 100 \n10.0.2.3 dev ens3 proto dhcp scope link src 10.0.2.15 metric 100", "ip6_lo": "1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN group default qlen 1000\n    inet6 ::1/128 scope host noprefixroute \n       valid_lft forever preferred_lft forever", "ip6_routes": "fe80::/64 dev ens3 proto kernel metric 256 pref medium\nfec0::/64 dev ens3 proto ra metric 100 expires 86311sec hoplimit 64 pref medium\nunreachable default dev lo metric 1 pref medium"}
+PASS: the operator's own Unbound is running
+PASS: the operator's configuration is valid (unbound-checkconf)
+PASS: the fixture listens on the plain DNS port 5335 and the DoT port 8535
+PASS: the operator's DoT certificate is served
+EVIDENCE preflight_ip4_routes: "default via 10.0.2.2 dev ens3 proto dhcp src 10.0.2.15 metric 100 \n10.0.2.0/24 dev ens3 proto kernel scope link src 10.0.2.15 metric 100 \n10.0.2.2 dev ens3 proto dhcp scope link src 10.0.2.15 metric 100 \n10.0.2.3 dev ens3 proto dhcp scope link src 10.0.2.15 metric 100"
+EVIDENCE preflight_ip6_routes: "fe80::/64 dev ens3 proto kernel metric 256 pref medium\nfec0::/64 dev ens3 proto ra metric 100 expires 86298sec hoplimit 64 pref medium\nunreachable default dev lo metric 1 pref medium"
+EVIDENCE preflight_ip6_addr: "1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 state UNKNOWN qlen 1000\n    inet6 ::1/128 scope host noprefixroute \n       valid_lft forever preferred_lft forever\n2: ens3: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 state UP qlen 1000\n    inet6 fec0::5054:ff:fe12:3456/64 scope site dynamic mngtmpaddr noprefixroute \n       valid_lft 86299sec preferred_lft 14299sec\n    inet6 fe80::5054:ff:fe12:3456/64 scope link \n       valid_lft forever preferred_lft forever"
+FAIL: preflight: IPv6 egress is not explicitly unreachable: 'RTNETLINK answers: No route to host'
+PASS: preflight: IPv6 loopback is intact and the fixture listens with TCP and UDP on 127.0.0.1 and ::1 port 5335: ::1 on lo: True; missing listeners: none
+EVIDENCE upstream_probe: {"answers": 13, "proto": "udp", "server": "198.41.0.4", "status": "NOERROR", "tail": ""}
+PASS: preflight: the IPv4 upstream 198.41.0.4 answers the root NS query over udp: NOERROR answers 13
+EVIDENCE upstream_probe: {"answers": 13, "proto": "tcp", "server": "198.41.0.4", "status": "NOERROR", "tail": ""}
+PASS: preflight: the IPv4 upstream 198.41.0.4 answers the root NS query over tcp: NOERROR answers 13
+EVIDENCE cache_reload: RELOAD_RC=0
+ACTIVE=active
+PASS: prerequisite: the fixture's Unbound reload succeeded and the service is still active, before any cold-cache probe: reload exit 0, service active
+EVIDENCE dns_probe: {"addr": "127.0.0.1", "answers": 3, "cd": false, "flags": ["ad", "qr", "ra", "rd"], "name": "cloudflare.com", "proto": "udp", "status": "NOERROR", "tail": "", "wall_ms": 318}
+PASS: cold (just after a reload): cloudflare.com over udp on 127.0.0.1 validates (NOERROR, AD, an answer): NOERROR flags ['ad', 'qr', 'ra', 'rd'] answers 3 in 318 ms
+EVIDENCE dns_probe: {"addr": "127.0.0.1", "answers": 0, "cd": false, "flags": ["qr", "ra", "rd"], "name": "dnssec-failed.org", "proto": "udp", "status": "SERVFAIL", "tail": "", "wall_ms": 367}
+PASS: cold (just after a reload): dnssec-failed.org over udp on 127.0.0.1 is a genuine SERVFAIL: SERVFAIL flags ['qr', 'ra', 'rd'] answers 0 in 367 ms
+EVIDENCE dns_probe: {"addr": "127.0.0.1", "answers": 2, "cd": true, "flags": ["cd", "qr", "ra", "rd"], "name": "dnssec-failed.org", "proto": "udp", "status": "NOERROR", "tail": "", "wall_ms": 23}
+PASS: cold (just after a reload): dnssec-failed.org over udp on 127.0.0.1 answers when checking is disabled, so the SERVFAIL is validation: NOERROR answers 2 in 23 ms with checking disabled
+EVIDENCE dns_probe: {"addr": "127.0.0.1", "answers": 3, "cd": false, "flags": ["ad", "qr", "ra", "rd"], "name": "cloudflare.com", "proto": "tcp", "status": "NOERROR", "tail": "", "wall_ms": 23}
+PASS: cold (just after a reload): cloudflare.com over tcp on 127.0.0.1 validates (NOERROR, AD, an answer): NOERROR flags ['ad', 'qr', 'ra', 'rd'] answers 3 in 23 ms
+EVIDENCE dns_probe: {"addr": "127.0.0.1", "answers": 0, "cd": false, "flags": ["qr", "ra", "rd"], "name": "dnssec-failed.org", "proto": "tcp", "status": "SERVFAIL", "tail": "", "wall_ms": 23}
+PASS: cold (just after a reload): dnssec-failed.org over tcp on 127.0.0.1 is a genuine SERVFAIL: SERVFAIL flags ['qr', 'ra', 'rd'] answers 0 in 23 ms
+EVIDENCE dns_probe: {"addr": "127.0.0.1", "answers": 2, "cd": true, "flags": ["cd", "qr", "ra", "rd"], "name": "dnssec-failed.org", "proto": "tcp", "status": "NOERROR", "tail": "", "wall_ms": 24}
+PASS: cold (just after a reload): dnssec-failed.org over tcp on 127.0.0.1 answers when checking is disabled, so the SERVFAIL is validation: NOERROR answers 2 in 24 ms with checking disabled
+EVIDENCE dns_probe: {"addr": "::1", "answers": 3, "cd": false, "flags": ["ad", "qr", "ra", "rd"], "name": "cloudflare.com", "proto": "udp", "status": "NOERROR", "tail": "", "wall_ms": 24}
+PASS: cold (just after a reload): cloudflare.com over udp on ::1 validates (NOERROR, AD, an answer): NOERROR flags ['ad', 'qr', 'ra', 'rd'] answers 3 in 24 ms
+EVIDENCE dns_probe: {"addr": "::1", "answers": 0, "cd": false, "flags": ["qr", "ra", "rd"], "name": "dnssec-failed.org", "proto": "udp", "status": "SERVFAIL", "tail": "", "wall_ms": 15}
+PASS: cold (just after a reload): dnssec-failed.org over udp on ::1 is a genuine SERVFAIL: SERVFAIL flags ['qr', 'ra', 'rd'] answers 0 in 15 ms
+EVIDENCE dns_probe: {"addr": "::1", "answers": 2, "cd": true, "flags": ["cd", "qr", "ra", "rd"], "name": "dnssec-failed.org", "proto": "udp", "status": "NOERROR", "tail": "", "wall_ms": 23}
+PASS: cold (just after a reload): dnssec-failed.org over udp on ::1 answers when checking is disabled, so the SERVFAIL is validation: NOERROR answers 2 in 23 ms with checking disabled
+EVIDENCE dns_probe: {"addr": "::1", "answers": 3, "cd": false, "flags": ["ad", "qr", "ra", "rd"], "name": "cloudflare.com", "proto": "tcp", "status": "NOERROR", "tail": "", "wall_ms": 25}
+PASS: cold (just after a reload): cloudflare.com over tcp on ::1 validates (NOERROR, AD, an answer): NOERROR flags ['ad', 'qr', 'ra', 'rd'] answers 3 in 25 ms
+EVIDENCE dns_probe: {"addr": "::1", "answers": 0, "cd": false, "flags": ["qr", "ra", "rd"], "name": "dnssec-failed.org", "proto": "tcp", "status": "SERVFAIL", "tail": "", "wall_ms": 25}
+PASS: cold (just after a reload): dnssec-failed.org over tcp on ::1 is a genuine SERVFAIL: SERVFAIL flags ['qr', 'ra', 'rd'] answers 0 in 25 ms
+EVIDENCE dns_probe: {"addr": "::1", "answers": 2, "cd": true, "flags": ["cd", "qr", "ra", "rd"], "name": "dnssec-failed.org", "proto": "tcp", "status": "NOERROR", "tail": "", "wall_ms": 24}
+PASS: cold (just after a reload): dnssec-failed.org over tcp on ::1 answers when checking is disabled, so the SERVFAIL is validation: NOERROR answers 2 in 24 ms with checking disabled
+EVIDENCE dns_probe: {"addr": "127.0.0.1", "answers": 3, "cd": false, "flags": ["ad", "qr", "ra", "rd"], "name": "cloudflare.com", "proto": "udp", "status": "NOERROR", "tail": "", "wall_ms": 15}
+PASS: warm (second pass): cloudflare.com over udp on 127.0.0.1 validates (NOERROR, AD, an answer): NOERROR flags ['ad', 'qr', 'ra', 'rd'] answers 3 in 15 ms
+EVIDENCE dns_probe: {"addr": "127.0.0.1", "answers": 0, "cd": false, "flags": ["qr", "ra", "rd"], "name": "dnssec-failed.org", "proto": "udp", "status": "SERVFAIL", "tail": "", "wall_ms": 13}
+PASS: warm (second pass): dnssec-failed.org over udp on 127.0.0.1 is a genuine SERVFAIL: SERVFAIL flags ['qr', 'ra', 'rd'] answers 0 in 13 ms
+EVIDENCE dns_probe: {"addr": "127.0.0.1", "answers": 2, "cd": true, "flags": ["cd", "qr", "ra", "rd"], "name": "dnssec-failed.org", "proto": "udp", "status": "NOERROR", "tail": "", "wall_ms": 23}
+PASS: warm (second pass): dnssec-failed.org over udp on 127.0.0.1 answers when checking is disabled, so the SERVFAIL is validation: NOERROR answers 2 in 23 ms with checking disabled
+EVIDENCE dns_probe: {"addr": "127.0.0.1", "answers": 3, "cd": false, "flags": ["ad", "qr", "ra", "rd"], "name": "cloudflare.com", "proto": "tcp", "status": "NOERROR", "tail": "", "wall_ms": 23}
+PASS: warm (second pass): cloudflare.com over tcp on 127.0.0.1 validates (NOERROR, AD, an answer): NOERROR flags ['ad', 'qr', 'ra', 'rd'] answers 3 in 23 ms
+EVIDENCE dns_probe: {"addr": "127.0.0.1", "answers": 0, "cd": false, "flags": ["qr", "ra", "rd"], "name": "dnssec-failed.org", "proto": "tcp", "status": "SERVFAIL", "tail": "", "wall_ms": 23}
+PASS: warm (second pass): dnssec-failed.org over tcp on 127.0.0.1 is a genuine SERVFAIL: SERVFAIL flags ['qr', 'ra', 'rd'] answers 0 in 23 ms
+EVIDENCE dns_probe: {"addr": "127.0.0.1", "answers": 2, "cd": true, "flags": ["cd", "qr", "ra", "rd"], "name": "dnssec-failed.org", "proto": "tcp", "status": "NOERROR", "tail": "", "wall_ms": 23}
+PASS: warm (second pass): dnssec-failed.org over tcp on 127.0.0.1 answers when checking is disabled, so the SERVFAIL is validation: NOERROR answers 2 in 23 ms with checking disabled
+EVIDENCE dns_probe: {"addr": "::1", "answers": 3, "cd": false, "flags": ["ad", "qr", "ra", "rd"], "name": "cloudflare.com", "proto": "udp", "status": "NOERROR", "tail": "", "wall_ms": 24}
+PASS: warm (second pass): cloudflare.com over udp on ::1 validates (NOERROR, AD, an answer): NOERROR flags ['ad', 'qr', 'ra', 'rd'] answers 3 in 24 ms
+EVIDENCE dns_probe: {"addr": "::1", "answers": 0, "cd": false, "flags": ["qr", "ra", "rd"], "name": "dnssec-failed.org", "proto": "udp", "status": "SERVFAIL", "tail": "", "wall_ms": 23}
+PASS: warm (second pass): dnssec-failed.org over udp on ::1 is a genuine SERVFAIL: SERVFAIL flags ['qr', 'ra', 'rd'] answers 0 in 23 ms
+EVIDENCE dns_probe: {"addr": "::1", "answers": 2, "cd": true, "flags": ["cd", "qr", "ra", "rd"], "name": "dnssec-failed.org", "proto": "udp", "status": "NOERROR", "tail": "", "wall_ms": 24}
+PASS: warm (second pass): dnssec-failed.org over udp on ::1 answers when checking is disabled, so the SERVFAIL is validation: NOERROR answers 2 in 24 ms with checking disabled
+EVIDENCE dns_probe: {"addr": "::1", "answers": 3, "cd": false, "flags": ["ad", "qr", "ra", "rd"], "name": "cloudflare.com", "proto": "tcp", "status": "NOERROR", "tail": "", "wall_ms": 23}
+PASS: warm (second pass): cloudflare.com over tcp on ::1 validates (NOERROR, AD, an answer): NOERROR flags ['ad', 'qr', 'ra', 'rd'] answers 3 in 23 ms
+EVIDENCE dns_probe: {"addr": "::1", "answers": 0, "cd": false, "flags": ["qr", "ra", "rd"], "name": "dnssec-failed.org", "proto": "tcp", "status": "SERVFAIL", "tail": "", "wall_ms": 25}
+PASS: warm (second pass): dnssec-failed.org over tcp on ::1 is a genuine SERVFAIL: SERVFAIL flags ['qr', 'ra', 'rd'] answers 0 in 25 ms
+EVIDENCE dns_probe: {"addr": "::1", "answers": 2, "cd": true, "flags": ["cd", "qr", "ra", "rd"], "name": "dnssec-failed.org", "proto": "tcp", "status": "NOERROR", "tail": "", "wall_ms": 24}
+PASS: warm (second pass): dnssec-failed.org over tcp on ::1 answers when checking is disabled, so the SERVFAIL is validation: NOERROR answers 2 in 24 ms with checking disabled
+EVIDENCE preflight_unbound_journal:
+Dec 21 00:05:45 ubuntu systemd[1]: Starting unbound.service - Unbound DNS server...
+Dec 21 00:05:45 ubuntu unbound-helper[4840]: Updating /var/lib/unbound/root.key from /usr/share/dns/root.key
+Dec 21 00:05:45 ubuntu (unbound)[4846]: unbound.service: Referenced but unset environment variable evaluates to an empty string: DAEMON_OPTS
+Dec 21 00:05:45 ubuntu unbound[4846]: [4846:0] notice: init module 0: subnetcache
+Dec 21 00:05:45 ubuntu unbound[4846]: [4846:0] notice: init module 1: validator
+Dec 21 00:05:45 ubuntu unbound[4846]: [4846:0] notice: init module 2: iterator
+Dec 21 00:05:45 ubuntu unbound[4846]: [4846:0] info: start of service (unbound 1.19.2).
+Dec 21 00:05:45 ubuntu systemd[1]: Started unbound.service - Unbound DNS server.
+Dec 21 00:05:46 ubuntu unbound[4846]: [4846:0] info: generate keytag query _ta-4f66-9728. NULL IN
+Dec 21 00:05:48 ubuntu unbound[4846]: [4846:0] info: service stopped (unbound 1.19.2).
+Dec 21 00:05:48 ubuntu unbound[4846]: [4846:0] info: server stats for thread 0: 0 queries, 0 answers from cache, 0 recursions, 0 prefetch, 0 rejected by ip ratelimiting
+Dec 21 00:05:48 ubuntu unbound[4846]: [4846:0] info: server stats for thread 0: requestlist max 0 avg 0 exceeded 0 jostled 0
+Dec 21 00:05:48 ubuntu systemd[1]: Stopping unbound.service - Unbound DNS server...
+Dec 21 00:05:48 ubuntu systemd[1]: unbound.service: Deactivated successfully.
+Dec 21 00:05:48 ubuntu systemd[1]: Stopped unbound.service - Unbound DNS server.
+Dec 21 00:05:49 ubuntu systemd[1]: Starting unbound.service - Unbound DNS server...
+Dec 21 00:05:49 ubuntu (unbound)[5225]: unbound.service: Referenced but unset environment variable evaluates to an empty string: DAEMON_OPTS
+Dec 21 00:05:49 ubuntu unbound[5225]: [5225:0] notice: init module 0: subnetcache
+Dec 21 00:05:49 ubuntu unbound[5225]: [5225:0] notice: init module 1: validator
+Dec 21 00:05:49 ubuntu unbound[5225]: [5225:0] notice: init module 2: iterator
+Dec 21 00:05:49 ubuntu unbound[5225]: [5225:0] info: start of service (unbound 1.19.2).
+Dec 21 00:05:49 ubuntu systemd[1]: Started unbound.service - Unbound DNS server.
+Dec 21 00:05:49 ubuntu unbound[5225]: [5225:0] info: generate keytag query _ta-4f66-9728. NULL IN
+Dec 21 00:05:55 ubuntu systemd[1]: Reloading unbound.service - Unbound DNS server...
+Dec 21 00:05:55 ubuntu unbound[5225]: [5225:0] info: service stopped (unbound 1.19.2).
+Dec 21 00:05:55 ubuntu unbound[5225]: [5225:0] info: server stats for thread 0: 0 queries, 0 answers from cache, 0 recursions, 0 prefetch, 0 rejected by ip ratelimiting
+Dec 21 00:05:55 ubuntu unbound[5225]: [5225:0] info: server stats for thread 0: requestlist max 0 avg 0 exceeded 0 jostled 0
+Dec 21 00:05:55 ubuntu unbound[5225]: [5225:0] notice: Restart of unbound 1.19.2.
+Dec 21 00:05:55 ubuntu unbound[5225]: [5225:0] notice: init module 0: subnetcache
+Dec 21 00:05:55 ubuntu unbound[5225]: [5225:0] notice: init module 1: validator
+Dec 21 00:05:55 ubuntu unbound[5225]: [5225:0] notice: init module 2: iterator
+Dec 21 00:05:55 ubuntu unbound[5225]: [5225:0] info: start of service (unbound 1.19.2).
+Dec 21 00:05:55 ubuntu systemd[1]: Reloaded unbound.service - Unbound DNS server.
+Dec 21 00:05:58 ubuntu unbound[5225]: [5225:0] info: generate keytag query _ta-4f66-9728. NULL IN
+FAIL: prerequisite: the fixture network and DNSSEC preflight passed (genuine validation and genuine SERVFAIL, cold and warm, TCP and UDP, both loopbacks): only then is the adoption prepared
+FAIL: gap2-fixture: prerequisite failed: the fixture network and DNSSEC preflight passed (genuine validation and genuine SERVFAIL, cold and warm, TCP and UDP, both loopbacks): only then is the adoption prepared
+=== phase gap2-fixture: 32 PASS, 3 FAIL: 3 failed of 35
+  FAIL: preflight: IPv6 egress is not explicitly unreachable: 'RTNETLINK answers: No route to host'
+  FAIL: prerequisite: the fixture network and DNSSEC preflight passed (genuine validation and genuine SERVFAIL, cold and warm, TCP and UDP, both loopbacks): only then is the adoption prepared
+  FAIL: gap2-fixture: prerequisite failed: the fixture network and DNSSEC preflight passed (genuine validation and genuine SERVFAIL, cold and warm, TCP and UDP, both loopbacks): only then is the adoption prepared
+FAIL: prerequisite phase 'gap2-fixture' did not pass: the following step is not run
+=================== evidence (the enrolment token is redacted)
+2026-12-21 00:04:56 entrypoint: /data is not writable by uid 10001; taking ownership
+2026-12-21 00:04:56 entrypoint: ownership of /data updated
+/opt/pydeps/authlib/integrations/httpx_client/assertion_client.py:5: AuthlibDeprecationWarning: The httpx module is deprecated; please use httpx2 instead.
+  from ._compat import httpx2
+INFO:     Started server process [1]
+INFO:     Waiting for application startup.
+2026-12-21 00:04:59,131 WARNING adguard_admin: Embedded AdGuard UI proxy is ENABLED. AdGuard's own UI requires localStorage and document.cookie, so the frame must run same-origin: a compromised managed server could read this app's session token. Set UI_PROXY_ENABLED=false if you do not trust every m
+2026-12-21 00:04:59,131 INFO adguard_admin: AdGuard-compatible API enabled at /control (scope=fleet, cache=15s). Authenticated with HTTP Basic against local accounts: viewer to read, editor to write. Set HA_COMPAT_ENABLED=false to turn it off.
+2026-12-21 00:04:59,259 WARNING adguard_admin: Created bootstrap admin 'admin' — change the password immediately.
+2026-12-21 00:04:59,272 INFO adguard_admin.pki: Generated the agent CA (fingerprint 2d67bf455c12e070b7b6e8e4d5d97d3ee582fd733582867e8db0a95042bd16ad)
+2026-12-21 00:04:59,273 INFO adguard_admin: Agent CA ready (fingerprint 2d67bf455c12e070b7b6e8e4d5d97d3ee582fd733582867e8db0a95042bd16ad); client material in /data/pki; agent binaries available
+2026-12-21 00:04:59,280 INFO adguard_admin: AdGuard Admin started
+2026-12-21 00:04:59,280 INFO adguard_admin.sync: sync started: changes pushed after 1s, drift check every 30s, concurrency 8
+2026-12-21 00:04:59,283 INFO adguard_admin.updater: auto-update loop started (interval=3600s, window=any time)
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://0.0.0.0:8000 (Press CTRL+C to quit)
+INFO:     127.0.0.1:39518 - "GET /api/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:39530 - "POST /api/auth/token HTTP/1.1" 200 OK
+INFO:     127.0.0.1:39532 - "POST /api/zones HTTP/1.1" 201 Created
+INFO:     127.0.0.1:39538 - "POST /api/provision/tokens HTTP/1.1" 200 OK
+INFO:     127.0.0.1:39544 - "GET /api/provision/<redacted>/install.sh HTTP/1.1" 200 OK
+INFO:     127.0.0.1:39554 - "GET /api/agents/download/manifest HTTP/1.1" 200 OK
+INFO:     127.0.0.1:39564 - "GET /api/agents/download/linux/amd64 HTTP/1.1" 200 OK
+2026-12-21 00:05:01,726 INFO adguard_admin.provision: enrolled agent 'c8-guest' (id=1) at https://127.0.0.1:18443 with roles ['adguard']
+INFO:     127.0.0.1:39566 - "POST /api/provision/<redacted>/enroll HTTP/1.1" 200 OK
+INFO:     127.0.0.1:39572 - "GET /api/health HTTP/1.1" 200 OK
+2026-12-21 00:05:02,773 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/info "HTTP/1.1 200 OK"
+2026-12-21 00:05:02,797 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/health "HTTP/1.1 200 OK"
+2026-12-21 00:05:02,799 INFO httpx: HTTP Request: PUT https://127.0.0.1:18443/v1/adguard "HTTP/1.1 202 Accepted"
+2026-12-21 00:05:02,801 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/adguard "HTTP/1.1 200 OK"
+INFO:     127.0.0.1:59348 - "POST /api/auth/token HTTP/1.1" 200 OK
+2026-12-21 00:05:06,743 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/info "HTTP/1.1 200 OK"
+2026-12-21 00:05:06,789 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/health "HTTP/1.1 200 OK"
+2026-12-21 00:05:06,791 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/adguard "HTTP/1.1 200 OK"
+INFO:     127.0.0.1:59354 - "GET /api/agents HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59370 - "GET /api/servers HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44356 - "GET /api/servers HTTP/1.1" 200 OK
+2026-12-21 00:05:29,324 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/info "HTTP/1.1 200 OK"
+2026-12-21 00:05:29,348 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/health "HTTP/1.1 200 OK"
+2026-12-21 00:05:29,350 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/adguard "HTTP/1.1 200 OK"
+2026-12-21 00:05:29,442 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/adguard/api/control/status "HTTP/1.1 200 OK"
+2026-12-21 00:05:30,634 INFO httpx: HTTP Request: POST https://127.0.0.1:18443/v1/adguard/api/control/version.json "HTTP/1.1 200 OK"
+2026-12-21 00:05:30,713 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/adguard/api/control/rewrite/list "HTTP/1.1 200 OK"
+2026-12-21 00:05:30,801 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/adguard/api/control/stats "HTTP/1.1 200 OK"
+INFO:     127.0.0.1:44142 - "GET /api/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44900 - "GET /api/servers HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44914 - "GET /api/servers/1/unbound/lifecycle HTTP/1.1" 200 OK
+2026-12-21 00:06:00,818 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/info "HTTP/1.1 200 OK"
+2026-12-21 00:06:00,842 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/health "HTTP/1.1 200 OK"
+2026-12-21 00:06:00,844 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/adguard "HTTP/1.1 200 OK"
+2026-12-21 00:06:00,941 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/adguard/api/control/status "HTTP/1.1 200 OK"
+2026-12-21 00:06:01,034 INFO httpx: HTTP Request: POST https://127.0.0.1:18443/v1/adguard/api/control/version.json "HTTP/1.1 200 OK"
+2026-12-21 00:06:01,116 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/adguard/api/control/rewrite/list "HTTP/1.1 200 OK"
+2026-12-21 00:06:01,210 INFO httpx: HTTP Request: GET https://127.0.0.1:18443/v1/adguard/api/control/stats "HTTP/1.1 200 OK"
+INFO:     127.0.0.1:52542 - "GET /api/health HTTP/1.1" 200 OK
+Dec 21 00:05:02 ubuntu systemd[1]: Started adguard-admin-agent.service - AdGuard Admin host agent.
+Dec 21 00:05:02 ubuntu adguard-admin-agent[3015]: 2026/12/21 00:05:02 listening on 0.0.0.0:18443 (mTLS)
+=================== evidence: unbound on the guest (journal and process state)
+Dec 21 00:05:45 ubuntu systemd[1]: Starting unbound.service - Unbound DNS server...
+Dec 21 00:05:45 ubuntu unbound-helper[4840]: Updating /var/lib/unbound/root.key from /usr/share/dns/root.key
+Dec 21 00:05:45 ubuntu (unbound)[4846]: unbound.service: Referenced but unset environment variable evaluates to an empty string: DAEMON_OPTS
+Dec 21 00:05:45 ubuntu unbound[4846]: [4846:0] notice: init module 0: subnetcache
+Dec 21 00:05:45 ubuntu unbound[4846]: [4846:0] notice: init module 1: validator
+Dec 21 00:05:45 ubuntu unbound[4846]: [4846:0] notice: init module 2: iterator
+Dec 21 00:05:45 ubuntu unbound[4846]: [4846:0] info: start of service (unbound 1.19.2).
+Dec 21 00:05:45 ubuntu systemd[1]: Started unbound.service - Unbound DNS server.
+Dec 21 00:05:46 ubuntu unbound[4846]: [4846:0] info: generate keytag query _ta-4f66-9728. NULL IN
+Dec 21 00:05:48 ubuntu unbound[4846]: [4846:0] info: service stopped (unbound 1.19.2).
+Dec 21 00:05:48 ubuntu unbound[4846]: [4846:0] info: server stats for thread 0: 0 queries, 0 answers from cache, 0 recursions, 0 prefetch, 0 rejected by ip ratelimiting
+Dec 21 00:05:48 ubuntu unbound[4846]: [4846:0] info: server stats for thread 0: requestlist max 0 avg 0 exceeded 0 jostled 0
+Dec 21 00:05:48 ubuntu systemd[1]: Stopping unbound.service - Unbound DNS server...
+Dec 21 00:05:48 ubuntu systemd[1]: unbound.service: Deactivated successfully.
+Dec 21 00:05:48 ubuntu systemd[1]: Stopped unbound.service - Unbound DNS server.
+Dec 21 00:05:49 ubuntu systemd[1]: Starting unbound.service - Unbound DNS server...
+Dec 21 00:05:49 ubuntu (unbound)[5225]: unbound.service: Referenced but unset environment variable evaluates to an empty string: DAEMON_OPTS
+Dec 21 00:05:49 ubuntu unbound[5225]: [5225:0] notice: init module 0: subnetcache
+Dec 21 00:05:49 ubuntu unbound[5225]: [5225:0] notice: init module 1: validator
+Dec 21 00:05:49 ubuntu unbound[5225]: [5225:0] notice: init module 2: iterator
+Dec 21 00:05:49 ubuntu unbound[5225]: [5225:0] info: start of service (unbound 1.19.2).
+Dec 21 00:05:49 ubuntu systemd[1]: Started unbound.service - Unbound DNS server.
+Dec 21 00:05:49 ubuntu unbound[5225]: [5225:0] info: generate keytag query _ta-4f66-9728. NULL IN
+Dec 21 00:05:55 ubuntu systemd[1]: Reloading unbound.service - Unbound DNS server...
+Dec 21 00:05:55 ubuntu unbound[5225]: [5225:0] info: service stopped (unbound 1.19.2).
+Dec 21 00:05:55 ubuntu unbound[5225]: [5225:0] info: server stats for thread 0: 0 queries, 0 answers from cache, 0 recursions, 0 prefetch, 0 rejected by ip ratelimiting
+Dec 21 00:05:55 ubuntu unbound[5225]: [5225:0] info: server stats for thread 0: requestlist max 0 avg 0 exceeded 0 jostled 0
+Dec 21 00:05:55 ubuntu unbound[5225]: [5225:0] notice: Restart of unbound 1.19.2.
+Dec 21 00:05:55 ubuntu unbound[5225]: [5225:0] notice: init module 0: subnetcache
+Dec 21 00:05:55 ubuntu unbound[5225]: [5225:0] notice: init module 1: validator
+Dec 21 00:05:55 ubuntu unbound[5225]: [5225:0] notice: init module 2: iterator
+Dec 21 00:05:55 ubuntu unbound[5225]: [5225:0] info: start of service (unbound 1.19.2).
+Dec 21 00:05:55 ubuntu systemd[1]: Reloaded unbound.service - Unbound DNS server.
+Dec 21 00:05:58 ubuntu unbound[5225]: [5225:0] info: generate keytag query _ta-4f66-9728. NULL IN
+active
+total 20
+drwxr-xr-x 2 root root 4096 Dec 21 00:05 .
+drwxr-xr-x 3 root root 4096 Dec 21 00:05 ..
+-rw-r--r-- 1 root root  797 Dec 21 00:05 10-operator.conf
+-rw-r--r-- 1 root root  195 May  5  2026 remote-control.conf
+-rw-r--r-- 1 root root  190 Dec  2  2025 root-auto-trust-anchor-file.conf
+
+Start-Date: 2026-12-15  12:57:02
+Commandline: apt-get install -qqy grub-pc shim-signed
+Install: mokutil:amd64 (0.6.0-2build3, automatic), grub-efi-amd64-signed:amd64 (1.202.5+2.12-1ubuntu7.3, automatic), grub-efi-amd64-bin:amd64 (2.12-1ubuntu7.3, automatic), efibootmgr:amd64 (18-1build2, automatic), shim-signed:amd64 (1.58+15.8-0ubuntu1)
+End-Date: 2026-12-15  12:57:04
+
+Start-Date: 2026-12-21  00:04:37
+Commandline: apt-get -y -q -o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confold upgrade
+Requested-By: tester (1000)
+Upgrade: dpkg:amd64 (1.22.6ubuntu6.6, 1.22.6ubuntu6.7), python3.12:amd64 (3.12.3-1ubuntu0.18, 3.12.3-1ubuntu0.19), perl:amd64 (5.38.2-3.2ubuntu0.7, 5.38.2-3.2ubuntu0.9), vim:amd64 (2:9.1.0016-1ubuntu7.20, 2:9.1.0016-1ubuntu7.22), xxd:amd64 (2:9.1.0016-1ubuntu7.20, 2:9.1.0016-1ubuntu7.22), libpython3
+End-Date: 2026-12-21  00:04:49
+
+Start-Date: 2026-12-21  00:05:44
+Commandline: apt-get install -y -q -o DPkg::Lock::Timeout=300 --no-install-recommends unbound unbound-anchor dns-root-data openssl ca-certificates
+Requested-By: tester (1000)
+Install: libhiredis1.1.0:amd64 (1.2.0-6ubuntu3, automatic), unbound-anchor:amd64 (1.19.2-1ubuntu3.12), libunbound8:amd64 (1.19.2-1ubuntu3.12, automatic), libevent-2.1-7t64:amd64 (2.1.12-stable-9ubuntu2.3, automatic), unbound:amd64 (1.19.2-1ubuntu3.12), dns-root-data:amd64 (2024071801~ubuntu0.24.04.1
+End-Date: 2026-12-21  00:05:46
+=================== phase results
+PHASE gap2-fixture rc=1
+PHASE gap2-provision rc=0
+PHASE gap2-seed rc=0
+PHASE verify-images rc=0
+=================== verdict (every mandatory phase must have passed; a phase that never ran counts as missing)
+RESULT: FAILED: mandatory phases not passed or not run: ['gap2-fixture', 'gap2']
+RESULT: FAILED (at least one phase failed, was skipped or is missing)
+##[error]Process completed with exit code 1.
+Post job cleanup.
+[command]/usr/bin/git version
+git version 2.56.1
+Temporarily overriding HOME='/home/runner/work/_temp/9d92859a-3c8d-426f-94be-d6489a640a29' before making global git config changes
+Adding repository directory to the temporary git global config as a safe directory
+[command]/usr/bin/git config --global --add safe.directory /home/runner/work/aa/aa
+[command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+[command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+[command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+http.https://github.com/.extraheader
+[command]/usr/bin/git config --local --unset-all http.https://github.com/.extraheader
+[command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+[command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+[command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+Cleaning up orphan processes
+Terminate orphan process: pid (3231) (qemu-system-x86_64)
+##[warning]Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@v4. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/

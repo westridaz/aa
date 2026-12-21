@@ -504,6 +504,12 @@ class Sim(unittest.TestCase):
                 self.assertIn("EVIDENCE preflight_unbound_journal", out); self.assertNotIn("gap2_before", R.state())
         self.assertFalse(L.judge_reload("")[0]); self.assertFalse(L.judge_reload("RELOAD_RC=0")[0]); self.assertTrue(L.judge_reload("RELOAD_RC=0\nACTIVE=active")[0])
 
+    def test_the_kernels_real_answers_for_an_unreachable_route_are_accepted_and_a_live_route_is_not(self):
+        for ok_text in ("RTNETLINK answers: No route to host", "RTNETLINK answers: Network is unreachable", "unreachable 2001:503:ba3e::2:30 dev lo table main src ::1 metric 1"):
+            self.assertTrue(L.judge_v6_unreachable(ok_text)[0], ok_text)
+        for bad in ("", "2001:503:ba3e::2:30 from :: via fe80::1 dev ens3 src fec0::5054:ff:fe12:3456 metric 100", "2001:503:ba3e::2:30 dev ens3 metric 100"):
+            self.assertFalse(L.judge_v6_unreachable(bad)[0], bad)
+
     def test_a_timeout_is_never_a_dnssec_rejection(self):
         timeout = ";; communications error to 127.0.0.1#5335: timed out\n;; no servers could be reached\nDIG_RC=9\nWALL_MS=20010"
         for kind in ("valid", "bogus", "bogus_cd"):

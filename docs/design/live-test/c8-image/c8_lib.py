@@ -444,13 +444,12 @@ def judge_loopback_listeners(ss_out: str, ip6_lo: str, port: int = 5335) -> tupl
 
 
 def judge_v6_unreachable(route_get_out: str) -> tuple[bool, str]:
-    """After the preparation an IPv6 destination fails IMMEDIATELY (kernel `unreachable`), not by timeout, which is how a v4-only host behaves."""
+    """After the preparation an IPv6 destination fails IMMEDIATELY in the kernel, not by timeout, which is how a v4-only host behaves. For an `unreachable` route the kernel
+    answers `RTNETLINK answers: No route to host` (observed in run 50698107281 on the Ubuntu 24.04 guest, whose route table showed `unreachable default dev lo metric 1`);
+    with no route at all it answers `Network is unreachable`. Both are immediate refusals. A route that goes somewhere (`via` / `dev ens3`) is not."""
     t = (route_get_out or "").lower()
-    good = "unreachable" in t
-    return good, ("IPv6 egress fails at once (unreachable)" if good else f"IPv6 egress is not explicitly unreachable: {route_get_out[:160]!r}")
-
-# ------------------------------------------------------------------------------------------------------------------------------- uninstall and reboot judges (C7 helpers reused)
-REMOVED_OK_STATES = ("rc", "un", "pn", "")      # config files remain / purged-or-never configured / not installed at all: legitimate dpkg states after `remove`
+    good = ("no route to host" in t or "network is unreachable" in t or "unreachable" in t) and " via " not in t
+    return good, ("IPv6 egress fails at once in the kernel: " + (route_get_out or "").strip()[:80] if good else f"IPv6 egress is not refused at once: {route_get_out[:160]!r}")
 
 
 def judge_removed_states(states: dict[str, str]) -> tuple[bool, str]:
