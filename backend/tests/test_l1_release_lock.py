@@ -141,8 +141,10 @@ def test_restored_encrypted_configuration_is_seen(session, zone):
 
 
 # ------------------------------------------------------------------ what hosts hold and run
-def host(session, name="a1", *, status=SyncStatus.online, info=None, enc=None):
-    ag = Agent(name=name, url=f"https://{name}.invalid:8443", address="192.0.2.9", cert_pem="x", status=status, info=info, encrypted_state=enc)
+def host(session, name="a1", *, status=SyncStatus.online, info=None, enc=None, seen="now"):
+    seen = encrypted._now() if seen == "now" else seen
+    ag = Agent(name=name, url=f"https://{name}.invalid:8443", address="192.0.2.9", cert_pem="x", status=status, info=info, encrypted_state=enc,
+               last_seen=seen)
     session.add(ag)
     session.commit()
     return ag
@@ -174,7 +176,7 @@ def test_an_unconfirmed_host_blocks(session, make):
 def test_effective_encrypted_state_blocks_even_without_a_grant(session, zone):
     zone_with(session, zone, vip="192.0.2.53/24", vip6="2001:db8:0:1::53/64")
     ag, lb = ipvs_lb(session, zone, address6="2001:db8:0:1::11")
-    ag.status, ag.info = SyncStatus.online, {"activation": [], "desired_hashes": {}}
+    ag.status, ag.info, ag.last_seen = SyncStatus.online, {"activation": [], "desired_hashes": {}}, encrypted._now()
     ag.encrypted_state = {"certificates": {"certificate": {"fingerprint": "ab:cd", "names": ["dns.example.net"]}}, "dohgateway": {"ready": True}}
     lb.keepalived_state = {"applied_services": ["dns-udp", "dns-tcp", "doq"]}
     srv = session.exec(select(Server)).first()
@@ -193,7 +195,7 @@ def test_the_dot_wish_and_a_dot_upstream_block_but_the_plain_loopback_upstream_d
     cfg.dot = {"enabled": True, "tls_name": "dns.example.net"}
     session.add(cfg)
     session.commit()
-    assert set(codes(encrypted_lock.release_eligibility(session))) == {"dot_upstream", "dot_wish_enabled"}
+    assert set(codes(encrypted_lock.release_eligibility(session))) == {"dot_upstream", "dot_wish_enabled", "dot_unconfirmed"}  # no host answer yet: unknown too
 
 
 # ------------------------------------------------------------------ unaffected
@@ -217,3 +219,104 @@ def test_the_plan_for_a_plain_host_is_the_same_locked_and_unlocked(session, zone
     monkeypatch.setattr(settings, "encrypted_dns_release_lock", False)
     unlocked_plan = hosts._agent_plan(session, ag.id)
     assert locked_plan == unlocked_plan
+
+
+# ------------------------------------------------------------------ L1 correction: missing, erroneous or stale observations block
+CLEAN = {"activation": [], "desired_hashes": {}}
+
+
+def test_an_online_host_that_has_not_been_seen_recently_is_unconfirmed(session):
+    host(session, info=CLEAN, seen=encrypted._now() - timedelta(minutes=30))
+    rep = encrypted_lock.release_eligibility(session)
+    assert rep["eligible"] is False and codes(rep) == ["agent_stale"]
+    host(session, name="a2", info=CLEAN, seen=None)
+    assert [b["subject"] for b in encrypted_lock.release_eligibility(session)["blockers"] if b["code"] == "agent_stale"] == ["a1", "a2"]
+
+
+def test_a_recent_observation_is_confirmed(session):
+    host(session, info=CLEAN, seen=encrypted._now() - timedelta(minutes=2))
+    assert encrypted_lock.release_eligibility(session)["eligible"] is True
+
+
+@pytest.mark.parametrize("enc,code", [
+    ({"certificates": {"state": "error", "message": "connection refused"}}, "agent_role_error"),
+    ({"activation": {"state": "error", "message": "x"}}, "agent_role_error"),
+    ({"dohgateway": "garbage"}, "agent_role_unreadable"),
+    ({"certificates": {"state": "off", "checked_at": "2020-01-01T00:00:00Z"}}, "agent_role_stale"),
+])
+def test_an_erroneous_stale_or_unreadable_role_observation_blocks(session, enc, code):
+    host(session, info=CLEAN, enc=enc)
+    rep = encrypted_lock.release_eligibility(session)
+    assert rep["eligible"] is False and code in codes(rep)
+
+
+def test_a_role_the_host_holds_but_nobody_observed_blocks(session):
+    host(session, info={"activation": [], "desired_hashes": {"certificates": "abc"}}, enc=None)
+    rep = encrypted_lock.release_eligibility(session)
+    assert rep["eligible"] is False and codes(rep) == ["agent_role_unobserved"]
+    host(session, name="a2", info={"activation": [], "desired_hashes": {"doh_gateway": "x"}}, enc={"dohgateway": {"state": "off"}})
+    assert [b["subject"] for b in encrypted_lock.release_eligibility(session)["blockers"]] == ["a1/certificates"]
+
+
+def dot_cfg(session, server_row, **doc):
+    cfg = UnboundConfig(server_id=server_row.id, managed=True, upstream={"mode": "on", "transport": "plain"}, dot=doc)
+    session.add(cfg)
+    session.commit()
+    return cfg
+
+
+def fresh():
+    return encrypted._now().isoformat() + "Z"
+
+
+def test_a_dot_listener_that_the_host_reports_off_is_clear(session, server_row):
+    dot_cfg(session, server_row, enabled=False, status={"state": "off", "listening": False, "enabled": False, "live": False}, status_at=fresh())
+    assert encrypted_lock.release_eligibility(session)["eligible"] is True
+
+
+@pytest.mark.parametrize("status,code", [
+    ({"state": "ready", "listening": True, "enabled": True, "live": True}, "dot_listening"),
+    ({"state": "off", "listening": True}, "dot_listening"),            # contradiction: the listener wins
+    ({"state": "withdrawn", "enabled": True, "listening": False}, "dot_listening"),
+    ({"state": "error", "message": "boom"}, "dot_error"),
+    ({"state": ""}, "dot_listening"),                                  # no state is not "off"
+])
+def test_the_actual_local_dot_listener_state_blocks(session, server_row, status, code):
+    dot_cfg(session, server_row, enabled=False, status=status, status_at=fresh())
+    rep = encrypted_lock.release_eligibility(session)
+    assert rep["eligible"] is False and code in codes(rep)
+
+
+@pytest.mark.parametrize("doc", [
+    {"enabled": False},                                                              # asked, never answered
+    {"enabled": False, "status": {"state": "off"}, "status_at": "2020-01-01T00:00:00"},   # old answer
+    {"enabled": False, "status": {"state": "off"}},                                  # answer without a time
+    {"enabled": False, "status": {"state": "off"}, "status_at": "not a time"},
+    {"enabled": False, "push_error": "connection refused"},                          # the host could not be asked
+])
+def test_a_missing_stale_or_failed_dot_observation_blocks(session, server_row, doc):
+    if doc.get("status") is not None and "push_error" not in doc:
+        doc = {**doc}
+    dot_cfg(session, server_row, **doc)
+    rep = encrypted_lock.release_eligibility(session)
+    assert rep["eligible"] is False and "dot_unconfirmed" in codes(rep)
+
+
+def test_a_host_holding_a_dot_spec_the_manager_does_not_know_is_unconfirmed(session, server_row):
+    ag = host(session, info={"activation": [], "desired_hashes": {"unbound_dot": "abc"}})
+    server_row.agent_id = ag.id
+    session.add(server_row)
+    session.commit()
+    rep = encrypted_lock.release_eligibility(session)
+    assert rep["eligible"] is False and codes(rep) == ["dot_unconfirmed"]
+
+
+def test_the_correction_reads_and_reports_only_and_discloses_the_restore_behaviour(session, server_row, unlocked):
+    encrypted.authorize(session, "dot", scope="test", days=7, by="op")
+    unlocked()
+    before = (encrypted.agent_grants(session), encrypted.activation_spec(session), encrypted.active_grants(session))
+    host(session, info=CLEAN, enc={"certificates": {"state": "error", "message": "x"}}, seen=None)
+    rep = encrypted_lock.release_eligibility(session)
+    assert rep["eligible"] is False
+    assert before == (encrypted.agent_grants(session), encrypted.activation_spec(session), encrypted.active_grants(session))
+    assert "withdraws a grant a host still holds" in rep["restore_behaviour"]

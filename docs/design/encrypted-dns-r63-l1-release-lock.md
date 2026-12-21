@@ -36,6 +36,16 @@ Management TLS, the agent plan for plain hosts (a test compares it locked and un
 
 `hosts._agent_plan` sends `{"grants": []}` to an agent that still holds a grant when the manager's database has none ("kept on a host that still holds one so that revoking really revokes"). So a manager restored from a backup that predates a grant, or a fresh manager pointed at existing agents, would withdraw the host's grant at the next reconcile. That is by design and outside L1; it is mentioned because you asked that existing hosts are not silently revoked. If that matters for the release procedure, the eligibility check should be read before any restore-driven reconcile; changing the behaviour would be a separate decision.
 
+## 5a. Correction before the next CI (2026-12-21): unconfirmed means blocked
+
+The eligibility check now treats a missing, erroneous or stale observation as a blocker, not as "nothing found":
+- `agent_stale`: a host marked online whose `last_seen` is missing, unreadable, in the future or older than 10 minutes (`OBSERVATION_STALE_SECONDS`).
+- `agent_role_error`, `agent_role_unreadable`, `agent_role_stale`: any encrypted-role status that says `error`, is not a mapping, or carries a `checked_at` older than 10 minutes.
+- `agent_role_unobserved`: the host holds a spec for the certificate or DoH-gateway role but no status of it has been observed.
+- The **actual local DoT listener state** as the host last reported it (`unbound_dot.push_agent` stores it): clear only when the answer is recent, `state` is `off`, and nothing is listening, enabled, authorized or live. `dot_listening` (any other state, or a contradiction such as `off` with a listener), `dot_error`, and `dot_unconfirmed` (asked but never answered, the last push failed, the answer is stale or has no time). A host that holds a DoT role spec which the manager has no configuration for (restored backup, new manager) is `dot_unconfirmed`.
+
+Still read-only: nothing is revoked or changed, `active_grants`, `agent_grants` and `activation_spec` are untouched (a test compares them before and after). The response now carries `restore_behaviour`, which states the existing behaviour of section 5 in plain words. Limit: a host's role statuses carry no time of their own except what the agent puts in `checked_at`, so their freshness follows the host's `last_seen`.
+
 ## 6. Not done
 
 No deployment, no merge, no change to any host or grant, no agent change. OR-1 and B8 are proposals only (`encrypted-dns-r63-or1-proposal.md`, `encrypted-dns-r63-b8-assessment.md`).

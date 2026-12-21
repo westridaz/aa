@@ -45,6 +45,13 @@ type fixture struct {
 	closeTLS  func()
 
 	keepControl bool // zones tests: leave the adopted host's control channel on
+
+	// R6.3 OR-1: what the running process answers to list_forwards / list_stubs. Until a test sets runtimeAnswers the control channel is
+	// unreachable, which is how every earlier test behaves (a refusal).
+	runtimeAnswers bool
+	forwardsOut    string
+	stubsOut       string
+	asked          []string // every unbound-control argument that was run, in order
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -208,6 +215,17 @@ func (f *fixture) handle(name string, args []string) execx.Result {
 		}
 		return execx.Result{Stdout: "unbound-checkconf: no errors in /etc/unbound/unbound.conf\n"}
 	case "unbound-control":
+		f.asked = append(f.asked, strings.Join(args, " "))
+		switch args[0] {
+		case "list_forwards", "list_stubs":
+			if !f.runtimeAnswers {
+				return execx.Result{Stderr: "error: connect: Connection refused for /run/unbound.ctl\n", Err: fmt.Errorf("unbound-control %s: exit status 1: connect: Connection refused", args[0])}
+			}
+			if args[0] == "list_forwards" {
+				return execx.Result{Stdout: f.forwardsOut}
+			}
+			return execx.Result{Stdout: f.stubsOut}
+		}
 		return execx.Result{Stdout: f.control}
 	}
 	return execx.Result{Err: fmt.Errorf("unexpected command %s", name)}

@@ -35,6 +35,8 @@ type ZoneEvidence struct {
 	Zones      []Zone   `json:"zones"`
 	AuthZones  int      `json:"auth_zones"` // auth-zone clauses can fetch and serve zone data; counted, never interpreted
 	Views      int      `json:"views"`      // views and access-control-views can route a client to other data
+	// Runtime is set only when the running process was asked (R6.3 OR-1: a control-enable yes host whose only open question was that).
+	Runtime *RuntimeEvidence `json:"runtime,omitempty"`
 }
 
 // zoneKeys are the options of a forward-zone or stub-zone clause that are understood. Any other option that carries a value inside a clause
@@ -237,6 +239,26 @@ func Zones(ctx context.Context, env Env) ZoneEvidence {
 	sort.Strings(hashes)
 	ev.ConfigHash = sha256hex(strings.Join(hashes, "\n"))
 	ev.Issues = append(ev.Issues, runtimeIssues(ctx, env, c)...)
+	// R6.3 OR-1: when the ONLY thing that keeps the evidence incomplete is that remote control is on, ask the running process (read-only) and
+	// accept the files as the whole truth only if it holds exactly what they declare. Any other issue keeps the refusal untouched, and a failed
+	// or doubtful check leaves every issue in place.
+	var ctl, other []string
+	for _, is := range ev.Issues {
+		if strings.Contains(is, ctlIssueMarker) {
+			ctl = append(ctl, is)
+		} else {
+			other = append(other, is)
+		}
+	}
+	if len(ctl) > 0 && len(other) == 0 && ev.Valid && len(texts) == len(hashes) && len(hashes) > 0 && ev.AuthZones == 0 && ev.Views == 0 {
+		rt := verifyRuntime(ctx, env, c, ev.Zones)
+		ev.Runtime = &rt
+		if rt.Verified {
+			ev.Issues = ev.Issues[:0]
+			// the hash binds the runtime set too: a change between the preview and the apply makes the proof differ
+			ev.ConfigHash = sha256hex(ev.ConfigHash + "\nruntime " + rt.SetSHA256)
+		}
+	}
 	if len(ev.Issues) > maxIssues {
 		ev.Issues = append(ev.Issues[:maxIssues], "further issues were left out")
 	}

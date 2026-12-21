@@ -1,0 +1,20 @@
+forward-zone:
+    name: "."
+    forward-addr: 1.1.1.1
+    forward-addr: 9.9.9.9@853#dns.quad9.net
+    forward-addr: 2606:4700:4700::1111
+    forward-tls-upstream: yes
+    forward-first: yes
+    forward-no-cache: yes
+forward-zone:
+    name: "corp.example.test"
+    forward-host: ns.corp.example.test
+    forward-addr: 192.0.2.53@5353
+stub-zone:
+    name: "stub.example.test"
+    stub-addr: 192.0.2.54
+    stub-first: yes
+    stub-prime: yes
+stub-zone:
+    name: "hoststub.example.test"
+    stub-host: ns.hoststub.example.test

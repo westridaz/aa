@@ -1,0 +1,1 @@
+[1797854749] unbound-control[564:0] error: connect: Connection refused for /run/unbound.ctl

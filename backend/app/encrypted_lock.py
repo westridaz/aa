@@ -43,6 +43,37 @@ class Locked(ValueError):
     """Raised by ``encrypted.authorize`` while the lock is on."""
 
 
+# An observation older than this is not an observation. The manager polls every host on each reconcile pass; ten
+# minutes is several missed passes. A host that has not answered for that long is "unknown", never "clear".
+OBSERVATION_STALE_SECONDS = 600
+# Roles whose last answer must be present and readable whenever the agent holds a desired spec for them.
+OBSERVED_ROLES = (("certificates", "certificates"), ("dohgateway", "doh_gateway"))
+
+
+def _age(value, now: datetime) -> float | None:
+    """Seconds since an ISO timestamp or datetime; None when it is missing or unreadable."""
+    if value is None or value == "":
+        return None
+    try:
+        dt = value if isinstance(value, datetime) else datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    dt = _naive(dt)
+    return None if dt is None else (now - dt).total_seconds()
+
+
+def _stale(value, now: datetime) -> str | None:
+    """None when the timestamp is fresh; otherwise the reason it cannot be relied on."""
+    age = _age(value, now)
+    if age is None:
+        return "it carries no readable time"
+    if age < -60:
+        return "its time is in the future"
+    if age > OBSERVATION_STALE_SECONDS:
+        return f"its last answer is {int(age // 60)} minutes old"
+    return None
+
+
 def _blocker(code: str, subject: str, detail: str) -> dict:
     return {"code": code, "subject": subject, "detail": detail}
 
@@ -55,6 +86,34 @@ def _naive(dt: datetime | None) -> datetime | None:
     if dt is None:
         return None
     return dt.astimezone(timezone.utc).replace(tzinfo=None) if dt.tzinfo else dt
+
+
+def _dot_listener(session: Session, cfg: UnboundConfig, who: str, now: datetime, blockers: list[dict]) -> None:
+    """The ACTUAL state of the local DoT listener, as the host last reported it (not only what the manager wants).
+
+    Clear only when the agent answered, recently, with state ``off`` and no listener, no enabled role and no live
+    grant. A missing, failed, stale or unreadable answer is "unknown", which blocks. A configuration that never
+    asked for DoT has nothing to report (the held-spec check above covers a host that holds one anyway).
+    """
+    from . import unbound_dot
+    if not cfg.dot:
+        return
+    doc = unbound_dot._doc(cfg)
+    st = doc.get("status")
+    if not isinstance(st, dict):
+        blockers.append(_blocker("dot_unconfirmed", who, "the host has not reported the state of its local DoT listener"
+                                 + (f" (last push error: {str(doc.get('push_error'))[:120]})" if doc.get("push_error") else "")))
+        return
+    if (why := _stale(doc.get("status_at"), now)):
+        blockers.append(_blocker("dot_unconfirmed", who, f"the reported state of the local DoT listener cannot be relied on: {why}"))
+    if doc.get("push_error"):
+        blockers.append(_blocker("dot_unconfirmed", who, f"the last attempt to reach the host about DoT failed: {str(doc['push_error'])[:120]}"))
+    if st.get("state") == "error":
+        blockers.append(_blocker("dot_error", who, f"the DoT role reports an error: {str(st.get('message') or 'no message')[:160]}"))
+    if st.get("listening") or st.get("live") or st.get("enabled") or st.get("authorized") or st.get("state") not in ("off", "error"):
+        blockers.append(_blocker("dot_listening", who,
+                                 f"the host reports the local DoT role as {st.get('state') or 'unknown'} "
+                                 f"(listening={bool(st.get('listening'))}, enabled={bool(st.get('enabled'))}, live={bool(st.get('live'))})"))
 
 
 def release_eligibility(session: Session, now: datetime | None = None) -> dict:
@@ -102,12 +161,24 @@ def release_eligibility(session: Session, now: datetime | None = None) -> dict:
             blockers.append(_blocker("dot_wish_enabled", who, "the local DoT upstream is enabled in the Unbound configuration"))
         if unbound_dot.upstream_uses_dot(cfg):
             blockers.append(_blocker("dot_upstream", who, "AdGuard Home's Unbound integration uses DoT"))
+        _dot_listener(session, cfg, who, now, blockers)
+
+    # a host that holds a DoT spec the manager has no record of asking for (restored backup, fresh manager): its listener is unknown
+    wished = {c.server_id for c in session.exec(select(UnboundConfig)).all() if c.dot}
+    for srv in session.exec(select(Server)).all():
+        ag = session.get(Agent, srv.agent_id) if srv.agent_id else None
+        held = ((ag.info or {}).get("desired_hashes") or {}).get("unbound_dot") if ag and isinstance(ag.info, dict) else None
+        if held and srv.id not in wished:
+            blockers.append(_blocker("dot_unconfirmed", srv.name,
+                                     "the host holds a DoT role spec but the manager has no DoT configuration for it, so the local listener state is unknown"))
 
     # 4. what each host reports right now (persisted grants and effective state)
     for ag in session.exec(select(Agent)).all():
         info = ag.info if isinstance(ag.info, dict) else None
         if ag.status != SyncStatus.online:
             blockers.append(_blocker("agent_unconfirmed", ag.name, f"the host is {ag.status.value if ag.status else 'unknown'}: its persisted grants and encrypted roles cannot be confirmed"))
+        elif (why := _stale(ag.last_seen, now)):
+            blockers.append(_blocker("agent_stale", ag.name, f"the host is marked online but {why}: its grants and encrypted roles are not confirmed"))
         if not info:
             if ag.status == SyncStatus.online:
                 blockers.append(_blocker("agent_unconfirmed", ag.name, "the host has not reported its state"))
@@ -120,6 +191,21 @@ def release_eligibility(session: Session, now: datetime | None = None) -> dict:
                                      f"the host holds a persisted grant for {', '.join(_kinds(held)) or 'an unknown protocol'}; "
                                      "it stays until an administrator revokes it"))
         enc = ag.encrypted_state if isinstance(ag.encrypted_state, dict) else {}
+        if ag.encrypted_state is not None and not isinstance(ag.encrypted_state, dict):
+            blockers.append(_blocker("agent_role_unreadable", ag.name, "the stored encrypted-role observation is not readable"))
+        for role, body in enc.items():
+            if not isinstance(body, dict):
+                blockers.append(_blocker("agent_role_unreadable", f"{ag.name}/{role}", "the role status is not readable"))
+            elif str(body.get("state") or "") == "error":
+                blockers.append(_blocker("agent_role_error", f"{ag.name}/{role}",
+                                         f"the role could not be observed: {str(body.get('message') or 'no message')[:160]}"))
+            elif body.get("checked_at") and (why := _stale(body.get("checked_at"), now)):
+                blockers.append(_blocker("agent_role_stale", f"{ag.name}/{role}", f"the role status is stale: {why}"))
+        held_roles = info.get("desired_hashes") if isinstance(info.get("desired_hashes"), dict) else {}
+        for key, role in OBSERVED_ROLES:
+            if held_roles.get(role) and key not in enc:
+                blockers.append(_blocker("agent_role_unobserved", f"{ag.name}/{key}",
+                                         "the host holds a spec for this role but no status of it has been observed"))
         cert = ((enc.get("certificates") or {}).get("certificate") or {}) if isinstance(enc.get("certificates"), dict) else {}
         if cert:
             blockers.append(_blocker("agent_certificate", ag.name, "the certificate role holds a certificate"))
@@ -142,4 +228,8 @@ def release_eligibility(session: Session, now: datetime | None = None) -> dict:
     return {"locked": is_locked(), "eligible": not blockers, "blockers": blockers, "inert": inert,
             "checked_at": now.isoformat() + "Z",
             "note": ("Computed from the current database and the last state each host reported. "
-                     "Nothing is revoked or changed by this check.")}
+                     "Nothing is revoked or changed by this check. A host that is offline, silent for over "
+                     f"{OBSERVATION_STALE_SECONDS // 60} minutes, reports an error or reports nothing counts as unconfirmed, not as clear."),
+            "restore_behaviour": ("Existing behaviour, unchanged: the manager sends each host the grants in ITS database at every reconcile. "
+                                  "A manager restored from a backup that predates a grant, or a new manager pointed at existing hosts, therefore "
+                                  "withdraws a grant a host still holds. The release lock neither adds to nor prevents this.")}

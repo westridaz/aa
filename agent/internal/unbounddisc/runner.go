@@ -109,8 +109,10 @@ func allowed(name string, args []string) bool {
 		}
 		return false
 	case "unbound-control":
-		// read-only status over the local control channel. The command word is fixed.
-		return len(args) == 1 && args[0] == "status"
+		// read-only commands over the local control channel. The command word is fixed, there is never a second argument, and nothing
+		// that changes state (forward_add, forward_remove, stub_add, reload, flush*, set_option, stop) can be expressed. list_forwards and
+		// list_stubs are R6.3 OR-1.
+		return len(args) == 1 && (args[0] == "status" || args[0] == "list_forwards" || args[0] == "list_stubs")
 	}
 	return false
 }

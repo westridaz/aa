@@ -1,0 +1,7 @@
+version: 1.19.2
+verbosity: 1
+threads: 1
+modules: 3 [ subnetcache validator iterator ]
+uptime: 34 seconds
+options: reuseport control(namedpipe)
+unbound (pid 522) is running...
