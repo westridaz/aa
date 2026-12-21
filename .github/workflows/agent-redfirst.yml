@@ -1,0 +1,31 @@
+name: agent red-first (adguard role and proxy)
+on:
+  push:
+    branches: [acceptance/l1-redfirst]
+permissions:
+  contents: read
+jobs:
+  redfirst:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: agent
+    steps:
+      - uses: actions/checkout@v4
+      - id: gov
+        working-directory: .
+        shell: bash
+        run: echo "v=$(tr -d ' \n' < agent/GO_VERSION)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ steps.gov.outputs.v }}
+          check-latest: false
+          cache-dependency-path: agent/go.sum
+      - run: go mod download
+      - run: go vet ./internal/activation ./internal/server
+      - name: the new regression tests (they must fail on the unchanged role when this branch holds only the tests)
+        shell: bash
+        run: |
+          set +e
+          GOFLAGS=-buildvcs=false go test -race -count=1 -v -run 'L1Red' ./internal/activation ./internal/server 2>&1 | tee ../redfirst.log
+          echo "go test exit: ${PIPESTATUS[0]}"
