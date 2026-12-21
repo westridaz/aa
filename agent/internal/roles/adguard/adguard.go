@@ -46,6 +46,7 @@ type Spec struct {
 	WebPort       int      `json:"web_port"`
 	DNSBind       []string `json:"dns_bind"`
 	explicitBinds bool     // set by Converge when DNSBind was derived from a wildcard because of the resolver stub
+	planNote      string   // why the binds are explicit; said only when a pass really acts (a pass that changes nothing publishes no state)
 	DNSPort       int      `json:"dns_port"`
 	AdminUsername string   `json:"admin_username"`
 	AdminPassword string   `json:"admin_password"`
@@ -324,6 +325,14 @@ func (r *Role) Status(ctx context.Context, spec any, c roles.Common) (any, error
 }
 
 // Converge brings the host to the spec.
+// say is the progress message of a step that really acts, with the reason for the explicit binds when there is one.
+func (s *Spec) say(msg string) string {
+	if s.planNote == "" {
+		return msg
+	}
+	return msg + ". " + s.planNote
+}
+
 func (r *Role) Converge(ctx context.Context, spec any, hash string, report roles.Reporter) (roles.Outcome, error) {
 	s := spec.(*Spec)
 	if s.Enabled && !(s.InstallMethod == "docker" && s.Network == "bridge") {
@@ -338,9 +347,10 @@ func (r *Role) Converge(ctx context.Context, spec any, hash string, report roles
 			return roles.Outcome{}, roles.Deterministic(roles.ClassRejected, "dns_port", err)
 		}
 		if plan.Explicit {
-			report("configuring", plan.Note)
+			// The note is NOT published here. Publishing "configuring" at the start of every pass made the role non-ready, and the agent's proxy
+			// answer 503, for the length of every unchanged 30 second pass on every host with the resolver stub. It is said by the steps that act.
 			c := *s
-			c.DNSBind, c.explicitBinds = plan.Binds, true
+			c.DNSBind, c.explicitBinds, c.planNote = plan.Binds, true, plan.Note
 			s = &c
 		}
 	}
@@ -448,23 +458,29 @@ func (r *Role) convergeDocker(ctx context.Context, s *Spec, hash string, report 
 		}
 		return roles.Outcome{Enabled: false}, nil
 	}
+	started := false // a pass that creates, recreates or starts the container really acts; one that finds it running as specified publishes nothing
 	switch {
 	case !c.Exists:
-		report("installing", "starting the AdGuard Home container")
+		started = true
+		report("installing", s.say("starting the AdGuard Home container"))
 		if _, _, err := r.Host.R.Run(ctx, "docker", RunArgs(s, hash)...); err != nil {
 			return roles.Outcome{}, err
 		}
 	case c.Labels[labelHash] != hash || c.Image != s.Image:
-		report("installing", "recreating the AdGuard Home container with the new settings")
+		started = true
+		report("installing", s.say("recreating the AdGuard Home container with the new settings"))
 		if err := r.recreate(ctx, s, hash); err != nil {
 			return roles.Outcome{}, err
 		}
 	case !c.Running:
+		started = true
 		if _, _, err := r.Host.R.Run(ctx, "docker", "start", ContainerName); err != nil {
 			return roles.Outcome{}, err
 		}
 	}
-	report("configuring", "waiting for AdGuard Home to answer")
+	if started {
+		report("configuring", s.say("waiting for AdGuard Home to answer"))
+	}
 	if s.Network == "bridge" {
 		// The port mapping does the binding; inside the container AdGuard
 		// listens on every address and the canonical ports.
@@ -528,7 +544,7 @@ func (r *Role) convergeHostNetwork(ctx context.Context, s *Spec, report roles.Re
 				return e
 			})
 	}
-	report("configuring", "applying listen addresses")
+	report("configuring", s.say("applying listen addresses"))
 	if _, _, err := r.Host.R.Run(ctx, "docker", "stop", ContainerName); err != nil {
 		return roles.Outcome{}, err
 	}
@@ -577,7 +593,7 @@ func (r *Role) fixConfiguredBinds(ctx context.Context, s *Spec, report roles.Rep
 	if sameBinds(have, want) {
 		return nil
 	}
-	report("configuring", "applying listen addresses")
+	report("configuring", s.say("applying listen addresses"))
 	if _, _, err := r.Host.R.Run(ctx, "docker", "stop", ContainerName); err != nil {
 		return err
 	}
@@ -739,7 +755,7 @@ func (r *Role) convergeBare(ctx context.Context, s *Spec, hash string, report ro
 		return roles.Outcome{}, fmt.Errorf("read %s: %w", yamlPath, err)
 	}
 	if !sameBinds(have, want) {
-		report("configuring", "applying listen addresses")
+		report("configuring", s.say("applying listen addresses"))
 		if _, _, err := r.Host.R.Run(ctx, "systemctl", "stop", UnitName); err != nil {
 			return roles.Outcome{}, err
 		}
@@ -810,7 +826,7 @@ func (r *Role) bareFirstRun(ctx context.Context, s *Spec, report roles.Reporter)
 	if _, _, err := r.Host.R.Run(ctx, "systemctl", "start", UnitName); err != nil {
 		return err
 	}
-	report("configuring", "running the first-run wizard")
+	report("configuring", s.say("running the first-run wizard"))
 	if err := r.waitWeb(ctx, r.WizardBase); err != nil {
 		return err
 	}
