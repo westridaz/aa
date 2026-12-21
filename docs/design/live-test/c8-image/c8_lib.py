@@ -258,7 +258,7 @@ def candidate() -> dict:
     """The identity of the candidate under test: the corrected image in the focused GAP-2 mode, otherwise the combined run's candidate."""
     import os
     mode = os.environ.get("C8_MODE")
-    return EXPECTED["gap2" if mode == "gap2-clean" else "r63" if mode == "r63" else "new"]
+    return EXPECTED["gap2" if mode == "gap2-clean" else "r63" if mode in ("r63", "r63diag") else "new"]
 
 
 def judge_agent_identity(manifest, expect: dict, label: str) -> tuple[bool, str]:
@@ -326,6 +326,53 @@ PREREQ_R = {"gap3-seed": ["verify-images"], "wait-provisioned": ["gap3-seed"], "
             "gap2-fixture": ["b5-fresh"], "gap2": ["gap2-fixture"], "or1": ["gap2"], "b2-rollback": ["or1"], "b2-reboot": ["b2-rollback"]}
 
 
+# ---- the B5 diagnostic run (C8_MODE=r63diag): ONE fresh guest, the pinned candidate only. Capture first, then the unchanged B5 checks.
+MIN_CHECKS_D = {"verify-images": 2, "gap2-seed": 2, "gap2-provision": 11, "b5-diag": 6, "b5-fresh": 8}
+MANDATORY_D = ["verify-images", "gap2-seed", "gap2-provision", "b5-diag", "b5-fresh"]
+PREREQ_D = {"gap2-provision": ["gap2-seed"], "b5-diag": ["gap2-provision"], "b5-fresh": ["gap2-provision"]}
+
+
+def summarize_b5(role, proxy, guest, rows):
+    """Pure analysis of the 1 Hz capture. role: [{t, state, message, desired_hash, applied_hash, version, retry, err}], proxy: [{t, code}],
+    guest: [{t, direct, inv, nrestarts, yaml, ports}], rows: [{t, status, in_sync, last_error}]. Returns plain facts; it decides nothing."""
+    windows, cur = [], None
+    for r in role:
+        st = r.get("state") if not r.get("err") else "unreachable"
+        if st != "ready":
+            if cur is None:
+                cur = {"start": r["t"], "end": r["t"], "states": {st}, "messages": {r.get("message") or ""}, "n": 1}
+            else:
+                cur["end"] = r["t"]; cur["states"].add(st); cur["messages"].add(r.get("message") or ""); cur["n"] += 1
+        elif cur is not None:
+            windows.append(cur); cur = None
+    if cur is not None:
+        windows.append(cur)
+    norm = [{"start": w["start"], "end": w["end"], "samples": w["n"], "states": sorted(w["states"]), "messages": sorted(w["messages"])} for w in windows]
+    c503 = [p["t"] for p in proxy if p.get("code") == 503]
+    inside = [t for t in c503 if any(w["start"] - 1.0 <= t <= w["end"] + 1.0 for w in norm)]
+    starts = [w["start"] for w in norm]
+    gaps = [round(b - a, 1) for a, b in zip(starts, starts[1:])]
+    cnt = lambda xs: {str(k): xs.count(k) for k in sorted(set(xs), key=str)}  # noqa: E731
+    return {
+        "role_samples": len(role), "proxy_samples": len(proxy), "guest_samples": len(guest), "row_samples": len(rows),
+        "role_states": cnt([("unreachable" if r.get("err") else r.get("state")) for r in role]),
+        "role_messages_outside_ready": sorted({m for w in norm for m in w["messages"]}),
+        "distinct_desired_hashes": len({r.get("desired_hash") for r in role if not r.get("err")}),
+        "distinct_applied_hashes": len({r.get("applied_hash") for r in role if not r.get("err")}),
+        "retry_ever_present": any(r.get("retry") for r in role),
+        "not_ready_windows": len(norm), "window_starts_gap_seconds": gaps,
+        "window_seconds": [round(w["end"] - w["start"], 1) for w in norm],
+        "proxy_codes": cnt([p.get("code") for p in proxy]),
+        "proxy_503_total": len(c503), "proxy_503_inside_windows": len(inside),
+        "direct_codes": cnt([g.get("direct") for g in guest]),
+        "distinct_invocation_ids": len({g.get("inv") for g in guest}), "nrestarts": sorted({g.get("nrestarts") for g in guest}, key=str),
+        "distinct_yaml_hashes": len({g.get("yaml") for g in guest}), "distinct_port_owner_sets": len({g.get("ports") for g in guest}),
+        "server_status": cnt([r.get("status") for r in rows]), "server_in_sync": cnt([r.get("in_sync") for r in rows]),
+        "server_last_errors": sorted({r.get("last_error") or "" for r in rows}),
+        "windows": norm[:12],
+    }
+
+
 def cfg():
     """(check minimums, mandatory phases, prerequisites) of the profile selected by C8_MODE (default: the C8 combined run)."""
     import os
@@ -333,6 +380,8 @@ def cfg():
         return MIN_CHECKS_G2, MANDATORY_G2, PREREQ_G2
     if os.environ.get("C8_MODE") == "r63":
         return MIN_CHECKS_R, MANDATORY_R, PREREQ_R
+    if os.environ.get("C8_MODE") == "r63diag":
+        return MIN_CHECKS_D, MANDATORY_D, PREREQ_D
     return MIN_CHECKS, MANDATORY, PREREQ
 
 

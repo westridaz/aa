@@ -181,7 +181,7 @@ def server_db_state():
 
 # ------------------------------------------------------------------------------------------------------------------------------ images
 def verify_images():
-    for key in (("new",) if os.environ.get("C8_MODE") == "gap2-clean" else ("old", "new")):
+    for key in (("new",) if os.environ.get("C8_MODE") in ("gap2-clean", "r63diag") else ("old", "new")):
         exp = L.candidate() if key == "new" else L.EXPECTED[key]    # the candidate of the selected profile (default profile: EXPECTED["new"], as before)
         try:
             insp = json.loads((D / f"inspect-{key}.json").read_text())
@@ -1069,9 +1069,108 @@ def b2_reboot():
     ok(hx("systemctl is-active AdGuardHome", check=False) == "active" and dns_ok(), "AdGuard Home answers after the reboot")
 
 
+# ------------------------------------------------------------------------------------------------------------------------------ the B5 diagnostic capture (read-only)
+CAPTURE_S = 180
+B5_MGR_PY = '''
+import asyncio, json, sys, time
+from sqlmodel import Session, select
+from app.database import engine
+from app.models import Server
+from app.agent_client import AgentClient, AgentError
+DUR = int(sys.argv[1]); NAME = sys.argv[2]
+async def main():
+    c = AgentClient("https://127.0.0.1:18443")
+    t_end = time.time() + DUR; nxt = time.time(); last_row = 0
+    while time.time() < t_end:
+        t = time.time()
+        async def role():
+            try:
+                b = await c.get_role("adguard"); return {"state": b.get("state"), "message": b.get("message"), "desired_hash": b.get("desired_hash"), "applied_hash": b.get("applied_hash"),
+                                                         "version": b.get("version"), "last_change": b.get("last_change"), "retry": b.get("retry")}
+            except AgentError as e: return {"err": str(e)[:200]}
+        async def prox():
+            try:
+                r = await c._client.get("/v1/adguard/api/control/status"); return r.status_code
+            except Exception as e: return "exc:" + type(e).__name__
+        r, p = await asyncio.gather(role(), prox())
+        print(json.dumps({"k": "role", "t": t, **r}), flush=True); print(json.dumps({"k": "proxy", "t": t, "code": p}), flush=True)
+        if t - last_row >= 5:
+            last_row = t
+            with Session(engine) as s:
+                srv = s.exec(select(Server).where(Server.name == NAME)).first()
+                if srv: print(json.dumps({"k": "row", "t": t, "status": str(srv.status), "in_sync": srv.in_sync, "last_error": srv.last_error, "agent_state_state": (srv.agent_state or {}).get("state")}), flush=True)
+        nxt += 1.0; await asyncio.sleep(max(0.0, nxt - time.time()))
+    await c.aclose()
+asyncio.run(main())
+'''
+B5_GUEST_SH = '''#!/bin/bash
+Y=$(ls /opt/AdGuardHome/AdGuardHome.yaml /etc/AdGuardHome/AdGuardHome.yaml 2>/dev/null | head -n 1)
+for i in $(seq 1 %d); do
+  t=$(date +%%s.%%N)
+  d=$(curl -s -m 3 -o /dev/null -w '%%{http_code}' -u admin:%s http://127.0.0.1:3000/control/status)
+  s=$(systemctl show AdGuardHome -p InvocationID -p NRestarts --value | tr '\\n' ' ')
+  y=$(sha256sum "$Y" 2>/dev/null | cut -c1-16)
+  p=$(ss -H -lntup 2>/dev/null | grep -E ':(53|3000)[[:space:]]' | awk '{print $1,$5,$7}' | sort | tr '\\n' ';')
+  echo "$t|$d|$s|$y|$p"
+  sleep 1
+done
+'''
+
+
+def mgr_lines(code, args=(), timeout=600):
+    r = subprocess.run(["docker", "exec", "-i", MGR, "python", "-", *args], input=code, capture_output=True, text=True, timeout=timeout)
+    if r.returncode != 0:
+        raise HostError(f"manager-side script failed rc={r.returncode}: {(r.stderr or r.stdout)[-400:]}")
+    return [json.loads(ln) for ln in r.stdout.splitlines() if ln.startswith("{")]
+
+
+def b5_diag():
+    """The 180 s timeline of the freshly provisioned AdGuard role, read-only: the agent's own role status, the proxied call, the direct call, the service, the listeners,
+    the manager's server row, the journals. The analysis is printed as evidence; the assertions below only say that the capture is complete."""
+    a = api()
+    hx("rm -f /tmp/b5diag.log /tmp/b5diag.sh")
+    hx("cat > /tmp/b5diag.sh <<'SH'\n" + (B5_GUEST_SH % (CAPTURE_S, AGH_PW)) + "SH\nchmod +x /tmp/b5diag.sh; nohup /tmp/b5diag.sh > /tmp/b5diag.log 2>&1 &")
+    ports0 = hx("ss -H -lntup | grep -E ':(53|3000)[[:space:]]' || true", check=False)
+    ip6 = hx("ip -6 addr | grep -E 'inet6' || true", check=False)
+    t0 = time.time()
+    lines = mgr_lines(B5_MGR_PY, [str(CAPTURE_S), SERVER], timeout=CAPTURE_S + 120)
+    time.sleep(3)
+    graw = hx("cat /tmp/b5diag.log", check=False)
+    guest = []
+    for ln in graw.splitlines():
+        f = ln.split("|")
+        if len(f) >= 5:
+            inv = f[2].split()
+            guest.append({"t": float(f[0]), "direct": f[1], "inv": inv[0] if inv else "", "nrestarts": inv[1] if len(inv) > 1 else "", "yaml": f[3], "ports": f[4]})
+    role = [x for x in lines if x.get("k") == "role"]; proxy = [x for x in lines if x.get("k") == "proxy"]; rows = [x for x in lines if x.get("k") == "row"]
+    ok(len(role) >= int(CAPTURE_S * 0.9) and len(proxy) >= int(CAPTURE_S * 0.9), f"the manager-side 1 Hz capture of the agent's role status and of the proxied call is complete: {len(role)} and {len(proxy)} samples for {CAPTURE_S} s")
+    ok(len(guest) >= int(CAPTURE_S * 0.9), f"the guest-side 1 Hz capture (direct AdGuard call, service, yaml hash, listeners) is complete: {len(guest)} samples")
+    ok(len(rows) >= CAPTURE_S // 5 - 2, f"the manager's server row was read every 5 s: {len(rows)} rows")
+    facts = L.summarize_b5(role, proxy, guest, rows)
+    out("EVIDENCE b5_timeline_summary: " + json.dumps(facts, sort_keys=True, default=str))
+    out("EVIDENCE b5_listeners_at_start: " + json.dumps(ports0)); out("EVIDENCE b5_ip6_at_start: " + json.dumps(ip6))
+    # the full series, one row per second, aligned (offsets in seconds from the start of the capture)
+    gmap = {round(g["t"]): g for g in guest}; pmap = {round(p["t"]): p for p in proxy}
+    out("TIMELINE t+s | role state | message | applied==desired | retry | proxy | direct | inv/restarts | yaml | ports")
+    for r in role:
+        k = round(r["t"]); g = gmap.get(k, {}); p = pmap.get(k, {})
+        out("TIMELINE %6.1f | %s | %s | %s | %s | %s | %s | %s/%s | %s | %s" % (r["t"] - t0, r.get("state") or r.get("err"), (r.get("message") or "")[:90], r.get("applied_hash") == r.get("desired_hash") and bool(r.get("desired_hash")),
+              bool(r.get("retry")), p.get("code"), g.get("direct"), g.get("inv", "")[:8], g.get("nrestarts"), g.get("yaml"), (g.get("ports") or "")[:80]))
+    for r in rows:
+        out("ROW t+%.0f %s" % (r["t"] - t0, json.dumps({k: v for k, v in r.items() if k not in ("k", "t")}, default=str)))
+    out("EVIDENCE b5_agent_status_file: " + json.dumps(hx("cat /var/lib/adguard-admin-agent/status/adguard.json 2>&1 | sed -E 's/\"admin_password[^,]*,?//'", check=False)[:1200]))
+    out("EVIDENCE b5_desired_sha256: " + hx("sha256sum /var/lib/adguard-admin-agent/desired/adguard.json | cut -c1-16", check=False))
+    out("EVIDENCE b5_service: " + json.dumps(hx("systemctl show AdGuardHome -p ActiveEnterTimestamp -p NRestarts -p InvocationID -p ExecMainStartTimestamp", check=False)))
+    for unit in ("adguard-admin-agent", "AdGuardHome"):
+        out(f"=== journal {unit} (full, precise timestamps)")
+        for ln in hx(f"journalctl -u {unit} -o short-precise --no-pager 2>&1", check=False).splitlines():
+            out("J " + ln[:300])
+    hx("pkill -f b5diag.sh || true", check=False)
+
+
 PHASES = {f.__name__.replace("_", "-"): f for f in (verify_images, gap2_seed, gap2_provision, gap3_seed, wait_provisioned, gap3_backup, gap3_verify, gap3_live, chain_install, chain_config_and_stability,
                                                    mark_reboot, chain_after_reboot, chain_uninstall, gap2_fixture, gap2,
-                                                   c5_plain, c5_after_reboot, c5_restore, release_lock, ipvs_gate, b5_fresh, or1, b2_rollback, b2_reboot)}
+                                                   c5_plain, c5_after_reboot, c5_restore, release_lock, ipvs_gate, b5_fresh, or1, b2_rollback, b2_reboot, b5_diag)}
 
 
 def finalize():

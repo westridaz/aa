@@ -1,0 +1,78 @@
+# R6.3 B5 DIAGNOSTIC run (read-only capture on one fresh guest, pinned candidate), ONE-TIME execution workflow. PREPARED, NOT RUN. It exists only on the temporary branch acceptance/r63-diag-once.
+# Trigger: a push to that branch and nothing else. It runs only when ALL hold (guard job): the head commit message has, on lines of their own, the exact approval
+# sentence and one "R63DIAG-LIVE-ONCE-MARKER: <32 hex>" line; the head's single parent is the approved source commit below and the head changes only this workflow file;
+# no other run of this workflow carried the same marker; this is attempt 1. The pinned images are by DIGEST. The run issues no grant, uses no certificate, no
+# production key, no firewall rule, no TEST or production host; the guest is a QEMU VM that exists for this job only.
+name: R6.3 B5 diagnostic, one-time (pinned candidate image, one disposable Ubuntu 24.04 guest)
+
+on:
+  push:
+    branches: [acceptance/r63-diag-once]
+
+permissions:
+  contents: read
+  actions: read
+  packages: read
+
+concurrency:
+  group: r63-diag-live-once
+  cancel-in-progress: false
+
+env:
+  APPROVED_SOURCE: APPROVED_SOURCE_SHA_TO_BE_FILLED_AT_APPROVAL
+  OLD_IMAGE: ghcr.io/westridaz/aa@sha256:beee9a1bce9eca56765fb4523c9f9a6fb61fee0894cf5c844ac4a6a2682eb24f
+  NEW_IMAGE: ghcr.io/westridaz/aa@sha256:54ce96ce31ec3e14095dccd7a74fdf7a630d52289dfc0e5634d9c16f31bcb2f8
+  CANDIDATE_COMMIT: 05167c18fdd253a76047cd31ed19cba8d97d3ba7
+  GUEST_IMAGE_URL: https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      - name: approval sentence, one-time marker, source pin, single attempt
+        env:
+          CANDIDATE_COMMIT: ${{ env.CANDIDATE_COMMIT }}
+          APPROVED_SOURCE: ${{ env.APPROVED_SOURCE }}
+          MSG: ${{ github.event.head_commit.message }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          ATTEMPT: ${{ github.run_attempt }}
+          REF: ${{ github.ref }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          refuse() { echo "REFUSED, nothing was run: $*"; exit 1; }
+          [ "$EVENT" = push ] && [ "$REF" = refs/heads/acceptance/r63-diag-once ] || refuse "wrong event or ref ($EVENT $REF)"
+          [ "$ATTEMPT" = 1 ] || refuse "run attempt $ATTEMPT: a re-run needs a new commit with a new marker and renewed approval"
+          printf '%s\n' "$MSG" | grep -qxF 'I approve one R6.3 B5 diagnostic run on a disposable runner VM.' || refuse "approval sentence missing from the head commit message"
+          [ "$(printf '%s\n' "$MSG" | grep -cE '^R63DIAG-LIVE-ONCE-MARKER: [0-9a-f]{32}$')" = 1 ] || refuse "exactly one marker line is required"
+          marker="$(printf '%s\n' "$MSG" | grep -E '^R63DIAG-LIVE-ONCE-MARKER: [0-9a-f]{32}$' | sed 's/^R63DIAG-LIVE-ONCE-MARKER: //')"
+          c="$(gh api "repos/$REPO/commits/$GITHUB_SHA")"
+          [ "$(jq '.parents|length' <<<"$c")" = 1 ] || refuse "head must have exactly one parent"
+          [ "$(jq -r '.parents[0].sha' <<<"$c")" = "$APPROVED_SOURCE" ] || refuse "head's parent is not the approved source $APPROVED_SOURCE"
+          [ "$(jq -r '[.files[].filename]|join(",")' <<<"$c")" = ".github/workflows/r63-diag.yml" ] || refuse "the head may change only the workflow file"
+          prior="$(gh api --paginate "repos/$REPO/actions/runs?branch=acceptance/r63-diag-once&event=push&per_page=100" \
+                   --jq ".workflow_runs[]|select(.id != $RUN_ID and (.path|contains(\"r63-diag.yml\")) and (.head_commit.message|contains(\"$marker\")))|.id" | wc -l)"
+          [ "$prior" = 0 ] || refuse "marker $marker was already used by $prior other run(s)"
+          # the unchanged candidate: relative to the pinned candidate commit only docs/design/ may differ (agent/, backend/, frontend/, Dockerfile, release/ are identical)
+          cmp="$(gh api "repos/$REPO/compare/$CANDIDATE_COMMIT...$APPROVED_SOURCE")"
+          [ "$(jq '.files|length' <<<"$cmp")" -lt 300 ] || refuse "compare listing is truncated"
+          bad="$(jq -r '[.files[].filename|select(startswith("docs/design/")|not)]|length' <<<"$cmp")"
+          [ "$bad" = 0 ] || refuse "$bad file(s) outside docs/design/ differ from the candidate commit $CANDIDATE_COMMIT"
+          echo "approved: marker $marker, source $APPROVED_SOURCE, head $GITHUB_SHA, attempt 1, no earlier run with this marker"
+
+  live:
+    name: "R6.3 B5 diagnostic (ubuntu-24.04 runner, pinned candidate, one Ubuntu 24.04 QEMU guest)"
+    needs: guard
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: APPROVED_SOURCE_SHA_TO_BE_FILLED_AT_APPROVAL }
+      - run: '[ "$(git rev-parse HEAD)" = "$APPROVED_SOURCE" ] || { echo "checkout is not the approved source"; exit 1; }'
+      - name: the combined acceptance (every value is printed into this job's log)
+        timeout-minutes: 60
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash docs/design/live-test/c8-image/r63-diag.sh "$OLD_IMAGE" "$NEW_IMAGE" "$GUEST_IMAGE_URL"
