@@ -73,3 +73,9 @@ Change (agent, `internal/unbounddisc`): the command allow-list for `unbound-cont
 Residual risk (to be stated in the release notes): between two checks the running process can still be changed through its control channel by someone who can reach it; the proof is a point-in-time one bound to the hash. Per-zone flags and ports are not proven by the command.
 
 Tests: `runtime_forwards_test.go` (hermetic, from the real output) and `runtime_live_test.go` (build tag `or1live`, run against the private instance: real `list_forwards` parsed to 2 zones, real `list_stubs` to 3). `go vet` and the `unbounddisc` tests pass locally; the packages that need modules from the network (`dnsprobe`, `aghyaml` and their dependents) cannot be built in this sandbox and are covered by CI. The agent was built locally with Go 1.24.7, not the pinned 1.26.12, because the pinned toolchain cannot be downloaded here; CI uses the pinned one.
+
+## 8. Result of the one normal CI run (OR-1 and the L1 correction together)
+
+CI run `50799019139` on `f5f4972`: 8 of 8 jobs success. Backend **1,655 passed** (1,635 plus 20 new eligibility tests); the agent tests (including `unbounddisc` with the new OR-1 tests) and the three agent builds passed; browser E2E and the real AdGuard Home integration passed; the frontend build passed. Qualified inventory: 2,959 earlier events plus the 20 new backend tests plus the new Go OR-1 tests, which I have not counted separately.
+
+`Build and publish image` (run `50799019254`) failed on that commit as expected: the agent tree changed and `release/AGENT_COMMIT` still named the earlier commit; the check refuses a stamp that does not describe the source. The stamp commit `3863a72` names `f5f4972` (identical `agent/` tree `e37982b62111`; new agent version `0.6.0-rc1-dev.e37982b62111`) and carries `[skip ci]`, so that check has not run on it yet; it runs with the next normal build. `Release security assessment` is unchanged in shape.
