@@ -21,9 +21,9 @@ concurrency:
 env:
   APPROVED_SOURCE: APPROVED_SOURCE_SHA_TO_BE_FILLED_AT_APPROVAL
   OLD_IMAGE: ghcr.io/westridaz/aa@sha256:beee9a1bce9eca56765fb4523c9f9a6fb61fee0894cf5c844ac4a6a2682eb24f
-  # CANDIDATE_COMMIT is the STAMP commit (impl ae8869b9bb328c7d5f684332ff47cb6c9c9136d6 + release/AGENT_COMMIT); the image was built from it
-  NEW_IMAGE: ghcr.io/westridaz/aa@sha256:66f44d612c8d822367664000537a8b88b6a8c0a937b7f6406334e1b041f8a3b7
-  CANDIDATE_COMMIT: 6e175100502500699c666155ff1fdb197f94e17e
+  # CANDIDATE_COMMIT is the STAMP commit (impl b4ad3f029f5b7ae3babba8a3fc5372ce27804fd9 + release/AGENT_COMMIT); the image was built from it
+  NEW_IMAGE: ghcr.io/westridaz/aa@sha256:ccf98ee7777d3ce288eab542fcadd62c3a87ed8d0c3fe3984ec36df2fa82e0ef
+  CANDIDATE_COMMIT: 7d8c0a1c689d5282655bbf39f04c3291a6bb27a4
   GUEST_IMAGE_URL: https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img
 
 jobs:

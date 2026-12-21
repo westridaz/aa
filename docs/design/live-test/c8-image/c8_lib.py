@@ -251,9 +251,10 @@ EXPECTED = {
     # the R6.3 combined acceptance candidate (C8_MODE=r63): CI run 50807238241, image run 50807238133, candidate commit 05167c1, agent stamped to 88c9cfc (OR-1 safety correction)
     "r63": {"image": "ghcr.io/westridaz/aa@sha256:54ce96ce31ec3e14095dccd7a74fdf7a630d52289dfc0e5634d9c16f31bcb2f8",
             "agent_commit": "88c9cfcd0c49d66cdaba48b9f3a6d2d2a1385f4e", "agent_tree": "af01975dda58bc881e0f56e25a18314e94a49ca8", "agent_version": "0.6.0-rc1-dev.af01975dda58"},
-    # the corrected candidate: impl ae8869b, stamp 6e17510 (image run 50824908068)
-    "r63t": {"image": "ghcr.io/westridaz/aa@sha256:66f44d612c8d822367664000537a8b88b6a8c0a937b7f6406334e1b041f8a3b7",
-             "agent_commit": "ae8869b9bb328c7d5f684332ff47cb6c9c9136d6", "agent_tree": "1353d7844865a510185a9aa3400c6627542bd7f0", "agent_version": "0.6.0-rc1-dev.1353d7844865"},
+    # the L1-corrected candidate: impl b4ad3f0 (on top of the B5 correction ae8869b), stamp 7d8c0a1c689d5282655bbf39f04c3291a6bb27a4[:7] (image run 50836187718).
+    # The candidate of run 50826827083 was image sha256:66f44d61..., agent 0.6.0-rc1-dev.1353d7844865 (superseded: its agent reported "activation": null on a fresh host).
+    "r63t": {"image": "ghcr.io/westridaz/aa@sha256:ccf98ee7777d3ce288eab542fcadd62c3a87ed8d0c3fe3984ec36df2fa82e0ef",
+             "agent_commit": "b4ad3f029f5b7ae3babba8a3fc5372ce27804fd9", "agent_tree": "f21499333ad1e69b4e7ff3193ea0d49297499b67", "agent_version": "0.6.0-rc1-dev.f21499333ad1"},
 }
 
 
@@ -317,7 +318,7 @@ PREREQ_G2 = {"gap2-seed": ["verify-images"], "gap2-provision": ["gap2-seed"], "g
 # The numbers are FLOORS (the least number of recorded checks that can honestly count as the phase having run); the phases of the C8 run keep their exact counts.
 MIN_CHECKS_R = {**{k: v for k, v in MIN_CHECKS.items() if k not in ("gap2-fixture", "gap2")},
                 "c5-plain": 12, "c5-after-reboot": 5, "release-lock": 14, "c5-restore": 5,
-                "ipvs-gate": 7, "gap2-seed": 2, "gap2-provision": 11, "b5-fresh": 8, "gap2-fixture": 34, "gap2": 23, "or1": 24, "b2-rollback": 14, "b2-reboot": 10}
+                "ipvs-gate": 7, "gap2-seed": 2, "gap2-provision": 11, "b5-fresh": 8, "gap2-fixture": 34, "gap2": 23, "or1": 12, "b2-rollback": 32, "b2-reboot": 10}
 MANDATORY_R = ["verify-images", "gap3-seed", "wait-provisioned", "gap3-backup", "gap3-verify", "gap3-live", "chain-install", "chain-config-and-stability", "c5-plain", "mark-reboot",
                "chain-after-reboot", "c5-after-reboot", "release-lock", "c5-restore", "chain-uninstall",
                "ipvs-gate", "gap2-seed", "gap2-provision", "b5-fresh", "gap2-fixture", "gap2", "or1", "b2-rollback", "b2-reboot"]
@@ -378,9 +379,9 @@ def summarize_b5(role, proxy, guest, rows):
 
 # ---- the targeted acceptance of the corrected candidate (C8_MODE=r63t): THREE sequential disposable guests, independent groups.
 MIN_CHECKS_T = {"verify-images": 4, "gap3-seed": 1, "wait-provisioned": 9, "gap3-backup": 3, "gap3-verify": 6, "gap3-live": 19,
-                "a-seed": 2, "a-provision": 11, "b5-diag": 8, "b5-fresh": 8, "chain-install": 16, "chain-config-and-stability": 7, "mark-reboot": 2, "chain-after-reboot": 10,
-                "or1-managed": 17, "c5-plain": 10, "release-lock": 10, "c5-restore": 5, "chain-uninstall": MIN_CHECKS.get("chain-uninstall", 1),
-                "ipvs-gate": 7, "b-seed": 2, "b-provision": 11, "gap2-fixture": MIN_CHECKS.get("gap2-fixture", 1), "gap2": MIN_CHECKS.get("gap2", 1), "or1": 24, "b2-rollback": 14, "b2-reboot": 10}
+                "a-seed": 2, "a-provision": 13, "b5-diag": 8, "b5-fresh": 8, "chain-install": 16, "chain-config-and-stability": 7, "mark-reboot": 2, "chain-after-reboot": 10,
+                "or1-managed": 19, "c5-plain": 10, "release-lock": 10, "c5-restore": 5, "chain-uninstall": MIN_CHECKS.get("chain-uninstall", 1),
+                "ipvs-gate": 7, "b-seed": 2, "b-provision": 13, "gap2-fixture": MIN_CHECKS.get("gap2-fixture", 1), "gap2": MIN_CHECKS.get("gap2", 1), "or1": 12, "b2-rollback": 32, "b2-reboot": 10}
 MANDATORY_T = list(MIN_CHECKS_T)
 PREREQ_T = {"gap3-seed": ["verify-images"], "wait-provisioned": ["gap3-seed"], "gap3-backup": ["wait-provisioned"], "gap3-verify": ["gap3-backup"], "gap3-live": ["gap3-verify"],
             "a-seed": ["verify-images"], "a-provision": ["a-seed"], "b5-diag": ["a-provision"], "b5-fresh": ["a-provision"], "chain-install": ["a-provision"],

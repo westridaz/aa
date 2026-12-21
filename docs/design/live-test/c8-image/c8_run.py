@@ -905,20 +905,43 @@ def b5_fresh():
 
 # ------------------------------------------------------------------------------------------------------------------------------ guest 2: OR-1
 def parse_ctl_calls(raw):
-    """auditd raw output -> [(audit uid of the origin, argv)] for every EXECVE record. Pure, so that it is unit-tested."""
+    """auditd raw output -> [(audit uid of the origin, argv)] for every event that has an EXECVE record. Records are grouped by the event id in msg=audit(<time>:<serial>), so the
+    result does not depend on whether this ausearch version prints '----' between events. Pure, so that it is unit-tested."""
+    events, order = {}, []
+    for ln in raw.splitlines():
+        m = re.search(r"msg=audit\(([0-9.]+:[0-9]+)\)", ln)
+        if not (ln.startswith("type=") and m):
+            continue
+        if m.group(1) not in events:
+            events[m.group(1)] = []
+            order.append(m.group(1))
+        events[m.group(1)].append(ln)
     calls = []
-    for blk in raw.split("----"):
-        e = re.search(r"type=EXECVE[^\n]*", blk)
+    for eid in order:
+        recs = events[eid]
+        e = next((r for r in recs if r.startswith("type=EXECVE")), None)
         if not e:
             continue
-        m = re.search(r"auid=(\d+)", blk)
-        args = [(g[1] if g[1] else bytes.fromhex(g[2]).decode("utf-8", "replace")) for g in re.findall(r'a(\d+)=(?:"([^"]*)"|([0-9A-Fa-f]+))', e.group(0))]
+        sc = next((r for r in recs if r.startswith("type=SYSCALL")), "")
+        m = re.search(r"\bauid=(\d+)", sc)
+        args = [(g[1] if g[1] else bytes.fromhex(g[2]).decode("utf-8", "replace")) for g in re.findall(r'\ba(\d+)=(?:"([^"]*)"|([0-9A-Fa-f]+))', e)]
         calls.append((m.group(1) if m else "?", args))
     return calls
 
 
+def audit_fence(timeout=90):
+    """auditd writes its log asynchronously, so a read made right after an execution can miss it. A user-space marker is sent into the same audit stream and the
+    read waits until the marker is in the log: every record made before the marker is then in the log too (one ordered queue). False when the marker never appears."""
+    nonce = f"or1fence{int(time.time() * 1000)}"
+    hx(f"auditctl -m {nonce} >/dev/null 2>&1; true", check=False)
+    return bool(wait(lambda: hx(f"ausearch -r 2>/dev/null | grep -c {nonce} || true", check=False, timeout=120).strip() not in ("", "0"), timeout, 3))
+
+
 def ctl_calls():
-    """Every execution of unbound-control since the audit rule was set (auditd execve records, raw), with the audit uid of its origin: the agent's calls have the unset uid."""
+    """Every execution of unbound-control since the audit rule was set (auditd execve records, raw), with the audit uid of its origin: the agent's calls have the unset uid.
+    The read is fenced (audit_fence); an unfenced read is an error, never an empty result."""
+    if not audit_fence():
+        raise HostError("the audit log did not show the ordering marker: the audit collector cannot be trusted")
     return parse_ctl_calls(hx("ausearch -k or1 -r 2>&1; true", check=False, timeout=180))
 
 
@@ -926,8 +949,77 @@ def agent_ctl_calls():
     return [args for auid, args in ctl_calls() if auid == "4294967295" and args and args[0].endswith("unbound-control")]
 
 
+def audit_diagnostics():
+    """What the collector looked like when a control failed: printed into the log, never judged."""
+    return {"auditd_active": hx("systemctl is-active auditd", check=False), "status": hx("auditctl -s 2>&1", check=False)[:300], "rules": hx("auditctl -l 2>&1", check=False)[:300],
+            "log_tail": hx("tail -n 12 /var/log/audit/audit.log 2>&1", check=False)[-1500:], "enabled": hx("auditctl -s 2>&1 | sed -n 's/^enabled //p'", check=False)}
+
+
+def audit_positive_control():
+    """The collector is trusted only after it recorded an execution that this harness made on purpose: our own `unbound-control status`, which must appear as a new
+    execve record carrying the rule key and the exact argument vector. Without that the later (agent) assertions would prove nothing, so the phase stops."""
+    before = len(ctl_calls())
+    hx("unbound-control status >/dev/null 2>&1; true", check=False)
+    after = ctl_calls(); new = after[before:]
+    seen = [(auid, args) for auid, args in new if args and args[0].endswith("unbound-control") and args[1:] == ["status"]]
+    ev("or1_audit_positive_control", {"records_before": before, "records_after": len(after), "own_call_records": seen})
+    if not seen:
+        ev("or1_audit_diagnostics", audit_diagnostics())
+    prereq(bool(seen), "positive control: the audit collector recorded the harness's own `unbound-control status` (rule, log, fence and parser all work)")
+    ok(seen[0][0] != "4294967295", f"the harness's own call is attributed to a login (audit uid {seen[0][0]}), so the agent's unset-uid calls are told apart from it")
+
+
+def harness_deps():
+    """Everything the harness itself installs on the guest, installed BEFORE any package-history baseline of a phase that judges apt transactions strictly."""
+    hx("export DEBIAN_FRONTEND=noninteractive; apt-get install -y -q --no-install-recommends auditd dnsmasq-base >/dev/null 2>&1; true", timeout=900)
+    ok(hx("command -v auditctl >/dev/null && echo yes || echo no", check=False) == "yes", "auditd is installed on the disposable guest by the harness before any package-history baseline")
+    ok(hx("command -v dnsmasq >/dev/null && echo yes || echo no", check=False) == "yes", "dnsmasq-base (a binary only, no service) is installed on the disposable guest by the harness before any package-history baseline")
+
+
+PROOF_REFUSAL_PY = '''
+import asyncio, json, sys
+from sqlmodel import Session, select
+from app.database import engine
+from app.models import Server
+from app import unbound_upstream as U
+with Session(engine) as s:
+    srv = s.exec(select(Server).where(Server.name == sys.argv[1])).first()
+    try:
+        proof = asyncio.run(U.fetch_proof(s, srv))
+        print(json.dumps({"refused": False, "ready": (proof.get("verification") or {}).get("ready")}, default=str))
+    except U.Invalid as e:
+        print(json.dumps({"refused": True, "type": type(e).__name__, "message": str(e)}))
+'''
+
+
 def or1():
-    _or1(False)
+    """The operator-owned Unbound. The approved C5 scope is the MANAGED Unbound only (docs/design/encrypted-dns-r63-c5.md, criteria 11: a non-managed Unbound is refused outright;
+    the agent answers GET /v1/unbound/upstream-proof with 409 'there is no ready managed Unbound installation on this host', which the manager turns into a refusal, covered by
+    backend test_the_real_agent_call_maps_a_failure_to_a_refusal...). OR-1's proof is therefore asserted on the managed host (or1-managed). Here the contract itself is verified:
+    the operator's Unbound is refused, nothing is asked of its control channel, and none of its files or its remote control is touched. No operator-owned upstream is supported."""
+    st = state()
+    prereq(hx("command -v auditctl >/dev/null && echo yes || echo no", check=False) == "yes", "auditd was installed by the provisioning phase (nothing is installed inside this phase)")
+    hx("systemctl restart unbound; sleep 4")
+    prereq(hx("systemctl is-active unbound", check=False) == "active", "the operator's Unbound runs (restarted once so that every file is older than the process)")
+    files = ("/etc/unbound/unbound.conf.d/remote-control.conf", "/etc/unbound/unbound.conf.d/10-operator.conf", "/etc/unbound/unbound.conf.d/90-adguard-admin.conf")
+    keep = lambda: {p: hx(f"sha256sum {p} | cut -c1-64", check=False) for p in files}  # noqa: E731
+    k0 = keep(); ev("operator_files_before", k0)
+    ok(hx("unbound-checkconf -o control-enable /etc/unbound/unbound.conf", check=False).strip() == "yes", "the operator's Unbound has the stock remote control ON")
+    hx("auditctl -D >/dev/null 2>&1; auditctl -w /usr/sbin/unbound-control -p x -k or1")
+    ok("or1" in hx("auditctl -l", check=False), "the audit rule for every execution of unbound-control is active")
+    audit_positive_control()
+    n0 = len(ctl_calls())
+    r = mgr_py(PROOF_REFUSAL_PY, [SERVER], timeout=420); ev("or1_operator_refusal", r)
+    ok(r.get("refused") is True and r.get("type") == "Invalid", f"the manager refuses the operator-owned Unbound: {r.get('type')}")
+    msg = r.get("message") or ""
+    ok("could not prove Unbound ready" in msg and "HTTP 409" in msg and "no ready managed Unbound installation" in msg and "Nothing was changed" in msg, f"the refusal is the contracted one (409, no managed installation, nothing changed): {msg[:240]!r}")
+    allc = ctl_calls(); ev("or1_operator_audit_records", allc[n0:])
+    ok(len(allc) == n0, f"the audit confirms nothing at all executed unbound-control for that refusal ({n0} before, {len(allc)} after)")
+    ok(keep() == k0, "the operator's files (remote-control.conf included) are byte-identical after the refusal")
+    ok(hx("unbound-checkconf -o control-enable /etc/unbound/unbound.conf", check=False).strip() == "yes", "remote control is still enabled at the end (it was never disabled)")
+    hx("auditctl -D >/dev/null 2>&1; true", check=False)
+    ok(hx("systemctl is-active unbound", check=False) == "active", "the operator's Unbound is active at the end")
+
 
 
 def or1_managed():
@@ -937,8 +1029,7 @@ def or1_managed():
 def _or1(managed):
     """managed=True: the agent's own managed Unbound (stock remote-control.conf, no file of mine is added to its directory); False: the operator's Unbound."""
     a = api(); st = state()
-    hx("export DEBIAN_FRONTEND=noninteractive; apt-get install -y -q --no-install-recommends auditd >/dev/null 2>&1; true", timeout=900)
-    ok(hx("command -v auditctl >/dev/null && echo yes || echo no", check=False) == "yes", "auditd is installed on the disposable guest (it records every execve of unbound-control)")
+    prereq(hx("command -v auditctl >/dev/null && echo yes || echo no", check=False) == "yes", "auditd was installed by the provisioning phase (nothing is installed inside this phase)")
     hx("systemctl restart unbound; sleep 4")
     prereq(hx("systemctl is-active unbound", check=False) == "active", "the operator's Unbound runs (restarted once so that every file is older than the process)")
     keep = lambda: {p: hx(f"sha256sum {p} | cut -c1-64", check=False) for p in ("/etc/unbound/unbound.conf.d/remote-control.conf", "/etc/unbound/unbound.conf.d/10-operator.conf", "/etc/unbound/unbound.conf.d/90-adguard-admin.conf")}  # noqa: E731
@@ -947,14 +1038,17 @@ def _or1(managed):
        "the Unbound has the stock remote control ON (control-enable: yes, control-interface /run/unbound.ctl): the case OR-1 is about")
     hx("auditctl -D >/dev/null 2>&1; auditctl -w /usr/sbin/unbound-control -p x -k or1")
     ok("or1" in hx("auditctl -l", check=False), "the audit rule for every execution of unbound-control is active")
+    audit_positive_control()
     # 1. ordinary recursive Unbound: qualifies, asking only the three read-only words
+    n_before = len(ctl_calls())
     p1 = proof(); z1 = p1["zones"] or {}; rt1 = z1.get("runtime") or {}; ev("or1_recursive_proof", zsum(z1)); ev("or1_recursive_manager_judge", {"reasons": p1["reasons"], "rows": p1["rows"]})
     ok(z1.get("complete") is True and z1.get("config_valid") is True and z1.get("zones") == [], "ordinary recursive Unbound with remote control on: the configuration is read completely and declares no zone")
     ok(rt1.get("attempted") is True and rt1.get("verified") is True and rt1.get("root_hints") is True and rt1.get("forward_zones") == 0 and rt1.get("stub_zones") == 1,
        f"the running process holds no forward zone and only the standard root hints: {json.dumps(rt1, sort_keys=True)[:400]}")
     ok(rt1.get("commands") == ["unbound-control status", "unbound-control list_forwards", "unbound-control list_stubs"], f"the agent reports exactly the three read-only commands it ran: {rt1.get('commands')}")
     ok(p1["reasons"] == [], f"the manager's own forwarding judge accepts it: {p1['reasons']}")
-    calls = agent_ctl_calls(); ev("or1_audit_agent_calls_recursive", calls)
+    allc = ctl_calls(); ev("or1_audit_all_records_since_control", allc[n_before:])
+    calls = [args for auid, args in allc[n_before:] if auid == "4294967295" and args and args[0].endswith("unbound-control")]; ev("or1_audit_agent_calls_recursive", calls)
     ok(bool(calls) and all(len(c) == 2 and c[1] in ("status", "list_forwards", "list_stubs") for c in calls) and {"list_forwards", "list_stubs"} <= {c[1] for c in calls},
        f"the audit shows the agent executed only status, list_forwards and list_stubs (no option, no other subcommand): {calls}")
     h1 = z1.get("config_sha256")
@@ -1013,45 +1107,152 @@ def ka_snap():
             "daemon": hx("ipvsadm -L --daemon 2>&1", check=False), "backup_only": hx("sysctl -n net.ipv4.vs.backup_only 2>&1", check=False)}
 
 
+B2_NET = "192.168.77"   # the disposable director/backend/client network (inside the guest only; the guest's own interfaces and routes are not touched)
+B2_TOPOLOGY_SH = f'''#!/bin/sh
+# Disposable LVS-DR topology on one guest: the director is the guest (root namespace) with its VIP on the bridge c8br0; the real server is a SEPARATE host (namespace c8be) that holds the
+# VIP on its loopback with ARP suppressed and answers DNS from dnsmasq; the client is a third namespace (c8cl). Idempotent; recreated at every boot by c8-topology.service.
+set -eu
+modprobe ip_vs 2>/dev/null || true
+ip netns add c8be 2>/dev/null || true
+ip netns add c8cl 2>/dev/null || true
+ip link show c8br0 >/dev/null 2>&1 || {{ ip link add c8br0 type bridge; ip addr add {B2_NET}.1/24 dev c8br0; }}
+ip link set c8br0 up
+mk() {{ ns=$1; n=$2; addr=$3; ip link show $n-h >/dev/null 2>&1 && return 0; ip link add $n-h type veth peer name $n-n; ip link set $n-h master c8br0 up; ip link set $n-n netns $ns; ip -n $ns link set lo up; ip -n $ns addr add $addr/24 dev $n-n; ip -n $ns link set $n-n up; }}
+mk c8be vbe {B2_NET}.10
+mk c8cl vcl {B2_NET}.50
+ip netns exec c8be sysctl -qw net.ipv4.conf.all.arp_ignore=1 net.ipv4.conf.all.arp_announce=2 net.ipv4.conf.lo.arp_ignore=1 net.ipv4.conf.lo.arp_announce=2
+ip -n c8be addr add {B2_NET}.200/32 dev lo 2>/dev/null || true
+if ! ( [ -s /run/c8be-dnsmasq.pid ] && kill -0 "$(cat /run/c8be-dnsmasq.pid)" 2>/dev/null ); then
+  ip netns exec c8be dnsmasq --conf-file=/dev/null --no-resolv --no-hosts --no-poll --bind-interfaces --listen-address={B2_NET}.10 --listen-address={B2_NET}.200 --port=53 \\
+    --address=/example.com/192.0.2.53 --pid-file=/run/c8be-dnsmasq.pid
+fi
+'''
+B2_TOPOLOGY_UNIT = """[Unit]
+Description=C8 disposable director/backend/client topology
+Before=keepalived.service adguard-admin-agent.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/c8-topology.sh
+[Install]
+WantedBy=multi-user.target
+"""
+B2_FAULT_DROPIN = "/etc/systemd/system/keepalived.service.d/c8-fault.conf"
+B2_FAULT_ONE_ALGO = """[Service]
+ExecReload=
+ExecReload=/bin/sh -c 'if grep -q "lvs_sched rr" /etc/keepalived/keepalived.conf; then echo c8-injected-reload-failure >&2; exit 1; fi; kill -HUP $MAINPID'
+"""
+B2_MGR_ADD_BACKEND_PY = '''
+import json, sys
+from sqlmodel import Session, select
+from app.database import engine
+from app.models import Server, Zone
+with Session(engine) as s:
+    z = s.exec(select(Zone).where(Zone.slug == sys.argv[1])).first()
+    srv = Server(name="c8-backend", url="http://%s:3000" % sys.argv[2], zone_id=z.id, enabled=True)
+    s.add(srv); s.commit(); s.refresh(srv)
+    print(json.dumps({"id": srv.id}))
+'''
+
+
+def agent_failures(since):
+    """The agent's own `keepalived: converge failed` log lines since the epoch second `since`, oldest first (the authoritative first message: the manager's last_error shows only the latest pass)."""
+    out = hx(f"journalctl -u adguard-admin-agent --since @{int(since)} -o cat --no-pager 2>&1 | grep 'keepalived: converge failed' || true", check=False, timeout=120)
+    return [ln.strip() for ln in out.splitlines() if ln.strip()]
+
+
+def b2_dns_via(target, tag):
+    """A real DNS query from the client namespace (a different host from the director) to target; returns the dig output."""
+    return hx(f"ip netns exec c8cl dig +time=4 +tries=2 @{target} example.com A 2>&1 || true")
+
+
+def b2_answers(target):
+    o = b2_dns_via(target, "")
+    return "status: NOERROR" in o and "192.0.2.53" in o
+
+
+def b2_backend_conns(table_stats):
+    """Total Conns IPVS recorded for the real server {B2_NET}.10 (from `ipvsadm -Ln --stats`)."""
+    tot = 0
+    for ln in table_stats.splitlines():
+        m = re.match(rf"\s*->\s+{re.escape(B2_NET)}\.10:53\s+(\d+)\s", ln)
+        if m:
+            tot += int(m.group(1))
+    return tot
+
+
 def b2_rollback():
-    import ipaddress
-    a = api(); st = state(); aid = st["agent_id"]
+    a = api(); st = state(); aid, sid = st["agent_id"], st["server_id"]
     zid = next((z["id"] for z in (a.get("/api/zones")[1] or []) if z.get("slug") == "c8-gap2"), None)
     prereq(zid, "the zone of the fresh guest exists")
-    iface = hx("ip -o route get 1.1.1.1 | sed -n 's/.* dev \\([^ ]*\\).*/\\1/p' | head -n 1")
-    addr = hx(f"ip -4 -o addr show dev {iface} | awk '{{print $4}}' | head -n 1"); net = ipaddress.ip_interface(addr).network
-    vipa = str(net.network_address + 200); vip = f"{vipa}/{net.prefixlen}"
-    ev("b2_network", {"iface": iface, "addr": addr, "vip": vip})
+    # a valid topology: a SEPARATE real server on the director's own L2 segment (the earlier run's real server was 127.0.0.1:53, the agent's registered address, which a direct-routing director cannot use)
+    hx(f"cat > /usr/local/sbin/c8-topology.sh <<'T'\n{B2_TOPOLOGY_SH}T\nchmod 755 /usr/local/sbin/c8-topology.sh")
+    hx(f"cat > /etc/systemd/system/c8-topology.service <<'T'\n{B2_TOPOLOGY_UNIT}T\nsystemctl daemon-reload; systemctl enable --now c8-topology.service")
+    prereq(hx("systemctl is-active c8-topology.service", check=False) == "active", "the disposable topology service is active")
+    vipa, iface = f"{B2_NET}.200", "c8br0"; vip = f"{vipa}/24"
+    ev("b2_topology", {"director": f"{B2_NET}.1 (bridge c8br0, root namespace)", "backend": f"{B2_NET}.10 (namespace c8be, VIP on lo, arp_ignore=1 arp_announce=2)", "client": f"{B2_NET}.50 (namespace c8cl)", "vip": vip})
+    ok(wait(lambda: b2_answers(f"{B2_NET}.10"), 60, 3), "positive control: the real server answers DNS directly (192.0.2.53 for example.com) from the client namespace")
+    ok(hx("ip netns exec c8be sysctl -n net.ipv4.conf.all.arp_ignore", check=False).strip() == "1" and f"{vipa}/32" in hx("ip -n c8be -4 -o addr show dev lo", check=False),
+       "the real server holds the VIP on its loopback with ARP suppressed (a valid direct-routing real server)")
     code, _ = a.call("PATCH", f"/api/zones/{zid}", {"vip": vip, "vrrp_router_id": 53}); ok(code == 200, f"the zone got the VIP {vip} ({code})")
+    be = mgr_py(B2_MGR_ADD_BACKEND_PY, ["c8-gap2", f"{B2_NET}.10"]); save(b2_backend_id=be["id"])
     code, lb = a.post("/api/load-balancers", {"name": "c8-director", "zone_id": zid, "agent_id": aid, "mode": "ipvs", "vrrp_priority": 150, "vip_interface": iface, "ipvs_algo": "wlc"})
     prereq(code == 201 and (lb or {}).get("id"), f"an IPVS (direct routing) director was created for the guest: {code} {str(lb)[:160]}")
     lid = lb["id"]; save(lb_id=lid, b2_vip=vipa, b2_iface=iface)
-    conv = wait(lambda: (lambda r: r if r.get("in_sync") and hx("systemctl is-active keepalived", check=False) == "active" and f"{vipa}:53" in ipvs_table() else None)(lb_read(a, lid)), 1500, 15)
+    code, _ = a.call("PUT", f"/api/load-balancers/{lid}/backends/{sid}", {"enabled": False}); ok(code == 200, f"the guest's own AdGuard (registered at 127.0.0.1) is not a backend of this director ({code})")
+    ready = lambda: (lambda r: r if r.get("in_sync") and hx("systemctl is-active keepalived", check=False) == "active" and f"{vipa}:53" in ipvs_table() and f"{B2_NET}.10:53" in ipvs_table() else None)(lb_read(a, lid))  # noqa: E731
+    conv = wait(ready, 1500, 15)
     ev("b2_converged_view", {k: (conv or lb_read(a, lid)).get(k) for k in ("status", "in_sync", "last_error", "desired_hash", "applied_hash", "mode", "ipvs_algo")})
-    prereq(conv, "the director converged by background reconciliation: keepalived installed and active, the manager in sync, the virtual service in the kernel table")
-    ok(re.search(rf"{re.escape(vipa)}:53\s+wlc", ipvs_table()) is not None, "the kernel table holds the virtual service on the VIP with the wlc scheduler")
+    prereq(conv, "the director converged by background reconciliation: keepalived active, the manager in sync, the virtual service and the real server in the kernel table")
+    ok(re.search(rf"{re.escape(vipa)}:53\s+wlc", ipvs_table()) is not None and "127.0.0.1" not in ipvs_table(), "the kernel table holds the virtual service on the VIP with the wlc scheduler and only the separate real server")
     ok(wait(lambda: vipa in hx(f"ip -4 -o addr show dev {iface}", check=False), 120, 5), f"the VIP {vipa} is held on {iface} (the single node became VRRP master)")
-    ok("status: NOERROR" in hx(f"dig +time=4 +tries=2 @{vipa} example.com 2>&1 || true"), "the VIP answers real DNS")
+    c0 = b2_backend_conns(hx("ipvsadm -Ln --stats 2>&1", check=False))
+    ok(wait(lambda: b2_answers(vipa), 90, 5), "the VIP answers real DNS through the director (192.0.2.53 from the real server)")
+    ok(b2_backend_conns(hx("ipvsadm -Ln --stats 2>&1", check=False)) > c0, "IPVS counted those connections on the real server (the answer was scheduled to it, not served locally)")
     snap0 = ka_snap(); ev("b2_before_rollback", snap0); save(b2_snap0=snap0)
     ok(bool(snap0["conf"]) and snap0["conf"] == snap0["lkg"], "the active configuration equals the last known good before the test")
-    # the fault: a reload that must fail (the previously scripted method: mask keepalived for this boot only)
+
+    # ---- fault A: the apply fails, the recovery SUCCEEDS (a systemd drop-in makes a reload fail only for a configuration that asks for the rr scheduler)
+    hx(f"mkdir -p /etc/systemd/system/keepalived.service.d && cat > {B2_FAULT_DROPIN} <<'T'\n{B2_FAULT_ONE_ALGO}T\nsystemctl daemon-reload")
+    tA = time.time()
+    code, _ = a.call("PATCH", f"/api/load-balancers/{lid}", {"ipvs_algo": "rr"}); ok(code == 200, f"fault A: the scheduler change to rr was requested ({code})")
+    failedA = wait(lambda: (lambda r: r if (r.get("in_sync") is False and r.get("last_error")) else None)(lb_read(a, lid)), 480, 10)
+    ev("b2_faultA_view", {k: (failedA or lb_read(a, lid)).get(k) for k in ("status", "in_sync", "last_error", "desired_hash", "applied_hash")})
+    midA = ka_snap(); ev("b2_faultA_during", midA)
+    linesA = wait(lambda: agent_failures(tA) or None, 120, 5) or []; ev("b2_faultA_agent_log", linesA[:4]); errA = linesA[0] if linesA else ""
+    ok(bool(failedA) and failedA.get("applied_hash") != failedA.get("desired_hash"), "fault A: the manager reports the failed application (not in sync, applied differs from desired)")
+    ok("rolled back to the last known good" in errA and "CRITICAL" not in errA and "also failed" not in errA, f"fault A: the agent's first failure message is an apply failure with a SUCCESSFUL rollback, not a critical failure: {errA[:260]!r}")
+    ok(midA["conf"] == snap0["conf"] and midA["lkg"] == snap0["lkg"], "fault A: the active configuration is the last known good, byte for byte")
+    ok(ka("txn.json").strip() == "", "fault A: the rollback was verified, so the journal is closed")
+    ok(midA["drained"] == snap0["drained"] and re.search(rf"{re.escape(vipa)}:53\s+wlc", midA["table"]) is not None and midA["table"] == snap0["table"], "fault A: the drain state and the kernel IPVS table are unchanged")
+    ok(b2_answers(vipa), "fault A: the VIP still answers real DNS through the real server")
+    hx(f"rm -f {B2_FAULT_DROPIN}; systemctl daemon-reload")
+    doneA = wait(lambda: (lambda r: r if r.get("in_sync") and re.search(rf"{re.escape(vipa)}:53\s+rr", ipvs_table()) else None)(lb_read(a, lid)), 900, 15)
+    ok(bool(doneA), "fault A: after the fault is removed the director converges by itself to the new scheduler (rr in the kernel table, the manager in sync)")
+    snapA = ka_snap(); ev("b2_after_faultA", snapA)
+
+    # ---- fault B: the apply fails AND the recovery fails (keepalived masked for this boot: the reload and the rollback's restart both fail): a GENUINE recovery failure
     hx("systemctl mask --runtime keepalived")
-    code, _ = a.call("PATCH", f"/api/load-balancers/{lid}", {"ipvs_algo": "rr"}); ok(code == 200, f"the scheduler change was requested ({code})")
-    failed = wait(lambda: (lambda r: r if (r.get("in_sync") is False and r.get("last_error")) else None)(lb_read(a, lid)), 480, 10)
-    ev("b2_failed_view", {k: (failed or lb_read(a, lid)).get(k) for k in ("status", "in_sync", "last_error", "desired_hash", "applied_hash")})
-    mid = ka_snap(); ev("b2_during_failure", mid)
-    ok(bool(failed), "the manager reports the failed application: not in sync, with the error")
-    ok(failed and failed.get("applied_hash") != failed.get("desired_hash"), "nothing was falsely reported as converged (applied hash differs from desired)")
-    ok(mid["conf"] == snap0["conf"], "the active configuration was restored byte for byte")
-    ok(ka("txn.json").strip() == "", "no half-applied transaction remains (journal closed)")
-    ok(mid["drained"] == snap0["drained"], "the drain state is preserved")
-    ok(re.search(rf"{re.escape(vipa)}:53\s+wlc", mid["table"]) is not None and mid["table"] == snap0["table"], "the kernel IPVS table is unchanged by the failed application")
-    ok(hx("systemctl is-active keepalived", check=False) == "active", "keepalived is still active")
+    tB = time.time()
+    code, _ = a.call("PATCH", f"/api/load-balancers/{lid}", {"ipvs_algo": "wlc"}); ok(code == 200, f"fault B: the scheduler change back to wlc was requested ({code})")
+    failedB = wait(lambda: (lambda r: r if (r.get("in_sync") is False and r.get("last_error")) else None)(lb_read(a, lid)), 480, 10)
+    ev("b2_faultB_view", {k: (failedB or lb_read(a, lid)).get(k) for k in ("status", "in_sync", "last_error", "desired_hash", "applied_hash")})
+    midB = ka_snap(); ev("b2_faultB_during", midB); jB = ka("txn.json"); ev("b2_faultB_journal", jB[:400])
+    linesB = wait(lambda: agent_failures(tB) or None, 120, 5) or []; linesB = agent_failures(tB); ev("b2_faultB_agent_log", linesB[:5]); errB = linesB[0] if linesB else ""
+    ok(bool(failedB) and failedB.get("applied_hash") != failedB.get("desired_hash"), "fault B: the manager reports the failure (not in sync, applied differs from desired)")
+    ok("CRITICAL" in errB and "also failed" in errB and not any("was rolled back to the last known good" in ln for ln in linesB),
+       f"fault B: the agent reports a GENUINE recovery failure (the rollback also failed) and never a successful rollback in any pass: {errB[:260]!r}")
+    ok("was rolled back to the last known good" not in ((failedB or {}).get("last_error") or ""), "fault B: the manager's error never claims a successful rollback")
+    ok('"phase":"rollback_failed"' in re.sub(r"\s+", "", jB), "fault B: the journal is NOT cleared: it records the unresolved rollback (phase rollback_failed)")
+    ok(midB["conf"] == snapA["lkg"] or midB["conf"] == snapA["conf"], "fault B: the active file on disk is the last known good (it was restored; only its application could not be verified)")
+    ok(re.search(rf"{re.escape(vipa)}:53\s+rr", midB["table"]) is not None and b2_answers(vipa), "fault B: the running kernel table and the data path are unchanged (rr) and the VIP still answers real DNS")
     hx("systemctl unmask --runtime keepalived")
-    done = wait(lambda: (lambda r: r if r.get("in_sync") and re.search(rf"{re.escape(vipa)}:53\s+rr", ipvs_table()) else None)(lb_read(a, lid)), 900, 15)
-    ok(bool(done), "after the fault is removed the director converges by itself to the new scheduler (rr in the kernel table, the manager in sync)")
-    snap1 = ka_snap(); ev("b2_after_recovery", snap1); save(b2_snap1=snap1)
-    ok(snap1["conf"] != snap0["conf"] and snap1["conf"] == snap1["lkg"], "the new configuration is now the last known good")
+    doneB = wait(lambda: (lambda r: r if r.get("in_sync") and re.search(rf"{re.escape(vipa)}:53\s+wlc", ipvs_table()) else None)(lb_read(a, lid)), 900, 15)
+    ok(bool(doneB), "fault B: after the fault is removed the director recovers by itself to wlc (kernel table, the manager in sync)")
+    ok(wait(lambda: ka("txn.json").strip() == "", 120, 5), "fault B: once recovered the journal is closed")
+    ok(b2_answers(vipa), "after both faults the VIP answers real DNS")
+    snap1 = ka_snap(); ev("b2_after_recovery", snap1); save(b2_snap1=snap1, b2_algo="wlc")
+    ok(snap1["conf"] == snap1["lkg"], "the final configuration is the last known good")
 
 
 def b2_reboot():
@@ -1061,7 +1262,8 @@ def b2_reboot():
     hx("systemctl reboot", check=False); time.sleep(30)
     ok(wait_guest(900), "the guest came back after the reboot")
     up = guest_uptime(); ok(up < time.time() - st["b2_reboot_at"] + 5, f"the guest really rebooted (uptime {int(up)} s)")
-    ready = wait(lambda: hx("systemctl is-active keepalived", check=False) == "active" and re.search(rf"{re.escape(vipa)}:53\s+rr", ipvs_table()) is not None, 600, 10)
+    algo = st.get("b2_algo", "wlc")
+    ready = wait(lambda: hx("systemctl is-active keepalived", check=False) == "active" and re.search(rf"{re.escape(vipa)}:53\s+{algo}", ipvs_table()) is not None, 600, 10)
     ok(ready, "keepalived is active and the kernel IPVS table holds the virtual service again by itself, with the scheduler from before")
     ok(wait(lambda: vipa in hx(f"ip -4 -o addr show dev {iface}", check=False), 120, 5), "the VIP is held again")
     now = ka_snap(); ev("b2_after_reboot", now)
@@ -1070,7 +1272,7 @@ def b2_reboot():
     ok(re.sub(r"\s+", " ", now["table"]) == re.sub(r"\s+", " ", pre["table"]) or all(x in now["table"] for x in (f"{vipa}:53", "Route")), "the kernel IPVS table has the same virtual service and real server as before the reboot")
     ok(now["backup_only"] == pre["backup_only"], f"net.ipv4.vs.backup_only is as before: {now['backup_only']!r}")
     ok(hx("/usr/local/bin/adguard-admin-agent verify-services >/dev/null 2>&1; echo rc=$?", check=False).strip().endswith("rc=0"), "the agent's own verify-services passes: every configured virtual service is in the kernel table")
-    ok("status: NOERROR" in hx(f"dig +time=4 +tries=2 @{vipa} example.com 2>&1 || true"), "the VIP answers real DNS after the reboot")
+    ok(wait(lambda: b2_answers(vipa), 120, 5), "the VIP answers real DNS after the reboot (through the real server, which the topology service recreated)")
     boot_instant = time.time() - guest_uptime()
     ok(wait(lambda: (lambda r: r if r.get("in_sync") and L.judge_fresh(str(r.get("last_synced")), boot_instant)[0] else None)(lb_read(a, lid)), 900, 15),
        "the manager shows the director in sync only after a fresh observation made after the guest booted")
@@ -1196,6 +1398,7 @@ def a_seed():
 
 def a_provision():
     gap2_provision()
+    harness_deps()
     save(agh_before=agh_config_facts())   # the baseline the later restore and uninstall checks compare with
 
 
@@ -1205,6 +1408,7 @@ def b_seed():
 
 def b_provision():
     gap2_provision()
+    harness_deps()
 
 
 PHASES = {f.__name__.replace("_", "-"): f for f in (verify_images, gap2_seed, gap2_provision, gap3_seed, wait_provisioned, gap3_backup, gap3_verify, gap3_live, chain_install, chain_config_and_stability,
