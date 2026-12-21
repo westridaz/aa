@@ -289,7 +289,7 @@ def judge_image_ref(inspect_json, pinned: str) -> tuple[bool, str]:
 # wrapper and asserts equality, so a floor that could never be met (a phase that can never pass) or one that hides a check that stopped running cannot be committed.
 MIN_CHECKS = {"verify-images": 4, "gap3-seed": 1, "wait-provisioned": 9, "gap3-backup": 3, "gap3-verify": 6, "gap3-live": 19,
               "chain-install": 16, "chain-config-and-stability": 7, "mark-reboot": 2, "chain-after-reboot": 10, "chain-uninstall": 24,
-              "gap2-fixture": 33, "gap2": 23}
+              "gap2-fixture": 34, "gap2": 23}
 MANDATORY = list(MIN_CHECKS)
 PREREQ = {"gap3-seed": ["verify-images"], "wait-provisioned": ["gap3-seed"], "gap3-backup": ["wait-provisioned"], "gap3-verify": ["gap3-backup"],
           "gap3-live": ["gap3-verify"], "chain-install": ["gap3-live"], "chain-config-and-stability": ["chain-install"], "mark-reboot": ["chain-config-and-stability"],
@@ -297,7 +297,7 @@ PREREQ = {"gap3-seed": ["verify-images"], "wait-provisioned": ["gap3-seed"], "ga
 
 
 # ---- the focused GAP-2 acceptance on a FRESH guest (C8_MODE=gap2-clean): GAP-1 and GAP-3 are NOT repeated (their evidence is run 50682861431)
-MIN_CHECKS_G2 = {"verify-images": 2, "gap2-seed": 2, "gap2-provision": 11, "gap2-fixture": 33, "gap2": 23}
+MIN_CHECKS_G2 = {"verify-images": 2, "gap2-seed": 2, "gap2-provision": 11, "gap2-fixture": 34, "gap2": 23}
 MANDATORY_G2 = list(MIN_CHECKS_G2)
 PREREQ_G2 = {"gap2-seed": ["verify-images"], "gap2-provision": ["gap2-seed"], "gap2-fixture": ["gap2-provision"], "gap2": ["gap2-fixture"]}
 
@@ -412,6 +412,13 @@ def judge_dns_probe(kind: str, out: str, limit_ms: int = PROBE_LIMIT_MS) -> tupl
         good = p["status"] == "NOERROR" and p["answers"] >= 1
         return good, f"{p['status']} answers {p['answers']} in {p['wall_ms']} ms with checking disabled" + ("" if good else " (needs NOERROR and an answer: otherwise the SERVFAIL is not proven to be validation)")
     return False, f"unknown probe kind {kind!r}"
+
+
+def judge_reload(out: str) -> tuple[bool, str]:
+    """The fixture's `systemctl reload unbound` must have SUCCEEDED (exit 0) and the service must still be active afterwards: only then is a cold-cache probe meaningful."""
+    rc = re.search(r"RELOAD_RC=(\d+)", out or ""); act = re.search(r"ACTIVE=(\S*)", out or "")
+    good = bool(rc) and rc.group(1) == "0" and bool(act) and act.group(1) == "active"
+    return good, f"reload exit {rc.group(1) if rc else 'unknown'}, service {act.group(1) if act else 'unknown'}"
 
 
 def parse_listeners(ss_out: str) -> set[tuple[str, str, int]]:

@@ -142,7 +142,8 @@ class NetGuest:
         if "date +%s%N" in cmd:
             return self.probe(cmd)
         if cmd.startswith("systemctl reload unbound"):
-            self.since_reload = 0; return "active"
+            self.since_reload = 0
+            return f"RELOAD_RC={1 if 'reload_fails' in self.flaws else 0}\nACTIVE={'failed' if 'unbound_inactive' in self.flaws else 'active'}"
         if "unbound-checkconf 2>&1" in cmd: return "unbound-checkconf: no errors in /etc/unbound/unbound.conf"
         if "openssl s_client" in cmd: return "serial=01"
         return self.h.hx(cmd, **k)
@@ -491,6 +492,17 @@ class Sim(unittest.TestCase):
                 self.assertFalse(R.state()["passed"].get("gap2-fixture"), flaw)
                 self.assertNotIn("gap2_before", R.state(), flaw)             # nothing downstream may start from a failed fixture
                 self.assertIn("prerequisite: the fixture network and DNSSEC preflight passed", out)
+
+    def test_a_failed_reload_or_an_inactive_unbound_blocks_before_any_cold_probe(self):
+        for flaw in ("reload_fails", "unbound_inactive"):
+            with self.subTest(flaw=flaw):
+                self.d = Path(tempfile.mkdtemp())
+                rc, out, n, g = self.run_fixture((flaw,))
+                self.assertEqual(rc, 1, flaw)
+                self.assertFalse([c for c in g.cmds if "date +%s%N" in c], "no probe may run after a failed reload")
+                self.assertIn("prerequisite: the fixture's Unbound reload succeeded and the service is still active", out)
+                self.assertIn("EVIDENCE preflight_unbound_journal", out); self.assertNotIn("gap2_before", R.state())
+        self.assertFalse(L.judge_reload("")[0]); self.assertFalse(L.judge_reload("RELOAD_RC=0")[0]); self.assertTrue(L.judge_reload("RELOAD_RC=0\nACTIVE=active")[0])
 
     def test_a_timeout_is_never_a_dnssec_rejection(self):
         timeout = ";; communications error to 127.0.0.1#5335: timed out\n;; no servers could be reached\nDIG_RC=9\nWALL_MS=20010"

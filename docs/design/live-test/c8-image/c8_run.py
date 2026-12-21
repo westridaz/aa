@@ -527,7 +527,12 @@ def fixture_preflight():
         o = hx(f"dig +time=5 +tries=1 +norecurse {'+tcp' if tcp else ''} @{L.ROOT_V4} . NS 2>&1; true", check=False); p = L.parse_dig(o)
         out("EVIDENCE upstream_probe: " + json.dumps({"server": L.ROOT_V4, "proto": "tcp" if tcp else "udp", "status": p["status"], "answers": p["answers"], "tail": o[-160:] if p["no_response"] else ""}, sort_keys=True))
         res.append(ok(p["status"] == "NOERROR" and p["answers"] >= 1, f"preflight: the IPv4 upstream {L.ROOT_V4} answers the root NS query over {'tcp' if tcp else 'udp'}: {p['status']} answers {p['answers']}"))
-    out("EVIDENCE cache_reload: " + hx("systemctl reload unbound 2>&1; sleep 2; systemctl is-active unbound", check=False))
+    o = hx("systemctl reload unbound 2>&1; echo RELOAD_RC=$?; sleep 2; echo ACTIVE=$(systemctl is-active unbound)", check=False)
+    out("EVIDENCE cache_reload: " + o[-600:])
+    g, why = L.judge_reload(o)
+    if not g:
+        out("EVIDENCE preflight_unbound_journal:\n" + hx("journalctl -u unbound --no-pager -n 40", check=False)[:4000])
+    prereq(g, f"the fixture's Unbound reload succeeded and the service is still active, before any cold-cache probe: {why}")
     res.append(probe_matrix("cold (just after a reload)"))
     res.append(probe_matrix("warm (second pass)"))
     if not all(res):
