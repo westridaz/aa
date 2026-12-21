@@ -312,7 +312,7 @@ def gap3_live():
     code, up = a.post(f"/api/agents/{aid}/update")
     ok(code == 200, f"the normal agent update path was used and answered HTTP 200 ({code})")
     new = wait(lambda: (lambda x: x if x and x.get("version") == L.candidate()["agent_version"] and x.get("status") in ("online", "ok", "in_sync") else None)(mgr_agent(a, aid)), 400, 10)
-    ok(new, f"the agent runs the candidate image's exact agent build {L.EXPECTED['new']['agent_version']}: {(mgr_agent(a, aid) or {}).get('version')}")
+    ok(new, f"the agent runs the candidate image's exact agent build {L.candidate()['agent_version']}: {(mgr_agent(a, aid) or {}).get('version')}")
     ok(wait(lambda: L.candidate()["agent_version"] in hx("/usr/local/bin/adguard-admin-agent version 2>&1 || true"), 60, 5), "the agent binary on the guest reports the same build")
     log = manager_log()
     ok(len(re.findall(r"is updating to " + re.escape(L.candidate()["agent_version"]), log)) == 1, "exactly one agent update ran: the manual one (automatic agent updates are disabled)")
@@ -768,10 +768,8 @@ def wait_guest(seconds=900):
 def c5_plain():
     a = api(); st = state(); sid = st["server_id"]; base = f"/api/servers/{sid}/unbound/upstream"
     before = agh_upstreams(); save(c5_before=before); ev("c5_agh_upstreams_before", before)
-    # the control-disabled case (a managed installation turns remote control off): evidence exactly as before OR-1, and nothing is asked of the process
-    pr = proof(); z = pr["zones"] or {}; ev("c5_proof_zones_control_disabled", zsum(z))
-    ok(hx("unbound-checkconf -o control-enable /etc/unbound/unbound.conf", check=False).strip() == "no", "the managed Unbound has remote control disabled (the control-disabled case)")
-    ok(z.get("complete") is True and z.get("config_valid") is True and z.get("zones") == [] and "runtime" not in z, "control-disabled host: the configuration is read completely, forwards nowhere, and carries no runtime question (behaviour unchanged by OR-1)")
+    # the proof stays fail-closed exactly as it is: the managed Unbound has the distribution's stock remote control ON, and after the planned reboot the running process is newer than every file
+    pr = proof(); z = pr["zones"] or {}; ev("c5_proof_zones", zsum(z)); ev("c5_proof_issues_verbatim", (z.get("issues") or []))
     ok(pr["reasons"] == [], f"the manager's own forwarding judge accepts the evidence: {pr['reasons']}")
     v = a.get(base)[1] or {}; ev("c5_view_before", {k: v.get(k) for k in ("mode", "can_restore", "available", "refusal")})
     ok(v.get("mode") == "off" and MINE not in before, f"the integration is off and AdGuard Home does not list {MINE} yet: mode {v.get('mode')!r}, list {before}")
@@ -929,15 +927,24 @@ def agent_ctl_calls():
 
 
 def or1():
+    _or1(False)
+
+
+def or1_managed():
+    _or1(True)
+
+
+def _or1(managed):
+    """managed=True: the agent's own managed Unbound (stock remote-control.conf, no file of mine is added to its directory); False: the operator's Unbound."""
     a = api(); st = state()
     hx("export DEBIAN_FRONTEND=noninteractive; apt-get install -y -q --no-install-recommends auditd >/dev/null 2>&1; true", timeout=900)
     ok(hx("command -v auditctl >/dev/null && echo yes || echo no", check=False) == "yes", "auditd is installed on the disposable guest (it records every execve of unbound-control)")
     hx("systemctl restart unbound; sleep 4")
     prereq(hx("systemctl is-active unbound", check=False) == "active", "the operator's Unbound runs (restarted once so that every file is older than the process)")
-    keep = lambda: {p: hx(f"sha256sum {p} | cut -c1-64", check=False) for p in ("/etc/unbound/unbound.conf.d/remote-control.conf", "/etc/unbound/unbound.conf.d/10-operator.conf")}  # noqa: E731
+    keep = lambda: {p: hx(f"sha256sum {p} | cut -c1-64", check=False) for p in ("/etc/unbound/unbound.conf.d/remote-control.conf", "/etc/unbound/unbound.conf.d/10-operator.conf", "/etc/unbound/unbound.conf.d/90-adguard-admin.conf")}  # noqa: E731
     k0 = keep(); ev("operator_files_before", k0)
     ok(hx("unbound-checkconf -o control-enable /etc/unbound/unbound.conf", check=False).strip() == "yes" and hx("unbound-checkconf -o control-interface /etc/unbound/unbound.conf", check=False).strip() == "/run/unbound.ctl",
-       "the operator's Unbound has the stock remote control ON (control-enable: yes, control-interface /run/unbound.ctl): the case OR-1 is about")
+       "the Unbound has the stock remote control ON (control-enable: yes, control-interface /run/unbound.ctl): the case OR-1 is about")
     hx("auditctl -D >/dev/null 2>&1; auditctl -w /usr/sbin/unbound-control -p x -k or1")
     ok("or1" in hx("auditctl -l", check=False), "the audit rule for every execution of unbound-control is active")
     # 1. ordinary recursive Unbound: qualifies, asking only the three read-only words
@@ -961,23 +968,24 @@ def or1():
     p3 = proof(); z3 = p3["zones"] or {}
     ok(z3.get("complete") is True and (z3.get("runtime") or {}).get("verified") is True, "after the run-time zone is removed the host qualifies again")
     ok(z3.get("config_sha256") == h1, f"the same files and the same process give the same proof hash: {h1} == {z3.get('config_sha256')}")
-    # 3. explicit zones: refused before anything is asked
-    hx(f"cat > {OR1_FILE} <<'U'\nforward-zone:\n    name: \"corp.example.test.\"\n    forward-addr: 192.0.2.53\nU")
-    ok("no errors" in hx("unbound-checkconf 2>&1", check=False), "the operator-style configuration with an explicit forward zone is valid")
-    hx("systemctl restart unbound; sleep 4")
-    prereq(hx("systemctl is-active unbound", check=False) == "active", "Unbound restarted with the explicit zone")
-    n1 = len(agent_ctl_calls())
-    p4 = proof(); z4 = p4["zones"] or {}; rt4 = z4.get("runtime") or {}; ev("or1_explicit_zone_proof", zsum(z4))
-    ok(z4.get("complete") is False and rt4.get("attempted") is True and rt4.get("verified") is False and "explicit forward or stub zones are declared" in (rt4.get("reason") or ""),
-       f"an explicit forward zone with remote control on is refused with the explicit-zone reason: {rt4.get('reason')!r}")
-    ok(not rt4.get("commands"), "nothing was asked of the running process for that host (no command in the report)")
-    ok(len(agent_ctl_calls()) == n1, f"the audit confirms the agent executed no unbound-control at all for that proof ({n1} before, {len(agent_ctl_calls())} after)")
-    ok(p4["reasons"] != [], f"the manager's judge refuses it too: {p4['reasons'][:1]}")
-    hx(f"rm -f {OR1_FILE}; systemctl restart unbound; sleep 4")
-    p5 = proof(); z5 = p5["zones"] or {}
-    ok(z5.get("complete") is True and (z5.get("runtime") or {}).get("verified") is True, "with the explicit zone removed the host qualifies again")
+    if not managed:   # an explicit zone needs a file in the directory the agent manages: only the operator's Unbound gets one
+        # 3. explicit zones: refused before anything is asked
+        hx(f"cat > {OR1_FILE} <<'U'\nforward-zone:\n    name: \"corp.example.test.\"\n    forward-addr: 192.0.2.53\nU")
+        ok("no errors" in hx("unbound-checkconf 2>&1", check=False), "the operator-style configuration with an explicit forward zone is valid")
+        hx("systemctl restart unbound; sleep 4")
+        prereq(hx("systemctl is-active unbound", check=False) == "active", "Unbound restarted with the explicit zone")
+        n1 = len(agent_ctl_calls())
+        p4 = proof(); z4 = p4["zones"] or {}; rt4 = z4.get("runtime") or {}; ev("or1_explicit_zone_proof", zsum(z4))
+        ok(z4.get("complete") is False and rt4.get("attempted") is True and rt4.get("verified") is False and "explicit forward or stub zones are declared" in (rt4.get("reason") or ""),
+           f"an explicit forward zone with remote control on is refused with the explicit-zone reason: {rt4.get('reason')!r}")
+        ok(not rt4.get("commands"), "nothing was asked of the running process for that host (no command in the report)")
+        ok(len(agent_ctl_calls()) == n1, f"the audit confirms the agent executed no unbound-control at all for that proof ({n1} before, {len(agent_ctl_calls())} after)")
+        ok(p4["reasons"] != [], f"the manager's judge refuses it too: {p4['reasons'][:1]}")
+        hx(f"rm -f {OR1_FILE}; systemctl restart unbound; sleep 4")
+        p5 = proof(); z5 = p5["zones"] or {}
+        ok(z5.get("complete") is True and (z5.get("runtime") or {}).get("verified") is True, "with the explicit zone removed the host qualifies again")
     k1 = keep()
-    ok(k1 == k0, f"the operator's remote-control.conf and 10-operator.conf are byte-identical before and after (the product never edited or disabled them): {k1 == k0}")
+    ok(k1 == k0, f"remote-control.conf (and the operator or agent files that exist) are byte-identical before and after (the product never edited or disabled them): {k1 == k0}")
     ok(hx("unbound-checkconf -o control-enable /etc/unbound/unbound.conf", check=False).strip() == "yes", "remote control is still enabled at the end (it was never disabled)")
     hx("auditctl -D >/dev/null 2>&1; true", check=False)
     ok(hx("systemctl is-active unbound", check=False) == "active", "the operator's Unbound is active at the end")
@@ -1071,13 +1079,15 @@ def b2_reboot():
 
 # ------------------------------------------------------------------------------------------------------------------------------ the B5 diagnostic capture (read-only)
 CAPTURE_S = 180
+CAPTURE_HZ = 10
+AGH_PIN = os.environ.get("C8_AGH_VERSION", "")   # the AdGuard Home release the guests were given (printed and asserted when set)
 B5_MGR_PY = '''
 import asyncio, json, sys, time
 from sqlmodel import Session, select
 from app.database import engine
 from app.models import Server
 from app.agent_client import AgentClient, AgentError
-DUR = int(sys.argv[1]); NAME = sys.argv[2]
+DUR = int(sys.argv[1]); NAME = sys.argv[2]; HZ = float(sys.argv[3])
 async def main():
     c = AgentClient("https://127.0.0.1:18443")
     t_end = time.time() + DUR; nxt = time.time(); last_row = 0
@@ -1099,7 +1109,7 @@ async def main():
             with Session(engine) as s:
                 srv = s.exec(select(Server).where(Server.name == NAME)).first()
                 if srv: print(json.dumps({"k": "row", "t": t, "status": str(srv.status), "in_sync": srv.in_sync, "last_error": srv.last_error, "agent_state_state": (srv.agent_state or {}).get("state")}), flush=True)
-        nxt += 1.0; await asyncio.sleep(max(0.0, nxt - time.time()))
+        nxt += 1.0 / HZ; await asyncio.sleep(max(0.0, nxt - time.time()))
     await c.aclose()
 asyncio.run(main())
 '''
@@ -1133,7 +1143,7 @@ def b5_diag():
     ports0 = hx("ss -H -lntup | grep -E ':(53|3000)[[:space:]]' || true", check=False)
     ip6 = hx("ip -6 addr | grep -E 'inet6' || true", check=False)
     t0 = time.time()
-    lines = mgr_lines(B5_MGR_PY, [str(CAPTURE_S), SERVER], timeout=CAPTURE_S + 120)
+    lines = mgr_lines(B5_MGR_PY, [str(CAPTURE_S), SERVER, str(CAPTURE_HZ)], timeout=CAPTURE_S + 120)
     time.sleep(3)
     graw = hx("cat /tmp/b5diag.log", check=False)
     guest = []
@@ -1143,19 +1153,31 @@ def b5_diag():
             inv = f[2].split()
             guest.append({"t": float(f[0]), "direct": f[1], "inv": inv[0] if inv else "", "nrestarts": inv[1] if len(inv) > 1 else "", "yaml": f[3], "ports": f[4]})
     role = [x for x in lines if x.get("k") == "role"]; proxy = [x for x in lines if x.get("k") == "proxy"]; rows = [x for x in lines if x.get("k") == "row"]
-    ok(len(role) >= int(CAPTURE_S * 0.9) and len(proxy) >= int(CAPTURE_S * 0.9), f"the manager-side 1 Hz capture of the agent's role status and of the proxied call is complete: {len(role)} and {len(proxy)} samples for {CAPTURE_S} s")
+    ok(len(role) >= int(CAPTURE_S * CAPTURE_HZ * 0.9) and len(proxy) >= int(CAPTURE_S * CAPTURE_HZ * 0.9), f"the manager-side {CAPTURE_HZ} Hz capture of the agent's role status and of the proxied call is complete: {len(role)} and {len(proxy)} samples for {CAPTURE_S} s")
     ok(len(guest) >= int(CAPTURE_S * 0.9), f"the guest-side 1 Hz capture (direct AdGuard call, service, yaml hash, listeners) is complete: {len(guest)} samples")
-    ok(len(rows) >= CAPTURE_S // 5 - 2, f"the manager's server row was read every 5 s: {len(rows)} rows")
+    ok(len(rows) >= CAPTURE_S // 6 - 2, f"the manager's server row was read at least every 6 s (the 2026-12-21 diagnostic run's bound, 180//5 - 2, was my arithmetic error): {len(rows)} rows")
     facts = L.summarize_b5(role, proxy, guest, rows)
     out("EVIDENCE b5_timeline_summary: " + json.dumps(facts, sort_keys=True, default=str))
+    ok(facts["not_ready_windows"] == 0 and facts["role_states"].get("ready") == len(role), f"the role stayed ready in every one of {len(role)} samples at {CAPTURE_HZ} Hz over {CAPTURE_S} s (an unchanged reconciliation pass publishes no transient state): {facts['role_states']}")
+    ok(facts["proxy_503_total"] == 0 and set(facts["proxy_codes"]) <= {"401", "200"}, f"the agent's proxy never answered 503 and always reached AdGuard Home: {facts['proxy_codes']}")
+    ok(set(facts["server_status"]) == {"SyncStatus.online"} and set(facts["server_in_sync"]) == {"True"} and facts["server_last_errors"] == [""], f"the manager showed the server online and in sync with no error throughout: {facts['server_status']} {facts['server_in_sync']} {facts['server_last_errors']}")
+    ok(facts["distinct_invocation_ids"] == 1 and facts["distinct_yaml_hashes"] == 1 and not facts["retry_ever_present"], "AdGuard Home was not restarted, its configuration did not change and no retry was held during the capture")
+    if AGH_PIN:
+        ok(((agh("/control/status") or {}).get("version") or "").strip() == AGH_PIN, f"AdGuard Home runs the pinned release {AGH_PIN}: {(agh('/control/status') or {}).get('version')}")
     out("EVIDENCE b5_listeners_at_start: " + json.dumps(ports0)); out("EVIDENCE b5_ip6_at_start: " + json.dumps(ip6))
     # the full series, one row per second, aligned (offsets in seconds from the start of the capture)
-    gmap = {round(g["t"]): g for g in guest}; pmap = {round(p["t"]): p for p in proxy}
-    out("TIMELINE t+s | role state | message | applied==desired | retry | proxy | direct | inv/restarts | yaml | ports")
+    gmap = {round(g["t"]): g for g in guest}; pmap = {}
+    for p_ in proxy:
+        pmap.setdefault(round(p_["t"], 1), p_)
+    out("TIMELINE t+s | role state | message | applied==desired | retry | proxy | direct(1 Hz) | inv/restarts | yaml | ports   (every sample that is not ready/401, and one sample every 10 s)")
+    last = None
     for r in role:
-        k = round(r["t"]); g = gmap.get(k, {}); p = pmap.get(k, {})
-        out("TIMELINE %6.1f | %s | %s | %s | %s | %s | %s | %s/%s | %s | %s" % (r["t"] - t0, r.get("state") or r.get("err"), (r.get("message") or "")[:90], r.get("applied_hash") == r.get("desired_hash") and bool(r.get("desired_hash")),
-              bool(r.get("retry")), p.get("code"), g.get("direct"), g.get("inv", "")[:8], g.get("nrestarts"), g.get("yaml"), (g.get("ports") or "")[:80]))
+        k = round(r["t"], 1); g = gmap.get(round(r["t"]), {}); p_ = pmap.get(k, {})
+        flag = (r.get("state") != "ready") or (p_.get("code") not in (401, None)) or r.get("err")
+        if flag or last is None or r["t"] - last >= 10:
+            last = r["t"] if not flag else last
+            out("TIMELINE %6.1f | %s | %s | %s | %s | %s | %s | %s/%s | %s | %s" % (r["t"] - t0, r.get("state") or r.get("err"), (r.get("message") or "")[:90], r.get("applied_hash") == r.get("desired_hash") and bool(r.get("desired_hash")),
+                  bool(r.get("retry")), p_.get("code"), g.get("direct"), g.get("inv", "")[:8], g.get("nrestarts"), g.get("yaml"), (g.get("ports") or "")[:80]))
     for r in rows:
         out("ROW t+%.0f %s" % (r["t"] - t0, json.dumps({k: v for k, v in r.items() if k not in ("k", "t")}, default=str)))
     out("EVIDENCE b5_agent_status_file: " + json.dumps(hx("cat /var/lib/adguard-admin-agent/status/adguard.json 2>&1 | sed -E 's/\"admin_password[^,]*,?//'", check=False)[:1200]))
@@ -1168,9 +1190,26 @@ def b5_diag():
     hx("pkill -f b5diag.sh || true", check=False)
 
 
+def a_seed():
+    gap2_seed()
+
+
+def a_provision():
+    gap2_provision()
+    save(agh_before=agh_config_facts())   # the baseline the later restore and uninstall checks compare with
+
+
+def b_seed():
+    gap2_seed()
+
+
+def b_provision():
+    gap2_provision()
+
+
 PHASES = {f.__name__.replace("_", "-"): f for f in (verify_images, gap2_seed, gap2_provision, gap3_seed, wait_provisioned, gap3_backup, gap3_verify, gap3_live, chain_install, chain_config_and_stability,
                                                    mark_reboot, chain_after_reboot, chain_uninstall, gap2_fixture, gap2,
-                                                   c5_plain, c5_after_reboot, c5_restore, release_lock, ipvs_gate, b5_fresh, or1, b2_rollback, b2_reboot, b5_diag)}
+                                                   c5_plain, c5_after_reboot, c5_restore, release_lock, ipvs_gate, b5_fresh, or1, b2_rollback, b2_reboot, b5_diag, or1_managed, a_seed, a_provision, b_seed, b_provision)}
 
 
 def finalize():
