@@ -1,6 +1,6 @@
 # R6.3 B8 operator checklist (dev manager isolation, historical contact)
 
-Status: **B8 stays UNVERIFIED.** This is a checklist for the operator. Claude has not run any of it, has not touched KMS, the dev manager, NPMplus, any firewall or any production agent, and will not. Facts: `encrypted-dns-phase4b-closure.md` finding 5 and `encrypted-dns-r0.md` section 4.
+Status: **SUPERSEDED IN PART (2026-12-22): part B (apply a ruleset, run probes) is withdrawn; use section 2 of `encrypted-dns-r63-final-operator-decision.md`, which is read-only and contains no firewall change and no connectivity probe.** B8 stays UNVERIFIED. This is a checklist for the operator. Claude has not run any of it, has not touched KMS, the dev manager, NPMplus, any firewall or any production agent, and will not. Facts: `encrypted-dns-phase4b-closure.md` finding 5 and `encrypted-dns-r0.md` section 4.
 
 What B8 asks for: evidence whether the dev manager (`aa-dev-manager`, KMS `10.0.10.30:8082`, bridge `br-aa-dns-dev` 172.22.0.0/16) ever contacted a production agent while its isolation rules were absent. Two separate questions:
 1. **Historical contact** (did it happen?): answered only from logs and flow records of the run window. If any item below cannot be produced, the report says so and the claim stays "not verified".
