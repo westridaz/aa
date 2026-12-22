@@ -31,21 +31,34 @@ class Targeted(unittest.TestCase):
 
     def test_the_groups_are_independent(self):
         _, _, pre = L.cfg()
-        # B2 depends on nothing from the other groups' outcomes: not on OR-1, C5, L1, B5 or the managed chain
+        # B2 depends on nothing from the other groups' outcomes
         b2 = closure("b2-rollback", pre) | closure("b2-reboot", pre)
-        for forbidden in ("or1", "or1-managed", "c5-plain", "release-lock", "b5-diag", "b5-fresh", "chain-install", "chain-after-reboot", "gap2", "gap2-fixture", "gap3-live"):
+        for forbidden in ("or1", "or1-managed", "release-lock", "chain-install", "chain-after-reboot", "gap2", "gap2-fixture", "gap3-live"):
             self.assertNotIn(forbidden, b2, forbidden)
         self.assertEqual(b2 - {"b2-rollback"}, {"ipvs-gate", "b-provision", "b-seed", "verify-images"})
-        # B5, OR-1 managed, C5, L1 do not depend on each other
-        for p, others in {"b5-diag": ("b5-fresh", "c5-plain", "release-lock", "or1-managed"), "b5-fresh": ("b5-diag", "c5-plain", "release-lock", "or1-managed"),
-                          "release-lock": ("b5-diag", "b5-fresh", "c5-plain", "or1-managed", "chain-install"), "c5-plain": ("b5-diag", "b5-fresh", "release-lock", "or1-managed"),
-                          "or1-managed": ("b5-diag", "b5-fresh", "release-lock", "c5-plain"), "or1": ("b5-diag", "b2-rollback", "c5-plain")}.items():
+        for p, others in {"release-lock": ("or1-managed", "chain-install", "chain-after-reboot"), "or1-managed": ("release-lock",), "or1": ("b2-rollback", "or1-managed")}.items():
             for o in others:
                 self.assertNotIn(o, closure(p, pre), f"{p} must not depend on {o}")
-        # the update leg and the other groups are separate
         self.assertNotIn("gap3-live", closure("a-provision", pre))
-        # the planned reboot comes before the C5 preview
-        self.assertIn("chain-after-reboot", closure("c5-plain", pre))
+        self.assertIn("chain-after-reboot", closure("or1-managed", pre))   # the planned reboot comes before the OR-1 proof
+
+    def test_the_three_parts_partition_the_run_and_the_reused_evidence_is_not_rerun(self):
+        allm = set(L.MANDATORY_T) - L.REUSED_T
+        parts = [set(v) - L.REUSED_T for v in L.PARTS_T.values()]
+        self.assertEqual(set().union(*parts) - {"verify-images"}, allm - {"verify-images"})
+        for a in range(3):
+            for b in range(a + 1, 3):
+                self.assertEqual(parts[a] & parts[b], {"verify-images"})
+        self.assertEqual(L.REUSED_T, {"b5-diag", "b5-fresh", "c5-plain", "c5-restore"})
+        for part, phases in L.PARTS_T.items():
+            os.environ["C8_PART"] = part
+            try:
+                mins, mand, pre = L.cfg()
+                self.assertEqual(set(mand), set(phases) - L.REUSED_T)
+                for deps in pre.values():
+                    self.assertTrue(set(deps) <= set(mand))
+            finally:
+                os.environ.pop("C8_PART")
 
     def test_one_reboot_in_group_a_and_no_second_one(self):
         self.assertNotIn("c5-after-reboot", R.PHASES.keys() & set(L.cfg()[1]))

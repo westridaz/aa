@@ -1,9 +1,9 @@
-# R6.3 TARGETED acceptance of the corrected candidate (three sequential disposable guests), ONE-TIME execution workflow. PREPARED, NOT RUN. It exists only on the temporary branch acceptance/r63t-once.
+# R6.3 TARGETED acceptance of the corrected candidate (three independent parts in parallel), ONE-TIME execution workflow. PREPARED, NOT RUN. It exists only on the temporary branch acceptance/r63t-once.
 # Trigger: a push to that branch and nothing else. It runs only when ALL hold (guard job): the head commit message has, on lines of their own, the exact approval
 # sentence and one "R63T-LIVE-ONCE-MARKER: <32 hex>" line; the head's single parent is the approved source commit below and the head changes only this workflow file;
 # no other run of this workflow carried the same marker; this is attempt 1. The pinned images are by DIGEST. The run issues no grant, uses no certificate, no
 # production key, no firewall rule, no TEST or production host; the guest is a QEMU VM that exists for this job only.
-name: R6.3 targeted acceptance, one-time (corrected candidate image, three sequential disposable Ubuntu 24.04 guests)
+name: R6.3 targeted acceptance, one-time (corrected candidate image, three independent parts in parallel, one runner and one disposable Ubuntu 24.04 guest each)
 
 on:
   push:
@@ -21,9 +21,9 @@ concurrency:
 env:
   APPROVED_SOURCE: APPROVED_SOURCE_SHA_TO_BE_FILLED_AT_APPROVAL
   OLD_IMAGE: ghcr.io/westridaz/aa@sha256:beee9a1bce9eca56765fb4523c9f9a6fb61fee0894cf5c844ac4a6a2682eb24f
-  # CANDIDATE_COMMIT is the STAMP commit (impl b4ad3f029f5b7ae3babba8a3fc5372ce27804fd9 + release/AGENT_COMMIT); the image was built from it
-  NEW_IMAGE: ghcr.io/westridaz/aa@sha256:ccf98ee7777d3ce288eab542fcadd62c3a87ed8d0c3fe3984ec36df2fa82e0ef
-  CANDIDATE_COMMIT: 7d8c0a1c689d5282655bbf39f04c3291a6bb27a4
+  # CANDIDATE_COMMIT is the STAMP commit (impl b8923581f393d580ccedd1bdb06fdba352084d18 + release/AGENT_COMMIT); the image was built from it
+  NEW_IMAGE: ghcr.io/westridaz/aa@sha256:b27871b09801dae8f1dfc5745cac3c3da1ef8a530c26624b805514876c639106
+  CANDIDATE_COMMIT: b6114453592539da0b3bc823a18a6261eb517fe1
   GUEST_IMAGE_URL: https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img
 
 jobs:
@@ -64,16 +64,20 @@ jobs:
           echo "approved: marker $marker, source $APPROVED_SOURCE, head $GITHUB_SHA, attempt 1, no earlier run with this marker"
 
   live:
-    name: "R6.3 targeted acceptance (ubuntu-24.04 runner, corrected candidate, three QEMU guests in sequence)"
+    name: "R6.3 targeted acceptance, part ${{ matrix.part }} (own runner, manager and QEMU guest)"
     needs: guard
     runs-on: ubuntu-24.04
-    timeout-minutes: 270
+    timeout-minutes: 200
+    strategy:
+      fail-fast: false      # a part that fails must never stop the independent others
+      matrix:
+        part: [U, A, B]
     steps:
       - uses: actions/checkout@v4
         with: { ref: APPROVED_SOURCE_SHA_TO_BE_FILLED_AT_APPROVAL }
       - run: '[ "$(git rev-parse HEAD)" = "$APPROVED_SOURCE" ] || { echo "checkout is not the approved source"; exit 1; }'
-      - name: the targeted acceptance (every value is printed into this job's log)
-        timeout-minutes: 255
+      - name: the targeted acceptance, one part (every value is printed into this job's log)
+        timeout-minutes: 185
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: bash docs/design/live-test/c8-image/r63t-acceptance.sh "$OLD_IMAGE" "$NEW_IMAGE" "$GUEST_IMAGE_URL"
+        run: bash docs/design/live-test/c8-image/r63t-acceptance.sh "$OLD_IMAGE" "$NEW_IMAGE" "$GUEST_IMAGE_URL" "${{ matrix.part }}"

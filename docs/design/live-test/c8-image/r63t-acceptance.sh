@@ -2,7 +2,9 @@
 # R6.3 TARGETED acceptance of the corrected candidate: agent update leg, B5 (10 Hz capture), OR-1 (managed and operator Unbound), C5 after the planned reboot, L1, B2. ONE run, THREE sequential disposable guests, independent groups.
 # Reuses the qualified C8 harness (c8_run.py, c8_lib.py), the C8 guest recipe and the C3 operator fixture; adds only the phases of the r63 profile.
 # Runs on a disposable GitHub-hosted ubuntu-24.04 runner (Docker, QEMU/KVM). The managers are the PINNED published images (by digest). No existing host, no firewall, no grant, no certificate.
-# Usage (repository root, runner user with sudo): r63t-acceptance.sh <old-image@sha256:...> <candidate-image@sha256:...> <ubuntu-24.04-cloud-image-url>
+# Usage (repository root, runner user with sudo): r63t-acceptance.sh <old-image@sha256:...> <candidate-image@sha256:...> <ubuntu-24.04-cloud-image-url> <U|A|B>
+# One part per job, run in parallel on separate runners: U = agent update leg; A = provisioning, chain, the ONE planned reboot, OR-1 on the managed Unbound, L1, strict uninstall; B = real IPVS, operator Unbound refusal, B2.
+# B5 and C5 are NOT re-run: their evidence (run 50826827083) is reused because the corrected code does not touch those paths.
 set -uo pipefail
 OLD=$1; NEW=$2; URL=$3
 export C8_MODE=r63t
@@ -125,10 +127,15 @@ down_guest() { ssh_ "sudo shutdown -h now" || true; for i in $(seq 1 45); do kil
 fresh_manager() { stop_mgr; sudo rm -rf "$W/data"/*; sudo chown -R "$(id -u):$(id -g)" "$W/data"; start_mgr "$NEW"; }
 enrol_token() { tok=$(python3 -c "import json;print(json.load(open('$W/state.json'))['token'])"); echo "::add-mask::$tok"; }
 
-# ============================================================== part U: the agent update leg (earlier release, then the corrected candidate)
-echo "################ part U"
+PART=${4:?part U, A or B}; export C8_PART=$PART
+case "$PART" in U|A|B) ;; *) echo "REFUSED: part must be U, A or B"; exit 2;; esac
+echo "################ part $PART (independent job: its own runner, manager and guest)"
 phase verify-images 120
-if require verify-images; then
+
+# ============================================================== part U: the agent update leg (earlier release, then the corrected candidate)
+if [ "$PART" = U ]; then
+echo "################ part U"
+if true; then
   bringup 1
   echo "== IPVS probe on guest 1 (informational): kernel $(ssh_ uname -r)"
   if start_mgr "$OLD"; then
@@ -145,7 +152,10 @@ if require verify-images; then
   stop_mgr; down_guest
 fi
 
+fi
+
 # ============================================================== part A: B5 capture, managed Unbound, reboot, OR-1, C5, L1, uninstall (fresh guest, corrected agent from the start)
+if [ "$PART" = A ]; then
 echo "################ part A"
 if require verify-images && fresh_manager; then
   bringup 2
@@ -154,8 +164,6 @@ if require verify-images && fresh_manager; then
     enrol_token
     if enrol; then phase a-provision 3000; else echo "FAIL: enrolment failed on guest A"; rc=1; fi
   fi
-  if require a-provision; then phase b5-diag 900; fi
-  if require a-provision; then phase b5-fresh 900; fi
   if require a-provision; then phase chain-install 2400; fi
   if require chain-install; then phase chain-config-and-stability 1500; fi
   if require chain-config-and-stability; then
@@ -166,16 +174,17 @@ if require verify-images && fresh_manager; then
     fi
   fi
   if require chain-after-reboot; then phase or1-managed 2400; fi
-  if require chain-after-reboot; then phase c5-plain 1800; fi
   if require a-provision; then phase release-lock 2400; fi
-  if require c5-plain; then phase c5-restore 1800; fi
   if require chain-install; then phase chain-uninstall 1800; fi
   echo "=================== evidence: part A"; docker logs c8mgr 2>&1 | red | tail -n 40 | cut -c1-300
   ssh_ "sudo journalctl -u adguard-admin-agent --no-pager -o short-precise | tail -n 40" | red | cut -c1-300
   down_guest
 fi
 
+fi
+
 # ============================================================== part B: real IPVS, operator Unbound (OR-1 explicit zone), B2 (fresh guest)
+if [ "$PART" = B ]; then
 echo "################ part B"
 if require verify-images && fresh_manager; then
   bringup 3
@@ -194,6 +203,8 @@ if require verify-images && fresh_manager; then
   ssh_ "sudo journalctl -u adguard-admin-agent --no-pager -o short-precise | tail -n 40; systemctl is-active keepalived unbound AdGuardHome" | red | cut -c1-300
   down_guest
 fi
+fi
+
 stop_mgr
 echo "=================== phase results"; for p in "${!PH[@]}"; do echo "PHASE $p rc=${PH[$p]}"; done | sort
 echo "=================== verdict (every mandatory phase must have passed; a phase that never ran counts as missing)"

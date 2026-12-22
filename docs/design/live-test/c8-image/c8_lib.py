@@ -251,10 +251,10 @@ EXPECTED = {
     # the R6.3 combined acceptance candidate (C8_MODE=r63): CI run 50807238241, image run 50807238133, candidate commit 05167c1, agent stamped to 88c9cfc (OR-1 safety correction)
     "r63": {"image": "ghcr.io/westridaz/aa@sha256:54ce96ce31ec3e14095dccd7a74fdf7a630d52289dfc0e5634d9c16f31bcb2f8",
             "agent_commit": "88c9cfcd0c49d66cdaba48b9f3a6d2d2a1385f4e", "agent_tree": "af01975dda58bc881e0f56e25a18314e94a49ca8", "agent_version": "0.6.0-rc1-dev.af01975dda58"},
-    # the L1-corrected candidate: impl b4ad3f0 (on top of the B5 correction ae8869b), stamp 7d8c0a1c689d5282655bbf39f04c3291a6bb27a4[:7] (image run 50836187718).
-    # The candidate of run 50826827083 was image sha256:66f44d61..., agent 0.6.0-rc1-dev.1353d7844865 (superseded: its agent reported "activation": null on a fresh host).
-    "r63t": {"image": "ghcr.io/westridaz/aa@sha256:ccf98ee7777d3ce288eab542fcadd62c3a87ed8d0c3fe3984ec36df2fa82e0ef",
-             "agent_commit": "b4ad3f029f5b7ae3babba8a3fc5372ce27804fd9", "agent_tree": "f21499333ad1e69b4e7ff3193ea0d49297499b67", "agent_version": "0.6.0-rc1-dev.f21499333ad1"},
+    # the FINAL candidate: impl b8923581 (B5 correction ae8869b, L1 b4ad3f0 and d8c4e48, closure test corrections and register entries), stamp b611445 (image run 51140426745).
+    # Superseded candidates: 66f44d61... (run 50826827083), ccf98ee7..., f68f1455... (failed CI on 3554a81).
+    "r63t": {"image": "ghcr.io/westridaz/aa@sha256:b27871b09801dae8f1dfc5745cac3c3da1ef8a530c26624b805514876c639106",
+             "agent_commit": "b8923581f393d580ccedd1bdb06fdba352084d18", "agent_tree": "25f8a3820750d180a1ceae8cc19dc3898a5e1a23", "agent_version": "0.6.0-rc1-dev.25f8a3820750"},
 }
 
 
@@ -383,6 +383,12 @@ MIN_CHECKS_T = {"verify-images": 4, "gap3-seed": 1, "wait-provisioned": 9, "gap3
                 "or1-managed": 19, "c5-plain": 10, "release-lock": 10, "c5-restore": 5, "chain-uninstall": MIN_CHECKS.get("chain-uninstall", 1),
                 "ipvs-gate": 7, "b-seed": 2, "b-provision": 13, "gap2-fixture": MIN_CHECKS.get("gap2-fixture", 1), "gap2": MIN_CHECKS.get("gap2", 1), "or1": 12, "b2-rollback": 32, "b2-reboot": 10}
 MANDATORY_T = list(MIN_CHECKS_T)
+# The final targeted run: three independent parts (one runner, manager and guest each), and the phases whose evidence from run 50826827083 is REUSED (the corrected code
+# does not touch the B5 and C5 paths) are not run again.
+REUSED_T = {"b5-diag", "b5-fresh", "c5-plain", "c5-restore"}
+PARTS_T = {"U": ["verify-images", "gap3-seed", "wait-provisioned", "gap3-backup", "gap3-verify", "gap3-live"],
+           "A": ["verify-images", "a-seed", "a-provision", "chain-install", "chain-config-and-stability", "mark-reboot", "chain-after-reboot", "or1-managed", "release-lock", "chain-uninstall"],
+           "B": ["verify-images", "ipvs-gate", "b-seed", "b-provision", "gap2-fixture", "gap2", "or1", "b2-rollback", "b2-reboot"]}
 PREREQ_T = {"gap3-seed": ["verify-images"], "wait-provisioned": ["gap3-seed"], "gap3-backup": ["wait-provisioned"], "gap3-verify": ["gap3-backup"], "gap3-live": ["gap3-verify"],
             "a-seed": ["verify-images"], "a-provision": ["a-seed"], "b5-diag": ["a-provision"], "b5-fresh": ["a-provision"], "chain-install": ["a-provision"],
             "chain-config-and-stability": ["chain-install"], "mark-reboot": ["chain-config-and-stability"], "chain-after-reboot": ["mark-reboot"],
@@ -399,7 +405,9 @@ def cfg():
     if os.environ.get("C8_MODE") == "r63":
         return MIN_CHECKS_R, MANDATORY_R, PREREQ_R
     if os.environ.get("C8_MODE") == "r63t":
-        return MIN_CHECKS_T, MANDATORY_T, PREREQ_T
+        keep = set(PARTS_T.get(os.environ.get("C8_PART", ""), MANDATORY_T)) - REUSED_T
+        return ({k: v for k, v in MIN_CHECKS_T.items() if k in keep}, [k for k in MANDATORY_T if k in keep],
+                {k: [d for d in v if d in keep] for k, v in PREREQ_T.items() if k in keep})
     if os.environ.get("C8_MODE") == "r63diag":
         return MIN_CHECKS_D, MANDATORY_D, PREREQ_D
     return MIN_CHECKS, MANDATORY, PREREQ
