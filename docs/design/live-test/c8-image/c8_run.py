@@ -949,10 +949,10 @@ def audit_fence(timeout=90):
     marker is in the log: every record made before the marker is then in the log too (one ordered queue). Two independent markers are used: a user-space message
     (`auditctl -m`) and an execution of a uniquely named copy of /bin/true under a watch rule of its own (the same execve path that the real measurement depends on).
     False when neither appears; the collector state is then printed (never judged) so that the cause is established, not guessed."""
-    nonce = f"or1fence{int(time.time() * 1000)}"
+    nonce = f"c8fence{int(time.time() * 1000)}"
     msg_rc = hx(f"auditctl -m {nonce} 2>&1; echo rc=$?", check=False)
     mark = f"/usr/local/sbin/{nonce}"
-    hx(f"cp /bin/true {mark}; auditctl -w {mark} -p x -k or1fence >/dev/null 2>&1; {mark}; true", check=False)
+    hx(f"cp /bin/true {mark}; auditctl -w {mark} -p x -k c8fence >/dev/null 2>&1; {mark}; true", check=False)
     found = bool(wait(lambda: hx(f"ausearch -if {AUDIT_LOG} -r 2>/dev/null | grep -c {nonce} || true", check=False, timeout=120).strip() not in ("", "0"), timeout, 3))
     if not found:
         ev("or1_fence_failure", {"auditctl_m": msg_rc[:200], "ausearch_tail": hx(f"ausearch -if {AUDIT_LOG} -r 2>&1 | tail -n 8; true", check=False)[-1200:], "ausearch_without_input_option_bytes": hx("ausearch -r </dev/null 2>&1 | wc -c; true", check=False).strip(), "diagnostics": audit_diagnostics(),
@@ -966,11 +966,34 @@ def ctl_calls():
     The read is fenced (audit_fence); an unfenced read is an error, never an empty result."""
     if not audit_fence():
         raise HostError("the audit log did not show the ordering marker: the audit collector cannot be trusted")
-    return parse_ctl_calls(hx(f"ausearch -if {AUDIT_LOG} -k or1 -r 2>&1; true", check=False, timeout=180))
+    # (`ausearch -k or1` is a prefix/regex match: the harness's own fence key is named so that it cannot match, and only real unbound-control executions are returned)
+    return [(auid, args) for auid, args in parse_ctl_calls(hx(f"ausearch -if {AUDIT_LOG} -k or1 -r 2>&1; true", check=False, timeout=180)) if args and args[0].endswith("unbound-control")]
 
 
 def agent_ctl_calls():
     return [args for auid, args in ctl_calls() if auid == "4294967295" and args and args[0].endswith("unbound-control")]
+
+
+def agent_words(records):
+    """The agent's unbound-control executions (unset audit uid) summarised: argument vectors, count per subcommand, and the get_option names (the evidence line is bounded in size)."""
+    calls = [args for auid, args in records if auid == "4294967295"]
+    words = {}
+    for c in calls:
+        words[c[1] if len(c) > 1 else ""] = words.get(c[1] if len(c) > 1 else "", 0) + 1
+    return {"calls": calls, "words": words, "get_option_names": sorted({c[2] for c in calls if len(c) == 3 and c[1] == "get_option"}), "total": len(calls)}
+
+
+def audit_window_is_read_only(win, control):
+    """The OR-1 safety assertion for the proof window. Pure. Every agent execution is one of: `status`, `list_forwards`, `list_stubs` (exactly two words) or `get_option <name>` (three
+    words) where <name> is an option the idle control window already shows the background readback reading; anything else (a flag, any other subcommand, an unseen option) fails."""
+    seen = set(control.get("get_option_names") or [])
+    for c in win["calls"]:
+        if len(c) == 2 and c[1] in ("status", "list_forwards", "list_stubs"):
+            continue
+        if len(c) == 3 and c[1] == "get_option" and c[2] in seen:
+            continue
+        return False
+    return win["words"].get("list_forwards", 0) >= 1 and win["words"].get("list_stubs", 0) >= 1
 
 
 def audit_diagnostics():
@@ -1065,6 +1088,9 @@ def _or1(managed):
     hx("auditctl -D >/dev/null 2>&1; auditctl -w /usr/sbin/unbound-control -p x -k or1")
     ok("or1" in hx("auditctl -l", check=False), "the audit rule for every execution of unbound-control is active")
     audit_positive_control()
+    # 0. an idle CONTROL window first (no proof requested): the agent's background settings readback (`unbound-control get_option <tuning option>`, unboundadopt/cfg.go runtimeValue)
+    #    also runs on this host and is read-only; the control window names exactly what it reads, so that the proof window can be attributed by evidence and not by assumption
+    n_idle = len(ctl_calls()); time.sleep(100); ctl_window = agent_words(ctl_calls()[n_idle:]); ev("or1_audit_idle_control_window", ctl_window)
     # 1. ordinary recursive Unbound: qualifies, asking only the three read-only words
     n_before = len(ctl_calls())
     p1 = proof(); z1 = p1["zones"] or {}; rt1 = z1.get("runtime") or {}; ev("or1_recursive_proof", zsum(z1)); ev("or1_recursive_manager_judge", {"reasons": p1["reasons"], "rows": p1["rows"]})
@@ -1073,10 +1099,10 @@ def _or1(managed):
        f"the running process holds no forward zone and only the standard root hints: {json.dumps(rt1, sort_keys=True)[:400]}")
     ok(rt1.get("commands") == ["unbound-control status", "unbound-control list_forwards", "unbound-control list_stubs"], f"the agent reports exactly the three read-only commands it ran: {rt1.get('commands')}")
     ok(p1["reasons"] == [], f"the manager's own forwarding judge accepts it: {p1['reasons']}")
-    allc = ctl_calls(); ev("or1_audit_all_records_since_control", allc[n_before:])
-    calls = [args for auid, args in allc[n_before:] if auid == "4294967295" and args and args[0].endswith("unbound-control")]; ev("or1_audit_agent_calls_recursive", calls)
-    ok(bool(calls) and all(len(c) == 2 and c[1] in ("status", "list_forwards", "list_stubs") for c in calls) and {"list_forwards", "list_stubs"} <= {c[1] for c in calls},
-       f"the audit shows the agent executed only status, list_forwards and list_stubs (no option, no other subcommand): {calls}")
+    allc = ctl_calls(); win = agent_words(allc[n_before:])
+    ev("or1_audit_proof_window", win); calls = win["calls"]
+    ok(audit_window_is_read_only(win, ctl_window),
+       f"every unbound-control execution by the agent in the proof window is read-only: only status, list_forwards, list_stubs and get_option of the options the idle control window shows the agent's background settings readback reading; no flag, no mutating subcommand; both list commands ran: {win['words']}")
     h1 = z1.get("config_sha256")
     # 2. a forward zone that exists only in the running process
     hx("unbound-control forward_add runtime.example.test. 203.0.113.9")

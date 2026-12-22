@@ -144,5 +144,30 @@ class RebootInstantTest(unittest.TestCase):
         self.assertIn("rebooted_at", src)
 
 
+class ReadOnlyWindowTest(unittest.TestCase):
+    ctl = {"get_option_names": ["verbosity", "prefetch"]}
+
+    def win(self, *calls):
+        return R.agent_words([("4294967295", list(c)) for c in calls])
+
+    def test_the_three_words_and_the_background_readback_pass(self):
+        w = self.win(("unbound-control", "status"), ("unbound-control", "get_option", "verbosity"), ("unbound-control", "list_forwards"), ("unbound-control", "list_stubs"))
+        self.assertTrue(R.audit_window_is_read_only(w, self.ctl))
+
+    def test_anything_else_fails(self):
+        base = [("unbound-control", "list_forwards"), ("unbound-control", "list_stubs")]
+        for bad in (("unbound-control", "forward_add", "x.", "1.2.3.4"), ("unbound-control", "reload"), ("unbound-control", "-c", "x", "status"),
+                    ("unbound-control", "get_option", "never-seen"), ("unbound-control", "set_option", "verbosity:", "3")):
+            self.assertFalse(R.audit_window_is_read_only(self.win(*base, bad), self.ctl), bad)
+
+    def test_both_list_commands_must_have_run(self):
+        self.assertFalse(R.audit_window_is_read_only(self.win(("unbound-control", "status"), ("unbound-control", "list_forwards")), self.ctl))
+
+    def test_the_harness_fence_key_cannot_match_the_measurement_key(self):
+        self.assertNotIn("or1", "c8fence")
+        self.assertIn("c8fence", inspect.getsource(R.audit_fence))
+        self.assertNotIn("-k or1fence", inspect.getsource(R.audit_fence))
+
+
 if __name__ == "__main__":
     unittest.main()
