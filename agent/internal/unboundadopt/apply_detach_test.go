@@ -36,6 +36,9 @@ func (c ctxRunner) LookPath(n string) (string, error) { return c.inner.LookPath(
 
 // honourContext makes the harness's runner, discovery and DNS fakes fail on a done context, and calls onSleep at every pause.
 func honourContext(h *harness, onSleep func(n int)) {
+	if onSleep == nil {
+		onSleep = func(int) {}
+	}
 	h.env.R = ctxRunner{h.fake}
 	d, q := h.env.Discover, h.env.Query
 	h.env.Discover = func(ctx context.Context) unbounddisc.Observation {
@@ -120,16 +123,30 @@ func TestADisconnectedClientStillGetsAVerifiedRollbackWhenVerificationReallyFail
 
 func TestAnExpiredOperationDeadlineDoesNotPreventTheRollback(t *testing.T) {
 	h := newHarness(t)
-	h.env.OperationBudget = 150 * time.Millisecond
+	// The budget is generous so that nothing before the verification can exhaust it on a slow runner (a 150 ms budget could expire during unbound-checkconf, which
+	// made the outcome a plain rollback with one reload instead of the intended one). The expiry is then injected AT the verification stage: the first pause of the
+	// verification polling lasts until the operation's whole budget has passed, so every later step meets a done context.
+	const budget = 2 * time.Second
+	h.env.OperationBudget = budget
 	req := approved(t, h, "attempt-1")
-	honourContext(h, func(n int) {
-		if n == 1 {
-			time.Sleep(300 * time.Millisecond) // the verification outlasts its budget
+	honourContext(h, nil)
+	started := time.Now()
+	atStage, expiredBefore := false, false
+	h.env.Sleep = func(time.Duration) {
+		if atStage {
+			return
 		}
-	})
+		atStage = true
+		elapsed := time.Since(started)
+		expiredBefore = elapsed >= budget // the budget must still be alive when the verification stage is reached
+		time.Sleep(budget - elapsed + 100*time.Millisecond)
+	}
 	res, err := h.env.Apply(context.Background(), req)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !atStage || expiredBefore {
+		t.Fatalf("the deadline must expire at the verification stage, not before it (stage reached %v, budget already spent %v): %+v", atStage, expiredBefore, res)
 	}
 	if res.State != StateRecovered || fragmentExists(h) || h.reloads != 2 {
 		t.Fatalf("an exhausted verification deadline must not stop the restoration: %+v reloads %d", res, h.reloads)

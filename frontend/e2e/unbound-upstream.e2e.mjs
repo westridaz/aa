@@ -222,7 +222,12 @@ test('error: a change the host stops proving after the preview is refused at app
     await T(page, 'up-error').waitFor()
     assert.match(await text(page, 'up-error'), /no longer proved ready/)
     assert.equal((await writes()).length, 0)
+    // The error is shown as soon as the request fails, while the pending state (busy: the buttons are disabled) clears only after the view has been reloaded, so the
+    // button is read after a bounded wait for that state to clear; the assertions that follow are unchanged.
+    await page.waitForFunction(() => { const b = document.querySelector('[data-testid="up-apply"]'); return !!b && !b.disabled }, null, { timeout: 15000 })
     assert.equal(await T(page, 'up-apply').isDisabled(), false, 'the preview is still there and can be approved once the host passes again')
+    assert.equal(await T(page, 'up-preview-box').count(), 1, 'the preview is retained after the refusal')
+    assert.equal((await writes()).length, 0)
     await ctl({ failing_check: '', test: 'fail' })
     await T(page, 'up-apply').click()
     await page.waitForFunction(() => document.querySelector('[data-testid="up-op-state"]')?.textContent.includes('Not applied'))

@@ -573,6 +573,32 @@
      "reviewed": "R6.3 security remediation review 2026-12-21; operator acceptance for ISOLATED TEST qualification only, given 2026-12-21 on the stated mitigation evidence; NOT approved for production; no automatic renewal; re-review by 2027-01-08",
      "expires": "2027-01-15",
      "reassess_when": "Re-review by 2027-01-08 (before the 2027-01-15 expiry). Renewal only by explicit new operator acceptance; there is no automatic renewal. Reassess immediately when Debian or SQLite publishes a fixed version, or if the application starts to declare an FTS table or run a MATCH query."
+  },
+  {
+    "id": "CVE-2026-146838",
+    "package": "libc-bin",
+    "installed": "2.41-12+deb13u6",
+    "fix_status": "affected, no Debian fix at scan time (glibc unstable unfixed; trixie noted <no-dsa> Minor issue)",
+    "applicability": "limited",
+    "rationale": "Potential heap buffer overflow in wcrtomb and wcsrtombs when the process runs in a locale whose charset is CP1255 (MB_CUR_MAX wrongly 1); CP1258 has the same defect but no locale uses it. CP1255 is used only by the yi_US locale. Exposure verified in the published candidate image: the process environment is LANG=C.UTF-8 and the only installed locale is C.utf8 (no yi_US, no /usr/share/i18n locale sources or charmaps, so no locale can be compiled), setlocale(LC_ALL, 'yi_US.CP1255') is refused with 'unsupported locale setting', and the application source (backend/app, agent) contains no call to wcrtomb, wcsrtombs, iconv, ctypes or setlocale. The gconv modules CP1255.so and CP1258.so ARE present in libc6, which is why the applicability is 'limited' and not 'not_applicable': the defect needs a CP1255 locale to be selected, and none can be.",
+    "mitigation": "No CP1255 locale exists or can be installed in the image; the image environment fixes LANG=C.UTF-8; the application neither selects a locale nor calls the affected functions; the application accepts no charset parameter that reaches libc. Not mitigated by removing the gconv modules (not done: no image change).",
+    "evidence": "read-only exposure check of the candidate image ghcr.io/westridaz/aa@sha256:f68f1455f316e8983a716d3948b5d99e5e6d9b091e80e0aa0cadd3501871d46d (CI run 51139668879 on branch acceptance/glibc-exposure-once, raw output: libc6/libc-bin 2.41-12+deb13u6, LANG=C.UTF-8, usr/lib/locale holds C.utf8 only, no yi_US, gconv/CP1255.so and CP1258.so present, setlocale refused); source search of backend/app and agent (no matches); Debian security tracker CVE-2026-146838 ('Potential buffer overflow in wcrtomb and wcsrtombs with the CP1255 charset'; glibc (unstable) unfixed; '[trixie] - glibc <no-dsa> (Minor issue)'); Red Hat bug 2594346: 'This character set is only used by the yi_US locale'",
+    "reviewed": "R6.3 security closure review 2026-12-22; operator acceptance for ISOLATED TEST qualification only, given 2026-12-22 on the stated exposure verification; NOT approved for production; no automatic renewal; re-review by 2027-01-08",
+    "expires": "2027-01-15",
+    "reassess_when": "a fixed glibc for Debian 13 is published (the check then fails by itself); the base image digest changes; any locale other than C.utf8 is installed or LANG/LC_* is changed; the application starts to select a locale or call wcrtomb/wcsrtombs/iconv; or the expiry date passes (the check then fails)"
+  },
+  {
+    "id": "CVE-2026-146838",
+    "package": "libc6",
+    "installed": "2.41-12+deb13u6",
+    "fix_status": "affected, no Debian fix at scan time (glibc unstable unfixed; trixie noted <no-dsa> Minor issue)",
+    "applicability": "limited",
+    "rationale": "Potential heap buffer overflow in wcrtomb and wcsrtombs when the process runs in a locale whose charset is CP1255 (MB_CUR_MAX wrongly 1); CP1258 has the same defect but no locale uses it. CP1255 is used only by the yi_US locale. Exposure verified in the published candidate image: the process environment is LANG=C.UTF-8 and the only installed locale is C.utf8 (no yi_US, no /usr/share/i18n locale sources or charmaps, so no locale can be compiled), setlocale(LC_ALL, 'yi_US.CP1255') is refused with 'unsupported locale setting', and the application source (backend/app, agent) contains no call to wcrtomb, wcsrtombs, iconv, ctypes or setlocale. The gconv modules CP1255.so and CP1258.so ARE present in libc6, which is why the applicability is 'limited' and not 'not_applicable': the defect needs a CP1255 locale to be selected, and none can be.",
+    "mitigation": "No CP1255 locale exists or can be installed in the image; the image environment fixes LANG=C.UTF-8; the application neither selects a locale nor calls the affected functions; the application accepts no charset parameter that reaches libc. Not mitigated by removing the gconv modules (not done: no image change).",
+    "evidence": "read-only exposure check of the candidate image ghcr.io/westridaz/aa@sha256:f68f1455f316e8983a716d3948b5d99e5e6d9b091e80e0aa0cadd3501871d46d (CI run 51139668879 on branch acceptance/glibc-exposure-once, raw output: libc6/libc-bin 2.41-12+deb13u6, LANG=C.UTF-8, usr/lib/locale holds C.utf8 only, no yi_US, gconv/CP1255.so and CP1258.so present, setlocale refused); source search of backend/app and agent (no matches); Debian security tracker CVE-2026-146838 ('Potential buffer overflow in wcrtomb and wcsrtombs with the CP1255 charset'; glibc (unstable) unfixed; '[trixie] - glibc <no-dsa> (Minor issue)'); Red Hat bug 2594346: 'This character set is only used by the yi_US locale'",
+    "reviewed": "R6.3 security closure review 2026-12-22; operator acceptance for ISOLATED TEST qualification only, given 2026-12-22 on the stated exposure verification; NOT approved for production; no automatic renewal; re-review by 2027-01-08",
+    "expires": "2027-01-15",
+    "reassess_when": "a fixed glibc for Debian 13 is published (the check then fails by itself); the base image digest changes; any locale other than C.utf8 is installed or LANG/LC_* is changed; the application starts to select a locale or call wcrtomb/wcsrtombs/iconv; or the expiry date passes (the check then fails)"
   }
  ]
 }
