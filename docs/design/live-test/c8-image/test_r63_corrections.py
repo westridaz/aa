@@ -110,5 +110,22 @@ class B2(unittest.TestCase):
         self.assertGreaterEqual(n, L.MIN_CHECKS_T["b2-rollback"] - 2)
 
 
+class RetestCorrectionsTest(unittest.TestCase):
+    def test_scheduling_proof_needs_client_vip_and_real_server(self):
+        good = "IPVS connection entries\npro expire state       source             virtual            destination\nUDP 04:55  UDP         192.168.77.50:41000 192.168.77.200:53  192.168.77.10:53\n"
+        self.assertTrue(R.b2_scheduled_to_backend(good))
+        self.assertFalse(R.b2_scheduled_to_backend("IPVS connection entries\npro expire state source virtual destination\n"))
+        self.assertFalse(R.b2_scheduled_to_backend(good.replace("192.168.77.10:53", "127.0.0.1:53")))
+        self.assertFalse(R.b2_scheduled_to_backend(good.replace("192.168.77.50:", "192.168.77.99:")))
+
+    def test_audit_fence_starts_the_daemon_and_prints_the_state_on_failure(self):
+        src = inspect.getsource(R.audit_fence) + inspect.getsource(R.audit_daemon_up)
+        self.assertIn("or1_fence_failure", src)
+        self.assertIn("systemctl enable --now auditd", src)
+        self.assertNotIn("restart auditd", src)
+        self.assertEqual(inspect.getsource(R._or1).count("audit_daemon_up()"), 1)
+        self.assertEqual(inspect.getsource(R.or1).count("audit_daemon_up()"), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

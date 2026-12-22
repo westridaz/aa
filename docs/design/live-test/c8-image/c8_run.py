@@ -929,12 +929,31 @@ def parse_ctl_calls(raw):
     return calls
 
 
+def audit_daemon_up():
+    """The collector needs the audit DAEMON (it writes /var/log/audit/audit.log, which ausearch reads); a package can be installed without its service running (policy-rc.d, a
+    failed first start). Start it explicitly (a plain `start`, never a restart) and report whether it is active; the state is printed as evidence either way."""
+    hx("systemctl enable --now auditd >/dev/null 2>&1; true", check=False, timeout=120)
+    up = bool(wait(lambda: hx("systemctl is-active auditd", check=False).strip() == "active", 30, 2))
+    ev("or1_auditd_state", {"active": up, "enabled": hx("systemctl is-enabled auditd 2>&1; true", check=False).strip(), "pid": hx("pidof auditd 2>&1; true", check=False).strip(),
+                            "kernel_pid": hx("auditctl -s 2>&1 | sed -n 's/^pid //p'", check=False).strip()})
+    return up
+
+
 def audit_fence(timeout=90):
-    """auditd writes its log asynchronously, so a read made right after an execution can miss it. A user-space marker is sent into the same audit stream and the
-    read waits until the marker is in the log: every record made before the marker is then in the log too (one ordered queue). False when the marker never appears."""
+    """auditd writes its log asynchronously, so a read made right after an execution can miss it. A marker is sent into the same audit stream and the read waits until the
+    marker is in the log: every record made before the marker is then in the log too (one ordered queue). Two independent markers are used: a user-space message
+    (`auditctl -m`) and an execution of a uniquely named copy of /bin/true under a watch rule of its own (the same execve path that the real measurement depends on).
+    False when neither appears; the collector state is then printed (never judged) so that the cause is established, not guessed."""
     nonce = f"or1fence{int(time.time() * 1000)}"
-    hx(f"auditctl -m {nonce} >/dev/null 2>&1; true", check=False)
-    return bool(wait(lambda: hx(f"ausearch -r 2>/dev/null | grep -c {nonce} || true", check=False, timeout=120).strip() not in ("", "0"), timeout, 3))
+    msg_rc = hx(f"auditctl -m {nonce} 2>&1; echo rc=$?", check=False)
+    mark = f"/usr/local/sbin/{nonce}"
+    hx(f"cp /bin/true {mark}; auditctl -w {mark} -p x -k or1fence >/dev/null 2>&1; {mark}; true", check=False)
+    found = bool(wait(lambda: hx(f"ausearch -r 2>/dev/null | grep -c {nonce} || true", check=False, timeout=120).strip() not in ("", "0"), timeout, 3))
+    if not found:
+        ev("or1_fence_failure", {"auditctl_m": msg_rc[:200], "ausearch_tail": hx("ausearch -r 2>&1 | tail -n 8; true", check=False)[-1200:], "diagnostics": audit_diagnostics(),
+                                 "kernel_audit_lines": hx("journalctl -k --no-pager 2>/dev/null | grep -i audit | tail -n 8; true", check=False)[-1200:],
+                                 "auditd_journal": hx("journalctl -u auditd --no-pager -n 12 2>&1; true", check=False)[-1500:]})
+    return found
 
 
 def ctl_calls():
@@ -999,6 +1018,7 @@ def or1():
     the operator's Unbound is refused, nothing is asked of its control channel, and none of its files or its remote control is touched. No operator-owned upstream is supported."""
     st = state()
     prereq(hx("command -v auditctl >/dev/null && echo yes || echo no", check=False) == "yes", "auditd was installed by the provisioning phase (nothing is installed inside this phase)")
+    prereq(audit_daemon_up(), "the audit daemon is running (started explicitly if the package left it stopped)")
     hx("systemctl restart unbound; sleep 4")
     prereq(hx("systemctl is-active unbound", check=False) == "active", "the operator's Unbound runs (restarted once so that every file is older than the process)")
     files = ("/etc/unbound/unbound.conf.d/remote-control.conf", "/etc/unbound/unbound.conf.d/10-operator.conf", "/etc/unbound/unbound.conf.d/90-adguard-admin.conf")
@@ -1030,6 +1050,7 @@ def _or1(managed):
     """managed=True: the agent's own managed Unbound (stock remote-control.conf, no file of mine is added to its directory); False: the operator's Unbound."""
     a = api(); st = state()
     prereq(hx("command -v auditctl >/dev/null && echo yes || echo no", check=False) == "yes", "auditd was installed by the provisioning phase (nothing is installed inside this phase)")
+    prereq(audit_daemon_up(), "the audit daemon is running (started explicitly if the package left it stopped)")
     hx("systemctl restart unbound; sleep 4")
     prereq(hx("systemctl is-active unbound", check=False) == "active", "the operator's Unbound runs (restarted once so that every file is older than the process)")
     keep = lambda: {p: hx(f"sha256sum {p} | cut -c1-64", check=False) for p in ("/etc/unbound/unbound.conf.d/remote-control.conf", "/etc/unbound/unbound.conf.d/10-operator.conf", "/etc/unbound/unbound.conf.d/90-adguard-admin.conf")}  # noqa: E731
@@ -1171,6 +1192,11 @@ def b2_answers(target):
     return "status: NOERROR" in o and "192.0.2.53" in o
 
 
+def b2_scheduled_to_backend(conn_table):
+    """`ipvsadm -Lcn` rows: proto expire state source virtual destination. True when a row goes from the client namespace address to the VIP on port 53 and to the real server."""
+    return any(f"{B2_NET}.50:" in ln and f"{B2_NET}.200:53" in ln and f"{B2_NET}.10:53" in ln for ln in conn_table.splitlines())
+
+
 def b2_backend_conns(table_stats):
     """Total Conns IPVS recorded for the real server {B2_NET}.10 (from `ipvsadm -Ln --stats`)."""
     tot = 0
@@ -1208,7 +1234,9 @@ def b2_rollback():
     ok(wait(lambda: vipa in hx(f"ip -4 -o addr show dev {iface}", check=False), 120, 5), f"the VIP {vipa} is held on {iface} (the single node became VRRP master)")
     c0 = b2_backend_conns(hx("ipvsadm -Ln --stats 2>&1", check=False))
     ok(wait(lambda: b2_answers(vipa), 90, 5), "the VIP answers real DNS through the director (192.0.2.53 from the real server)")
-    ok(b2_backend_conns(hx("ipvsadm -Ln --stats 2>&1", check=False)) > c0, "IPVS counted those connections on the real server (the answer was scheduled to it, not served locally)")
+    stats1 = hx("ipvsadm -Ln --stats 2>&1", check=False); conns = hx("ipvsadm -Lcn 2>&1", check=False)
+    ev("b2_ipvs_scheduling_evidence", {"conns_before": c0, "conns_after": b2_backend_conns(stats1), "stats": stats1[-900:], "connection_table": conns[-900:]})
+    ok(b2_scheduled_to_backend(conns), "IPVS scheduled the client's connection to the real server (the connection table holds client -> VIP:53 -> real server; the answer was not served locally)")
     snap0 = ka_snap(); ev("b2_before_rollback", snap0); save(b2_snap0=snap0)
     ok(bool(snap0["conf"]) and snap0["conf"] == snap0["lkg"], "the active configuration equals the last known good before the test")
 

@@ -71,7 +71,7 @@ jobs:
     strategy:
       fail-fast: false      # a part that fails must never stop the independent others
       matrix:
-        part: [U, A, B]
+        part: [A, B]
     steps:
       - uses: actions/checkout@v4
         with: { ref: APPROVED_SOURCE_SHA_TO_BE_FILLED_AT_APPROVAL }
