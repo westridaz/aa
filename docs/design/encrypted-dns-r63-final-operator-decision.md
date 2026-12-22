@@ -9,6 +9,8 @@ Status: **FROZEN CANDIDATE, WAITING FOR YOUR FINAL APPROVAL.** Written 2026-12-2
 3. **A1/A2 audit completed by static inspection** (`encrypted-dns-r63-lock-audit-a1-a2.md`), no run, no product change.
 4. **Production security acceptance decided 2026-12-22 21:13**: all 16 CVE decisions (53 entries) accepted for the frozen candidate only, re-review 2027-01-08, expiry 2027-01-15, no automatic renewal, a fixed package ends the applicable acceptance, SQLite restores restricted to trusted internally generated backups (an operator procedure, not enforced by the product). Recorded in `docs/release/r63-security-review-and-acceptance-record.md` only; the TEST register and the frozen candidate are unchanged; handwritten signature still to be added. **Production deployment stays conditional** on the deployment checklist in that record (security conditions, `release-eligibility` `eligible: true`, single-director scope) and on the operator's separate final deployment approval, which has not been given.
 
+5. **Production manager deployed by the operator on 2026-12-22** (operator-reported; `encrypted-dns-r63-production-deployment-record.md`): exact digest, healthy, lock on, `eligible=true`. Agents were not upgraded; B8 stays unverified.
+
 ## 0. The frozen candidate and the decisions asked of you
 
 | | |

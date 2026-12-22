@@ -122,3 +122,6 @@ Re-review **2027-01-08**, expiry **2027-01-15**, for all 16 decisions. Re-scan a
 | C7 | SQLite condition: operators know the backup-restore rule (term 4) | procedure acknowledged | ____ |
 | C8 | Dates diarised: 2027-01-08 review, 2027-01-15 expiry | calendar | ____ |
 | C9 | Final deployment approval given by the operator | separate instruction (NOT given yet) | ____ |
+
+## 7. Deployment note (2026-12-22)
+The operator reported the production manager deployed on the exact digest, with the lock on and `eligible=true` (see `docs/design/encrypted-dns-r63-production-deployment-record.md`, which maps the report to C1 to C9; C6, C7, C8 are not reported and C2 is partly reported). The acceptance terms above are unchanged and apply to that digest only.
