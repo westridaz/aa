@@ -113,15 +113,17 @@ Re-review **2027-01-08**, expiry **2027-01-15**, for all 16 decisions. Re-scan a
 ## 6. Conditions to be confirmed on the ACTUAL deployment before production (checklist; nothing here has been confirmed, no deployment exists)
 | # | Condition | How it is confirmed | Result |
 |---|---|---|---|
-| C1 | Image is exactly `ghcr.io/westridaz/aa@sha256:b27871b09801dae8f1dfc5745cac3c3da1ef8a530c26624b805514876c639106` | `docker inspect` of the running container (image digest) | ____ |
-| C2 | Container runs without `--privileged`, without `CAP_SYS_ADMIN`, without shared host PID, network or cgroup namespace, with `no-new-privileges` and capabilities dropped as in the compose file | `docker inspect` (HostConfig: Privileged, CapAdd, CapDrop, PidMode, NetworkMode, SecurityOpt) | ____ |
-| C3 | Process runs as uid 10001 after start | `docker exec <container> id` | ____ |
+| C1 | Image is exactly `ghcr.io/westridaz/aa@sha256:b27871b09801dae8f1dfc5745cac3c3da1ef8a530c26624b805514876c639106` | `docker inspect` of the running container (image digest) | Operator-reported 2026-12-22 |
+| C2 | Container runs without `--privileged`, without `CAP_SYS_ADMIN`, without shared host PID, network or cgroup namespace, with `no-new-privileges` and capabilities dropped as in the compose file | `docker inspect` (HostConfig: Privileged, CapAdd, CapDrop, PidMode, NetworkMode, SecurityOpt) | Operator-confirmed 2026-12-22 21:50 |
+| C3 | Process runs as uid 10001 after start | `docker exec <container> id` | Operator-reported 2026-12-22 |
 | C4 | No set-id file in the image | release-security evidence step passed on the candidate (run 51140426758); confirm the image is that image (C1) | ____ |
-| C5 | Encrypted-DNS lock on: `ENCRYPTED_DNS_RELEASE_LOCK` unset or true; `GET /api/encrypted-dns/release-eligibility` returns `eligible: true` with no blockers (as an administrator, on the target manager, after the agents reported) | the API response, kept with the date | ____ |
-| C6 | Single-director scope: every zone has at most one director | Fleet → Load Balancers (the product does not enforce this) | ____ |
+| C5 | Encrypted-DNS lock on: `ENCRYPTED_DNS_RELEASE_LOCK` unset or true; `GET /api/encrypted-dns/release-eligibility` returns `eligible: true` with no blockers (as an administrator, on the target manager, after the agents reported) | the API response, kept with the date | Operator-reported 2026-12-22: locked=true, eligible=true, blockers=[], inert=[] |
+| C6 | Single-director scope: every zone has at most one director | Fleet → Load Balancers (the product does not enforce this) | Operator-confirmed 2026-12-22 21:50: zero directors in LAB, LAN, IoT, TEST |
 | C7 | SQLite condition: operators know the backup-restore rule (term 4) | procedure acknowledged | ____ |
 | C8 | Dates diarised: 2027-01-08 review, 2027-01-15 expiry | calendar | ____ |
 | C9 | Final deployment approval given by the operator | separate instruction (NOT given yet) | ____ |
 
 ## 7. Deployment note (2026-12-22)
 The operator reported the production manager deployed on the exact digest, with the lock on and `eligible=true` (see `docs/design/encrypted-dns-r63-production-deployment-record.md`, which maps the report to C1 to C9; C6, C7, C8 are not reported and C2 is partly reported). The acceptance terms above are unchanged and apply to that digest only.
+
+Update 21:50: C2 and C6 confirmed by the operator and the rollback digest and pre-upgrade backup recorded (see the deployment record, sections 2 to 2b). C7, C8 and C9 remain open.
