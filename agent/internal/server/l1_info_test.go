@@ -1,13 +1,17 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
+	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
 	act "adguard-admin/agent/internal/activation"
+	"adguard-admin/agent/internal/roles"
 	roleact "adguard-admin/agent/internal/roles/activation"
 )
 
@@ -103,5 +107,38 @@ func TestInfoReportsALiveGrantAsAOneElementList(t *testing.T) {
 	var l []map[string]any
 	if err := json.Unmarshal([]byte(infoActivationRaw(t, f)), &l); err != nil || len(l) != 1 || l[0]["kind"] != "dot" {
 		t.Fatalf("a live grant must be reported: %v %v", l, err)
+	}
+}
+
+// R6.3 L1: through the real manager reconciliation of an explicit empty grant list, repeated, and across an agent restart, /v1/info keeps reporting [].
+func TestInfoStaysAnEmptyListThroughManagerReconciliationAndRestart(t *testing.T) {
+	t.Cleanup(func() { act.Install(nil) })
+	f := newFixture(t, nil)
+	for _, p := range []string{f.dirs.Desired(), f.dirs.Status()} {
+		if err := os.MkdirAll(p, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := roles.NewManager(f.dirs, log.New(io.Discard, "", 0), roleact.New(f.dirs, nil))
+	if _, err := m.Put("activation", []byte(`{"grants":[]}`)); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 3; i++ {
+		m.ConvergeNow(context.Background(), "activation")
+		if got := infoActivationRaw(t, f); got != "[]" {
+			t.Fatalf("pass %d: /v1/info reported %s, want []", i, got)
+		}
+	}
+	act.Install(nil) // restart: a new process over the same directories
+	m2 := roles.NewManager(f.dirs, log.New(io.Discard, "", 0), roleact.New(f.dirs, nil))
+	if err := m2.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if got := infoActivationRaw(t, f); got != "[]" {
+		t.Fatalf("after a restart /v1/info reported %s, want []", got)
+	}
+	m2.ConvergeNow(context.Background(), "activation")
+	if got := infoActivationRaw(t, f); got != "[]" {
+		t.Fatalf("after a restart and a reconciliation /v1/info reported %s, want []", got)
 	}
 }

@@ -195,6 +195,9 @@ func (s *Store) Replace(list []Grant) error {
 		}
 		seen[g.Kind] = true
 	}
+	if list == nil {
+		list = []Grant{} // an explicit empty set is persisted as [] and never as null (which Confirmed rejects)
+	}
 	sort.Slice(list, func(i, j int) bool { return list[i].Kind < list[j].Kind })
 	raw, _ := json.MarshalIndent(list, "", "  ")
 	if err := config.WriteFileAtomic(s.Path, append(raw, '\n'), 0o600); err != nil {
@@ -304,6 +307,17 @@ func (s *Store) Confirmed() ([]Grant, bool) {
 		if g.validateShape() != nil {
 			return nil, false
 		}
+	}
+	// The persisted set must be exactly the set this process holds: a valid file that differs from memory is an inconsistent state, never a confirmation.
+	s.mu.Lock()
+	same := len(list) == len(s.grants)
+	for _, g := range list {
+		m, ok := s.grants[g.Kind]
+		same = same && ok && m.Scope == g.Scope && m.ID == g.ID && m.By == g.By && m.Expires.Equal(g.Expires) && m.Granted.Equal(g.Granted)
+	}
+	s.mu.Unlock()
+	if !same {
+		return nil, false
 	}
 	return s.Snapshot(), true
 }

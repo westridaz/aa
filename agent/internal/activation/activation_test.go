@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -237,5 +238,74 @@ func TestInitializeNeverOverwritesAnExistingStoreAndReportedCarriesLiveGrants(t 
 	t.Cleanup(func() { Install(nil) })
 	if got := Reported(); len(got) != 1 || got[0].Kind != "dot" {
 		t.Fatalf("a live grant must be reported: %v", got)
+	}
+}
+
+// R6.3 L1: Confirmed never reports a set that differs from the persisted one. An explicit empty list is persisted as [], never null; a persisted null is unconfirmed.
+func TestReplacingWithAnExplicitEmptyListPersistsAnEmptyListNotNull(t *testing.T) {
+	s := newStore(t)
+	for _, in := range [][]Grant{nil, {}, append([]Grant(nil), []Grant{}...)} {
+		if err := s.Replace(in); err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := os.ReadFile(s.Path)
+		if strings.TrimSpace(string(raw)) != "[]" {
+			t.Fatalf("an empty replacement persisted %q, want []", raw)
+		}
+		if g, ok := s.Confirmed(); !ok || jsonOf(t, g) != "[]" {
+			t.Fatalf("an empty replacement must be confirmed as []: %v %s", ok, jsonOf(t, g))
+		}
+	}
+}
+
+func TestAPersistedNullIsNeverConfirmedAsEmpty(t *testing.T) {
+	s := newStore(t)
+	os.WriteFile(s.Path, []byte("null\n"), 0o600)
+	_ = s.Load()
+	if _, ok := s.Confirmed(); ok {
+		t.Fatal("a persisted null was confirmed")
+	}
+}
+
+func TestConfirmedRefusesAnInMemorySetThatDiffersFromThePersistedOne(t *testing.T) {
+	s := newStore(t)
+	if err := s.Initialize(); err != nil || s.Load() != nil {
+		t.Fatal("setup")
+	}
+	// the valid persisted set gains a grant behind the process's back: memory (empty) != file (one grant)
+	other := newStore(t)
+	other.Path = s.Path
+	if err := other.Replace([]Grant{grant("dot", "test", time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	if g, ok := s.Confirmed(); ok {
+		t.Fatalf("an empty in-memory snapshot was confirmed while the valid persisted set differs: %v", g)
+	}
+	// and the other way round: memory holds a grant, the valid persisted file is empty
+	s2 := newStore(t)
+	if err := s2.Replace([]Grant{grant("dot", "test", time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(s2.Path, []byte("[]\n"), 0o600)
+	if g, ok := s2.Confirmed(); ok {
+		t.Fatalf("an in-memory grant was confirmed while the valid persisted set is empty: %v", g)
+	}
+	// a changed field of the same grant is also an inconsistency
+	s3 := newStore(t)
+	if err := s3.Replace([]Grant{grant("dot", "test", time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(s3.Path)
+	os.WriteFile(s3.Path, []byte(strings.Replace(string(raw), `"id": "`, `"id": "x`, 1)), 0o600)
+	if _, ok := s3.Confirmed(); ok {
+		t.Fatal("a grant whose persisted authorization id differs was confirmed")
+	}
+	// consistent state stays confirmed
+	s4 := newStore(t)
+	if err := s4.Replace([]Grant{grant("dot", "test", time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	if g, ok := s4.Confirmed(); !ok || len(g) != 1 {
+		t.Fatalf("a consistent store must be confirmed: %v %v", ok, g)
 	}
 }
