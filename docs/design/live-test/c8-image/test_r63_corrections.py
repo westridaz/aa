@@ -127,5 +127,22 @@ class RetestCorrectionsTest(unittest.TestCase):
         self.assertEqual(inspect.getsource(R.or1).count("audit_daemon_up()"), 1)
 
 
+class AusearchInputTest(unittest.TestCase):
+    def test_every_ausearch_names_its_input_file(self):
+        src = inspect.getsource(R)
+        self.assertGreaterEqual(src.count("ausearch -if {AUDIT_LOG}"), 3)
+        self.assertNotIn('"ausearch -r', src.replace('hx("ausearch -r </dev/null', ""))
+        self.assertNotIn('"ausearch -k', src)
+        self.assertNotIn('f"ausearch -r', src)
+        self.assertIn('AUDIT_LOG = "/var/log/audit/audit.log"', src)
+
+
+class RebootInstantTest(unittest.TestCase):
+    def test_b2_reboot_does_not_read_the_instant_from_a_state_snapshot_taken_before_it_was_saved(self):
+        src = inspect.getsource(R.b2_reboot)
+        self.assertNotIn('st["b2_reboot_at"]', src)
+        self.assertIn("rebooted_at", src)
+
+
 if __name__ == "__main__":
     unittest.main()

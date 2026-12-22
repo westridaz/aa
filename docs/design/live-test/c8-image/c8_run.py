@@ -929,6 +929,11 @@ def parse_ctl_calls(raw):
     return calls
 
 
+# ausearch reads its records from STANDARD INPUT whenever stdin is not a terminal (an ssh command, a pipe, /dev/null): run that way it prints nothing although the log is full.
+# Run 51146720205 showed exactly that (auditd active and recording, `ausearch -r` empty). The log file is therefore always named explicitly.
+AUDIT_LOG = "/var/log/audit/audit.log"
+
+
 def audit_daemon_up():
     """The collector needs the audit DAEMON (it writes /var/log/audit/audit.log, which ausearch reads); a package can be installed without its service running (policy-rc.d, a
     failed first start). Start it explicitly (a plain `start`, never a restart) and report whether it is active; the state is printed as evidence either way."""
@@ -948,9 +953,9 @@ def audit_fence(timeout=90):
     msg_rc = hx(f"auditctl -m {nonce} 2>&1; echo rc=$?", check=False)
     mark = f"/usr/local/sbin/{nonce}"
     hx(f"cp /bin/true {mark}; auditctl -w {mark} -p x -k or1fence >/dev/null 2>&1; {mark}; true", check=False)
-    found = bool(wait(lambda: hx(f"ausearch -r 2>/dev/null | grep -c {nonce} || true", check=False, timeout=120).strip() not in ("", "0"), timeout, 3))
+    found = bool(wait(lambda: hx(f"ausearch -if {AUDIT_LOG} -r 2>/dev/null | grep -c {nonce} || true", check=False, timeout=120).strip() not in ("", "0"), timeout, 3))
     if not found:
-        ev("or1_fence_failure", {"auditctl_m": msg_rc[:200], "ausearch_tail": hx("ausearch -r 2>&1 | tail -n 8; true", check=False)[-1200:], "diagnostics": audit_diagnostics(),
+        ev("or1_fence_failure", {"auditctl_m": msg_rc[:200], "ausearch_tail": hx(f"ausearch -if {AUDIT_LOG} -r 2>&1 | tail -n 8; true", check=False)[-1200:], "ausearch_without_input_option_bytes": hx("ausearch -r </dev/null 2>&1 | wc -c; true", check=False).strip(), "diagnostics": audit_diagnostics(),
                                  "kernel_audit_lines": hx("journalctl -k --no-pager 2>/dev/null | grep -i audit | tail -n 8; true", check=False)[-1200:],
                                  "auditd_journal": hx("journalctl -u auditd --no-pager -n 12 2>&1; true", check=False)[-1500:]})
     return found
@@ -961,7 +966,7 @@ def ctl_calls():
     The read is fenced (audit_fence); an unfenced read is an error, never an empty result."""
     if not audit_fence():
         raise HostError("the audit log did not show the ordering marker: the audit collector cannot be trusted")
-    return parse_ctl_calls(hx("ausearch -k or1 -r 2>&1; true", check=False, timeout=180))
+    return parse_ctl_calls(hx(f"ausearch -if {AUDIT_LOG} -k or1 -r 2>&1; true", check=False, timeout=180))
 
 
 def agent_ctl_calls():
@@ -1286,10 +1291,10 @@ def b2_rollback():
 def b2_reboot():
     a = api(); st = state(); lid, vipa, iface = st["lb_id"], st["b2_vip"], st["b2_iface"]; pre = st["b2_snap1"]
     prereq(pre and pre["conf"], "the director's pre-reboot state was recorded")
-    save(b2_reboot_at=time.time())
+    rebooted_at = time.time(); save(b2_reboot_at=rebooted_at)   # (the state read above is a snapshot taken before this save: the instant is kept in a local too)
     hx("systemctl reboot", check=False); time.sleep(30)
     ok(wait_guest(900), "the guest came back after the reboot")
-    up = guest_uptime(); ok(up < time.time() - st["b2_reboot_at"] + 5, f"the guest really rebooted (uptime {int(up)} s)")
+    up = guest_uptime(); ok(up < time.time() - rebooted_at + 5, f"the guest really rebooted (uptime {int(up)} s)")
     algo = st.get("b2_algo", "wlc")
     ready = wait(lambda: hx("systemctl is-active keepalived", check=False) == "active" and re.search(rf"{re.escape(vipa)}:53\s+{algo}", ipvs_table()) is not None, 600, 10)
     ok(ready, "keepalived is active and the kernel IPVS table holds the virtual service again by itself, with the scheduler from before")
