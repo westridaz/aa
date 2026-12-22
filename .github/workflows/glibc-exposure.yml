@@ -1,0 +1,41 @@
+name: glibc CP1255 exposure check (one-time, read-only)
+on:
+  push:
+    branches: [acceptance/glibc-exposure-once]
+permissions:
+  contents: read
+  packages: read
+jobs:
+  exposure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      IMG: ghcr.io/westridaz/aa@sha256:f68f1455f316e8983a716d3948b5d99e5e6d9b091e80e0aa0cadd3501871d46d
+    steps:
+      - uses: actions/checkout@v4
+      - run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - run: docker pull "$IMG" >/dev/null
+      - name: image facts (raw, nothing filtered)
+        shell: bash
+        run: |
+          set +e
+          echo "== os-release"; docker run --rm --entrypoint cat "$IMG" /etc/os-release | head -n 3
+          echo "== libc"; docker run --rm --entrypoint dpkg-query "$IMG" -W libc6 libc-bin 2>&1
+          echo "== image environment"; docker inspect "$IMG" --format '{{range .Config.Env}}{{println .}}{{end}}' | grep -Ei "^(LANG|LC_|LANGUAGE|PYTHONIOENCODING|PYTHONUTF8|LOCPATH|GCONV_PATH)" || echo "(no LANG/LC_*/GCONV_PATH/LOCPATH in the image environment)"
+          echo "== entrypoint / cmd"; docker inspect "$IMG" --format '{{json .Config.Entrypoint}} {{json .Config.Cmd}} user={{.Config.User}}'
+          id=$(docker create "$IMG"); docker export "$id" > /tmp/rootfs.tar; docker rm "$id" >/dev/null
+          echo "== CP1255 / CP1258 gconv modules present?"; tar -tf /tmp/rootfs.tar | grep -Ei "gconv/(CP1255|CP1258)" || echo "(none)"
+          echo "== gconv directory (count, and the module list that names CP125x)"; tar -tf /tmp/rootfs.tar | grep -c "gconv/" ; tar -xOf /tmp/rootfs.tar --wildcards '*/gconv/gconv-modules*' 2>/dev/null | grep -Ei "CP1255|CP1258" || echo "(no gconv-modules entry for CP1255/CP1258)"
+          echo "== yi_US locale present? (the only locale that uses CP1255)"; tar -tf /tmp/rootfs.tar | grep -Ei "yi_US|locale/yi" || echo "(none)"
+          echo "== compiled locales installed (usr/lib/locale)"; tar -tf /tmp/rootfs.tar | grep -E "^(\./)?usr/lib/locale/" | head -n 20 || true
+          echo "== /usr/share/i18n and charmaps"; tar -tf /tmp/rootfs.tar | grep -E "usr/share/i18n/(locales|charmaps)/" | head -n 5 || echo "(none)"
+          echo "== running python in the image: locale and codecs"
+          docker run --rm --entrypoint python3 "$IMG" -c "import locale,sys;print('preferred',locale.getpreferredencoding(False),'fs',sys.getfilesystemencoding(),'lc_ctype',locale.setlocale(locale.LC_CTYPE,None))" 2>&1 | head -n 3
+          echo "== setting yi_US.CP1255 in the image (must be refused)"; docker run --rm --entrypoint python3 "$IMG" -c "import locale;locale.setlocale(locale.LC_ALL,'yi_US.CP1255')" 2>&1 | tail -n 1
+      - name: does the application call the affected functions or an input-selected locale? (source)
+        shell: bash
+        run: |
+          set +e
+          echo "== wcrtomb|wcsrtombs|iconv|ctypes|setlocale|cp1255|cp1258 in app and agent source"
+          grep -rniE "wcrtomb|wcsrtombs|iconv|ctypes|setlocale|cp125[58]|import locale|from locale" backend/app agent --include=*.py --include=*.go --include=*.c --include=*.h | head -n 20 || true
+          echo "== (end)"
