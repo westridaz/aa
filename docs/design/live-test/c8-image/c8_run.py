@@ -980,17 +980,23 @@ def agent_words(records):
     words = {}
     for c in calls:
         words[c[1] if len(c) > 1 else ""] = words.get(c[1] if len(c) > 1 else "", 0) + 1
-    return {"calls": calls, "words": words, "get_option_names": sorted({c[2] for c in calls if len(c) == 3 and c[1] == "get_option"}), "total": len(calls)}
+    return {"calls": calls, "words": words, "get_option_names": sorted({c[2] for c in calls if len(c) == 3 and c[1] == "get_option"}), "total": len(calls)}  # the complete list is in "calls"
 
 
-def audit_window_is_read_only(win, control):
-    """The OR-1 safety assertion for the proof window. Pure. Every agent execution is one of: `status`, `list_forwards`, `list_stubs` (exactly two words) or `get_option <name>` (three
-    words) where <name> is an option the idle control window already shows the background readback reading; anything else (a flag, any other subcommand, an unseen option) fails."""
-    seen = set(control.get("get_option_names") or [])
+# The 17 options of the C4 configuration catalogue (agent/internal/unboundadopt/cfgcatalog.go). The agent's settings readback (cfg.go runtimeValue) reads each with
+# `unbound-control get_option <name>` (read-only, in the product since C4). A unit test compares this tuple with the Go source, so it cannot drift.
+C4_READBACK_OPTIONS = ("msg-cache-size", "rrset-cache-size", "prefetch", "prefetch-key", "cache-min-ttl", "cache-max-ttl", "serve-expired", "qname-minimisation", "harden-below-nxdomain",
+                       "harden-glue", "harden-dnssec-stripped", "hide-identity", "hide-version", "verbosity", "log-queries", "log-replies", "log-servfail")
+
+
+def audit_window_is_read_only(win, allowed=C4_READBACK_OPTIONS):
+    """The OR-1 safety assertion for the proof window. Pure. Every agent execution is one of: `status`, `list_forwards`, `list_stubs` (exactly two words) or `get_option <name>`
+    (three words) where <name> is a catalogue option of the existing C4 readback; anything else (a flag, any other subcommand, another option) fails. Both list commands must have run.
+    This clarifies the audit of the existing readback; it does not widen what the proof endpoint runs (the endpoint's own report must still name exactly its three commands)."""
     for c in win["calls"]:
         if len(c) == 2 and c[1] in ("status", "list_forwards", "list_stubs"):
             continue
-        if len(c) == 3 and c[1] == "get_option" and c[2] in seen:
+        if len(c) == 3 and c[1] == "get_option" and c[2] in allowed:
             continue
         return False
     return win["words"].get("list_forwards", 0) >= 1 and win["words"].get("list_stubs", 0) >= 1
@@ -1088,9 +1094,6 @@ def _or1(managed):
     hx("auditctl -D >/dev/null 2>&1; auditctl -w /usr/sbin/unbound-control -p x -k or1")
     ok("or1" in hx("auditctl -l", check=False), "the audit rule for every execution of unbound-control is active")
     audit_positive_control()
-    # 0. an idle CONTROL window first (no proof requested): the agent's background settings readback (`unbound-control get_option <tuning option>`, unboundadopt/cfg.go runtimeValue)
-    #    also runs on this host and is read-only; the control window names exactly what it reads, so that the proof window can be attributed by evidence and not by assumption
-    n_idle = len(ctl_calls()); time.sleep(100); ctl_window = agent_words(ctl_calls()[n_idle:]); ev("or1_audit_idle_control_window", ctl_window)
     # 1. ordinary recursive Unbound: qualifies, asking only the three read-only words
     n_before = len(ctl_calls())
     p1 = proof(); z1 = p1["zones"] or {}; rt1 = z1.get("runtime") or {}; ev("or1_recursive_proof", zsum(z1)); ev("or1_recursive_manager_judge", {"reasons": p1["reasons"], "rows": p1["rows"]})
@@ -1101,8 +1104,8 @@ def _or1(managed):
     ok(p1["reasons"] == [], f"the manager's own forwarding judge accepts it: {p1['reasons']}")
     allc = ctl_calls(); win = agent_words(allc[n_before:])
     ev("or1_audit_proof_window", win); calls = win["calls"]
-    ok(audit_window_is_read_only(win, ctl_window),
-       f"every unbound-control execution by the agent in the proof window is read-only: only status, list_forwards, list_stubs and get_option of the options the idle control window shows the agent's background settings readback reading; no flag, no mutating subcommand; both list commands ran: {win['words']}")
+    ok(audit_window_is_read_only(win),
+       f"every unbound-control execution by the agent in the proof window is read-only: only status, list_forwards, list_stubs and get_option of the 17 options of the C4 configuration catalogue (the agent's existing read-only settings readback, cfgcatalog.go); no flag, no mutating subcommand; both list commands ran: {win['words']}")
     h1 = z1.get("config_sha256")
     # 2. a forward zone that exists only in the running process
     hx("unbound-control forward_add runtime.example.test. 203.0.113.9")

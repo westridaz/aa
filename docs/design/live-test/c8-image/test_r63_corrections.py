@@ -145,26 +145,50 @@ class RebootInstantTest(unittest.TestCase):
 
 
 class ReadOnlyWindowTest(unittest.TestCase):
-    ctl = {"get_option_names": ["verbosity", "prefetch"]}
-
     def win(self, *calls):
         return R.agent_words([("4294967295", list(c)) for c in calls])
 
-    def test_the_three_words_and_the_background_readback_pass(self):
+    def test_the_three_words_and_a_catalogue_readback_pass(self):
         w = self.win(("unbound-control", "status"), ("unbound-control", "get_option", "verbosity"), ("unbound-control", "list_forwards"), ("unbound-control", "list_stubs"))
-        self.assertTrue(R.audit_window_is_read_only(w, self.ctl))
+        self.assertTrue(R.audit_window_is_read_only(w))
 
     def test_anything_else_fails(self):
         base = [("unbound-control", "list_forwards"), ("unbound-control", "list_stubs")]
         for bad in (("unbound-control", "forward_add", "x.", "1.2.3.4"), ("unbound-control", "reload"), ("unbound-control", "-c", "x", "status"),
-                    ("unbound-control", "get_option", "never-seen"), ("unbound-control", "set_option", "verbosity:", "3")):
-            self.assertFalse(R.audit_window_is_read_only(self.win(*base, bad), self.ctl), bad)
+                    ("unbound-control", "get_option", "interface"), ("unbound-control", "set_option", "verbosity:", "3"), ("unbound-control", "get_option", "verbosity", "x")):
+            self.assertFalse(R.audit_window_is_read_only(self.win(*base, bad)), bad)
 
     def test_both_list_commands_must_have_run(self):
-        self.assertFalse(R.audit_window_is_read_only(self.win(("unbound-control", "status"), ("unbound-control", "list_forwards")), self.ctl))
+        self.assertFalse(R.audit_window_is_read_only(self.win(("unbound-control", "status"), ("unbound-control", "list_forwards"))))
+
+    def test_the_catalogue_tuple_equals_the_go_source(self):
+        import pathlib
+        src = (pathlib.Path(__file__).resolve().parents[4] / "agent/internal/unboundadopt/cfgcatalog.go").read_text()
+        block = src[src.index("var catalog = []CatalogEntry{"):src.index("func init()")]
+        self.assertEqual(tuple(re.findall(r'\{Name: "([a-z-]+)"', block)), R.C4_READBACK_OPTIONS)
+
+    def test_replay_of_the_recorded_managed_window_of_run_51149870630(self):
+        import json, pathlib
+        calls = json.loads((pathlib.Path(__file__).parent / "fixtures/run-51149870630-or1-managed-agent-calls.json").read_text())
+        self.assertEqual(len(calls), 57)
+        w = R.agent_words([("4294967295", c) for c in calls])
+        self.assertEqual(w["words"], {"status": 4, "get_option": 51, "list_forwards": 1, "list_stubs": 1})
+        self.assertTrue(R.audit_window_is_read_only(w))
+        # the exact structure: three readback cycles (status? + 17 catalogued options, in catalogue order), then the three proof commands
+        names = [c[2] for c in calls if c[1] == "get_option"]
+        self.assertEqual(names, list(R.C4_READBACK_OPTIONS) * 3)
+        self.assertEqual([c[1] for c in calls[-3:]], ["status", "list_forwards", "list_stubs"])
+        self.assertTrue(all(len(c) == 2 for c in calls if c[1] != "get_option"))
+        self.assertTrue(all(c[0] == "unbound-control" for c in calls))
+        # the original assertion (only the three words) is still what it was: the recorded window fails it
+        self.assertFalse(all(len(c) == 2 and c[1] in ("status", "list_forwards", "list_stubs") for c in calls))
+
+    def test_replay_of_the_recorded_operator_window(self):
+        raw_records = [("1000", ["/usr/local/sbin/or1fence1797968250077"])]   # or1_operator_audit_records of run 51149870630, part B
+        kept = [(a, g) for a, g in raw_records if g and g[0].endswith("unbound-control")]
+        self.assertEqual(kept, [])
 
     def test_the_harness_fence_key_cannot_match_the_measurement_key(self):
-        self.assertNotIn("or1", "c8fence")
         self.assertIn("c8fence", inspect.getsource(R.audit_fence))
         self.assertNotIn("-k or1fence", inspect.getsource(R.audit_fence))
 
