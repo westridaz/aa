@@ -49,7 +49,7 @@
 @vue/shared@3.5.43	MIT
 agent-base@6.0.2	MIT
 asynckit@0.4.0	MIT
-axios@1.20.0	MIT
+axios@1.21.0	MIT
 call-bind-apply-helpers@1.0.2	MIT
 combined-stream@1.0.8	MIT
 csstype@3.2.3	MIT
