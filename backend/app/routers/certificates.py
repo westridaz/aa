@@ -56,7 +56,7 @@ def inventory(_: CurrentUser, session: SessionDep):
     worst = {"none": 0, "ok": 1, "warning": 2, "critical": 3, "expired": 4}
     summary = {"certificates": len(items),
                "worst": max((i["expiry"]["state"] for i in items), key=lambda s: worst[s], default="none"),
-               "delivery_enabled": False}
+               "delivery_enabled": certmgr.delivery_enabled()}
     return {"summary": summary, "certificates": items, "consumers": list(certmgr.CONSUMERS)}
 
 

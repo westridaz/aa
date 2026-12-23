@@ -52,7 +52,8 @@ const doqNoError quic.ApplicationErrorCode = 0x0
 // doqOptions are the knobs tests need; production callers use ProbeDoQ, which
 // leaves every one at its safe default (system trust store).
 type doqOptions struct {
-	roots *x509.CertPool // nil: the system trust store
+	roots *x509.CertPool                  // nil: the system trust store
+	seen  func(tls.ConnectionState) error // called after the normal verification succeeded; nil in the ordinary probes
 }
 
 // ProbeDoQ checks a DNS-over-QUIC endpoint. addr must be an IP literal and
@@ -103,10 +104,11 @@ func probeDoQ(addr, tlsName, name string, timeout time.Duration, avoid []net.IP,
 	defer tr.Close()
 
 	conn, err := tr.Dial(ctx, target, &tls.Config{
-		ServerName: sni, // SNI and hostname verification, whatever address was dialled
-		MinVersion: tls.VersionTLS13,
-		NextProtos: []string{ALPNDoQ},
-		RootCAs:    o.roots, // nil means the system trust store
+		ServerName:       sni, // SNI and hostname verification, whatever address was dialled
+		MinVersion:       tls.VersionTLS13,
+		NextProtos:       []string{ALPNDoQ},
+		RootCAs:          o.roots, // nil means the system trust store
+		VerifyConnection: o.seen,
 		// No ClientSessionCache: nothing is resumed, so there is no 0-RTT.
 	}, &quic.Config{
 		HandshakeIdleTimeout:  timeout,

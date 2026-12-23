@@ -163,6 +163,31 @@ _ADDED_COLUMNS = {
         "encrypted_state": "JSON",
         "admin_state": "JSON",
     },
+    # R6.4.3: the R6.4.2 tables existed only on development databases, but an upgrade is an upgrade
+    "certificate": {
+        "approved_generation_id": "INTEGER",
+        "approved_allow_older": "BOOLEAN DEFAULT 0",
+        "auto_rollout": "BOOLEAN DEFAULT 0",
+        "canary_server_id": "INTEGER",
+        "batch_size": "INTEGER DEFAULT 1",
+        "delivery_paused": "BOOLEAN DEFAULT 0",
+    },
+    "certificateassignment": {
+        "delivered_chain_fp": "TEXT",
+        "delivered_generation": "INTEGER",
+        "target_generation_id": "INTEGER",
+        "delivery_id": "TEXT",
+        "delivery_reason": "TEXT DEFAULT ''",
+        "attempts": "INTEGER DEFAULT 0",
+        "next_attempt_at": "TIMESTAMP",
+        "last_contact_at": "TIMESTAMP",
+        "offline_since": "TIMESTAMP",
+        "verified_at": "TIMESTAMP",
+        "held_not_after": "TIMESTAMP",
+        "report": "JSON",
+        "mirror_enabled": "BOOLEAN DEFAULT 0",
+        "mirror_takeover_fp": "TEXT",
+    },
 }
 
 # Tables whose old single zone_id should be folded into the new zone_ids list.

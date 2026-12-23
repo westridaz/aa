@@ -28,7 +28,8 @@ import (
 )
 
 type dohOptions struct {
-	roots *x509.CertPool // nil: the system trust store
+	roots *x509.CertPool                  // nil: the system trust store
+	seen  func(tls.ConnectionState) error // called after the normal verification succeeded; nil in the ordinary probes
 }
 
 // DoH is the transport name of the probe; it is deliberately not accepted by
@@ -69,7 +70,7 @@ func probeDoH(addr, tlsName, name string, timeout time.Duration, avoid []net.IP,
 			}
 			return d.DialContext(ctx, "tcp", addr) // the URL never chooses the destination
 		},
-		TLSClientConfig:    &tls.Config{ServerName: sni, MinVersion: tls.VersionTLS12, RootCAs: o.roots},
+		TLSClientConfig:    &tls.Config{ServerName: sni, MinVersion: tls.VersionTLS12, RootCAs: o.roots, VerifyConnection: o.seen},
 		ForceAttemptHTTP2:  true,
 		DisableKeepAlives:  true,
 		DisableCompression: true,

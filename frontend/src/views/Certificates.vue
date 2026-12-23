@@ -7,8 +7,9 @@ import api from '../api'
 import { fmtDateTime } from '../format'
 import { useAuth } from '../stores/auth'
 import Modal from '../components/Modal.vue'
+import CertDelivery from '../components/CertDelivery.vue'
 import { t } from '../i18n'
-import { expiryBadge, reasonText, errorText, shortFp, namesLabel, splitList, deliveryLabel, canRollback, daysText, genReason, genState } from '../utils/certificates'
+import { expiryBadge, reasonText, errorText, shortFp, namesLabel, splitList, deliveryLabel, canRollback, daysText, genReason, genState, hostState } from '../utils/certificates'
 
 const auth = useAuth()
 const isAdmin = computed(() => auth.isAdmin)
@@ -81,7 +82,7 @@ async function authorise() {
   const consumers = [f.adguard_tls && 'adguard_tls', f.doh_gateway && 'doh_gateway'].filter(Boolean)
   try {
     await api.post(`/certificates/${detail.value.id}/assignments`, { server_id: Number(f.server_id), consumers })
-    msg.value = t('Host authorised. Nothing is delivered in this release.')
+    msg.value = inv.value.summary.delivery_enabled ? t('Host authorised.') : t('Host authorised. Nothing is delivered in this release.')
     assignForm.value = { server_id: '', adguard_tls: true, doh_gateway: false }
     await load()
   } catch (e) { fail(e, t('Could not authorise the host')) }
@@ -118,7 +119,7 @@ onMounted(() => load().catch((e) => fail(e, t('Could not load certificates'))))
   <div class="content" v-if="inv" data-testid="cert-root">
     <div v-if="msg" class="alert alert-success" @click="msg = ''">{{ msg }}</div>
     <div v-if="error" class="alert alert-error" @click="error = ''">{{ error }}</div>
-    <div class="alert" data-testid="delivery-notice">{{ t('Certificate delivery to hosts is not enabled in this release. This page records what was imported and which hosts you authorised; nothing is sent to a host.') }}</div>
+    <div v-if="!inv.summary.delivery_enabled" class="alert" data-testid="delivery-notice">{{ t('Certificate delivery to hosts is not enabled in this release. This page records what was imported and which hosts you authorised; nothing is sent to a host.') }}</div>
 
     <div v-if="newToken" class="alert alert-success" data-testid="token-box">
       <strong>{{ t('Import token (shown once):') }}</strong>
@@ -208,7 +209,7 @@ onMounted(() => load().catch((e) => fail(e, t('Could not load certificates'))))
     </div>
 
     <h3>{{ t('Authorised hosts') }}</h3>
-    <table v-if="detail.assignments.length">
+    <div v-if="detail.assignments.length" style="overflow-x:auto"><table style="width:100%">
       <thead><tr><th>{{ t('Host') }}</th><th>{{ t('Services') }}</th><th>{{ t('Authorised by') }}</th><th>{{ t('Wanted fingerprint') }}</th><th>{{ t('Delivery') }}</th><th></th></tr></thead>
       <tbody>
         <tr v-for="a in detail.assignments" :key="a.id" data-testid="assign-row" :style="a.active ? '' : 'opacity:.55'">
@@ -216,11 +217,11 @@ onMounted(() => load().catch((e) => fail(e, t('Could not load certificates'))))
           <td>{{ a.consumers.join(', ') }}</td>
           <td>{{ a.authorised_by }}<div class="muted">{{ fmt(a.authorised_at) }}</div></td>
           <td class="mono" :title="a.desired_fingerprint">{{ shortFp(a.desired_fingerprint) }}</td>
-          <td><span class="badge" :class="deliveryLabel(a)[0]">{{ t(deliveryLabel(a)[1]) }}</span></td>
+          <td><span v-if="detail.delivery_enabled && a.active" class="badge" :class="hostState(a.delivery.state)[0]">{{ t(hostState(a.delivery.state)[1]) }}</span><span v-else class="badge" :class="deliveryLabel(a)[0]">{{ t(deliveryLabel(a)[1]) }}</span></td>
           <td class="row-actions"><button v-if="isAdmin && a.active" class="btn btn-sm btn-danger" @click="unassign(a)">{{ t('Stop') }}</button><span v-else-if="!a.active" class="muted">{{ t('revoked') }}</span></td>
         </tr>
       </tbody>
-    </table>
+    </table></div>
     <p v-else class="muted">{{ t('No host is authorised. A host receives nothing until you authorise it here.') }}</p>
 
     <div v-if="isAdmin" style="margin:12px 0 24px">
@@ -238,8 +239,10 @@ onMounted(() => load().catch((e) => fail(e, t('Could not load certificates'))))
       </ul>
     </div>
 
+    <CertDelivery v-if="detail.delivery_enabled" :key="detail.current?.leaf_fingerprint" :cert-id="detail.id" :admin="isAdmin" @changed="load" />
+
     <h3>{{ t('Generations') }}</h3>
-    <table>
+    <div style="overflow-x:auto"><table style="width:100%">
       <thead><tr><th>#</th><th>{{ t('State') }}</th><th>{{ t('Fingerprint') }}</th><th>{{ t('Chain') }}</th><th>{{ t('Expires') }}</th><th>{{ t('Imported') }}</th><th></th></tr></thead>
       <tbody>
         <tr v-for="g in detail.generations" :key="g.number" data-testid="generation-row">
@@ -252,7 +255,7 @@ onMounted(() => load().catch((e) => fail(e, t('Could not load certificates'))))
           <td class="row-actions"><button v-if="isAdmin && canRollback(g)" class="btn btn-sm" data-testid="rollback-open" @click="rollbackTarget = g; rollbackConfirm = ''">{{ t('Roll back to this') }}</button></td>
         </tr>
       </tbody>
-    </table>
+    </table></div>
 
     <div v-if="rollbackTarget" class="alert" style="margin-top:12px">
       <p>{{ t('Make generation {n} current again. Newer generations are withdrawn and will not return by themselves. Type its fingerprint to confirm.', { n: rollbackTarget.number }) }}</p>

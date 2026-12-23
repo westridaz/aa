@@ -72,6 +72,9 @@ type Syncer struct {
 	WarnDays     int // default 14
 	CritDays     int // default 5
 	Now          func() time.Time
+	// Refuse (R6.4.3), when set, says whether a candidate leaf must not become live by this path: the manager withdrew it, or a
+	// managed delivery of it failed verification here. Without it the receiver could undo an approved rollback a minute later.
+	Refuse func(leafFP string, liveUsable bool) bool
 
 	mu sync.Mutex
 	st *state
@@ -125,6 +128,12 @@ func (y *Syncer) fail(reason, candidate string, now time.Time) Result {
 func (y *Syncer) Sync() Result {
 	y.mu.Lock()
 	defer y.mu.Unlock()
+	if l := y.Store.Lock(); l.TryLock() {
+		defer l.Unlock()
+	} else {
+		g, _ := y.Store.Live() // a managed delivery is being verified: this cycle changes nothing
+		return Result{Outcome: Unchanged, Gen: g}
+	}
 	now := y.now()
 	st := y.load()
 	st.LastSync = now
@@ -152,6 +161,9 @@ func (y *Syncer) Sync() Result {
 	if live != nil && now.Before(live.Info.NotAfter) && info.NotBefore.Before(live.Info.NotBefore) {
 		// A valid but older certificate than the one serving: a replayed or rolled-back push.
 		return y.fail(ReasonOlderThanLive, info.Fingerprint, now)
+	}
+	if y.Refuse != nil && y.Refuse(info.Fingerprint, live != nil && now.Before(live.Info.NotAfter)) {
+		return y.fail(ReasonWithdrawn, info.Fingerprint, now)
 	}
 	g, err := y.Store.Promote(certPEM, keyPEM, info)
 	if err != nil {

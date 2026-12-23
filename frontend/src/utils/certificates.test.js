@@ -55,3 +55,33 @@ test('generation reasons and states have operator wording', () => {
   assert.equal(genState('superseded'), 'replaced')
   assert.equal(genState('other'), 'other')
 })
+
+import { hostState, HOST_STATE, deliveryReason, rolloutState, rolloutReason, mirrorState, needsTakeover, checkLabel, checkResult } from './certificates.js'
+
+test('only a verified host is shown as good, and every state has its own wording', () => {
+  assert.deepEqual(Object.keys(HOST_STATE).filter((k) => hostState(k)[0] === 'synced'), ['verified'])
+  assert.equal(new Set(Object.values(HOST_STATE).map((v) => v[1])).size, Object.keys(HOST_STATE).length)
+  assert.deepEqual(hostState('weird'), hostState('pending'))
+})
+
+test('a reason is explained when known and shown as it is when not', () => {
+  assert.match(deliveryReason('director_host'), /director/i)
+  assert.equal(deliveryReason('some_new_word'), 'some_new_word')
+  assert.equal(deliveryReason(''), '')
+  assert.match(rolloutReason('canary_failed'), /No other host/)
+  assert.equal(rolloutState('completed')[0], 'synced')
+})
+
+test('taking over files needs a stop of the right kind and files that can be named', () => {
+  assert.equal(needsTakeover({ state: 'foreign_writer', existing_leaf_fingerprint: 'ab' }), true)
+  assert.equal(needsTakeover({ state: 'foreign_writer', existing_leaf_fingerprint: '' }), false)
+  assert.equal(needsTakeover({ state: 'current', existing_leaf_fingerprint: 'ab' }), false)
+  assert.equal(needsTakeover(null), false)
+  assert.equal(mirrorState(undefined), 'Off')
+})
+
+test('checks name the protocol and the address family', () => {
+  assert.equal(checkLabel({ protocol: 'doq', family: 'ipv6' }), 'DoQ IPv6')
+  assert.equal(checkLabel({ protocol: 'dns', family: 'ipv4' }), 'DNS IPv4')
+  assert.equal(checkResult('other_certificate'), 'serves another certificate')
+})

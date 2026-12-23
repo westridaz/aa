@@ -49,6 +49,8 @@ const (
 	ReasonUnreadable     = "unreadable"
 	ReasonSourcePerms    = "source_permissions"
 	ReasonNoSource       = "no_source"
+	// ReasonWithdrawn (R6.4.3): the manager withdrew this certificate, or a managed delivery of it failed verification on this host.
+	ReasonWithdrawn = "withdrawn"
 )
 
 const (
@@ -73,12 +75,24 @@ type Info struct {
 	NotAfter    time.Time `json:"not_after"`
 	Names       []string  `json:"names,omitempty"`
 	KeyType     string    `json:"key_type"`
+	// ChainFP identifies the certificates after the leaf (R6.4.3): a re-issued intermediate changes it while the leaf stays the same.
+	// The manager computes the same value from the same chain. Empty in records written before R6.4.3.
+	ChainFP string `json:"chain_fingerprint,omitempty"`
 }
 
 // Fingerprint is the SHA-256 of a DER certificate, hex.
 func Fingerprint(der []byte) string {
 	h := sha256.Sum256(der)
 	return hex.EncodeToString(h[:])
+}
+
+// ChainFingerprint is the SHA-256 over the ordered hex fingerprints of the certificates after the leaf, hex.
+func ChainFingerprint(ders [][]byte) string {
+	var b strings.Builder
+	for _, d := range ders {
+		b.WriteString(Fingerprint(d))
+	}
+	return Fingerprint([]byte(b.String()))
 }
 
 // Validate checks a PEM chain and PEM key against the policy. It returns the loaded pair, the
@@ -151,7 +165,7 @@ func Validate(certPEM, keyPEM []byte, p Policy) (*tls.Certificate, Info, string,
 	}
 	return &pair, Info{
 		Fingerprint: Fingerprint(pair.Certificate[0]), NotBefore: leaf.NotBefore.UTC(), NotAfter: leaf.NotAfter.UTC(),
-		Names: append([]string(nil), leaf.DNSNames...), KeyType: keyType,
+		Names: append([]string(nil), leaf.DNSNames...), KeyType: keyType, ChainFP: ChainFingerprint(pair.Certificate[1:]),
 	}, "", nil
 }
 
@@ -183,5 +197,5 @@ func Structural(certPEM, keyPEM []byte) (Info, error) {
 	}
 	kt, _ := keyPolicy(leaf)
 	return Info{Fingerprint: Fingerprint(pair.Certificate[0]), NotBefore: leaf.NotBefore.UTC(), NotAfter: leaf.NotAfter.UTC(),
-		Names: append([]string(nil), leaf.DNSNames...), KeyType: kt}, nil
+		Names: append([]string(nil), leaf.DNSNames...), KeyType: kt, ChainFP: ChainFingerprint(pair.Certificate[1:])}, nil
 }

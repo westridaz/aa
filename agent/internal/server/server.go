@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"adguard-admin/agent/internal/capabilities"
+	"adguard-admin/agent/internal/certdeliver"
 	"adguard-admin/agent/internal/config"
 	"adguard-admin/agent/internal/mgmtcert"
 	"adguard-admin/agent/internal/pki"
@@ -64,6 +65,8 @@ type Server struct {
 	UnboundAdopt *unboundadopt.Env
 	// UnboundLife is the Unbound lifecycle (R6.3 C7); nil builds the real one. Tests replace it.
 	UnboundLife *unboundlife.Env
+	// CertDelivery takes certificates the manager delivers (R6.4.3); nil on a build without it.
+	CertDelivery *certdeliver.Engine
 
 	unboundMu sync.Mutex
 
@@ -128,6 +131,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/activation", s.getRole("activation"))
 	mux.HandleFunc("PUT /v1/certificates", s.putRole("certificates"))
 	mux.HandleFunc("GET /v1/certificates", s.getRole("certificates"))
+	mux.HandleFunc("GET /v1/certificates/delivery", s.certDeliveryStatus)
+	mux.HandleFunc("POST /v1/certificates/delivery", s.certDeliver)
 	mux.HandleFunc("PUT /v1/doh-gateway", s.putRole("doh_gateway"))
 	mux.HandleFunc("GET /v1/doh-gateway", s.getRole("doh_gateway"))
 	mux.HandleFunc("PUT /v1/admin-access", s.putRole("admin_access"))

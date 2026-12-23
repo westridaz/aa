@@ -48,6 +48,14 @@ export const ERROR_TEXT = {
   threshold_invalid: 'The warning period must be longer than the critical period.',
   director_host: 'This host runs an IPVS director; directors never receive the wildcard key.',
   no_agent: 'This server is not managed by an agent.',
+  delivery_not_enabled: 'Certificate delivery is not enabled in this deployment.',
+  rollout_active: 'A distribution is already in progress.',
+  no_authorised_host: 'No host is authorised.',
+  canary_required: 'Choose the host that goes first.',
+  canary_not_authorised: 'The first host must be an authorised host.',
+  no_current_generation: 'There is no certificate to distribute.',
+  batch_size_invalid: 'The number of hosts at a time must be between 1 and 20.',
+  no_active_rollout: 'No distribution is in progress.',
 }
 
 export function errorText(detail) {
@@ -94,3 +102,70 @@ export const REASON_LABEL = { new: 'First import', renewal: 'Renewal', chain_cha
 export const STATE_LABEL = { current: 'current', superseded: 'replaced', withdrawn: 'withdrawn' }
 export const genReason = (r) => REASON_LABEL[r] || r
 export const genState = (s) => STATE_LABEL[s] || s
+
+// ---- R6.4.3: delivery ----
+export const HOST_STATE = {
+  pending: ['unknown', 'Waiting'],
+  delivering: ['drift', 'Being verified'],
+  verified: ['synced', 'Verified'],
+  stored: ['global', 'Stored, nothing to verify'],
+  offline: ['offline', 'Offline'],
+  failed: ['error', 'Failed'],
+  blocked: ['error', 'Blocked'],
+  host_newer: ['drift', 'Host has a newer certificate'],
+}
+export const hostState = (s) => HOST_STATE[s] || HOST_STATE.pending
+
+// Fixed words from the manager and the agent. An unknown word is shown as it is rather than guessed at.
+export const DELIVERY_REASON = {
+  not_served: 'A service did not present the new certificate in time.',
+  plain_dns_stopped: 'Plain DNS stopped answering after the change.',
+  gateway_refused: 'The DoH gateway refused the certificate.',
+  key_readable_by_service_user: 'Unbound can read the private key on this host. Check the file permissions.',
+  service_user_cannot_read: 'The user AdGuard Home runs as cannot read the private key.',
+  stalled: 'The host did not finish in time.',
+  key_not_retained: 'The key for that generation is no longer kept.',
+  delivery_not_authorized: 'Encrypted DNS is not authorised on this host.',
+  agent_too_old: 'The agent on this host is too old. Update it first.',
+  director_host: 'This host runs an IPVS director; directors never receive the wildcard key.',
+  no_agent: 'This server is not managed by an agent.',
+  server_disabled: 'This server is disabled.',
+  older_than_live: 'The host holds a certificate that expires later. It was not replaced.',
+  interrupted_before_the_switch: 'The agent stopped before the change. Nothing was changed.',
+}
+export const deliveryReason = (w) => DELIVERY_REASON[w] || w || ''
+
+export const ROLLOUT_STATE = {
+  running: ['drift', 'In progress'], paused: ['error', 'Paused'], completed: ['synced', 'Completed'],
+  cancelled: ['unknown', 'Cancelled'], superseded: ['unknown', 'Replaced'],
+}
+export const rolloutState = (s) => ROLLOUT_STATE[s] || ['unknown', s || '']
+export const ROLLOUT_REASON = {
+  operator: 'Paused by an administrator.',
+  canary_failed: 'The first host did not accept the certificate. No other host received it.',
+  canary_blocked: 'The first host cannot receive the certificate. No other host received it.',
+  canary_host_newer: 'The first host already has a newer certificate. No other host received this one.',
+  canary_not_authorised: 'The first host must be an authorised host.',
+  host_failed: 'A host did not accept the certificate. The remaining hosts did not receive it.',
+  host_host_newer: 'A host already has a newer certificate. The remaining hosts did not receive this one.',
+}
+export const rolloutReason = (w) => ROLLOUT_REASON[w] || ''
+
+export const MIRROR_STATE = {
+  off: 'Off', current: 'Up to date', foreign_writer: 'Stopped: something else writes these files',
+  takeover_required: 'Waiting: these files belong to something else', unsafe_target: 'Stopped: the folder or a file is not safe to write',
+  unsafe_permissions: 'Stopped: other users can read the existing key', write_failed: 'Stopped: the files could not be written',
+  key_readable_by_service_user: 'Stopped: Unbound could read the key', service_user_cannot_read: 'Stopped: AdGuard Home could not read the key',
+}
+export const mirrorState = (s) => MIRROR_STATE[s] || MIRROR_STATE.off
+// The files on the host belong to someone else: going on needs the operator to name exactly those files.
+export const needsTakeover = (m) => !!m && ['foreign_writer', 'takeover_required'].includes(m.state) && !!m.existing_leaf_fingerprint
+
+// "DoT IPv4 ok" per check; plain DNS is named as such.
+const PROTO = { dot: 'DoT', doh: 'DoH', doq: 'DoQ', dns: 'DNS' }
+export const checkLabel = (c) => `${PROTO[c.protocol] || c.protocol} ${c.family === 'ipv6' ? 'IPv6' : 'IPv4'}`
+export const CHECK_RESULT = {
+  served: 'serves this certificate', answers: 'answers', not_present: 'no address on this host', other_certificate: 'serves another certificate',
+  no_valid_answer: 'no valid answer', was_not_answering_before: 'was already not answering',
+}
+export const checkResult = (r) => CHECK_RESULT[r] || r || ''

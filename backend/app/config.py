@@ -51,6 +51,10 @@ class Settings(BaseSettings):
     # reports a deployment with the lock off as not eligible.
     encrypted_dns_release_lock: bool = True
 
+    # R6.4.3: managed certificate delivery to authorised hosts. Off by default and a deployment setting only. It has an effect
+    # only when the release lock above is off too, so a locked deployment never sends a certificate to a host.
+    certificate_delivery_enabled: bool = False
+
     # Bootstrap admin (created on first start if no users exist)
     admin_username: str = "admin"
     admin_password: str = "admin"

@@ -452,6 +452,11 @@ func (r *Role) apply(ctx context.Context, s *Spec, report roles.Reporter) (roles
 		}
 		return r.fail(s, errors.New("there is no valid certificate generation in the store; enable the certificates role and let it promote one first"), roles.ClassPrerequisite)
 	}
+	if gen.Managed {
+		// R6.4.3: a generation the manager delivered is the PUBLIC certificate. Its key must never be copied where Unbound can read it;
+		// the local DoT listener gets a certificate of its own (R6.4.4).
+		return r.fail(s, errors.New("the live certificate is the managed public certificate, which Unbound must not hold; the local DoT listener needs its own certificate"), roles.ClassPrerequisite)
+	}
 	certPEM, e1 := os.ReadFile(gen.CertPath())
 	keyPEM, e2 := os.ReadFile(gen.KeyPath())
 	if e1 != nil || e2 != nil {

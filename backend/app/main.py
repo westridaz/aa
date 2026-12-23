@@ -11,7 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlmodel import Session, func, select
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import alerts, backup
+from . import alerts, backup, certdelivery
 from .config import config_problems, settings
 from .database import engine, init_db
 from .lists import engine as lists_engine
@@ -38,6 +38,7 @@ from .routers import (
     security_settings,
     audit as audit_router,
     certificates as certificates_router,
+    certificate_delivery as certificate_delivery_router,
     encrypted_dns as encrypted_dns_router,
     health_identity as health_identity_router,
     unbound as unbound_router,
@@ -202,11 +203,13 @@ async def lifespan(app: FastAPI):
     lists_task = asyncio.create_task(lists_engine.refresh_loop())
     alerts_task = asyncio.create_task(alerts.alert_loop())
     backup_task = asyncio.create_task(backup.backup_loop())
+    delivery_task = asyncio.create_task(certdelivery.loop())     # does nothing unless certificate delivery is enabled
     logger.info("AdGuard Admin started")
     yield
     lists_task.cancel()
     alerts_task.cancel()
     backup_task.cancel()
+    delivery_task.cancel()
     await update_manager.stop()
     await sync_manager.stop()
 
@@ -317,6 +320,7 @@ app.include_router(management_router.router)
 app.include_router(health_identity_router.router)
 app.include_router(unbound_router.router)
 app.include_router(certificates_router.router)
+app.include_router(certificate_delivery_router.router)
 
 # The AdGuard-compatible API. Home Assistant's config flow has no base-path
 # field, so the fleet-wide tree has to sit at /control exactly where AdGuard Home

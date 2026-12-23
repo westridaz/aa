@@ -146,6 +146,15 @@ class AgentClient:
     async def get_role(self, role: str) -> dict:
         return await self._request("GET", f"/v1/{role.replace('_', '-')}")
 
+    async def cert_delivery_status(self) -> dict:
+        """What the host's certificate store holds and how its last managed delivery went (R6.4.3). Read-only."""
+        return await self._request("GET", "/v1/certificates/delivery")
+
+    async def cert_deliver(self, body: dict) -> dict:
+        """Hand one certificate generation to an authorised host. The body carries a private key: it is never logged here, and the
+        agent's answers and refusals are fixed words. 202 means the delivery STARTED; the outcome is read with cert_delivery_status."""
+        return await self._request("POST", "/v1/certificates/delivery", json=body)
+
     async def mgmt_csr(self, purpose: str) -> str:
         """A request for one management identity: the host makes the key and sends back only the public part (R6.2.6)."""
         body = await self._request("POST", "/v1/admin-access/csr", json={"purpose": purpose})

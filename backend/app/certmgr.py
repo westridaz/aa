@@ -347,7 +347,7 @@ def _prune_keys(session: Session, cert: Certificate, now: datetime) -> None:
         if g.key_enc is None:
             continue
         keep += 1
-        if keep > KEEP_KEYS and g.id != cert.current_generation_id:
+        if keep > KEEP_KEYS and g.id not in (cert.current_generation_id, cert.approved_generation_id):
             g.key_enc = None
             g.key_wiped_at = now
             session.add(g)
@@ -433,8 +433,9 @@ def assignment_view(session: Session, a: CertificateAssignment, current: Certifi
             "consumers": a.consumers, "authorised_by": a.authorised_by, "authorised_at": _iso(a.authorised_at),
             "revoked_at": _iso(a.revoked_at), "revoked_by": a.revoked_by, "active": a.revoked_at is None,
             "desired_fingerprint": current.leaf_fp if current and a.revoked_at is None else None,
-            "delivery": {"state": a.delivery_state, "delivered_fingerprint": a.delivered_fp,
-                         "in_sync": bool(a.delivered_fp and current and a.delivered_fp == current.leaf_fp)}}
+            "delivery": {"state": a.delivery_state if delivery_enabled() else "not_enabled", "delivered_fingerprint": a.delivered_fp,
+                         "in_sync": bool(a.delivered_fp and current and a.delivered_fp == current.leaf_fp
+                                         and a.delivered_chain_fp == current.chain_fp)}}
 
 
 def certificate_view(session: Session, cert: Certificate, detail: bool = False) -> dict:
@@ -450,7 +451,7 @@ def certificate_view(session: Session, cert: Certificate, detail: bool = False) 
            "expiry": expiry(cur.not_after, warn, crit) if cur else {"state": "none", "days_left": 0, "renewal_window": False},
            "generations_total": len(gens),
            "assignments_active": sum(1 for a in assigns if a.revoked_at is None),
-           "delivery_enabled": False}
+           "delivery_enabled": delivery_enabled()}
     if detail:
         out["generations"] = [gen_view(g, cert.current_generation_id) for g in gens]
         out["assignments"] = [assignment_view(session, a, cur) for a in assigns]
@@ -464,6 +465,13 @@ def source_view(src: CertificateSource) -> dict:
             "created_by": src.created_by, "token_rotated_at": _iso(src.token_rotated_at),
             "last_used_at": _iso(src.last_used_at), "last_import_at": _iso(src.last_import_at),
             "last_result": src.last_result}
+
+
+def delivery_enabled() -> bool:
+    """Managed delivery works only in a deployment that switched it on AND has the encrypted-DNS release lock off (R6.4.3)."""
+    from .config import get_settings
+    from .encrypted_lock import is_locked
+    return bool(get_settings().certificate_delivery_enabled) and not is_locked()
 
 
 # --------------------------------------------------------------------------- #

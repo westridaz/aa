@@ -56,7 +56,8 @@ func ValidTLSName(s string) (string, error) {
 // dotOptions are the knobs tests need; production callers use ProbeDoT, which
 // leaves every one at its safe default (system trust store, TLS 1.2 minimum).
 type dotOptions struct {
-	roots *x509.CertPool // nil: the system trust store
+	roots *x509.CertPool                  // nil: the system trust store
+	seen  func(tls.ConnectionState) error // called after the normal verification succeeded; nil in the ordinary probes
 }
 
 // ProbeDoT checks a DNS-over-TLS endpoint. addr must be an IP literal and port:
@@ -103,9 +104,10 @@ func probeDoT(addr, tlsName, name string, timeout time.Duration, avoid []net.IP,
 		return err
 	}
 	conn := tls.Client(raw, &tls.Config{
-		ServerName: sni, // SNI and hostname verification, whatever address was dialled
-		MinVersion: tls.VersionTLS12,
-		RootCAs:    o.roots, // nil means the system trust store
+		ServerName:       sni, // SNI and hostname verification, whatever address was dialled
+		MinVersion:       tls.VersionTLS12,
+		RootCAs:          o.roots, // nil means the system trust store
+		VerifyConnection: o.seen,
 		// No NextProtos: RFC 7858 needs no ALPN, and offering "dot" makes a server
 		// that does not list it refuse the handshake. See checkALPN.
 	})

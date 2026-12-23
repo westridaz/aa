@@ -248,9 +248,13 @@ func serve(d config.Dirs, logger *log.Logger) error {
 		return err
 	}
 	dotRole.Restoring = false
+	delivery := newCertDelivery(ctx, d, cfg, mgr, host, logger)
+	certs.Refuse, certs.Promoted = delivery.RefuseReceiver, delivery.Reload
 	mgr.Start(ctx)
+	delivery.Recover() // a delivery that was being verified when the agent stopped is settled from the store, never repeated
+	defer delivery.Wait()
 	srv := &server.Server{
-		Dirs: d, Cfg: cfg, Host: host, Manager: mgr, Holder: holder, Logger: logger, MgmtCerts: mgmtCerts,
+		Dirs: d, Cfg: cfg, Host: host, Manager: mgr, Holder: holder, Logger: logger, MgmtCerts: mgmtCerts, CertDelivery: delivery,
 		UnboundAdopt: &unboundadopt.Env{R: host.R, StateDir: filepath.Join(d.State, "unbound"), Arch: runtime.GOARCH,
 			IsLoadBalancer: func() bool { return isLoadBalancer(mgr) }},
 		Updater: &selfupdate.Updater{Version: server.Version, Logger: logger, StateDir: d.State,

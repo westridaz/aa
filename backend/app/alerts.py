@@ -57,11 +57,16 @@ EVENTS = {
     "two_step_off": "Someone's two-step sign-in is turned off",
     "security_changed": "The two-step requirement or role permissions change",
     "login_locked": "Sign-ins are locked after repeated failures",
+    "cert_expiring": "A certificate is about to expire or has expired",
+    "cert_renewed": "A renewed certificate was imported",
+    "cert_delivery_failed": "A host does not accept a certificate",
+    "cert_foreign_writer": "Something else writes the certificate files on a host",
 }
 EVENT_GROUPS = [
     ("Servers", ["backend_down", "backend_recovered"]),
     ("Lists", ["source_failing", "source_recovered", "list_change"]),
     ("Accounts", ["signup"]),
+    ("Certificates", ["cert_expiring", "cert_renewed", "cert_delivery_failed", "cert_foreign_writer"]),
     ("Backups", ["backup_failed", "backup_recovered", "backup_missing", "backup_done", "backup_restored", "disk_low"]),
     ("Security", ["user_changed", "password_set", "two_step_off", "security_changed", "login_locked"]),
 ]
@@ -331,6 +336,8 @@ def collect(session: Session, settings: dict) -> list[tuple[str, str, str]]:
                     found.append(("info", "list_change", f"{name} {' and '.join(parts)} (now {e.total:,} rules)."))
         st["last_event_id"] = newest.id
     found += _backup_checks(session, st, ev)
+    from . import certdelivery
+    found += certdelivery.notifications(session, st, ev)
     _save_state(session, st)
     return found
 

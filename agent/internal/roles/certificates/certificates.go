@@ -69,6 +69,11 @@ type Role struct {
 	Ctx      context.Context
 	roots    rootsHolder
 	Interval time.Duration // overrides the spec interval (tests)
+	// Refuse (R6.4.3) keeps the receiver path from bringing back a certificate the manager withdrew or whose managed delivery failed here.
+	Refuse func(leafFP string, liveUsable bool) bool
+	// Promoted (R6.4.3) runs after a renewal became live, so AdGuard Home can be told to read its files again: switching the live link
+	// gives it no file event.
+	Promoted func()
 
 	mu      sync.Mutex
 	y       *certstore.Syncer
@@ -197,7 +202,7 @@ func (r *Role) newSyncer(s *Spec) *certstore.Syncer {
 	return &certstore.Syncer{
 		Source: certstore.Source{CertPath: s.SourceCert, KeyPath: s.SourceKey},
 		Store:  &certstore.Store{Dir: r.StoreDir()}, Name: s.TLSName, Roots: r.roots.pool(),
-		MinRemaining: time.Duration(s.MinRemainingH) * time.Hour, WarnDays: s.WarnDays, CritDays: s.CriticalDays,
+		MinRemaining: time.Duration(s.MinRemainingH) * time.Hour, WarnDays: s.WarnDays, CritDays: s.CriticalDays, Refuse: r.Refuse,
 	}
 }
 
@@ -255,6 +260,9 @@ func (r *Role) logResult(res certstore.Result) {
 	switch {
 	case res.Outcome == certstore.Promoted:
 		r.Logger.Printf("a renewed certificate was validated and is now the last known good")
+		if r.Promoted != nil {
+			r.Promoted()
+		}
 	case res.Outcome == certstore.Rejected && res.Fresh:
 		r.Logger.Printf("a certificate candidate was refused (%s); the last known good keeps serving", res.Reason)
 	}

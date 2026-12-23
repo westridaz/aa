@@ -861,6 +861,14 @@ class Certificate(SQLModel, table=True):
     name: str = ""                                 # display name, the primary name
     current_generation_id: Optional[int] = None
     created_at: datetime = Field(default_factory=utcnow)
+    # R6.4.3 delivery. The current generation is what was imported last; the APPROVED one is what a finished rollout made the
+    # standard for every authorised host (a host that was offline, or is authorised later, gets this one).
+    approved_generation_id: Optional[int] = None
+    approved_allow_older: bool = False             # the approval was a rollback: hosts may go back to it
+    auto_rollout: bool = False                     # start a rollout by itself when a renewal is imported
+    canary_server_id: Optional[int] = None         # the host an automatic rollout tries first
+    batch_size: int = 1
+    delivery_paused: bool = False                  # stops everything for this certificate
 
 
 class CertificateGeneration(SQLModel, table=True):
@@ -900,5 +908,36 @@ class CertificateAssignment(SQLModel, table=True):
     authorised_at: datetime = Field(default_factory=utcnow)
     revoked_at: Optional[datetime] = None
     revoked_by: str = ""
-    delivery_state: str = "not_enabled"            # delivery does not exist in this release
-    delivered_fp: Optional[str] = None
+    delivery_state: str = "not_enabled"            # see app.certdelivery for the states
+    delivered_fp: Optional[str] = None             # leaf the host confirmed
+    delivered_chain_fp: Optional[str] = None
+    delivered_generation: Optional[int] = None     # its number
+    target_generation_id: Optional[int] = None     # what the last attempt was for
+    delivery_id: Optional[str] = None              # the id of that attempt, sent to the host
+    delivery_reason: str = ""                      # a fixed word: why it failed, waits or is blocked
+    attempts: int = 0
+    next_attempt_at: Optional[datetime] = None
+    last_contact_at: Optional[datetime] = None
+    offline_since: Optional[datetime] = None
+    verified_at: Optional[datetime] = None
+    held_not_after: Optional[datetime] = None      # expiry of what the host really has live
+    report: Optional[dict] = Field(default=None, sa_type=JSON)      # the host's last status: words and fingerprints only
+    mirror_enabled: bool = False
+    mirror_takeover_fp: Optional[str] = None
+
+
+class CertificateRollout(SQLModel, table=True):
+    """One staged distribution of one generation: a canary host first, then waves (R6.4.3)."""
+    id: Optional[int] = Field(default=None, primary_key=True)
+    certificate_id: int = Field(foreign_key="certificate.id", index=True)
+    generation_id: int
+    kind: str = "forward"                          # forward | rollback
+    state: str = "running"                         # running | paused | completed | cancelled | superseded
+    stage: str = "canary"                          # canary | waves
+    canary_server_id: Optional[int] = None         # None: the operator chose to go without one
+    batch_size: int = 1
+    reason: str = ""                               # why it is paused or ended
+    automatic: bool = False
+    started_by: str = ""
+    started_at: datetime = Field(default_factory=utcnow)
+    finished_at: Optional[datetime] = None

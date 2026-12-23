@@ -51,6 +51,18 @@ jobs:
         shell: bash
         env:
           GOFLAGS: -buildvcs=false
+      # R6.4.3: two things an ordinary test process cannot show. As root, with real accounts on this disposable runner, the kernel says who can
+      # read a delivered key (Unbound must not); and delivery is verified over a real IPv6 loopback, which must exist here.
+      - name: certificate delivery as root with real service accounts, and over IPv6
+        shell: bash
+        env:
+          GOFLAGS: -buildvcs=false
+        run: |
+          set -euo pipefail
+          for u in unbound adguardhome; do id "$u" >/dev/null 2>&1 || sudo useradd --system --no-create-home --shell /usr/sbin/nologin "$u"; done
+          go test -c -race -o /tmp/certdeliver.test ./internal/certdeliver
+          sudo env AA_FIXTURE_USERS=unbound:adguardhome AA_REQUIRE_IPV6=1 /tmp/certdeliver.test -test.v -test.run 'TestServiceUserAccessMeasuredByTheKernel|TestADeliveryIsVerifiedByWhatTheServiceServesOverIPv4AndIPv6' | tee /tmp/root.log
+          [ "$(grep -c '^--- PASS' /tmp/root.log)" = 2 ]
       - if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -110,12 +122,12 @@ jobs:
       - name: fetch and verify the pinned AdGuard Home releases
         working-directory: .
         run: bash .github/scripts/fetch_adguardhome.sh
-      - run: go vet -tags realadguard ./internal/aghreal/ ./internal/roles/adguard/ ./internal/dohgw/ ./internal/adminaccess/
+      - run: go vet -tags realadguard ./internal/aghreal/ ./internal/roles/adguard/ ./internal/dohgw/ ./internal/adminaccess/ ./internal/certdeliver/
       - name: integration tests
         shell: bash
         env:
           GOFLAGS: -buildvcs=false
-        run: go test -tags realadguard -race -count=1 -v -timeout 20m ./internal/roles/adguard/ ./internal/dohgw/ ./internal/adminaccess/ -run 'TestReal' 2>&1 | tee ../real-adguard-test.log; exit "${PIPESTATUS[0]}"
+        run: go test -tags realadguard -race -count=1 -v -timeout 20m ./internal/roles/adguard/ ./internal/dohgw/ ./internal/adminaccess/ ./internal/certdeliver/ -run 'TestReal' 2>&1 | tee ../real-adguard-test.log; exit "${PIPESTATUS[0]}"
       # R6.2.7: the MANAGER's health-identity code (real AdGuardClient, real clients/access/query-log APIs) against the same
       # two releases. Not collected by the normal backend run: it needs the binaries and CI forbids skipped tests.
       - uses: actions/setup-python@v5
@@ -182,6 +194,15 @@ jobs:
           check-latest: false
           cache-dependency-path: agent/go.sum
       - run: bash ../.github/scripts/agent_decode_check.sh
+      # R6.4.3: the real manager delivers synthetic certificates to the real agent binary over mutual TLS, on loopback, in a throwaway directory.
+      - name: certificate delivery from the real manager to the real agent
+        shell: bash
+        env:
+          GOFLAGS: -buildvcs=false
+        run: |
+          set -euo pipefail
+          (cd ../agent && CGO_ENABLED=0 go build -trimpath -o /tmp/aa-agent ./cmd/adguard-admin-agent)
+          AGENT_BIN=/tmp/aa-agent python -m pytest -q -p no:warnings tests/boundary_certificate_delivery.py
 
   frontend:
     name: frontend build

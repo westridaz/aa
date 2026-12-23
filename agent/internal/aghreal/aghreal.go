@@ -192,6 +192,13 @@ func (i *Instance) Stop(context.Context) error {
 	return nil
 }
 
+// Reload sends SIGHUP, on which AdGuard Home reads its certificate files again.
+func (i *Instance) Reload() {
+	if i.cmd != nil {
+		_ = i.cmd.Process.Signal(syscall.SIGHUP)
+	}
+}
+
 // Running reports whether the process is alive.
 func (i *Instance) Running() bool {
 	if i.cmd == nil {

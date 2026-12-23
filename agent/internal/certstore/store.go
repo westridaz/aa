@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -24,7 +25,9 @@ type Gen struct {
 	Name string    `json:"name"`
 	Info Info      `json:"info"`
 	At   time.Time `json:"promoted_at"`
-	Dir  string    `json:"-"`
+	// Managed marks a generation delivered by the manager (R6.4.3) rather than taken from the receiver's files.
+	Managed bool   `json:"managed,omitempty"`
+	Dir     string `json:"-"`
 }
 
 // CertPath and KeyPath are the files of this generation.
@@ -114,6 +117,10 @@ func (s *Store) readGen(name string) (*Gen, error) {
 	if info.Fingerprint != g.Info.Fingerprint {
 		return nil, errors.New("the generation does not match its record")
 	}
+	if g.Info.ChainFP != "" && g.Info.ChainFP != info.ChainFP {
+		return nil, errors.New("the generation's chain does not match its record")
+	}
+	g.Info.ChainFP = info.ChainFP
 	return &g, nil
 }
 
@@ -169,6 +176,56 @@ func (s *Store) link(name string) error {
 // previous live generation changes until the link switches; any failure before then leaves it
 // serving. Older generations beyond Keep are pruned (never the live one).
 func (s *Store) Promote(certPEM, keyPEM []byte, info Info) (*Gen, error) {
+	return s.promote(certPEM, keyPEM, info, false)
+}
+
+// PromoteManaged is Promote for a generation the manager delivered (R6.4.3); the record says so.
+func (s *Store) PromoteManaged(certPEM, keyPEM []byte, info Info) (*Gen, error) {
+	return s.promote(certPEM, keyPEM, info, true)
+}
+
+// Restore makes an earlier intact generation live again and removes the one it replaces, so a generation that failed its
+// verification can neither be chosen by a later repair nor push a good one out of the retained set. name "" means there is nothing to
+// return to: the live link is removed.
+func (s *Store) Restore(name, failed string) error {
+	if name == "" {
+		if err := os.Remove(filepath.Join(s.Dir, liveLink)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if err := syncDir(s.Dir); err != nil {
+			return err
+		}
+	} else {
+		if !validGenName(name) {
+			return errors.New("not a generation name")
+		}
+		if _, err := s.readGen(name); err != nil {
+			return err
+		}
+		if err := s.link(name); err != nil {
+			return err
+		}
+	}
+	if failed != "" && failed != name && validGenName(failed) {
+		return os.RemoveAll(filepath.Join(s.Dir, failed))
+	}
+	return nil
+}
+
+func validGenName(name string) bool {
+	return strings.HasPrefix(name, "gen-") && !strings.ContainsAny(name, `/\`)
+}
+
+var dirLocks sync.Map // store directory -> *sync.Mutex
+
+// Lock is the process-wide lock of this store's directory. A managed delivery holds it from the switch to the end of its
+// verification, so the receiver's sync cannot change what is being verified.
+func (s *Store) Lock() *sync.Mutex {
+	m, _ := dirLocks.LoadOrStore(filepath.Clean(s.Dir), &sync.Mutex{})
+	return m.(*sync.Mutex)
+}
+
+func (s *Store) promote(certPEM, keyPEM []byte, info Info, managed bool) (*Gen, error) {
 	if err := s.Open(); err != nil {
 		return nil, err
 	}
@@ -179,7 +236,7 @@ func (s *Store) Promote(certPEM, keyPEM []byte, info Info) (*Gen, error) {
 		return nil, err
 	}
 	defer os.RemoveAll(tmp)
-	g := Gen{Name: name, Info: info, At: stamp}
+	g := Gen{Name: name, Info: info, At: stamp, Managed: managed}
 	meta, _ := json.Marshal(g)
 	for _, f := range []struct {
 		n string
