@@ -193,20 +193,14 @@ def test_identical_push_is_a_no_op_and_a_renewal_is_a_new_generation(client, adm
 
 def test_a_changed_chain_with_the_same_leaf_is_detected(client, admin_headers, importer, root, session):
     inter_a = make_ca("Inter A", root)
-    inter_b = make_ca("Inter B", root)
     leaf, key = make_leaf(inter_a)
-    # the same leaf, presented with an intermediate of a different identity: chain order breaks, so use two valid paths
-    # by cross-issuing: the same leaf key signed by A, chain A->root; second push changes chain by adding a cross-cert for A
-    cross_a = make_ca("Inter A", inter_b)               # same name, different issuer and key: a different chain
     src = make_source(client, admin_headers, root)
     p1 = {"fullchain_pem": fullchain(leaf, inter_a), "privkey_pem": pem_key(key)}
     assert push(importer, src, p1).json()["outcome"] == "created"
-    # same leaf, chain now carries a second intermediate certificate (A cross-signed by B is not A's issuer, so it must fail
-    # as chain_order); a legitimate change is the same leaf with the intermediate re-issued by the same key
+    # the same leaf, with the intermediate re-issued under the same key and name: it still chains, but the chain differs
     reissued = _reissue_same_key(inter_a, root)
     p2 = {"fullchain_pem": fullchain(leaf, reissued), "privkey_pem": pem_key(key)}
     r = push(importer, src, p2)
-    # the leaf was signed by inter_a's key; the re-issued certificate carries the same key and name, so it still chains
     assert r.status_code == 200 and r.json()["outcome"] == "chain_changed" and r.json()["generation"] == 2
     gens = session_gens()
     assert gens[0].leaf_fp == gens[1].leaf_fp and gens[0].chain_fp != gens[1].chain_fp
@@ -322,41 +316,40 @@ def _case(root, name):
     if name == "key_mismatch":
         return {"fullchain_pem": pem_cert(leaf), "privkey_pem": pem_key(make_leaf(root)[1])}
     if name == "expired":
-        l, k = make_leaf(root, days=2, start_offset_days=-5)
-        return {"fullchain_pem": pem_cert(l), "privkey_pem": pem_key(k)}
+        lf, k = make_leaf(root, days=2, start_offset_days=-5)
+        return {"fullchain_pem": pem_cert(lf), "privkey_pem": pem_key(k)}
     if name == "not_yet_valid":
-        l, k = make_leaf(root, days=30, start_offset_days=3)
-        return {"fullchain_pem": pem_cert(l), "privkey_pem": pem_key(k)}
+        lf, k = make_leaf(root, days=30, start_offset_days=3)
+        return {"fullchain_pem": pem_cert(lf), "privkey_pem": pem_key(k)}
     if name == "expiring_too_soon":
-        l, k = make_leaf(root, days=1, start_offset_days=-0.5)
-        return {"fullchain_pem": pem_cert(l), "privkey_pem": pem_key(k)}
+        lf, k = make_leaf(root, days=1, start_offset_days=-0.5)
+        return {"fullchain_pem": pem_cert(lf), "privkey_pem": pem_key(k)}
     if name == "weak_key":
-        l, k = make_leaf(root, key_kind="rsa1024")
-        return {"fullchain_pem": pem_cert(l), "privkey_pem": pem_key(k)}
+        lf, k = make_leaf(root, key_kind="rsa1024")
+        return {"fullchain_pem": pem_cert(lf), "privkey_pem": pem_key(k)}
     if name == "weak_key_ed25519":
-        l, k = make_leaf(root, key_kind="ed25519")
-        return {"fullchain_pem": pem_cert(l), "privkey_pem": pem_key(k)}
+        lf, k = make_leaf(root, key_kind="ed25519")
+        return {"fullchain_pem": pem_cert(lf), "privkey_pem": pem_key(k)}
     if name == "encrypted_key":
         return {"fullchain_pem": pem_cert(leaf), "privkey_pem": pem_key(key, encrypted=True)}
     if name == "name_not_allowed":
-        l, k = make_leaf(root, names=("*.other.invalid",))
-        return {"fullchain_pem": pem_cert(l), "privkey_pem": pem_key(k)}
+        lf, k = make_leaf(root, names=("*.other.invalid",))
+        return {"fullchain_pem": pem_cert(lf), "privkey_pem": pem_key(k)}
     if name == "name_extra":
-        l, k = make_leaf(root, extra_sans=("evil.example.invalid",))
-        return {"fullchain_pem": pem_cert(l), "privkey_pem": pem_key(k)}
+        lf, k = make_leaf(root, extra_sans=("evil.example.invalid",))
+        return {"fullchain_pem": pem_cert(lf), "privkey_pem": pem_key(k)}
     if name == "untrusted_chain":
-        l, k = make_leaf(other)
-        return {"fullchain_pem": pem_cert(l), "privkey_pem": pem_key(k)}
+        lf, k = make_leaf(other)
+        return {"fullchain_pem": pem_cert(lf), "privkey_pem": pem_key(k)}
     if name == "chain_order":
-        inter = make_ca("Inter", root)
         return {"fullchain_pem": fullchain(leaf, other), "privkey_pem": pem_key(key)}
     if name == "bad_certificate":
         return {"fullchain_pem": "not a certificate", "privkey_pem": pem_key(key)}
     if name == "bad_key":
         return {"fullchain_pem": pem_cert(leaf), "privkey_pem": "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n"}
     if name == "no_names":
-        l, k = make_leaf(root, names=())
-        return {"fullchain_pem": pem_cert(l), "privkey_pem": pem_key(k)}
+        lf, k = make_leaf(root, names=())
+        return {"fullchain_pem": pem_cert(lf), "privkey_pem": pem_key(k)}
     if name == "missing_material":
         return {"fullchain_pem": pem_cert(leaf)}
     raise AssertionError(name)
@@ -404,7 +397,7 @@ def test_no_response_audit_row_or_log_contains_the_private_key(client, admin_hea
     caplog.set_level(logging.DEBUG)
     src = make_source(client, admin_headers, root)
     b = bundle(root)
-    body_lines = [l for l in b.privkey_pem.splitlines() if "-----" not in l and l.strip()]
+    body_lines = [ln for ln in b.privkey_pem.splitlines() if "-----" not in ln and ln.strip()]
     canary = body_lines[0]
     texts = [json.dumps(src)]
     r = push(importer, src, b)
