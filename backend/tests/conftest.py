@@ -48,7 +48,7 @@ ADMIN_PASSWORD = os.environ["ADMIN_PASSWORD"]
 # encrypted-DNS feature is proven to work locked. These modules exercise the deferred feature itself (they authorize
 # DoT/DoH/DoQ to test it) and therefore run with the lock off. Their assertions are unchanged.
 ENCRYPTED_FEATURE_MODULES = {
-    "test_c6_unbound_dot", "test_r623_manager_validation", "test_r61_activation_safety", "test_r622_operations",
+    "test_c6_unbound_dot", "test_r644_dot", "test_r623_manager_validation", "test_r61_activation_safety", "test_r622_operations",
     "test_r6_encrypted", "test_r6_api", "test_r62_teardown",
     # they build an encrypted zone with an authorization (through the helper in test_r6_encrypted)
     "test_r621_legacy_runtime", "test_r625_upgrade", "test_r627_health_identity", "test_r627_upgrade", "test_r62_availability",

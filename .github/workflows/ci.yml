@@ -154,6 +154,47 @@ jobs:
             real-adguard-test.log
             real-adguard-manager.log
 
+  real-dot:
+    # R6.4.4: the local DNS-over-TLS link with the REAL programs under the real systemd of this disposable VM: AdGuard Home (both pinned releases)
+    # and Unbound, the agent's production wiring, the manager's own CA code. Synthetic certificates only; DNS answers come from local data.
+    name: real AdGuard Home and Unbound over local DoT
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - id: gov
+        shell: bash
+        run: echo "v=$(tr -d ' \n' < agent/GO_VERSION)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ steps.gov.outputs.v }}
+          check-latest: false
+          cache-dependency-path: agent/go.sum
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - run: pip install --require-hashes --no-deps -r backend/requirements.lock
+      - run: bash .github/scripts/fetch_adguardhome.sh
+      - name: install Unbound from the distribution
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q unbound unbound-anchor dns-root-data openssl
+          unbound -V | head -1
+      - name: the test (as root, on this throw-away machine)
+        shell: bash
+        env:
+          GOFLAGS: -buildvcs=false
+        run: |
+          set -euo pipefail
+          (cd agent && go vet -tags realdot ./cmd/adguard-admin-agent && go test -tags realdot -c -o "$RUNNER_TEMP/realdot.test" ./cmd/adguard-admin-agent)
+          sudo env AA_DOT_REAL=throwaway SECRET_KEY=synthetic AGH_BIN_CURRENT="$AGH_BIN_CURRENT" AGH_BIN_LEGACY="$AGH_BIN_LEGACY" \
+            AA_DOT_SIGNER="$(command -v python) $GITHUB_WORKSPACE/backend/tests/dot_signer.py" \
+            "$RUNNER_TEMP/realdot.test" -test.v -test.timeout 15m -test.run TestRealLocalDoT 2>&1 | tee real-dot.log
+          [ "$(grep -c '^    --- PASS' real-dot.log)" = 2 ]
+      - if: failure()
+        run: |
+          sudo systemctl status unbound AdGuardHome --no-pager || true
+          sudo journalctl -u unbound -u AdGuardHome -n 60 --no-pager || true
+
   backend:
     name: backend tests
     runs-on: ubuntu-latest
@@ -203,6 +244,8 @@ jobs:
           set -euo pipefail
           (cd ../agent && CGO_ENABLED=0 go build -trimpath -o /tmp/aa-agent ./cmd/adguard-admin-agent)
           AGENT_BIN=/tmp/aa-agent python -m pytest -q -p no:warnings tests/boundary_certificate_delivery.py
+          # R6.4.4: the same two programs, the host's own DoT certificate from the manager's private CA
+          AGENT_BIN=/tmp/aa-agent python -m pytest -q -p no:warnings tests/boundary_unbound_dot.py
 
   frontend:
     name: frontend build

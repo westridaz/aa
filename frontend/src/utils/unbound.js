@@ -572,6 +572,23 @@ export const dotNameProblem = (name) => {
   if (!/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/.test(n)) return 'That is not a valid DNS name.'
   return ''
 }
+// R6.4.4: AdGuard Home's trust in the private DoT CA, from the host's own report. [text, tone]
+export function dotTrustState(st) {
+  const tr = st?.trust
+  if (!tr) return ['Not reported by the host yet', 'neutral']
+  if (tr.busy) return ['AdGuard Home is being restarted', 'warn']
+  if (tr.active) return ['AdGuard Home trusts it', 'ok']
+  if (tr.installed) return ['Set up, but AdGuard Home has not been restarted with it', 'warn']
+  return tr.supported ? ['AdGuard Home does not trust it yet', 'warn'] : ['Not possible on this host', 'neutral']
+}
+export const DOT_TRUST_RESULT = {
+  done: ['Done. AdGuard Home was restarted and plain DNS works.', 'info'],
+  rolled_back: ['It did not work and was undone. The previous state was checked and works.', 'warn'],
+  unproven: ['It did not work, and the way back could not be confirmed. Check DNS on this host now.', 'bad'],
+  unknown: ['The answer from the host was lost. The next report from the host shows what happened.', 'warn'],
+  running: ['AdGuard Home is being restarted', 'warn'],
+  not_done: ['Nothing was changed on the host.', 'info'],
+}
 // A DoT integration may only be withdrawn by the operator, in this order: first the upstream (restore), then DoT.
 export const dotCanDisable = (view) => !!view?.desired?.enabled && view.can_disable !== false
 

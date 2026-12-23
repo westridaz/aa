@@ -175,9 +175,10 @@ func TestMTLSPolicy(t *testing.T) {
 	// R6.3 C4 (modified historical assertion): resolver.unbound.config.v1 (managed configuration lifecycle) is listed too.
 	// R6.3 C5-R1 (modified historical assertion): resolver.unbound.upstream_proof.v1 (the fresh read-only proof before an upstream change) is listed too.
 	// R6.3 C6 (modified historical assertion): resolver.unbound.dot.v1 (the local DoT listener role; listing it is not an authorization) is listed too.
+	// R6.4.4 (modified historical assertion): that capability is now resolver.unbound.dot.v2, because a v1 build copies the public certificate for Unbound.
 	// R6.3 C7 (modified historical assertion): resolver.unbound.lifecycle.v1 (operator-controlled Unbound update, release, removal, uninstall) is listed too; listing it runs nothing.
-	if len(caps) != 11 || caps[0] != "admin-access.v1" || caps[1] != "admin-access.v2" || caps[2] != "doh-probe-identity.v1" || caps[3] != "ipvs.services.v1" || caps[4] != "resolver.unbound.adopt.v1" || caps[5] != "resolver.unbound.config.v1" || caps[6] != "resolver.unbound.discovery.v1" || caps[7] != "resolver.unbound.dot.v1" || caps[8] != "resolver.unbound.install.v1" || caps[9] != "resolver.unbound.lifecycle.v1" || caps[10] != "resolver.unbound.upstream_proof.v1" {
-		t.Fatalf("capabilities = %v, want [admin-access.v1 admin-access.v2 doh-probe-identity.v1 ipvs.services.v1 resolver.unbound.adopt.v1 resolver.unbound.config.v1 resolver.unbound.discovery.v1 resolver.unbound.dot.v1 resolver.unbound.install.v1 resolver.unbound.lifecycle.v1 resolver.unbound.upstream_proof.v1]", info["capabilities"])
+	if len(caps) != 11 || caps[0] != "admin-access.v1" || caps[1] != "admin-access.v2" || caps[2] != "doh-probe-identity.v1" || caps[3] != "ipvs.services.v1" || caps[4] != "resolver.unbound.adopt.v1" || caps[5] != "resolver.unbound.config.v1" || caps[6] != "resolver.unbound.discovery.v1" || caps[7] != "resolver.unbound.dot.v2" || caps[8] != "resolver.unbound.install.v1" || caps[9] != "resolver.unbound.lifecycle.v1" || caps[10] != "resolver.unbound.upstream_proof.v1" {
+		t.Fatalf("capabilities = %v, want [admin-access.v1 admin-access.v2 doh-probe-identity.v1 ipvs.services.v1 resolver.unbound.adopt.v1 resolver.unbound.config.v1 resolver.unbound.discovery.v1 resolver.unbound.dot.v2 resolver.unbound.install.v1 resolver.unbound.lifecycle.v1 resolver.unbound.upstream_proof.v1]", info["capabilities"])
 	}
 }
 

@@ -68,10 +68,12 @@ const (
 	// and lists every forward-zone and stub-zone of the configuration files. It changes nothing and takes no input.
 	ResolverUnboundUpstreamProofV1 = "resolver.unbound.upstream_proof.v1"
 
-	// ResolverUnboundDoTV1 is the local DNS-over-TLS listener of a managed Unbound (R6.3 C6): PUT/GET /v1/unbound-dot. Listing it says the
+	// ResolverUnboundDoTV2 is the local DNS-over-TLS listener of a managed Unbound (R6.3 C6): PUT/GET /v1/unbound-dot. Listing it says the
 	// build contains the code; it does not say DoT is authorized (the operator's "dot" grant) or ready, and a build that lists it still
 	// refuses an enabled spec without the grant.
-	ResolverUnboundDoTV1 = "resolver.unbound.dot.v1"
+	//
+	// R6.4.4: v2 replaces v1. A v1 build copied the public certificate for Unbound; the manager no longer offers DoT on such a build.
+	ResolverUnboundDoTV2 = "resolver.unbound.dot.v2"
 
 	// ResolverUnboundLifecycleV1 is the operator-controlled lifecycle of a managed Unbound (R6.3 C7): the update check, an update of the Unbound
 	// packages only, release, removal of the managed configuration and uninstall, each as a preview and an approval bound to its hash:
@@ -81,7 +83,7 @@ const (
 
 func init() {
 	RegisterDynamic(func() []string {
-		return []string{AdminAccessV1, AdminAccessV2, DoHProbeIdentityV1, ResolverUnboundDiscoveryV1, ResolverUnboundInstallV1, ResolverUnboundAdoptV1, ResolverUnboundConfigV1, ResolverUnboundUpstreamProofV1, ResolverUnboundDoTV1, ResolverUnboundLifecycleV1}
+		return []string{AdminAccessV1, AdminAccessV2, DoHProbeIdentityV1, ResolverUnboundDiscoveryV1, ResolverUnboundInstallV1, ResolverUnboundAdoptV1, ResolverUnboundConfigV1, ResolverUnboundUpstreamProofV1, ResolverUnboundDoTV2, ResolverUnboundLifecycleV1}
 	})
 }
 
@@ -109,7 +111,7 @@ func Has(name string) bool { return supported[name] }
 // whether an upgrade is needed; it is NOT what makes a spec acceptable (that is
 // Effective) and it never activates anything (R6.3).
 func Artifact() []string {
-	out := []string{IPVSServicesV1, IPVSDoTProbeV1, IPVSDoHV1, IPVSDoQV1, AdminAccessV1, ResolverUnboundDiscoveryV1, ResolverUnboundInstallV1, ResolverUnboundAdoptV1, ResolverUnboundConfigV1, ResolverUnboundUpstreamProofV1, ResolverUnboundDoTV1, ResolverUnboundLifecycleV1}
+	out := []string{IPVSServicesV1, IPVSDoTProbeV1, IPVSDoHV1, IPVSDoQV1, AdminAccessV1, ResolverUnboundDiscoveryV1, ResolverUnboundInstallV1, ResolverUnboundAdoptV1, ResolverUnboundConfigV1, ResolverUnboundUpstreamProofV1, ResolverUnboundDoTV2, ResolverUnboundLifecycleV1}
 	sort.Strings(out)
 	return out
 }

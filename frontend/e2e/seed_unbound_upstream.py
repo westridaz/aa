@@ -22,10 +22,10 @@ spec = importlib.util.spec_from_file_location("seed_unbound", pathlib.Path(__fil
 seed_unbound = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(seed_unbound)
 
-CAPS = ["ipvs.services.v1", "resolver.unbound.discovery.v1", "resolver.unbound.adopt.v1", "resolver.unbound.config.v1", "resolver.unbound.upstream_proof.v1", "resolver.unbound.dot.v1"]
+CAPS = ["ipvs.services.v1", "resolver.unbound.discovery.v1", "resolver.unbound.adopt.v1", "resolver.unbound.config.v1", "resolver.unbound.upstream_proof.v1", "resolver.unbound.dot.v2"]
 OPERATOR = ["https://dns.example.net/dns-query", "[/corp.lan/]10.0.0.53"]
 MINE = "127.0.0.1:5335"
-DOT_NAME = "unbound.c6.test"
+DOT_NAME = "dot-e2e.unbound.fournine.ltd"
 
 
 def main(zone_id, patch):
@@ -39,7 +39,7 @@ def main(zone_id, patch):
         s.commit()
         s.refresh(agent)
         server = Server(name=name, zone_id=zone_id, enabled=True, url=f"http://127.0.0.1:{patch['adguard_port']}", username="admin",
-                        password_enc=encrypt_secret("pw"), agent_id=agent.id, install_method=InstallMethod.docker, dns_port=53, agent_state={"state": "ready"})
+                        password_enc=encrypt_secret("pw"), agent_id=agent.id, install_method=InstallMethod.bare_metal if variant.startswith("dot") else InstallMethod.docker, dns_port=53, agent_state={"state": "ready"})
         s.add(server)
         s.commit()
         s.refresh(server)

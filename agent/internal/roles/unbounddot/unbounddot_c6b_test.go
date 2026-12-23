@@ -147,7 +147,7 @@ func TestWithdrawalProvesClosureAndPlainResolution(t *testing.T) {
 func TestAMissingCertificateStoreKeepsServingUntilTheInstalledCertificateExpires(t *testing.T) {
 	r := newRig(t)
 	r.installOK(t)
-	if err := os.RemoveAll(r.dirs.Certs()); err != nil {
+	if err := os.RemoveAll(r.role.Ident.Certs().Dir); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := r.converge(r.spec()); err != nil {
@@ -171,7 +171,7 @@ func TestAMissingCertificateStoreKeepsServingUntilTheInstalledCertificateExpires
 func TestAnUnreadableInstalledCopyWithoutAStoreIsWithdrawn(t *testing.T) {
 	r := newRig(t)
 	r.installOK(t)
-	_ = os.RemoveAll(r.dirs.Certs())
+	_ = os.RemoveAll(r.role.Ident.Certs().Dir)
 	for _, g := range r.dirEntries(CertDir) {
 		_ = os.RemoveAll(filepath.Join(r.root, CertDir, g))
 	}

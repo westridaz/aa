@@ -44,7 +44,7 @@ S = {
     "log": [], "proofs": 0,
     "read_down_after_write": False,   # AdGuard Home stops answering reads once a write was received (a lost answer that cannot be settled yet)
     # R6.3 C6: what the synthetic agent says about the DoT listener and where the DoT name leads
-    "dot_listening": True, "dot_plain_ok": True, "dot_fp": "ab" * 32, "dot_days": 30, "dot_addrs": ["127.0.0.1"], "dot_name": "unbound.c6.test",
+    "dot_listening": True, "dot_plain_ok": True, "dot_fp": "ab" * 32, "dot_days": 30, "dot_addrs": ["127.0.0.1"], "dot_name": "dot-e2e.unbound.fournine.ltd", "dot_trust": True, "dot_trust_answer": "done",
     "dot_log": [],
     # R6.3 C7: the lifecycle of the managed Unbound as the synthetic agent reports it
     "life_preview": "preview_update",   # preview_update | preview_update_no_rollback
@@ -82,6 +82,14 @@ class Quiet(BaseHTTPRequestHandler):
         return json.loads(self.rfile.read(n) or b"{}") if n else {}
 
 
+def dot_ca():
+    from sqlmodel import Session
+    from app.database import engine
+    from app import mgmt_pki
+    with Session(engine) as s:
+        return mgmt_pki.public_ca_fingerprint(s, "dot")
+
+
 def dot_check():
     from datetime import timedelta
     na = (datetime.now(timezone.utc) + timedelta(days=S["dot_days"])).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -89,7 +97,11 @@ def dot_check():
     return {"state": "ready" if not problems else "error", "enabled": True, "authorized": True, "doh_authorized": False, "doq_authorized": False,
             "tls_name": S["dot_name"], "port": 8535, "listening": S["dot_listening"], "plain_dns_ok": S["dot_plain_ok"], "plain_port": 5335,
             "effective_config_ok": True, "checked_at": now(), "live": True, "problems": problems,
-            "certificate": {"fingerprint": S["dot_fp"], "not_after": na, "days_left": S["dot_days"]}}
+            "certificate": {"fingerprint": S["dot_fp"], "not_after": na, "days_left": S["dot_days"]},
+            # R6.4.4: the host's own certificate and AdGuard Home's trust in the private CA
+            "identity": {"state": "valid", "name": S["dot_name"], "fingerprint": S["dot_fp"], "ca_fingerprint": dot_ca(), "not_after": na, "days_left": 60},
+            "trust": {"supported": True, "installed": S["dot_trust"], "active": S["dot_trust"], "ca_fingerprint": dot_ca() if S["dot_trust"] else "",
+                      "plain_dns_ok": True, "busy": False}}
 
 
 class Agent(Quiet):
@@ -125,6 +137,16 @@ class Agent(Quiet):
                 op.update(id=req["operation_id"], kind=req["kind"], phase="installing", outcome="", detail="", rollback=None)
                 S["life_ops"][req["operation_id"]] = op
                 return self.send_json(202, op)
+            if self.path == "/v1/unbound-dot/trust/preview":
+                install = req["action"] == "install"
+                return self.send_json(200, {"action": req["action"], "ca_fingerprint": dot_ca() if install else "", "namespace": "unbound.fournine.ltd",
+                                            "file": "/etc/systemd/system/AdGuardHome.service.d/20-adguard-admin-dot-trust.conf", "before": "", "restart": True,
+                                            "after": "[Service]\nEnvironment=\"SSL_CERT_DIR=/etc/ssl/certs:SYNTHETIC\"\n" if install else "", "hash": "f" * 64})
+            if self.path == "/v1/unbound-dot/trust/apply":
+                S["dot_log"].append(["trust", req])
+                if S["dot_trust_answer"] == "done":
+                    S["dot_trust"] = req["action"] == "install"
+                return self.send_json(200, {"action": req["action"], "outcome": S["dot_trust_answer"], "reason": "" if S["dot_trust_answer"] == "done" else "plain DNS did not come back", "at": now()})
             if self.path == "/v1/unbound-dot/resolution":
                 addrs = S["dot_addrs"]
                 ok = bool(addrs) and all(a.startswith("127.") or a == "::1" for a in addrs)
@@ -204,7 +226,7 @@ class Ctl(Quiet):
                 elif k == "reset":
                     S.update(list=list(OPERATOR), file="", test="ok", write="ok", failing_check="", proof="ok", zones=[], zones_complete=True, views=0,
                              config_hash="a" * 64, dns_addresses=["10.9.9.9"], dns_port=53, log=[], proofs=0, read_down_after_write=False,
-                             dot_listening=True, dot_plain_ok=True, dot_fp="ab" * 32, dot_days=30, dot_addrs=["127.0.0.1"], dot_log=[],
+                             dot_listening=True, dot_plain_ok=True, dot_fp="ab" * 32, dot_days=30, dot_addrs=["127.0.0.1"], dot_log=[], dot_trust=True, dot_trust_answer="done",
                              life_preview="preview_update", life_ops={}, life_log=[], life_held=None, life_stale=False)
                 else:
                     S[k] = v

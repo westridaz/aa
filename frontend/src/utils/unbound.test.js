@@ -498,3 +498,16 @@ test('C7: the four actions are offered only where the lifecycle is available, an
   assert.equal(lifeOffers({ available: true }).length, 4)
   assert.ok(!LIFE_KINDS.some(([k, l]) => /upgrade|purge|autoremove/i.test(k + l)))
 })
+
+// ---- R6.4.4
+import { dotTrustState, DOT_TRUST_RESULT } from './unbound.js'
+test('trust in the private CA is shown as reported and never assumed', () => {
+  const st = (trust) => dotTrustState({ trust })
+  assert.equal(dotTrustState(null)[0], 'Not reported by the host yet')
+  assert.equal(st({ supported: true })[1], 'warn')
+  assert.equal(st({ supported: false })[0], 'Not possible on this host')
+  assert.equal(st({ supported: true, installed: true, active: false })[1], 'warn')
+  assert.deepEqual(st({ supported: true, installed: true, active: true }), ['AdGuard Home trusts it', 'ok'])
+  assert.equal(st({ installed: true, active: true, busy: true })[1], 'warn')
+  assert.equal(DOT_TRUST_RESULT.unproven[1], 'bad')
+})

@@ -33,6 +33,32 @@ func Read(raw []byte) (Binds, error) {
 	return Binds{DNSBindHosts: doc.DNS.BindHosts, DNSPort: doc.DNS.Port, HTTPAddress: doc.HTTP.Address}, nil
 }
 
+// Lookup is what AdGuard Home's configuration says about finding and using upstreams (R6.4.4).
+type Lookup struct {
+	HostsFile bool     // it uses the hosts file (its default)
+	Upstreams []string // every upstream, fallback and private upstream it names
+	File      string   // upstream_dns_file, when set
+}
+
+// ReadLookup reads it.
+func ReadLookup(raw []byte) (Lookup, error) {
+	var doc struct {
+		DNS struct {
+			HostsFile *bool    `yaml:"hostsfile_enabled"`
+			Upstream  []string `yaml:"upstream_dns"`
+			Fallback  []string `yaml:"fallback_dns"`
+			Private   []string `yaml:"local_ptr_upstreams"`
+			File      string   `yaml:"upstream_dns_file"`
+		} `yaml:"dns"`
+	}
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		return Lookup{}, err
+	}
+	l := Lookup{HostsFile: doc.DNS.HostsFile == nil || *doc.DNS.HostsFile, File: doc.DNS.File}
+	l.Upstreams = append(append(append(l.Upstreams, doc.DNS.Upstream...), doc.DNS.Fallback...), doc.DNS.Private...)
+	return l, nil
+}
+
 // Apply rewrites raw with the given binds, preserving the rest of the document
 // (comments included, thanks to the yaml.v3 node API).
 func Apply(raw []byte, b Binds) ([]byte, error) {

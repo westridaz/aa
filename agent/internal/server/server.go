@@ -3,6 +3,7 @@ package server
 
 import (
 	"adguard-admin/agent/internal/activation"
+	"adguard-admin/agent/internal/aghtrust"
 	"context"
 	"crypto/ecdsa"
 	"encoding/json"
@@ -67,6 +68,8 @@ type Server struct {
 	UnboundLife *unboundlife.Env
 	// CertDelivery takes certificates the manager delivers (R6.4.3); nil on a build without it.
 	CertDelivery *certdeliver.Engine
+	// DotTrust makes a native AdGuard Home trust the private DoT CA (R6.4.4); nil on a build without it.
+	DotTrust *aghtrust.Env
 
 	unboundMu sync.Mutex
 
@@ -123,6 +126,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/unbound-dot/retry", s.retryRole("unbound_dot"))
 	mux.HandleFunc("POST /v1/unbound-dot/resolution", s.dotResolution)
 	mux.HandleFunc("GET /v1/unbound-dot/check", s.dotCheck)
+	mux.HandleFunc("POST /v1/unbound-dot/csr", s.dotCSR)
+	mux.HandleFunc("PUT /v1/unbound-dot/identity", s.dotIdentity)
+	mux.HandleFunc("GET /v1/unbound-dot/trust", s.dotTrust)
+	mux.HandleFunc("POST /v1/unbound-dot/trust/preview", s.dotTrustPreview)
+	mux.HandleFunc("POST /v1/unbound-dot/trust/apply", s.dotTrustApply)
 	mux.HandleFunc("PUT /v1/ipvs-backend", s.putRole("ipvs_backend"))
 	mux.HandleFunc("GET /v1/ipvs-backend", s.getRole("ipvs_backend"))
 	// Encrypted-DNS roles (R6.1). Reachable, but each refuses to act until its protocol is

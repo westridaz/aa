@@ -15,7 +15,8 @@ const HERE = path.dirname(fileURLToPath(import.meta.url))
 const BACKEND = path.resolve(HERE, '../../backend')
 const PY = process.env.E2E_PYTHON || 'python3'
 const OPERATOR = ['https://dns.example.net/dns-query', '[/corp.lan/]10.0.0.53']
-const NAME = 'unbound.c6.test'
+// R6.4.4 (changed fixture value): names are one label below the private CA's namespace
+const NAME = 'dot-e2e.unbound.fournine.ltd'
 const ENTRY = `tls://${NAME}:8535`
 let browser, token, zone, host, ports
 
@@ -188,4 +189,59 @@ test('Dutch: the card and the transport choice are translated', async () => {
     assert.match(await page.getByTestId('dot-root').innerText(), /Nu controleren/)
     assert.match(await page.getByTestId('up-root').innerText(), /DNS-over-TLS \(geverifieerd certificaat en naam\)/)
   } finally { await ctx.close() }
+})
+
+// ---- R6.4.4: AdGuard Home's trust in the private CA
+test('trust: the upstream is refused without it; a preview changes nothing; the restart needs its own approval; the result is shown', async () => {
+  const id = await fresh('dotenabled')
+  await ctl({ dot_trust: false })
+  const { ctx, page, errors } = await open(id)
+  const calls = async () => (await world()).dot_log.filter((e) => e[0] === 'trust')
+  try {
+    await T(page, 'dot-check').click()
+    await page.waitForFunction(() => /does not trust it yet/.test(document.querySelector('[data-testid="dot-trust-state"]')?.textContent || ''))
+    await page.getByTestId('up-transport').selectOption('dot')
+    await T(page, 'up-preview').click()
+    await page.waitForFunction(() => /does not trust the private DoT CA/.test(document.querySelector('[data-testid="up-error"]')?.textContent || ''))
+    await T(page, 'dot-trust-install').click()
+    await T(page, 'dot-trust-plan').waitFor()
+    assert.match(await text(page, 'dot-trust-plan'), /restarts once[\s\S]*20-adguard-admin-dot-trust\.conf/)
+    assert.equal((await calls()).length, 0, 'a preview changes nothing')
+    assert.equal(await T(page, 'dot-trust-apply').isDisabled(), true, 'the restart is not approved yet')
+    await T(page, 'dot-trust-approve').check()
+    await T(page, 'dot-trust-apply').click()
+    await page.waitForFunction(() => /AdGuard Home trusts it/.test(document.querySelector('[data-testid="dot-trust-state"]')?.textContent || ''))
+    assert.match(await text(page, 'dot-trust-result'), /plain DNS works/)
+    assert.deepEqual((await calls()).map((e) => e[1].action), ['install'])
+    assert.equal((await writes()).length, 0, 'AdGuard Home\'s settings are not touched')
+    // a change that fails on the host is shown as undone
+    await ctl({ dot_trust_answer: 'rolled_back' })
+    await T(page, 'dot-trust-remove').click()
+    await T(page, 'dot-trust-approve').check()
+    await T(page, 'dot-trust-apply').click()
+    await page.waitForFunction(() => /was undone/.test(document.querySelector('[data-testid="dot-trust-result"]')?.textContent || ''))
+    assert.match(await text(page, 'dot-trust-state'), /trusts it/)
+    assert.deepEqual(errors, [])
+  } finally { await ctx.close() }
+})
+
+test('names: a suggestion under the private namespace, another namespace is refused, and Dutch', async () => {
+  const id = await fresh('dot')
+  const { ctx, page } = await open(id)
+  try {
+    await T(page, 'dot-suggest').click()
+    const v = await T(page, 'dot-name').inputValue()
+    assert.match(v, /^[a-z0-9-]+\.unbound\.fournine\.ltd$/)
+    await T(page, 'dot-name').fill('unbound.example.net')
+    await T(page, 'dot-enable').click()
+    await page.waitForFunction(() => /directly below unbound\.fournine\.ltd/.test(document.querySelector('[data-testid="dot-error"]')?.textContent || ''))
+    await T(page, 'dot-name').fill(v)
+    await T(page, 'dot-enable').click()
+    await page.waitForFunction(() => !document.querySelector('[data-testid="dot-state"]')?.textContent.includes('Off'))
+  } finally { await ctx.close() }
+  const nl = await open(id, { lang: 'nl' })
+  try {
+    await nl.page.getByTestId('dot-trust').waitFor()
+    assert.match(await nl.page.getByTestId('dot-trust').innerText(), /Eigen certificaatautoriteit/)
+  } finally { await nl.ctx.close() }
 })

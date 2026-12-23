@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import ipaddress
 import logging
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
@@ -41,8 +42,14 @@ URI_PREFIX = "aa-mgmt-hop://"
 
 DAYS = {SERVER: 30, HOP_SERVER: 14, HOP_CLIENT: 14}
 RENEW_AT_DAYS_LEFT = {SERVER: 10, HOP_SERVER: 5, HOP_CLIENT: 5}
-CA_DAYS = {"management": 3650, "hop": 1825}
-CA_NAMES = {"management": "AdGuard Admin management CA", "hop": "AdGuard Admin internal hop CA"}
+CA_DAYS = {"management": 3650, "hop": 1825, "dot": 3650}
+CA_NAMES = {"management": "AdGuard Admin management CA", "hop": "AdGuard Admin internal hop CA", "dot": "AdGuard Admin local DoT CA"}
+
+# R6.4.4: the private CA of the local AdGuard Home -> Unbound link. AdGuard Home (and nothing else on a host) is made to trust it, so it is
+# limited by critical name constraints to this one namespace and to no IP address at all. Each host has one name directly below it.
+DOT_NAMESPACE = "unbound.fournine.ltd"
+DOT_DAYS = 90
+DOT_RENEW_AT_DAYS_LEFT = 30
 
 
 def backend_uri(agent_id: int) -> str:
@@ -90,15 +97,19 @@ def generate_ca(purpose: str) -> tuple[str, str]:
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, CA_NAMES[purpose]),
                       x509.NameAttribute(NameOID.ORGANIZATION_NAME, "AdGuard Admin")])
     now = _now()
-    cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+    builder = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
             .serial_number(x509.random_serial_number()).not_valid_before(now - timedelta(minutes=5))
             .not_valid_after(now + timedelta(days=CA_DAYS[purpose]))
             .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
             .add_extension(x509.KeyUsage(digital_signature=True, key_cert_sign=True, crl_sign=True, content_commitment=False,
                                          key_encipherment=False, data_encipherment=False, key_agreement=False,
                                          encipher_only=False, decipher_only=False), critical=True)
-            .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
-            .sign(key, hashes.SHA256()))
+            .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False))
+    if purpose == "dot":
+        builder = builder.add_extension(x509.NameConstraints(
+            permitted_subtrees=[x509.DNSName(DOT_NAMESPACE)],
+            excluded_subtrees=[x509.IPAddress(ipaddress.ip_network("0.0.0.0/0")), x509.IPAddress(ipaddress.ip_network("::/0"))]), critical=True)
+    cert = builder.sign(key, hashes.SHA256())
     return cert.public_bytes(serialization.Encoding.PEM).decode(), _key_pem(key)
 
 
@@ -184,6 +195,49 @@ def sign(material: CaMaterial, csr_pem: str, purpose: str, names: Names) -> Issu
     pem = cert.public_bytes(serialization.Encoding.PEM).decode()
     return Issued(pem, material.cert_pem, format(cert.serial_number, "x"), fingerprint(pem), cert.not_valid_after_utc,
                   [*names.ips, *names.uris])
+
+
+def _csr_key(csr_pem: str) -> ec.EllipticCurvePublicKey:
+    try:
+        csr = x509.load_pem_x509_csr(csr_pem.encode())
+    except Exception as exc:  # noqa: BLE001
+        raise PkiError(f"invalid CSR: {exc}") from exc
+    if not csr.is_signature_valid:
+        raise PkiError("CSR signature does not verify")
+    pub = csr.public_key()
+    if not isinstance(pub, ec.EllipticCurvePublicKey) or pub.curve.name != "secp256r1":
+        raise PkiError("only P-256 keys are accepted")
+    return pub
+
+
+def valid_dot_name(name: str) -> bool:
+    """One label directly below the namespace; no wildcard, nothing deeper."""
+    return bool(re.fullmatch(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\." + re.escape(DOT_NAMESPACE), name or ""))
+
+
+def sign_dot(material: CaMaterial, csr_pem: str, name: str, days: float = DOT_DAYS) -> Issued:
+    """The certificate of one host's local DoT listener: exactly ``name``, for the key of the request. The request's own names are ignored."""
+    if material.purpose != "dot":
+        raise PkiError(f"the {material.purpose} CA does not sign DoT certificates")
+    if not valid_dot_name(name):
+        raise PkiError(f"{name!r} is not a name directly below {DOT_NAMESPACE}")
+    pub = _csr_key(csr_pem)
+    ca_cert = x509.load_pem_x509_certificate(material.cert_pem.encode())
+    ca_key = serialization.load_pem_private_key(material.key_pem.encode(), password=None)
+    now = _now()
+    cert = (x509.CertificateBuilder()
+            .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "aa-local-dot")]))
+            .issuer_name(ca_cert.subject).public_key(pub).serial_number(x509.random_serial_number())
+            .not_valid_before(now - timedelta(minutes=5)).not_valid_after(min(now + timedelta(days=days), ca_cert.not_valid_after_utc))
+            .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+            .add_extension(x509.KeyUsage(digital_signature=True, key_encipherment=False, content_commitment=False, data_encipherment=False,
+                                         key_agreement=False, key_cert_sign=False, crl_sign=False, encipher_only=False, decipher_only=False), critical=True)
+            .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=True)
+            .add_extension(x509.SubjectAlternativeName([x509.DNSName(name)]), critical=False)
+            .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(ca_key.public_key()), critical=False)
+            .sign(ca_key, hashes.SHA256()))
+    pem = cert.public_bytes(serialization.Encoding.PEM).decode()
+    return Issued(pem, material.cert_pem, format(cert.serial_number, "x"), fingerprint(pem), cert.not_valid_after_utc, [name])
 
 
 def needs_issue(held: dict | None, purpose: str, names: Names, ca_fingerprint: str) -> str | None:

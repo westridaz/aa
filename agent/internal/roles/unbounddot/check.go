@@ -11,7 +11,8 @@ import (
 // effective Unbound configuration is still what this role installed. The manager asks for it before it lets AdGuard Home use the listener;
 // the remembered status of the last converge is never accepted for that.
 func (r *Role) Check(ctx context.Context) statusBody {
-	r.set(func(*statusBody) {})
+	trust := r.trust(ctx)
+	r.set(func(b *statusBody) { b.Trust = trust })
 	r.mu.Lock()
 	b := r.last
 	r.mu.Unlock()

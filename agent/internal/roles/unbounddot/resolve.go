@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 )
@@ -32,6 +33,8 @@ type ResolveResult struct {
 	Sources   []Source `json:"sources"`
 	Addresses []string `json:"addresses"`
 	Reasons   []string `json:"reasons,omitempty"`
+	// HostsFirst: AdGuard Home itself asks its hosts file first, and that is where the name was found.
+	HostsFirst bool `json:"hosts_first,omitempty"`
 }
 
 const maxBootstrap = 8
@@ -85,13 +88,27 @@ func (r *Role) Resolve(ctx context.Context, req ResolveRequest) ResolveResult {
 		all = append(all, ips...)
 	}
 	answered := 0
-	if raw, err := os.ReadFile(r.Env.path("/etc/hosts")); err == nil {
+	// R6.4.4: the hosts file is the one AdGuard Home's own process sees. When that process asks it before any bootstrap server (its default),
+	// a name found there is settled: a bootstrap server that does not know this private name is recorded but is no objection. A bootstrap
+	// server that gives a public address still is.
+	hosts := r.Env.path("/etc/hosts")
+	var view AdGuardView
+	if r.Env.AdGuard != nil {
+		v, err := r.Env.AdGuard(ctx)
+		if err != nil {
+			res.Reasons = append(res.Reasons, "AdGuard Home's own environment could not be read: "+err.Error())
+			return res
+		}
+		view, hosts = v, r.Env.path(filepath.Join(v.Root, "/etc/hosts"))
+	}
+	if raw, err := os.ReadFile(hosts); err == nil {
 		if ips := hostsAddresses(raw, name); len(ips) > 0 {
 			add(Source{Kind: "hosts"}, ips)
 			answered++
+			res.HostsFirst = view.HostsFirst
 		}
 	}
-	if len(req.Bootstrap) == 0 {
+	if len(req.Bootstrap) == 0 && !res.HostsFirst {
 		var ips []net.IP
 		var err error
 		if r.Env.SystemLookup != nil {
@@ -137,16 +154,24 @@ func (r *Role) Resolve(ctx context.Context, req ResolveRequest) ResolveResult {
 				failed = "no address"
 			}
 			res.Sources = append(res.Sources, Source{Kind: "bootstrap", Server: b, Addresses: ipStrings(ips), Error: failed})
+			if res.HostsFirst {
+				continue
+			}
 			res.Reasons = append(res.Reasons, fmt.Sprintf("bootstrap server %s did not give an address for the name (%s)", b, failed))
 			continue
 		}
 		add(Source{Kind: "bootstrap", Server: b}, ips)
 		answered++
 	}
-	seen := map[string]bool{}
+	seen, serves := map[string]bool{}, map[string]bool{}
+	for _, a := range r.listenAddrs() {
+		serves[a] = true
+	}
 	for _, ip := range all {
 		if !ip.IsLoopback() {
 			res.Reasons = append(res.Reasons, fmt.Sprintf("the name leads to %s, which is not loopback", ip))
+		} else if !serves[ip.String()] {
+			res.Reasons = append(res.Reasons, fmt.Sprintf("the name leads to %s, where the DoT listener does not listen", ip))
 		}
 		if !seen[ip.String()] {
 			seen[ip.String()] = true

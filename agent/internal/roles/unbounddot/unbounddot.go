@@ -1,7 +1,7 @@
 // Package unbounddot is the local DNS-over-TLS listener of the managed Unbound (R6.3 C6).
 //
 // What it is: a separate drop-in file (91-adguard-admin-dot.conf) that makes the managed Unbound also answer DNS-over-TLS on
-// 127.0.0.1 and ::1, port 8535 only, with a certificate that comes from the agent's certstore. Plain DNS on 5335 is not touched and is
+// 127.0.0.1 and ::1, port 8535 only, with this host's own private certificate. Plain DNS on 5335 is not touched and is
 // verified again after every change.
 //
 // What gates it, three independent things (the R6.3 rule, never conflated):
@@ -10,10 +10,12 @@
 //     the listener is withdrawn. A "dot" grant says nothing about "doh" or "doq";
 //   - the host: a valid certificate generation for the DoT name in the store, Unbound installed by this agent, a working restart.
 //
-// Certificates. The role reads the live generation of the certstore (a validated, root-only copy, never the receiver's files),
-// validates it again for the DoT name against the system trust store (chain, host name, key match, expiry margin), and only then
-// copies it into /etc/unbound/adguard-admin-dot/gen-<fingerprint>/ for the Unbound daemon, which drops privileges and cannot read the
-// store. The copy is root:unbound 0750 / 0640. No TLS verification is ever skipped, here or by the probe that follows.
+// Certificates (R6.4.4). The role uses this host's own DoT identity (package dotident): a key made here, signed by the manager's private DoT CA,
+// which can vouch for one local namespace only. It never reads the store of the public (wildcard) certificate, so that key cannot reach
+// Unbound by any route. The identity is validated again (chain to that CA, host name, key match, expiry margin) and only then copied into
+// /etc/unbound/adguard-admin-dot/gen-<fingerprint>/ for the Unbound daemon, which drops privileges and cannot read the store. The copy is
+// root:unbound 0750 / 0640. An installed copy that is not from such a CA (a C6 copy of the wildcard) is withdrawn and deleted. No TLS
+// verification is ever skipped, here or by the probe that follows.
 //
 // Safe change: stage, check the file with unbound-checkconf, write the drop-in atomically, restart (C0: a reload is not reliable for
 // listeners and certificates), then verify the plain port, the DoT port and a full DoT handshake with name verification. Any failure
@@ -44,6 +46,7 @@ import (
 	"adguard-admin/agent/internal/certstore"
 	"adguard-admin/agent/internal/config"
 	"adguard-admin/agent/internal/dnsprobe"
+	"adguard-admin/agent/internal/dotident"
 	"adguard-admin/agent/internal/execx"
 	"adguard-admin/agent/internal/roles"
 )
@@ -81,7 +84,8 @@ type Env struct {
 	Root string
 	Run  execx.Runner
 	Now  func() time.Time
-	// Roots are the trust anchors of the strict verification. nil is the system trust store, which is what production always uses.
+	// Roots are the trust anchors of the strict verification. nil, which is what production always uses, is the private DoT CA of this
+	// host's identity and nothing else (never the system trust store).
 	Roots *x509.CertPool
 	// GID looks up the Unbound service group.
 	GID   func() (int, error)
@@ -95,6 +99,16 @@ type Env struct {
 	Query func(ctx context.Context, server, name string, qtype uint16) (int, []net.IP, error)
 	// SystemLookup resolves a name the way the host's resolver does (hosts file first).
 	SystemLookup func(ctx context.Context, name string) ([]net.IP, error)
+	// AdGuard describes how the running AdGuard Home looks names up; nil (tests) means it is not known.
+	AdGuard func(ctx context.Context) (AdGuardView, error)
+	// Trust measures AdGuard Home's trust in the private CA (package aghtrust); nil leaves it out of the reports.
+	Trust func(ctx context.Context) any
+}
+
+// AdGuardView is AdGuard Home's own environment for finding the address of an upstream name.
+type AdGuardView struct {
+	Root       string // where its process sees "/" (its mount namespace)
+	HostsFirst bool   // it asks its hosts file before any bootstrap server
 }
 
 func (e Env) query(ctx context.Context, server, name string, qtype uint16) (int, []net.IP, error) {
@@ -168,6 +182,8 @@ type Role struct {
 	Env      Env
 	Dirs     config.Dirs
 	StateDir string
+	// Ident is this host's own DoT certificate and key.
+	Ident *dotident.Store
 	// Guard keeps this role away from an Unbound configuration change that is in flight (same contract as the unbound role).
 	Guard func() (func(), bool)
 	// Restoring is true only while the agent reloads its stored specs at start: the grant may not be loaded yet, so Decode must not
@@ -198,6 +214,10 @@ type statusBody struct {
 	Live        bool       `json:"live,omitempty"` // set only by Check: every field below was measured just now, not remembered
 	Problems    []string   `json:"problems,omitempty"`
 	Grant       *grantBody `json:"grant,omitempty"`
+	// Identity is this host's own certificate (R6.4.4), whether or not it is installed for Unbound yet.
+	Identity dotident.Status `json:"identity"`
+	// Trust is whether AdGuard Home on this host trusts the private CA, measured now.
+	Trust any `json:"trust,omitempty"`
 }
 
 type certBody struct {
@@ -214,7 +234,28 @@ type grantBody struct {
 
 // New builds the role.
 func New(env Env, d config.Dirs, stateDir string) *Role {
-	return &Role{Env: env, Dirs: d, StateDir: stateDir}
+	return &Role{Env: env, Dirs: d, StateDir: stateDir, Ident: &dotident.Store{Dir: filepath.Join(stateDir, "identity"), Now: env.Now}}
+}
+
+// roots are the trust anchors of every verification in this role: the private DoT CA of this host's identity or, when the store is gone, of
+// the installed copy. A CA that is not limited to one namespace is never one. Never nil, which would mean the system's roots.
+func (r *Role) roots() *x509.CertPool {
+	if r.Env.Roots != nil {
+		return r.Env.Roots
+	}
+	ca := r.Ident.CA()
+	if ca == nil {
+		if inst := r.installed(); inst != nil {
+			ca = inst.CA
+		}
+	}
+	return dotident.Roots(ca, r.Env.now())
+}
+
+// Fingerprint ends a held failure when this host's identity changes (roles.Fingerprinter).
+func (r *Role) Fingerprint(context.Context, any) string {
+	st := r.Ident.Status()
+	return st.Fingerprint + "/" + st.CAFingerprint
 }
 
 func (r *Role) Name() string { return RoleName }
@@ -326,6 +367,7 @@ func (r *Role) set(f func(*statusBody)) {
 	r.last.DoHGrant = activation.Authorized("doh")
 	r.last.DoQGrant = activation.Authorized("doq")
 	r.last.Grant = nil
+	r.last.Identity = r.Ident.Status()
 	for _, g := range activation.Grants() {
 		if g.Kind == "dot" {
 			r.last.Grant = &grantBody{Scope: g.Scope, ID: g.ID, Expires: g.Expires}
@@ -335,11 +377,19 @@ func (r *Role) set(f func(*statusBody)) {
 }
 
 // Status renders the status body. It holds no key and no path of a key.
-func (r *Role) Status(_ context.Context, _ any, _ roles.Common) (any, error) {
-	r.set(func(*statusBody) {})
+func (r *Role) Status(ctx context.Context, _ any, _ roles.Common) (any, error) {
+	trust := r.trust(ctx)
+	r.set(func(b *statusBody) { b.Trust = trust })
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.last, nil
+}
+
+func (r *Role) trust(ctx context.Context) any {
+	if r.Env.Trust == nil {
+		return nil
+	}
+	return r.Env.Trust(ctx)
 }
 
 func (r *Role) dropInOurs() (exists, ours bool, sum string) {
@@ -414,12 +464,14 @@ func (r *Role) apply(ctx context.Context, s *Spec, report roles.Reporter) (roles
 	exists, ours, _ := r.dropInOurs()
 	inst := r.installed()
 	withdrew := false
-	if exists && ours && (inst == nil || !inst.Info.NotAfter.After(now)) {
+	if exists && ours && (inst == nil || !inst.Own || !inst.Info.NotAfter.After(now)) {
 		// The certificate the running configuration names is unreadable or has expired: fail closed, then carry on as a fresh install if
 		// the store has a valid certificate.
 		why := "the installed certificate has expired"
 		if inst == nil {
 			why = "the installed certificate copy is missing or unreadable"
+		} else if !inst.Own {
+			why = "the installed certificate is not this host's own private certificate"
 		}
 		if werr := r.withdraw(ctx, why); werr != nil {
 			return roles.Outcome{}, werr
@@ -429,8 +481,7 @@ func (r *Role) apply(ctx context.Context, s *Spec, report roles.Reporter) (roles
 		})
 		exists, ours, inst, rec, withdrew = false, false, nil, nil, true
 	}
-	st := &certstore.Store{Dir: r.Dirs.Certs()}
-	gen, gerr := st.Live()
+	gen, gerr := r.Ident.Certs().Live()
 	if gerr != nil {
 		// The store is missing or unreadable. What is installed keeps serving only until its own expiry (checked above on every pass);
 		// nothing new is installed and nothing is guessed.
@@ -450,12 +501,7 @@ func (r *Role) apply(ctx context.Context, s *Spec, report roles.Reporter) (roles
 			})
 			return roles.Outcome{Enabled: true, Version: specHash(s) + "-" + inst.Info.Fingerprint[:8]}, nil
 		}
-		return r.fail(s, errors.New("there is no valid certificate generation in the store; enable the certificates role and let it promote one first"), roles.ClassPrerequisite)
-	}
-	if gen.Managed {
-		// R6.4.3: a generation the manager delivered is the PUBLIC certificate. Its key must never be copied where Unbound can read it;
-		// the local DoT listener gets a certificate of its own (R6.4.4).
-		return r.fail(s, errors.New("the live certificate is the managed public certificate, which Unbound must not hold; the local DoT listener needs its own certificate"), roles.ClassPrerequisite)
+		return r.fail(s, errors.New("this host has no DoT certificate of its own yet; the manager issues one on its next pass"), roles.ClassPrerequisite)
 	}
 	certPEM, e1 := os.ReadFile(gen.CertPath())
 	keyPEM, e2 := os.ReadFile(gen.KeyPath())
@@ -469,7 +515,7 @@ func (r *Role) apply(ctx context.Context, s *Spec, report roles.Reporter) (roles
 		minRemaining = time.Second // not zero: zero means the default of one hour
 	}
 	_, info, reason, verr := certstore.Validate(certPEM, keyPEM, certstore.Policy{
-		Name: s.TLSName, Roots: e.Roots, Now: now, MinRemaining: minRemaining,
+		Name: s.TLSName, Roots: r.roots(), Now: now, MinRemaining: minRemaining,
 	})
 	if verr != nil {
 		// A bad or too-short certificate never replaces a good one that is still valid (an expired one was withdrawn above).
@@ -528,6 +574,8 @@ func (e Env) exists(p string) bool {
 type installedCert struct {
 	Info   certstore.Info
 	GenDir string
+	CA     *x509.Certificate // the CA in the installed chain, or nil
+	Own    bool              // that CA is a private one limited to a local namespace
 }
 
 var pemRe = regexp.MustCompile(`(?m)^\s*tls-service-pem:\s*"([^"]+)"`)
@@ -551,7 +599,12 @@ func (r *Role) installed() *installedCert {
 	if err != nil {
 		return nil
 	}
-	return &installedCert{Info: info, GenDir: filepath.Dir(pm[1])}
+	ic := &installedCert{Info: info, GenDir: filepath.Dir(pm[1]), CA: dotident.ChainCA(c)}
+	if ic.CA != nil {
+		_, cerr := dotident.CheckCA(ic.CA, ic.CA.NotBefore)
+		ic.Own = cerr == nil
+	}
+	return ic
 }
 
 // filesIntact says whether the installed copy equals the validated generation (a changed or damaged copy is rewritten).
@@ -884,7 +937,7 @@ func (r *Role) verifyDoT(ctx context.Context, s *Spec) error {
 			return fmt.Errorf("nothing listens on %s: %v", addr, err)
 		}
 	}
-	if err := e.handshake("127.0.0.1:"+strconv.Itoa(Port), s.TLSName, e.Roots); err != nil {
+	if err := e.handshake("127.0.0.1:"+strconv.Itoa(Port), s.TLSName, r.roots()); err != nil {
 		return fmt.Errorf("the DoT handshake with certificate and name verification failed: %v", err)
 	}
 	return nil

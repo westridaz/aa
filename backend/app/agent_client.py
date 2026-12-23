@@ -96,6 +96,20 @@ class AgentClient:
         """Where `name` leads from AdGuard Home's point of view: the hosts file and each bootstrap server it is configured with (read-only)."""
         return await self._request("POST", "/v1/unbound-dot/resolution", json={"name": name, "bootstrap": bootstrap})
 
+    async def unbound_dot_csr(self, name: str) -> str:
+        """A request for the host's own DoT certificate: the host makes the key and sends back only the public part (R6.4.4)."""
+        return (await self._request("POST", "/v1/unbound-dot/csr", json={"name": name}))["csr_pem"]
+
+    async def unbound_dot_install(self, cert_pem: str, ca_pem: str) -> dict:
+        return await self._request("PUT", "/v1/unbound-dot/identity", json={"cert_pem": cert_pem, "ca_pem": ca_pem})
+
+    async def unbound_dot_trust_preview(self, action: str) -> dict:
+        return await self._request("POST", "/v1/unbound-dot/trust/preview", json={"action": action})
+
+    async def unbound_dot_trust_apply(self, action: str, approved_hash: str) -> dict:
+        """Restarts AdGuard Home on the host once (R6.4.4). Only ever called for one approved preview."""
+        return await self._request("POST", "/v1/unbound-dot/trust/apply", json={"action": action, "hash": approved_hash})
+
     async def unbound_adopt(self, action: str, body: dict | None = None) -> dict:
         """An explicit action on an existing Unbound (R6.3 C3): status | preview | apply | rollback | release. Never reached by convergence."""
         if action == "status":

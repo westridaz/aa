@@ -13,13 +13,15 @@ from datetime import timedelta
 import pytest
 from sqlmodel import select
 
-from app import encrypted, unbound, unbound_dot as dot, unbound_upstream as up
-from app.models import AuditEntry, utcnow
+from app import encrypted, mgmt_pki, unbound, unbound_dot as dot, unbound_upstream as up
+from app.models import AuditEntry, InstallMethod, utcnow
 from tests.test_c5_unbound_upstream import (  # noqa: F401 - the fixtures are used by name
     MINE, OPERATOR_LIST, FakeAG, Host, _agent, _managed, do_preview, fakes, good_proof, run, set_state, state)
 from tests.test_hosts import make_server
 
-NAME = "unbound.c6.test"
+# R6.4.4 (changed fixture values, the assertions below are as they were): names are now one label below the private CA's namespace, AdGuard Home is
+# a native install, and a good report also shows the host's own certificate and AdGuard Home's trust in that CA.
+NAME = "dns-dot.unbound.fournine.ltd"
 ENTRY = f"tls://{NAME}:8535"
 FP = "ab" * 32
 
@@ -29,7 +31,9 @@ def good_check(**over):
     na = (utcnow() + timedelta(days=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
     c = {"state": "ready", "enabled": True, "authorized": True, "doh_authorized": False, "doq_authorized": False, "tls_name": NAME, "port": 8535,
          "listening": True, "plain_dns_ok": True, "plain_port": 5335, "effective_config_ok": True, "checked_at": now, "live": True, "problems": [],
-         "certificate": {"fingerprint": FP, "not_after": na, "days_left": 30}}
+         "certificate": {"fingerprint": FP, "not_after": na, "days_left": 30},
+         "identity": {"state": "valid", "name": NAME, "fingerprint": FP, "ca_fingerprint": Dot.ca, "not_after": na, "days_left": 60},
+         "trust": {"supported": True, "installed": True, "active": True, "ca_fingerprint": Dot.ca, "plain_dns_ok": True, "busy": False}}
     c.update(over)
     return c
 
@@ -42,6 +46,7 @@ def good_resolution(**over):
 
 
 class Dot:
+    ca = ""
     check: dict | Exception = {}
     resolution: dict | Exception = {}
     calls = {"check": 0, "resolution": 0, "bootstrap": []}
@@ -49,7 +54,8 @@ class Dot:
 
 
 @pytest.fixture(autouse=True)
-def dot_fakes(monkeypatch):
+def dot_fakes(monkeypatch, session):
+    Dot.ca = mgmt_pki.public_ca_fingerprint(session, "dot")
     Dot.check, Dot.resolution, Dot.on_check = good_check(), good_resolution(), None
     Dot.calls = {"check": 0, "resolution": 0, "bootstrap": []}
 
@@ -86,6 +92,8 @@ def dot_fakes(monkeypatch):
 def dbox(session, zone):
     agent = _agent(session, zone, "dot-host", "10.0.0.31", caps=(up.CAP_PROOF, dot.CAP_DOT))
     server = make_server(session, "dns-dot", zone, agent)
+    server.install_method = InstallMethod.bare_metal
+    session.add(server)
     _managed(session, server)
     return server
 
@@ -383,7 +391,7 @@ def test_disabling_dot_is_refused_while_adguard_home_uses_it_and_changes_nothing
     assert dot.desired(dot_cfg(session, dbox))["enabled"] is True and len(FakeAG.writes) == writes
     assert run(dot.view(session, dbox))["can_disable"] is False
     with pytest.raises(dot.Conflict, match="cannot change underneath"):
-        dot.set_desired(session, dbox, enabled=True, tls_name="other.c6.test", min_remaining_hours=None, actor="t")
+        dot.set_desired(session, dbox, enabled=True, tls_name="other.unbound.fournine.ltd", min_remaining_hours=None, actor="t")
 
 
 def test_the_coordinated_withdrawal_is_restore_first_then_disable(session, dbox):

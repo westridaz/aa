@@ -243,6 +243,7 @@ func serve(d config.Dirs, logger *log.Logger) error {
 		c := mgr.Common("adguard")
 		return fmt.Sprintf("adguard:%s/%s/%v", c.AppliedHash, c.State, c.Retry != nil)
 	}
+	dotTrust := newDotTrust(d, mgr, host, dotRole)
 	dotRole.Restoring = true // the stored DoT spec is kept at start even if the grant is not loaded yet; every pass still enforces the grant
 	if err := mgr.Load(); err != nil {
 		return err
@@ -251,10 +252,11 @@ func serve(d config.Dirs, logger *log.Logger) error {
 	delivery := newCertDelivery(ctx, d, cfg, mgr, host, logger)
 	certs.Refuse, certs.Promoted = delivery.RefuseReceiver, delivery.Reload
 	mgr.Start(ctx)
-	delivery.Recover() // a delivery that was being verified when the agent stopped is settled from the store, never repeated
+	go dotTrust.Recover(ctx) // an interrupted trust change is put back, never finished
+	delivery.Recover()       // a delivery that was being verified when the agent stopped is settled from the store, never repeated
 	defer delivery.Wait()
 	srv := &server.Server{
-		Dirs: d, Cfg: cfg, Host: host, Manager: mgr, Holder: holder, Logger: logger, MgmtCerts: mgmtCerts, CertDelivery: delivery,
+		Dirs: d, Cfg: cfg, Host: host, Manager: mgr, Holder: holder, Logger: logger, MgmtCerts: mgmtCerts, CertDelivery: delivery, DotTrust: dotTrust,
 		UnboundAdopt: &unboundadopt.Env{R: host.R, StateDir: filepath.Join(d.State, "unbound"), Arch: runtime.GOARCH,
 			IsLoadBalancer: func() bool { return isLoadBalancer(mgr) }},
 		Updater: &selfupdate.Updater{Version: server.Version, Logger: logger, StateDir: d.State,

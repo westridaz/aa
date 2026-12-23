@@ -24,6 +24,7 @@ import (
 	"adguard-admin/agent/internal/activation"
 	"adguard-admin/agent/internal/certstore"
 	"adguard-admin/agent/internal/config"
+	"adguard-admin/agent/internal/dotident"
 	"adguard-admin/agent/internal/execx"
 	"adguard-admin/agent/internal/roles"
 	"adguard-admin/agent/internal/roles/certificates"
@@ -31,7 +32,10 @@ import (
 	"adguard-admin/agent/internal/services"
 )
 
-const dotName = "unbound.dot.test"
+const (
+	dotNamespace = "unbound.dot.test"
+	dotName      = "host1.unbound.dot.test"
+)
 
 // ---- synthetic PKI (no real certificate or key anywhere) ----
 type ca struct {
@@ -45,7 +49,9 @@ func newCA(t *testing.T) *ca {
 	k, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	tpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "synthetic test ca"},
 		NotBefore: time.Now().Add(-48 * time.Hour), NotAfter: time.Now().Add(10 * 365 * 24 * time.Hour),
-		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
+		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign, MaxPathLenZero: true,
+		// R6.4.4: the shape the manager's private DoT CA has; the role accepts no other
+		PermittedDNSDomainsCritical: true, PermittedDNSDomains: []string{dotNamespace}, ExcludedIPRanges: []*net.IPNet{dotident.IPv4Any, dotident.IPv6Any}}
 	der, err := x509.CreateCertificate(rand.Reader, tpl, tpl, &k.PublicKey, k)
 	if err != nil {
 		t.Fatal(err)
@@ -200,11 +206,11 @@ func (r *rig) grant(kind string, d time.Duration) {
 	}
 }
 
-// promote puts a synthetic certificate into the real certstore as the live generation.
+// promote makes a synthetic certificate the live generation of this host's own DoT identity (R6.4.4: no longer the public certificate's store).
 func (r *rig) promote(names []string, notAfter time.Time) string {
 	r.t.Helper()
 	cert, key := r.ca.issue(r.t, names, notAfter)
-	st := &certstore.Store{Dir: r.dirs.Certs()}
+	st := r.role.Ident.Certs()
 	info, err := certstore.Structural(cert, key)
 	if err != nil {
 		r.t.Fatal(err)
@@ -445,7 +451,7 @@ func TestStrictCertificateValidationRefusesBeforeAnythingChanges(t *testing.T) {
 			other := newCA(t)
 			cert, key := other.issue(t, []string{dotName}, r.now.Add(60*24*time.Hour))
 			info, _ := certstore.Structural(cert, key)
-			if _, err := (&certstore.Store{Dir: r.dirs.Certs()}).Promote(cert, key, info); err != nil {
+			if _, err := r.role.Ident.Certs().Promote(cert, key, info); err != nil {
 				t.Fatal(err)
 			}
 		},
@@ -471,7 +477,7 @@ func TestAKeyThatDoesNotMatchIsNeverUsed(t *testing.T) {
 	r.grant("dot", time.Hour)
 	fp := r.promote([]string{dotName}, r.now.Add(60*24*time.Hour))
 	// damage the stored key: the store no longer calls the generation intact
-	gens := (&certstore.Store{Dir: r.dirs.Certs()}).Generations()
+	gens := r.role.Ident.Certs().Generations()
 	_, otherKey := r.ca.issue(t, []string{dotName}, r.now.Add(time.Hour*100))
 	if err := os.WriteFile(gens[0].KeyPath(), otherKey, 0o600); err != nil {
 		t.Fatal(err)
@@ -736,4 +742,17 @@ func TestPlainDNSPortIsNeverMentionedInTheDropIn(t *testing.T) {
 	if strings.Contains(d, "5335") || strings.Contains(d, "port: 53\n") {
 		t.Fatal(d)
 	}
+}
+
+// reissue makes the same CA again from its (changed) certificate fields.
+func reissue(t *testing.T, c *ca) *ca {
+	t.Helper()
+	der, err := x509.CreateCertificate(rand.Reader, c.cert, c.cert, &c.key.PublicKey, c.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, _ := x509.ParseCertificate(der)
+	p := x509.NewCertPool()
+	p.AddCert(n)
+	return &ca{n, c.key, p}
 }

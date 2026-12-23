@@ -121,3 +121,9 @@ func queryUDP(ctx context.Context, server, name string, qtype uint16) (int, []ne
 	}
 	return parseAnswers(buf[:n], id)
 }
+
+// AskA asks one DNS server for a name's address. resolved is true for a real answer; err only when nothing valid came back.
+func AskA(ctx context.Context, server, name string) (resolved bool, err error) {
+	rc, ips, err := queryUDP(ctx, server, name, typeA)
+	return err == nil && rc == 0 && len(ips) > 0, err
+}

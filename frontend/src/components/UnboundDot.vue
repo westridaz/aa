@@ -7,12 +7,12 @@ import { useUnboundDot } from '../utils/useUnboundDot'
 import { useAuth } from '../stores/auth'
 import { fmtDateTime } from '../format'
 import { t } from '../i18n'
-import { dotState, dotHealthRows, dotFingerprint, dotRequest, dotNameProblem, dotCanDisable, dotStatus, DOT_FLOOR_HOURS } from '../utils/unbound'
+import { dotState, dotHealthRows, dotFingerprint, dotRequest, dotNameProblem, dotCanDisable, dotStatus, dotTrustState, DOT_TRUST_RESULT, DOT_FLOOR_HOURS } from '../utils/unbound'
 
 const props = defineProps({ serverId: { type: [Number, String], required: true } })
 const emit = defineEmits(['changed'])
 const auth = useAuth()
-const { view, error, busy, loaded, load, save } = useUnboundDot(props.serverId)
+const { view, error, busy, loaded, load, save, trust } = useUnboundDot(props.serverId)
 const isAdmin = computed(() => auth.can('servers'))
 const form = ref({ tls_name: '', min_remaining_hours: 24 })
 const live = ref(false)
@@ -33,6 +33,23 @@ const turnOn = async () => { await save(dotRequest({ ...form.value, enabled: tru
 const turnOff = async () => { await save(dotRequest({ ...form.value, enabled: false })); emit('changed') }
 const check = async () => { live.value = true; await load(true); live.value = !!view.value?.live }
 const reload = () => load()
+// R6.4.4: trust in the private CA: preview, approve the restart, apply. One host at a time; the server refuses a second one.
+const plan = ref(null)
+const approve = ref(false)
+const trusted = computed(() => !!status.value?.trust?.installed)
+const trustState = computed(() => dotTrustState(status.value))
+const trustResult = computed(() => DOT_TRUST_RESULT[view.value?.trust_op?.state])
+const previewTrust = async (action) => { approve.value = false; plan.value = await trust('preview', { action }) }
+const applyTrust = async () => {
+  const done = await trust('apply', { action: plan.value.action, hash: plan.value.hash, approve_restart: approve.value })
+  const keep = error.value
+  plan.value = null
+  live.value = true
+  await load(true)
+  live.value = !!view.value?.live
+  if (!done) error.value = keep
+  emit('changed')
+}
 defineExpose({ reload })
 </script>
 
@@ -73,10 +90,36 @@ defineExpose({ reload })
         <p v-if="view.live_error" class="dot-alert warn" data-testid="dot-live-error">{{ view.live_error }}</p>
         <p v-if="view.integrated" class="dot-alert info" data-testid="dot-integrated">{{ t('AdGuard Home uses this listener as an upstream. To switch DoT off, first withdraw that upstream (previewed and approved by you), then switch DoT off. Nothing here switches AdGuard Home by itself.') }}</p>
 
+        <div v-if="enabled || trusted" class="dot-trust" data-testid="dot-trust">
+          <strong>{{ t('Private certificate authority') }}</strong>
+          <span :class="['pill', trustState[1]]" data-testid="dot-trust-state">{{ t(trustState[0]) }}</span>
+          <p class="hint">{{ t('This host has its own certificate from a private authority that can only vouch for names under {ns}. AdGuard Home must trust it before it can use the listener; nothing else on the host does, and AdGuard Home keeps its normal certificates.', { ns: view.namespace }) }}</p>
+          <ul v-if="status?.trust && !status.trust.supported" class="dot-problems"><li v-for="r in status.trust.reasons" :key="r">{{ r }}</li></ul>
+          <p v-if="trustResult && !plan" :class="['dot-alert', trustResult[1]]" data-testid="dot-trust-result">{{ t(trustResult[0]) }} <span v-if="view.trust_op.reason" class="mono hint">{{ view.trust_op.reason }}</span></p>
+          <p v-if="view.trust_blocker" class="dot-alert warn" data-testid="dot-trust-blocker">{{ view.trust_blocker }}</p>
+          <div v-if="isAdmin" class="dot-bar">
+            <button v-if="!trusted" class="btn btn-sm" type="button" :disabled="busy" data-testid="dot-trust-install" @click="previewTrust('install')">{{ t('Prepare trust in AdGuard Home') }}</button>
+            <button v-else class="btn btn-sm" type="button" :disabled="busy || view.integrated" data-testid="dot-trust-remove" @click="previewTrust('remove')">{{ t('Prepare removing the trust') }}</button>
+          </div>
+          <div v-if="plan" class="dot-alert" data-testid="dot-trust-plan">
+            <p>{{ t('AdGuard Home on this host restarts once. DNS on this host is interrupted for a few seconds. Plain DNS is checked before and after; if it does not come back, everything is undone.') }}</p>
+            <p>{{ plan.action === 'install' ? t('This file is written:') : t('This file is removed:') }} <span class="mono">{{ plan.file }}</span></p>
+            <pre v-if="plan.after">{{ plan.after }}</pre>
+            <ul v-if="plan.refusals.length" class="dot-problems" data-testid="dot-trust-refusals"><li v-for="r in plan.refusals" :key="r">{{ r }}</li></ul>
+            <template v-else>
+              <label class="dot-check"><input v-model="approve" type="checkbox" data-testid="dot-trust-approve" /> {{ t('I approve one restart of AdGuard Home on this host') }}</label>
+              <button class="btn btn-sm primary" type="button" :disabled="busy || !approve" data-testid="dot-trust-apply" @click="applyTrust">{{ busy ? t('Working…') : t('Apply and restart') }}</button>
+            </template>
+            <button class="btn btn-sm" type="button" :disabled="busy" @click="plan = null">{{ t('Cancel') }}</button>
+          </div>
+        </div>
+
         <div v-if="isAdmin" class="dot-form" data-testid="dot-form">
           <label>{{ t('DNS name AdGuard Home will dial') }}
-            <input v-model="form.tls_name" data-testid="dot-name" :disabled="busy || (enabled && view.integrated)" placeholder="unbound.example.net" autocomplete="off" spellcheck="false" />
+            <input v-model="form.tls_name" data-testid="dot-name" :disabled="busy || (enabled && view.integrated)" :placeholder="view.suggested_name || ''" autocomplete="off" spellcheck="false" />
           </label>
+          <p class="hint">{{ t('Every host needs its own name directly under {ns}. You point it to 127.0.0.1 in the hosts file of this host; AdGuard Admin only checks it.', { ns: view.namespace }) }}
+            <button v-if="!form.tls_name && view.suggested_name" class="btn btn-sm" type="button" data-testid="dot-suggest" @click="form.tls_name = view.suggested_name">{{ t('Use {name}', { name: view.suggested_name }) }}</button></p>
           <p v-if="form.tls_name && nameProblem" class="hint" data-testid="dot-name-problem">{{ t(nameProblem) }}</p>
           <label>{{ t('Refuse a certificate with less validity left than (hours)') }}
             <input v-model.number="form.min_remaining_hours" type="number" :min="DOT_FLOOR_HOURS" data-testid="dot-hours" :disabled="busy" />
@@ -107,5 +150,12 @@ defineExpose({ reload })
 .dot-problems { margin: 0; padding-left: 18px; font-size: 13.5px; }
 .dot-form { display: flex; flex-direction: column; gap: 8px; max-width: 560px; }
 .dot-form label { display: flex; flex-direction: column; gap: 3px; font-size: 13.5px; }
+.dot-trust { border-top: 1px solid var(--border); padding-top: 8px; font-size: 13.5px; }
+.dot-trust p, .dot-trust pre { margin: 6px 0; }
+.dot-trust > .pill, .dot-trust .btn + .btn { margin-left: 8px; }
+.dot-trust > .dot-bar { margin-bottom: 8px; }
+.dot-trust pre { white-space: pre-wrap; font-size: 12px; }
+.dot-form label.dot-check, label.dot-check { display: flex; flex-direction: row; gap: 8px; align-items: center; margin: 6px 0; }
+.dot-check input { width: auto; flex: none; }
 .dot-bar { display: flex; gap: 8px; flex-wrap: wrap; }
 </style>

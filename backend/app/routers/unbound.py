@@ -527,3 +527,31 @@ async def dot_set(server_id: int, body: DotRequest, user: RequireAdmin, session:
     audit.record(user.username, "unbound.dot.enable" if body.enabled else "unbound.dot.disable", server.name,
                  f"name={(body.tls_name or '')[:80]} changed={out['changed']}", request)
     return await unbound_dot.view(session, server)
+
+
+class DotTrustRequest(BaseModel):
+    action: str
+    hash: str = ""
+    approve_restart: bool = False
+
+
+@router.post("/dot/trust/preview")
+async def dot_trust_preview(server_id: int, body: DotTrustRequest, _: RequireAdmin, session: SessionDep):
+    """What making AdGuard Home trust the private DoT CA (or undoing that) would change on this host. Changes nothing."""
+    try:
+        return await unbound_dot.trust_preview(session, _server(session, server_id), body.action)
+    except unbound_dot.Invalid as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+
+
+@router.post("/dot/trust/apply")
+async def dot_trust_apply(server_id: int, body: DotTrustRequest, user: RequireAdmin, session: SessionDep, request: Request):
+    """Do one approved change: AdGuard Home on this one host restarts once, and everything goes back if plain DNS does not return."""
+    server = _server(session, server_id)
+    try:
+        out = await unbound_dot.trust_apply(session, server, body.action, body.hash, body.approve_restart, user.username)
+    except unbound_dot.Invalid as exc:
+        audit.record(user.username, "unbound.dot.trust.refused", server.name, f"action={body.action[:20]}: {str(exc)[:160]}", request)
+        raise HTTPException(status_code=409, detail=str(exc))
+    audit.record(user.username, "unbound.dot.trust", server.name, f"action={out['action']} outcome={out['outcome']} preview={body.hash[:12]}", request)
+    return out

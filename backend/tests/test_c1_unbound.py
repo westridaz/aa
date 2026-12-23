@@ -311,6 +311,10 @@ def test_no_route_can_change_unbound_configuration(client, admin_headers, host):
                # default, needs a live DoT authorization, refused while AdGuard Home uses it); the agent does the work. No route takes a path
                # or a command. See tests/test_c6_unbound_dot.py.
                ("GET", "/dot"), ("PUT", "/dot"),
+               # R6.4.4 (modified historical assertion): AdGuard Home's trust in the private DoT CA. Previewed, bound to the preview's hash, admin-only,
+               # audited, needs an explicit approval of the restart and runs on one host at a time. No route takes a path or a command. See
+               # tests/test_r644_dot.py.
+               ("POST", "/dot/trust/preview"), ("POST", "/dot/trust/apply"),
                # R6.3 C7 (modified historical assertion): the operator-controlled lifecycle of a MANAGED Unbound: update check, update of the Unbound
                # packages only, release, removal of the managed fragment and uninstall. Every action is previewed, bound to the preview's hash, admin-only,
                # audited and run by the agent; no route takes a path, a command or a package name, and none is reached by convergence.
