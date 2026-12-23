@@ -2,6 +2,8 @@
 
 **Status: DECIDED BY THE OPERATOR, 23 December 2026, 21:42 (Paris time), by written instruction in the working session.** Boxes and dates were entered by Claude as instructed; Claude granted nothing on its own. The handwritten signature is still to be added. This is **not** a deployment approval: deployment stays separately authorized.
 
+**Later note (24 December 2026):** the hotfix was rebuilt with axios 1.23.0 because this image's axios 1.21.0 is affected by CVE-2026-144616. The new image needs its own decision: `r631-axios-1.23-security-decision-for-review.md`. The decision below is unchanged.
+
 **The operator's decision (verbatim):** "Accept the existing 16 CVE decisions for the exact R6.3.1 image digest, retaining all original conditions. Accept CVE-2026-120664 conditionally for the exact R6.3 and R6.3.1 image digests only. Record the official OpenSSL Low severity rating and the required verification-callback precondition. Do not claim dynamically verified non-exploitability. Re-review remains 2027-01-08, expiry 2027-01-15, no automatic renewal, and a published fixed package ends the applicable acceptance. Documentation only for R6.3.1. Deployment remains separately authorized."
 
 | | |
