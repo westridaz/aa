@@ -30,7 +30,7 @@ Branch `testing/r64`. Code candidate: **`7ae4747e6f4ddca02a531830e089a9ea30c148a
 | Browser e2e | 146 | **153** | 7 (`certificates.e2e.mjs`) |
 | Frontend unit | not re-counted | 113 | 8 (`certificates.test.js`) |
 
-No existing assertion was changed. The 3,036 regression events (1,095 + 1,659 + 146 + 136 from the harness self-tests tracked separately as before) are preserved; the additions are counted separately and add to them.
+No existing assertion was changed. The R6.3 regression events (3,036 in the R6.3 record, with the browser and harness self-test counts tracked as there) are preserved unchanged; the additions above are counted separately and are not added into that figure.
 
 ## 3. CI record for `7ae4747`
 
