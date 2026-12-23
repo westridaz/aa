@@ -53,6 +53,28 @@ No existing assertion was changed. The R6.3 regression events (3,036 in the R6.3
 
 R6.4.2 meets its scope on synthetic data: import authentication, validation, encrypted storage, generation tracking with chain-change detection, separation of stale rejection from approved rollback, inventory, expiry reporting, explicit per-host authorization with director exclusion, and a Certificate Manager UI in English and Dutch. All code checks in CI passed. It is **not** qualified for production and nothing in it touches a host.
 
-## 6. Decision needed
+## 6. axios decision (operator, 23 December 2026, 20:04): option (a), done
 
-The axios advisory fails the release-security gate for any branch built from this base. Options: (a) update axios to the fixed version in `testing/r64` with one lockfile change and a consolidated re-run (the same advisory then also applies to the R6.3 production manager's bundle, to be handled separately by you); (b) leave it and record a documented acceptance. I have done neither.
+**Final code candidate: `6f6b49d2b0e63749178cb7ef19557dca64889097`.** Sections 3 to 5 describe the earlier candidate `7ae4747` and are kept as the record of that state.
+
+**Change.** axios 1.20.0 -> **1.21.0**, the first fixed version for GHSA-6746-99mh-37fc (CVE-2026-139876). One package in the lockfile; axios 1.21.0 declares the same four dependencies and ranges as 1.20.0, so nothing else moved. The licence inventory line was updated. `npm install axios@^1.21.0` by itself resolved to 1.23.0, published on 22 December 2026, which also drops `proxy-from-env`; it was not taken. 1.21.1 differs from 1.21.0 only in how request duration is timed.
+
+**Local checks before the push** (clean copy, `npm ci`): `npm audit --audit-level=low` 0 vulnerabilities; ruff clean; frontend unit tests 113 of 113; build successful with 1.21.0 in the bundle. The repository has no separate frontend linter. `npm audit signatures` could not run (the sandbox blocks sigstore); package integrity was checked by `npm ci` against the lockfile hash.
+
+**CI, one cycle, first attempt, commit `6f6b49d`:**
+
+| Workflow | Run | Result |
+|---|---|---|
+| CI | 51421859412 | success, 8 of 8 jobs: backend 1,715, frontend unit 113, browser e2e 153, Go agent tests and three builds, real AdGuard Home integration |
+| Build and publish image | 51421859479 | success, `ghcr.io/westridaz/aa@sha256:c42502e95297a416fd23d903a28918504d6d6ec3adc12e3cd0f0bb4acf00f00b` |
+| Release security assessment | 51421859372 | **success, 4 of 4 jobs**: npm audit 0, pip-audit none, govulncheck none, image register UNREVIEWED 0 and BLOCKERS 0 |
+
+The three shipped agent binaries have the same SHA-256 as in the frozen R6.3 image (compared with run 51140426758), version `0.6.0-rc1-dev.25f8a3820750`, commit `b8923581`.
+
+**Tests preserved.** The 3,036 historical regression events are unchanged, and all 71 R6.4.2 tests (56 backend, 7 browser, 8 frontend unit) are present and pass. No test was edited for the axios update.
+
+**Disclosed: one unexplained local browser failure.** An extra full local browser run on the 1.21.0 bundle, beyond the requested checks, failed `provisioning advances by itself, without a reload or a click on Refresh` (12 s wait exceeded). That run also hit my 580 s limit after 112 of 153 tests (111 passed, 1 failed). Because polling uses axios, both bundles were compared: the test then passed **17 of 17 on 1.20.0 and 17 of 17 on 1.21.0** (alone, whole file, timed against the backend's 45 s backup job, and after the preceding files). In the failing run the page's polls were sent about on schedule and all returned 200. In one of those comparison runs the **old 1.20.0** bundle failed the neighbouring test `the Overview card agrees with the detail view and links to it` once. Both tests passed in CI. This points away from axios, but the cause of either local failure is **not known**, and neither is called flaky.
+
+## 7. Qualification statement (final)
+
+R6.4.2 is qualified within its scope, on synthetic certificates, at `6f6b49d`: all CI, image and release-security jobs pass with no waiver. This is a development qualification. It is not a production release, nothing was delivered to a host, and encrypted DNS stays locked.
