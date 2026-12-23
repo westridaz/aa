@@ -1,6 +1,8 @@
-# R6.3.1 security decision, for operator review
+# R6.3.1 security decision record
 
-**Status: UNDECIDED. Prepared 23 December 2026 by Claude. Every box is blank and nothing is accepted.** This is not a deployment approval.
+**Status: DECIDED BY THE OPERATOR, 23 December 2026, 21:42 (Paris time), by written instruction in the working session.** Boxes and dates were entered by Claude as instructed; Claude granted nothing on its own. The handwritten signature is still to be added. This is **not** a deployment approval: deployment stays separately authorized.
+
+**The operator's decision (verbatim):** "Accept the existing 16 CVE decisions for the exact R6.3.1 image digest, retaining all original conditions. Accept CVE-2026-120664 conditionally for the exact R6.3 and R6.3.1 image digests only. Record the official OpenSSL Low severity rating and the required verification-callback precondition. Do not claim dynamically verified non-exploitability. Re-review remains 2027-01-08, expiry 2027-01-15, no automatic renewal, and a published fixed package ends the applicable acceptance. Documentation only for R6.3.1. Deployment remains separately authorized."
 
 | | |
 |---|---|
@@ -22,24 +24,24 @@ Same findings, packages and versions, so the reasoning, residual risk and mitiga
 
 | # | CVE | Subject | Entries | Applicability | Recommendation | Operator decision |
 |---|---|---|---|---|---|---|
-| 1 | CVE-2025-69720 | ncurses terminfo overflow | 4 | limited | Accept, conditional | [ ] Accept  [ ] Accept with changes  [ ] Not accepted |
-| 2 | CVE-2026-119373 | SQLite FTS5 heap overflow | 1 | limited | Accept, conditional | [ ] Accept  [ ] Accept with changes  [ ] Not accepted |
-| 3 | CVE-2026-119374 | SQLite corrupted FTS5 index | 1 | limited | Accept, conditional | [ ] Accept  [ ] Accept with changes  [ ] Not accepted |
-| 4 | CVE-2026-119379 | SQLite session changesets | 1 | not_applicable | Accept | [ ] Accept  [ ] Accept with changes  [ ] Not accepted |
-| 5 | CVE-2026-119586 | sqlite3 shell .recover (shell absent) | 1 | not_applicable | Accept; keep the 2027-01-15 date | [ ] Accept  [ ] Accept with changes  [ ] Not accepted |
-| 6 | CVE-2026-146838 | glibc wcrtomb/wcsrtombs with CP1255 locale | 2 | limited | Accept, conditional; re-review 2027-01-08 | [ ] Accept  [ ] Accept with changes  [ ] Not accepted |
-| 7 | CVE-2026-154739 | SQLite FTS5 NEAR heap overflow | 1 | limited | Accept as a short dated decision only; re-review 2027-01-08 | [ ] Accept  [ ] Accept with changes  [ ] Not accepted |
-| 8 | CVE-2026-154740 | SQLite FTS5 prefix merge heap overflow | 1 | limited | Accept as a short dated decision only; re-review 2027-01-08 | [ ] Accept  [ ] Accept with changes  [ ] Not accepted |
-| 9 | CVE-2026-16742 | systemd-homed (absent) | 2 | not_applicable | Accept | [ ] Accept  [ ] Accept with changes  [ ] Not accepted |
-| 10 | CVE-2026-54369 | libacl symlink traversal | 1 | limited | Accept, conditional; re-scan after Debian 13.9 | [ ] Accept  [ ] Accept with changes  [ ] Not accepted |
-| 11 | CVE-2026-76642 | mount helper post-hooks (local, set-uid mount) | 9 | limited | Accept, conditional | [ ] Accept  [ ] Accept with changes  [ ] Not accepted |
-| 12 | CVE-2026-78408 | nsenter --join-cgroup (needs namespace privilege) | 9 | limited | Accept, conditional | [ ] Accept  [ ] Accept with changes  [ ] Not accepted |
-| 13 | CVE-2026-78409 | X-mount.subdir symlink escape (local, set-uid mount) | 9 | limited | Accept, conditional | [ ] Accept  [ ] Accept with changes  [ ] Not accepted |
-| 14 | CVE-2026-78410 | bind-mount source not pinned (local, set-uid mount) | 9 | limited | Accept, conditional | [ ] Accept  [ ] Accept with changes  [ ] Not accepted |
-| 15 | CVE-2026-91094 | dpkg-source quilt traversal (absent) | 1 | limited | Accept, conditional; renew or retire before 2027-01-15 | [ ] Accept  [ ] Accept with changes  [ ] Not accepted |
-| 16 | CVE-2026-9538 | perl Archive::Tar (absent) | 1 | not_applicable | Accept | [ ] Accept  [ ] Accept with changes  [ ] Not accepted |
+| 1 | CVE-2025-69720 | ncurses terminfo overflow | 4 | limited | Accept, conditional | [x] Accept, original conditions  [ ] Accept with changes  [ ] Not accepted |
+| 2 | CVE-2026-119373 | SQLite FTS5 heap overflow | 1 | limited | Accept, conditional | [x] Accept, original conditions  [ ] Accept with changes  [ ] Not accepted |
+| 3 | CVE-2026-119374 | SQLite corrupted FTS5 index | 1 | limited | Accept, conditional | [x] Accept, original conditions  [ ] Accept with changes  [ ] Not accepted |
+| 4 | CVE-2026-119379 | SQLite session changesets | 1 | not_applicable | Accept | [x] Accept, original conditions  [ ] Accept with changes  [ ] Not accepted |
+| 5 | CVE-2026-119586 | sqlite3 shell .recover (shell absent) | 1 | not_applicable | Accept; keep the 2027-01-15 date | [x] Accept, original conditions  [ ] Accept with changes  [ ] Not accepted |
+| 6 | CVE-2026-146838 | glibc wcrtomb/wcsrtombs with CP1255 locale | 2 | limited | Accept, conditional; re-review 2027-01-08 | [x] Accept, original conditions  [ ] Accept with changes  [ ] Not accepted |
+| 7 | CVE-2026-154739 | SQLite FTS5 NEAR heap overflow | 1 | limited | Accept as a short dated decision only; re-review 2027-01-08 | [x] Accept, original conditions  [ ] Accept with changes  [ ] Not accepted |
+| 8 | CVE-2026-154740 | SQLite FTS5 prefix merge heap overflow | 1 | limited | Accept as a short dated decision only; re-review 2027-01-08 | [x] Accept, original conditions  [ ] Accept with changes  [ ] Not accepted |
+| 9 | CVE-2026-16742 | systemd-homed (absent) | 2 | not_applicable | Accept | [x] Accept, original conditions  [ ] Accept with changes  [ ] Not accepted |
+| 10 | CVE-2026-54369 | libacl symlink traversal | 1 | limited | Accept, conditional; re-scan after Debian 13.9 | [x] Accept, original conditions  [ ] Accept with changes  [ ] Not accepted |
+| 11 | CVE-2026-76642 | mount helper post-hooks (local, set-uid mount) | 9 | limited | Accept, conditional | [x] Accept, original conditions  [ ] Accept with changes  [ ] Not accepted |
+| 12 | CVE-2026-78408 | nsenter --join-cgroup (needs namespace privilege) | 9 | limited | Accept, conditional | [x] Accept, original conditions  [ ] Accept with changes  [ ] Not accepted |
+| 13 | CVE-2026-78409 | X-mount.subdir symlink escape (local, set-uid mount) | 9 | limited | Accept, conditional | [x] Accept, original conditions  [ ] Accept with changes  [ ] Not accepted |
+| 14 | CVE-2026-78410 | bind-mount source not pinned (local, set-uid mount) | 9 | limited | Accept, conditional | [x] Accept, original conditions  [ ] Accept with changes  [ ] Not accepted |
+| 15 | CVE-2026-91094 | dpkg-source quilt traversal (absent) | 1 | limited | Accept, conditional; renew or retire before 2027-01-15 | [x] Accept, original conditions  [ ] Accept with changes  [ ] Not accepted |
+| 16 | CVE-2026-9538 | perl Archive::Tar (absent) | 1 | not_applicable | Accept | [x] Accept, original conditions  [ ] Accept with changes  [ ] Not accepted |
 
-To decide all 16 at once: [ ] I accept decisions 1 to 16 for the image named above, on the terms in section 4.
+[x] I accept decisions 1 to 16 for the image named above, on the terms in section 4, retaining every original condition of the R6.3 record.
 
 ## 3. Decision 17: CVE-2026-120664 (OpenSSL)
 
@@ -47,23 +49,23 @@ To decide all 16 at once: [ ] I accept decisions 1 to 16 for the image named abo
 |---|---|
 | Packages | `libssl3t64`, `openssl`, `openssl-provider-legacy`, all 3.5.10-1~deb13u1 |
 | Flaw | Checking a specially malformed certificate chain can use up to about a minute of CPU (denial of service). No memory corruption or disclosure; the chain is still rejected |
-| Needed for the attack | The application must install a certificate-check callback that accepts verification errors, which OpenSSL advises against |
-| Severity | Scanner: UNKNOWN. Third-party CVE pages: 7.5 HIGH. Debian: minor, fix postponed to the next OpenSSL security update |
+| **Required precondition** | The application must install a certificate verification callback that accepts verification errors, which OpenSSL describes as not recommended for production use |
+| Severity | **OpenSSL, official: Low** (vulnerability list, published 22 December 2026). Scanner at scan time: UNKNOWN. Third-party CVE pages: 7.5 HIGH. Debian: minor, fix postponed to the next OpenSSL security update |
 | Fix | Upstream OpenSSL 3.5.11. Debian 13: none yet |
-| Reach in the manager (static reading) | **Not reached as far as I can establish.** The application code creates its TLS connections with Python's default verifying contexts and installs no such callback; there is no pyOpenSSL in the locked packages. Agents are Go programs and do not use OpenSSL. Not tested dynamically |
+| Reach in the manager (static reading) | **Not reached as far as I can establish.** The application code creates its TLS connections with Python's default verifying contexts and installs no such callback; there is no pyOpenSSL in the locked packages. Agents are Go programs and do not use OpenSSL. **Not verified dynamically: this is a reading of the source, not a demonstration that the flaw cannot be exploited** |
 | **Also in production now** | The deployed R6.3 image has the same OpenSSL packages. The CVE was published on 22 December and was not in the scan your R6.3 decision was based on, so **that decision does not cover it** |
 
-Recommendation (mine): accept as not applicable, with the same short dates, and take the Debian fix when it is published.
+Operator decision: **accepted conditionally**, for the two digests below only. Conditions: no component of the manager installs a verification callback that accepts errors; the Debian fix is taken when it is published, which also ends this acceptance; the dates in section 4 apply.
 
 **Consequence to expect:** if the scanner's database changes the rating to HIGH, the release-security gate will fail as "unreviewed" on every branch, including R6.4.3, until a register entry is approved. No register change was made.
 
-* For R6.3.1 (`sha256:67e132b2...`): [ ] Accept  [ ] Accept with changes  [ ] Not accepted
-* For the deployed R6.3 image (`sha256:b27871b0...`): [ ] Accept  [ ] Accept with changes  [ ] Not accepted
+* [x] Accepted conditionally for R6.3.1: `sha256:67e132b24c2261bce57f94f32076a16c03004c25e8898f0f12d910d3401ee55c`
+* [x] Accepted conditionally for R6.3 (in production): `sha256:b27871b09801dae8f1dfc5745cac3c3da1ef8a530c26624b805514876c639106`
 
-## 4. Terms proposed (the R6.3 terms, unchanged)
+## 4. Terms (the R6.3 terms, retained)
 
-1. Valid for the exact image digest above only.
-2. Re-review date: ____________ Expiry date: ____________ (R6.3 uses 2027-01-08 and 2027-01-15. I suggest the same dates so that everything is reviewed together. No automatic renewal.)
+1. Valid for the exact image digest above only. Decision 17 is valid for the two digests it names only. Any other image, including every R6.4 build, needs its own decision.
+2. Re-review **2027-01-08**, expiry **2027-01-15**, for all 17 decisions. No automatic renewal.
 3. A fixed package ends the acceptance of that CVE for that package.
 4. SQLite findings (decisions 2 to 5, 7, 8): restore only trusted backups made by this manager. This is an operator procedure; the product does not enforce it.
 5. Encrypted DNS stays locked; at most one director per zone.
@@ -95,4 +97,4 @@ Operator: Name ______________________   Date ______________   Signature ________
 | 15 | CVE-2026-91094 | dpkg 1.22.22 |
 | 16 | CVE-2026-9538 | perl-base 5.40.1-6+deb13u1 |
 
-Sources for decision 17: https://security-tracker.debian.org/tracker/CVE-2026-120664 and https://cvefocus.com/cve/CVE-2026-120664 (read 23 December 2026).
+Sources for decision 17: https://openssl-library.org/news/vulnerabilities/ (official severity), https://security-tracker.debian.org/tracker/CVE-2026-120664 and https://cvefocus.com/cve/CVE-2026-120664 (read 23 December 2026).

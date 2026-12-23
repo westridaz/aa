@@ -127,3 +127,6 @@ Re-review **2027-01-08**, expiry **2027-01-15**, for all 16 decisions. Re-scan a
 The operator reported the production manager deployed on the exact digest, with the lock on and `eligible=true` (see `docs/design/encrypted-dns-r63-production-deployment-record.md`, which maps the report to C1 to C9; C6, C7, C8 are not reported and C2 is partly reported). The acceptance terms above are unchanged and apply to that digest only.
 
 Update 21:50: C2 and C6 confirmed by the operator and the rollback digest and pre-upgrade backup recorded (see the deployment record, sections 2 to 2b). C7, C8 and C9 remain open.
+
+## 8. Addendum, 23 December 2026: CVE-2026-120664 (OpenSSL)
+This finding was not in the scan behind the 16 decisions above. The operator accepted it **conditionally** on 2026-12-23 at 21:42 for this exact image (`sha256:b27871b09801dae8f1dfc5745cac3c3da1ef8a530c26624b805514876c639106`) and for the R6.3.1 image only: official OpenSSL severity Low; it requires a verification callback that accepts errors; non-exploitability is **not** claimed as dynamically verified; re-review 2027-01-08, expiry 2027-01-15, no automatic renewal; a published fixed package ends it. Full text: `r631-security-decision-for-review.md`, decision 17. The 16 decisions above and their terms are unchanged.

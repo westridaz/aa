@@ -1,6 +1,6 @@
 # R6.3.1 hotfix candidate record
 
-**Ready for operator review, 23 December 2026. Not deployed, not merged, nothing accepted.** The security decision is `docs/release/r631-security-decision-for-review.md`; the proposal is `encrypted-dns-r63-1-hotfix-proposal.md`.
+**Reviewed 23 December 2026: the security decision was given at 21:42 (16 decisions plus CVE-2026-120664, conditionally). Not deployed, not merged; deployment is separately authorized.** The security decision is `docs/release/r631-security-decision-for-review.md`; the proposal is `encrypted-dns-r63-1-hotfix-proposal.md`.
 
 | | |
 |---|---|
