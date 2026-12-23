@@ -123,3 +123,21 @@ Release lock and `Available=false` flags stay on; no activation grant, no unlock
 | O6 | Milestones | R6.4.2, R6.4.3, R6.4.4 with one consolidated CI cycle each, one focused acceptance |
 
 Stopped for approval. No implementation has started.
+
+## 13. Approval (23 December 2026) and amendments
+
+O1 to O6 approved as proposed. Local Unbound certificate namespace: **`unbound.fournine.ltd`** (the DoT CA is name-constrained to exactly this name; Decision O4 closed). Conditions set before implementation, with where each is handled:
+
+| Condition | Handled in | Status |
+|---|---|---|
+| Separate stale-generation rejection from explicit, approved rollback | R6.4.2 | Implemented: a push with an earlier expiry is refused (`stale_generation`, 409) and never changes the current generation; an operator-only rollback needs the target's typed fingerprint, a still-valid target and a retained key, and withdraws newer generations so a repeated push cannot bring them back |
+| Detect chain changes when the leaf fingerprint is unchanged | R6.4.2 | Implemented: identity is (leaf fingerprint, chain fingerprint); same leaf with a different chain is a new generation (`chain_changed`); the agent side must do the same in R6.4.3 |
+| Verify real service-user file permissions; Unbound reads its own leaf key and not the wildcard key | R6.4.4 | Not started. Needs a real host check (owner, group, mode, a read attempt as the `unbound` user), not a code assertion |
+| Pair consistency, exclusive mirror ownership, actual served-certificate verification | R6.4.3 | Not started (no delivery in R6.4.2) |
+| Source-IP allow-list cannot be bypassed with proxy headers | R6.4.2 | Implemented and tested through the existing trusted-proxy logic: headers count only when the connecting peer is a configured trusted proxy, and the right-most untrusted hop is used |
+| Do not hardcode the NPMplus address | R6.4.2 | Implemented: the allow-list is mandatory operator input, `/0` is refused, a test fails if the old address appears in product source. The actual NPMplus deployment details (address, how it reaches the manager, whether a reverse proxy sits in front) stay unconfirmed; `TRUSTED_PROXIES` must be set if the manager is reached through one |
+| Keep the DoT CA constrained to the intended namespace; verify the real AdGuard Home upstream trust mechanism | R6.4.4 | Not started. Open point to verify first: whether AdGuard Home's DoT upstream trusts only the host's system roots (then the constrained CA must be installed there) or accepts a per-upstream CA. Not assumed |
+
+R6.4.2 scope (this milestone, manager side only): import with token authentication, validation, encrypted storage, generation tracking, inventory, expiry monitoring, explicit host assignments, Certificate Manager UI (English and Dutch). No delivery, no real wildcard, no grants, no production change, no firewall change, no change to the FourNine sync.
+
+Disclosed limits of R6.4.2: expiry is reported (API and UI); notification-channel alerts for expiry are **not** added in this milestone, to avoid changing the shared alert event list and its tests; the importer script itself is not written (O2 decides where it runs). Consumers are stored as `adguard_tls` and `doh_gateway`; the Unbound DoT leaf is a different mechanism (R6.4.4).

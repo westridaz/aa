@@ -37,6 +37,7 @@ from .routers import (
     general,
     security_settings,
     audit as audit_router,
+    certificates as certificates_router,
     encrypted_dns as encrypted_dns_router,
     health_identity as health_identity_router,
     unbound as unbound_router,
@@ -60,6 +61,9 @@ from .sync import sync_manager
 from .updater import update_manager
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+from .certmgr import install_log_redaction  # noqa: E402
+
+install_log_redaction()
 logger = logging.getLogger("adguard_admin")
 
 # Correct content types for the PWA static files.
@@ -312,6 +316,7 @@ app.include_router(encrypted_dns_router.router)
 app.include_router(management_router.router)
 app.include_router(health_identity_router.router)
 app.include_router(unbound_router.router)
+app.include_router(certificates_router.router)
 
 # The AdGuard-compatible API. Home Assistant's config flow has no base-path
 # field, so the fleet-wide tree has to sit at /control exactly where AdGuard Home

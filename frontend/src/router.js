@@ -11,6 +11,7 @@ import Hosts from './views/Hosts.vue'
 import Servers from './views/Servers.vue'
 import LoadBalancers from './views/LoadBalancers.vue'
 import EncryptedDns from './views/EncryptedDns.vue'
+import Certificates from './views/Certificates.vue'
 import Records from './views/Records.vue'
 import DnsSettings from './views/DnsSettings.vue'
 import Filtering from './views/Filtering.vue'
@@ -53,6 +54,7 @@ const routes = [
   { path: '/servers/:id(\\d+)', name: 'server-detail', component: ServerDetail },
   { path: '/load-balancers', name: 'load-balancers', component: LoadBalancers },
   { path: '/encrypted-dns', name: 'encrypted-dns', component: EncryptedDns },
+  { path: '/certificates', name: 'certificates', component: Certificates },
   { path: '/records', name: 'records', component: Records },
   { path: '/dns-settings', name: 'dns-settings', component: DnsSettings },
   { path: '/filtering', name: 'filtering', component: Filtering },

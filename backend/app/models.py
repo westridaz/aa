@@ -827,3 +827,78 @@ class AuditEntry(SQLModel, table=True):
     target: str = ""
     detail: str = ""
     ip: str = ""
+
+
+# --------------------------------------------------------------------------- #
+# R6.4.2: public certificate inventory (imported from a certificate source such as NPMplus).
+# Nothing here is delivered to a host in this release; assignments only record the operator's explicit authorization.
+# --------------------------------------------------------------------------- #
+class CertificateSource(SQLModel, table=True):
+    """Something allowed to push certificates in. It holds a hashed single-purpose import token and nothing else."""
+    id: Optional[int] = Field(default=None, primary_key=True)
+    name: str = Field(index=True, unique=True)
+    token_hash: Optional[str] = None               # SHA-256 of the token; the token itself is shown once and never stored
+    ip_allow: list[str] = Field(default_factory=list, sa_type=JSON)      # CIDRs the import may come from (required, no /0)
+    name_allow: list[str] = Field(default_factory=list, sa_type=JSON)    # exact DNS names a certificate may carry
+    trust_anchors_pem: Optional[str] = None        # optional private/staging roots; empty = the system trust store
+    warn_days: int = 14
+    critical_days: int = 5
+    enabled: bool = True
+    created_at: datetime = Field(default_factory=utcnow)
+    created_by: str = ""
+    token_rotated_at: Optional[datetime] = None
+    last_used_at: Optional[datetime] = None
+    last_result: Optional[str] = None              # reason word of the last import attempt
+    last_import_at: Optional[datetime] = None
+
+
+class Certificate(SQLModel, table=True):
+    """One certificate lineage: the same source and the same set of names across renewals."""
+    __table_args__ = (UniqueConstraint("source_id", "names_key"),)
+    id: Optional[int] = Field(default=None, primary_key=True)
+    source_id: int = Field(foreign_key="certificatesource.id", index=True)
+    names_key: str = Field(index=True)
+    name: str = ""                                 # display name, the primary name
+    current_generation_id: Optional[int] = None
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+class CertificateGeneration(SQLModel, table=True):
+    """One accepted version. The private key is Fernet-encrypted and never leaves the database through any API."""
+    id: Optional[int] = Field(default=None, primary_key=True)
+    certificate_id: int = Field(foreign_key="certificate.id", index=True)
+    number: int
+    state: str = "superseded"                      # current | superseded | withdrawn (withdrawn by an explicit rollback)
+    leaf_fp: str = Field(index=True)               # SHA-256 of the leaf, hex
+    chain_fp: str = ""                             # SHA-256 over the ordered intermediates, hex; changes when the chain does
+    key_fp: str = ""                               # SHA-256 of the public key (SPKI)
+    subject: str = ""
+    issuer: str = ""
+    serial: str = ""
+    sans: list[str] = Field(default_factory=list, sa_type=JSON)
+    key_type: str = ""
+    not_before: datetime
+    not_after: datetime
+    cert_pem: str = ""                             # the leaf (public)
+    chain_pem: str = ""                            # the intermediates (public)
+    key_enc: Optional[str] = None                  # Fernet-encrypted private key; None once no longer retained
+    key_wiped_at: Optional[datetime] = None
+    reason: str = "new"                            # new | renewal | chain_changed
+    imported_at: datetime = Field(default_factory=utcnow)
+    imported_by: str = ""                          # the source name
+    rolled_back_at: Optional[datetime] = None
+    rolled_back_by: str = ""
+
+
+class CertificateAssignment(SQLModel, table=True):
+    """The operator's explicit authorization for one host. It does not deliver anything in R6.4.2."""
+    id: Optional[int] = Field(default=None, primary_key=True)
+    certificate_id: int = Field(foreign_key="certificate.id", index=True)
+    server_id: int = Field(foreign_key="server.id", index=True)
+    consumers: list[str] = Field(default_factory=list, sa_type=JSON)
+    authorised_by: str = ""
+    authorised_at: datetime = Field(default_factory=utcnow)
+    revoked_at: Optional[datetime] = None
+    revoked_by: str = ""
+    delivery_state: str = "not_enabled"            # delivery does not exist in this release
+    delivered_fp: Optional[str] = None

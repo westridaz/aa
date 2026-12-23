@@ -8,8 +8,8 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node --test src/utils/encrypted.test.js src/utils/poll.test.js src/utils/operations.test.js src/utils/zoneview.test.js src/utils/unbound.test.js",
-    "test:e2e": "node --test --test-concurrency=1 e2e/encrypted-dns.e2e.mjs e2e/provisioning.e2e.mjs e2e/scale.e2e.mjs e2e/links.e2e.mjs e2e/unbound.e2e.mjs e2e/unbound-install.e2e.mjs e2e/unbound-adopt.e2e.mjs e2e/unbound-config.e2e.mjs e2e/unbound-upstream.e2e.mjs e2e/unbound-dot.e2e.mjs e2e/unbound-life.e2e.mjs"
+    "test": "node --test src/utils/encrypted.test.js src/utils/poll.test.js src/utils/operations.test.js src/utils/zoneview.test.js src/utils/unbound.test.js src/utils/certificates.test.js",
+    "test:e2e": "node --test --test-concurrency=1 e2e/encrypted-dns.e2e.mjs e2e/provisioning.e2e.mjs e2e/scale.e2e.mjs e2e/links.e2e.mjs e2e/unbound.e2e.mjs e2e/unbound-install.e2e.mjs e2e/unbound-adopt.e2e.mjs e2e/unbound-config.e2e.mjs e2e/unbound-upstream.e2e.mjs e2e/unbound-dot.e2e.mjs e2e/unbound-life.e2e.mjs e2e/certificates.e2e.mjs"
   },
   "dependencies": {
     "@fontsource-variable/comfortaa": "^5.3.1",
