@@ -66,6 +66,10 @@ before(async () => {
   seed(baseSeed({ setup: true, server_state: applying, agent_encrypted: cert() }))
   assert.equal((await api('PUT', `/encrypted-dns/zones/${zone.id}/doh`, { enabled: true, service_hostname: HOST, port: 443, environment: 'test' })).status, 200)
   assert.equal((await api('POST', '/encrypted-dns/authorization/doh', { scope: 'test', days: 3 })).status, 200)
+  // Those changes start a push to hosts that do not exist here; it ends by marking them offline. It can wait behind a slow pass, so the
+  // tests seed their states only once the manager says it is done (CI run 51444875063: it landed in the middle of a test).
+  await sleep(500)
+  await until(async () => (await api('GET', '/sync/status')).json.push_pending === false, 90000, 'the push of these changes to end')
   browser = await chromium.launch({ executablePath: CHROME, args: ['--no-sandbox'] })
 })
 after(async () => { await browser?.close() })

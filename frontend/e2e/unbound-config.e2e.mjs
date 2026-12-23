@@ -88,6 +88,7 @@ test('the header states ownership, service, configuration sync, agent and observ
   try {
     await page.getByTestId('ub-facts').waitFor()
     for (const k of ['health', 'ownership', 'sync', 'agent', 'observed']) assert.equal(await page.getByTestId(`ub-fact-${k}`).count(), 1, k)
+    await page.getByTestId('ub-state').waitFor()     // drawn once the host's data has arrived; the facts list is there before it
     assert.match(await page.getByTestId('ub-fact-ownership').innerText(), /Adopted: one fragment/)
     await page.getByTestId('cf-doc').waitFor()
     await page.waitForFunction(() => /In sync with the host/.test(document.querySelector('[data-testid="ub-fact-sync"]')?.innerText || ''))
