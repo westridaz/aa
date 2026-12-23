@@ -130,3 +130,15 @@ Update 21:50: C2 and C6 confirmed by the operator and the rollback digest and pr
 
 ## 8. Addendum, 23 December 2026: CVE-2026-120664 (OpenSSL)
 This finding was not in the scan behind the 16 decisions above. The operator accepted it **conditionally** on 2026-12-23 at 21:42 for this exact image (`sha256:b27871b09801dae8f1dfc5745cac3c3da1ef8a530c26624b805514876c639106`) and for the R6.3.1 image only: official OpenSSL severity Low; it requires a verification callback that accepts errors; non-exploitability is **not** claimed as dynamically verified; re-review 2027-01-08, expiry 2027-01-15, no automatic renewal; a published fixed package ends it. Full text: `r631-security-decision-for-review.md`, decision 17. The 16 decisions above and their terms are unchanged.
+
+## 9. Addendum, 24 December 2026: axios findings in the deployed R6.3 image
+
+Recorded at the operator's instruction. This image ships axios 1.20.0. Published or found after the decision above, and **not accepted for this image**:
+
+| Finding | Rating | Fixed in | Reach (static reading, not verified dynamically) |
+|---|---|---|---|
+| CVE-2026-151520 (GHSA-5gxj-9r28-x6r4) | medium | no 1.x fix | Needs the fetch adapter, a set `maxContentLength` and an attacker-chosen address; the interface has none of these |
+| CVE-2026-144616 (GHSA-26pv-57r2-4g6r) | moderate | 1.22.0 | Needs a base address of only slashes; the interface uses `/api` |
+| CVE-2026-139876 (GHSA-6746-99mh-37fc) | high | 1.21.0 | See the R6.3.1 hotfix proposal |
+
+The last two are fixed by the rebuilt R6.3.1 (`sha256:61088720b0f0d484b97a10122c1aeeb1e86a3369505b8a865e703626510467e3`), which is accepted but not deployed.
