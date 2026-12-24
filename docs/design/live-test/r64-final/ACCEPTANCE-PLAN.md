@@ -1,6 +1,6 @@
 # R6.4 final acceptance: one integrated run
 
-Status: **prepared, not dispatched.** The harness was rehearsed locally (see the end of this page). The run itself needs the operator's approval.
+Status: **run once and PASSED, 25 December 2026.** See the [result](../../encrypted-dns-r64-final-acceptance.md). The start described under "Starting it" was replaced by the guarded one-time branch, because `workflow_dispatch` needs a workflow on the default branch. Another run needs a new approval.
 
 ## What it is
 

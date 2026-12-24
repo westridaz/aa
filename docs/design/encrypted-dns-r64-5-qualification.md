@@ -1,6 +1,6 @@
 # R6.4.5 record: the certificate importer and the final acceptance harness
 
-**Status: QUALIFIED on synthetic data, 24 December 2026**, at `e2569c7b771e9c2d421c9bfdd8eb594ba3d1660a` (branch `testing/r64`), one CI cycle, first attempt. This is development qualification, not approval to activate, install or deploy. **The final acceptance is prepared and has not been dispatched.**
+**Status: QUALIFIED on synthetic data, 24 December 2026**, at `e2569c7b771e9c2d421c9bfdd8eb594ba3d1660a` (branch `testing/r64`), one CI cycle, first attempt. This is development qualification, not approval to activate, install or deploy. The final acceptance was prepared here, not dispatched; it ran later and passed, see its [result](encrypted-dns-r64-final-acceptance.md).
 
 **Not done, by instruction:** no contact with NPMplus, no real certificate, no change on an existing host, the FourNine service, a firewall or production, no merge, no live acceptance.
 
