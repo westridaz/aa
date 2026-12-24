@@ -1,6 +1,6 @@
 # R6.4.4 plan: Unbound's own DoT certificate and a private, limited CA
 
-**Status: PREPARED, NOT STARTED.** No product code written. Needs the operator's answers in section 5.
+**Status: DONE.** The operator answered section 5 on 24 December 2026 (Q1 to Q5 as recommended; Q5 with a unique name per host). Result: `encrypted-dns-r64-4-qualification.md`. This page is kept as the plan.
 
 ## 1. Goal
 
