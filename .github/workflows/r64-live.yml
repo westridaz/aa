@@ -1,0 +1,116 @@
+# R6.4 final acceptance, ONE-TIME execution workflow. It exists only on the temporary branch acceptance/r64-once and is not on the default branch.
+# Trigger: a push to that branch and nothing else. (workflow_dispatch does not work here: GitHub offers it only for workflows that are on the default
+# branch, and main is not modified.) It runs only when ALL hold (guard job): the head commit message has the approval sentence on a line of its own and
+# exactly one "R64-LIVE-ONCE-MARKER: <32 hex>" line; the head's single parent is the qualified source below and the head adds only this file; no other
+# run on this branch exists; this is attempt 1. The image is named by DIGEST. There is no retry anywhere.
+#
+# One GitHub-hosted virtual machine, thrown away afterwards. The lab on it has no way out: no NPMplus, no FourNine host, no production agent, no DEV or
+# TEST host. Certificates are made in the run. No firewall rule is made or changed; the job's token can only read.
+name: R6.4 final acceptance, one-time (pinned source and image)
+
+on:
+  push:
+    branches: [acceptance/r64-once]
+
+permissions:
+  contents: read
+  actions: read
+  packages: read
+
+concurrency:
+  group: r64-live-once
+  cancel-in-progress: false
+
+env:
+  APPROVED_SOURCE: e2569c7b771e9c2d421c9bfdd8eb594ba3d1660a
+  APPROVED_IMAGE: ghcr.io/westridaz/aa@sha256:8a7b227fb95574b79a88a0bf70308195a2d90b0ac7c09120ea3aace26a8fe77b
+  HARNESS_SHA256: c64270b1c1afe90872e5ab30db3ed7b0b6ef1728c9387c80663edcda8b4578b4
+
+jobs:
+  guard:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: approval sentence, one-time marker, source pin, single attempt
+        env:
+          MSG: ${{ github.event.head_commit.message }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          ATTEMPT: ${{ github.run_attempt }}
+          REF: ${{ github.ref }}
+          EVENT: ${{ github.event_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          refuse() { echo "REFUSED, nothing was run: $*"; exit 1; }
+          [ "$EVENT" = push ] && [ "$REF" = refs/heads/acceptance/r64-once ] || refuse "wrong event or ref ($EVENT $REF)"
+          [ "$ATTEMPT" = 1 ] || refuse "run attempt $ATTEMPT: another execution needs a new approval"
+          printf '%s\n' "$MSG" | grep -qxF 'I approve one R6.4 final acceptance run on a disposable machine with synthetic certificates' || refuse "approval sentence missing from the head commit message"
+          [ "$(printf '%s\n' "$MSG" | grep -cE '^R64-LIVE-ONCE-MARKER: [0-9a-f]{32}$')" = 1 ] || refuse "exactly one marker line is required"
+          c="$(gh api "repos/$REPO/commits/$GITHUB_SHA")"
+          [ "$(jq '.parents|length' <<<"$c")" = 1 ] || refuse "head must have exactly one parent"
+          [ "$(jq -r '.parents[0].sha' <<<"$c")" = "$APPROVED_SOURCE" ] || refuse "head's parent is not the approved source $APPROVED_SOURCE"
+          [ "$(jq -r '[.files[]|.status+" "+.filename]|join(",")' <<<"$c")" = "added .github/workflows/r64-live.yml" ] || refuse "the head may add only the workflow file"
+          prior="$(gh api "repos/$REPO/actions/runs?branch=acceptance/r64-once&per_page=100" --jq "[.workflow_runs[]|select(.id != $RUN_ID)]|length")"
+          [ "$prior" = 0 ] || refuse "this branch already had $prior other run(s)"
+          echo "approved: source $APPROVED_SOURCE, image $APPROVED_IMAGE, head $GITHUB_SHA, attempt 1, first run on this branch"
+
+  acceptance:
+    name: "R6.4 final acceptance (ubuntu-24.04, pinned image, systemd machines, IPv4 and IPv6)"
+    needs: guard
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: e2569c7b771e9c2d421c9bfdd8eb594ba3d1660a
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: exact source, exact harness, its own tests, IPv6
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ "$(git rev-parse HEAD)" = "$APPROVED_SOURCE" ] || { echo "checkout is not the approved source"; exit 1; }
+          h="$(cd docs/design/live-test/r64-final && cat lab.sh labnet.py r64_lib.py r64_run.py | sha256sum | cut -d' ' -f1)"
+          [ "$h" = "$HARNESS_SHA256" ] || { echo "the harness is not the rehearsed one: $h"; exit 1; }
+          python docs/design/live-test/r64-final/test_r64_lib.py -v
+          [ -e /proc/sys/net/ipv6 ] || { echo "this machine has no IPv6"; exit 1; }
+          uname -a
+      - name: tools, registry sign-in, AdGuard Home (pinned by SHA-256)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          pip install --require-hashes --no-deps -r backend/requirements.lock > /dev/null
+          sudo apt-get update -q > /dev/null
+          sudo apt-get install -y -q --no-install-recommends debootstrap systemd-container > /dev/null
+          echo "$GH_TOKEN" | sudo docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin > /dev/null
+          bash .github/scripts/fetch_adguardhome.sh
+          sudo modprobe br_netfilter   # so that lab.sh finds the switch it sets for bridges, as in the rehearsal
+          systemd-nspawn --version | head -1; docker version --format '{{.Server.Version}}'
+      - name: the lab
+        shell: bash
+        run: sudo AA_THROWAWAY=yes AA_LAB=/var/lib/aa-lab bash docs/design/live-test/r64-final/lab.sh build
+      - name: the acceptance (every check is printed into this job's log)
+        shell: bash
+        run: |
+          set -o pipefail
+          sudo env AA_THROWAWAY=yes AA_LAB=/var/lib/aa-lab AA_REPO="$PWD" AA_MODE=image AA_IMAGE="$APPROVED_IMAGE" AA_COMMIT="$APPROVED_SOURCE" AA_AGH="$AGH_BIN_CURRENT" PYTHONDONTWRITEBYTECODE=1 \
+            "$(command -v python)" docs/design/live-test/r64-final/r64_run.py 2>&1 | tee acceptance.log
+      - name: the recorded result
+        if: always()
+        shell: bash
+        run: |
+          sudo cp /var/lib/aa-lab/ledger.json /var/lib/aa-lab/result.json . && sudo chown "$USER" ./*.json && cat result.json || true
+          sha256sum acceptance.log ledger.json result.json || true
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: r64-final-acceptance
+          path: |
+            acceptance.log
+            ledger.json
+            result.json
