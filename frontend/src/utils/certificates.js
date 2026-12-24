@@ -98,6 +98,20 @@ export function daysText(expiry) {
 }
 
 // What each generation reason and state means to an operator (passed through t() by the page).
+// R6.4.5: what the importer on the synchronisation host says about itself: [badge, text]
+export const IMPORTER_STATE = {
+  off: ['unknown', '—'], never: ['unknown', 'Not reported yet'], ok: ['synced', 'Works'], trouble: ['drift', 'Last run failed'],
+  failing: ['error', 'Keeps failing'], silent: ['error', 'No longer reports'],
+}
+export const importerState = (i) => IMPORTER_STATE[i?.state] || IMPORTER_STATE.never
+export const IMPORTER_REASON = {
+  files_unreadable: 'The certificate files cannot be read.', files_changing: 'The certificate files kept changing while they were read.',
+  pair_mismatch: 'The private key does not belong to the certificate.', bad_certificate: 'The certificate file is damaged.', bad_key: 'The key file is damaged.',
+  encrypted_key: 'The private key is protected by a password.', chain_order: 'The certificate chain is not in the right order.',
+  expired: 'The certificate has expired; it was not renewed.', no_names: 'The certificate carries no name.',
+}
+export const importerReason = (i) => (i && !['ok', 'off', 'never'].includes(i.state) && (IMPORTER_REASON[i.reason] || ERROR_TEXT[i.reason])) || ''
+
 export const REASON_LABEL = { new: 'First import', renewal: 'Renewal', chain_changed: 'Chain changed' }
 export const STATE_LABEL = { current: 'current', superseded: 'replaced', withdrawn: 'withdrawn' }
 export const genReason = (r) => REASON_LABEL[r] || r
@@ -131,6 +145,7 @@ export const DELIVERY_REASON = {
   no_agent: 'This server is not managed by an agent.',
   server_disabled: 'This server is disabled.',
   older_than_live: 'The host holds a certificate that expires later. It was not replaced.',
+  listener_added: 'Sent once more, because the host has an encrypted listener now.',
   interrupted_before_the_switch: 'The agent stopped before the change. Nothing was changed.',
 }
 export const deliveryReason = (w) => DELIVERY_REASON[w] || w || ''

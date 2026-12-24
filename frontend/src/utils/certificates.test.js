@@ -85,3 +85,15 @@ test('checks name the protocol and the address family', () => {
   assert.equal(checkLabel({ protocol: 'dns', family: 'ipv4' }), 'DNS IPv4')
   assert.equal(checkResult('other_certificate'), 'serves another certificate')
 })
+
+// ---- R6.4.5
+import { importerState, importerReason } from './certificates.js'
+test('the importer is shown as it reports itself, and silence is not "works"', () => {
+  assert.deepEqual(importerState({ state: 'ok' }), ['synced', 'Works'])
+  assert.equal(importerState({ state: 'silent' })[0], 'error')
+  assert.equal(importerState(undefined)[1], 'Not reported yet')
+  assert.match(importerReason({ state: 'failing', reason: 'pair_mismatch' }), /does not belong/)
+  assert.match(importerReason({ state: 'trouble', reason: 'stale_generation' }), /older/)
+  assert.equal(importerReason({ state: 'ok', reason: 'expired' }), '')
+  assert.equal(importerReason({ state: 'failing', reason: 'something_new' }), '')
+})

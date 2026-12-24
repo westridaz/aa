@@ -46,6 +46,12 @@ jobs:
             [[ "$(git rev-parse "${commit}:agent")" == "${tree}" ]] || { echo "release/AGENT_COMMIT ${commit} has a different agent/ than this build; update the file"; exit 1; }
           fi
           echo "commit=${commit}" >> "$GITHUB_OUTPUT"
+          # R6.4.5: the certificate importer has its own version, and its identity is its own source tree
+          itree="$(git rev-parse HEAD:importer)"
+          iver="$(tr -d ' \n' < importer/RELEASE)"
+          [[ "${GITHUB_REF}" == refs/tags/v* ]] || iver="${iver}-dev.${itree:0:12}"
+          echo "iversion=${iver}" >> "$GITHUB_OUTPUT"
+          echo "itree=${itree}" >> "$GITHUB_OUTPUT"
 
       - uses: docker/setup-buildx-action@v3
 
@@ -75,5 +81,7 @@ jobs:
             AGENT_VERSION=${{ steps.agentver.outputs.version }}
             AGENT_COMMIT=${{ steps.agentver.outputs.commit }}
             AGENT_TREE=${{ steps.agentver.outputs.tree }}
+            IMPORTER_VERSION=${{ steps.agentver.outputs.iversion }}
+            IMPORTER_TREE=${{ steps.agentver.outputs.itree }}
           cache-from: type=gha
           cache-to: type=gha,mode=max

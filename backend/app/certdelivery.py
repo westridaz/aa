@@ -77,6 +77,13 @@ def settled(a: CertificateAssignment, gen: CertificateGeneration) -> bool:
     return a.delivery_state in SETTLED and a.delivered_fp == gen.leaf_fp and a.delivered_chain_fp == gen.chain_fp
 
 
+def ends_sooner(session: Session, cert: Certificate, gen: CertificateGeneration) -> bool:
+    """R6.4.5: an accepted renewal that ends before an earlier generation (the CA shortened its lifetimes). A host judges age by the end date, so
+    it is told that this order is meant."""
+    return any(_aware(g.not_after) > _aware(gen.not_after) for g in session.exec(select(CertificateGeneration).where(
+        CertificateGeneration.certificate_id == cert.id, CertificateGeneration.number < gen.number)).all())
+
+
 def withdrawn_leaves(session: Session, cert: Certificate, target: CertificateGeneration) -> list[str]:
     """Leaves a host must not take from its old receiver either: generations an administrator withdrew, and those of rollouts that
     were cancelled. Without this the existing synchronisation could undo a rollback within a minute."""
@@ -161,13 +168,13 @@ async def step(session: Session, cert: Certificate, a: CertificateAssignment, ge
                 if a.next_attempt_at and now - _aware(a.next_attempt_at) > STALLED:
                     _set(a, "failed", "stalled")
                 else:
-                    _set(a, "delivering")
+                    _set(a, "delivering", _once(a))
                 return _save(session, a)
-            verdict = _judge(a, gen, st, now)
+            verdict = _judge(a, gen, st, now, _serves(server))
             if verdict:
                 return _save(session, a)
             a.delivery_id, a.next_attempt_at = uuid.uuid4().hex, now
-            _set(a, "delivering")
+            _set(a, "delivering", _once(a))
             _save(session, a)                  # recorded before it is sent, so an unclear answer can be matched later
             key = decrypt_secret(gen.key_enc) if gen.key_enc else None
             if not key:
@@ -176,7 +183,7 @@ async def step(session: Session, cert: Certificate, a: CertificateAssignment, ge
             await client.cert_deliver({
                 "delivery_id": a.delivery_id, "generation": gen.number, "tls_name": tls_name(session, server, gen.sans),
                 "leaf_fingerprint": gen.leaf_fp, "chain_fingerprint": gen.chain_fp,
-                "certificate_pem": gen.cert_pem + gen.chain_pem, "private_key_pem": key, "allow_older": bool(allow_older),
+                "certificate_pem": gen.cert_pem + gen.chain_pem, "private_key_pem": key, "allow_older": bool(allow_older) or ends_sooner(session, cert, gen),
                 "withdrawn": withdrawn_leaves(session, cert, gen),
                 "mirror": {"enabled": a.mirror_enabled, "takeover_fingerprint": a.mirror_takeover_fp or ""}})
             audit.record("certificate-delivery", "cert.deliver", "certificate %d" % cert.id,
@@ -186,7 +193,20 @@ async def step(session: Session, cert: Certificate, a: CertificateAssignment, ge
     return a.delivery_state
 
 
-def _judge(a: CertificateAssignment, gen: CertificateGeneration, st: dict, now: datetime) -> bool:
+AGAIN = "listener_added"
+
+
+def _once(a: CertificateAssignment) -> str:
+    """The mark of the one repetition a "stored" answer gets. It stays with the assignment until there is another generation to deliver."""
+    return AGAIN if a.delivery_reason == AGAIN else ""
+
+
+def _serves(server: Server) -> bool:
+    """The host's own report that AdGuard Home has an encrypted listener on the store."""
+    return bool((server.agent_state or {}).get("tls_listeners") or (server.agent_state or {}).get("doh_backend"))
+
+
+def _judge(a: CertificateAssignment, gen: CertificateGeneration, st: dict, now: datetime, serves: bool = False) -> bool:
     """Read a finished phase. True when there is nothing to send. No delivery id means nothing was sent since the last decision (a new
     generation, a retry, a changed mirror wish), so it is sent whatever the host already holds; sending the same one again is harmless."""
     if a.delivery_id is None:
@@ -195,12 +215,15 @@ def _judge(a: CertificateAssignment, gen: CertificateGeneration, st: dict, now: 
     mine = st.get("leaf_fingerprint") == gen.leaf_fp and st.get("chain_fingerprint") == gen.chain_fp
     holds = live.get("leaf_fingerprint") == gen.leaf_fp and live.get("chain_fingerprint") == gen.chain_fp
     phase = st.get("phase")
+    if mine and holds and phase == "stored" and serves and not _once(a):
+        _set(a, "pending", AGAIN)               # nothing was looked at then, but the host has a listener now: sent once more, so that it is
+        return False
     if mine and holds and phase in SETTLED and _mirror_settled(a, st):
         if a.delivery_state != phase or a.delivered_fp != gen.leaf_fp or a.delivered_chain_fp != gen.chain_fp:
             a.verified_at = now
         a.delivered_fp, a.delivered_chain_fp, a.delivered_generation, a.attempts = gen.leaf_fp, gen.chain_fp, gen.number, 0
         a.next_attempt_at = None
-        _set(a, phase)
+        _set(a, phase, _once(a) if phase == "stored" else "")
         return True
     if mine and phase in ("rolled_back", "failed") and a.delivery_id and st.get("delivery_id") == a.delivery_id:
         _set(a, "failed", str(st.get("reason") or "failed")[:48])
@@ -473,9 +496,17 @@ def rollout_view(session: Session, r: CertificateRollout | None) -> dict | None:
             "hosts_offline": sum(1 for a in hosts if a.delivery_state == "offline")}
 
 
+def held_since(session: Session, a: CertificateAssignment) -> datetime | None:
+    """When the certificate the host holds was issued, if it is one of ours: thresholds depend on its lifetime (R6.4.5)."""
+    for g in session.exec(select(CertificateGeneration).where(CertificateGeneration.certificate_id == a.certificate_id)).all():
+        if a.held_not_after and _aware(g.not_after) == _aware(a.held_not_after):
+            return g.not_before
+    return None
+
+
 def host_view(session: Session, a: CertificateAssignment, warn: int, critical: int) -> dict:
     s = session.get(Server, a.server_id)
-    held = certmgr.expiry(a.held_not_after, warn, critical) if a.held_not_after else None
+    held = certmgr.expiry(a.held_not_after, warn, critical, not_before=held_since(session, a)) if a.held_not_after else None
     return {"assignment_id": a.id, "server_id": a.server_id, "server": s.name if s else "", "state": a.delivery_state,
             "reason": a.delivery_reason, "generation": a.delivered_generation, "fingerprint": a.delivered_fp,
             "chain_fingerprint": a.delivered_chain_fp, "verified_at": certmgr._iso(a.verified_at),
@@ -506,6 +537,14 @@ def notifications(session: Session, st: dict, ev: dict, now: datetime | None = N
     now = now or utcnow()
     out: list[tuple[str, str, str]] = []
     seen = st["certificates"] = copy.deepcopy(st.get("certificates") or {})
+    importers = st["certificate_importers"] = dict(st.get("certificate_importers") or {})
+    for src in session.exec(select(CertificateSource)).all():
+        view = certmgr.importer_view(src, now)
+        bad = view["state"] if view["state"] in ("failing", "silent") else None
+        if bad and importers.get(str(src.id)) != bad and ev.get("cert_import_failed"):
+            out.append(("bad", "cert_import_failed", f"The certificate importer of {src.name} no longer reports." if bad == "silent"
+                        else f"The certificate importer of {src.name} failed {view['failures']} times in a row ({view['reason']})."))
+        importers[str(src.id)] = bad
     live = set()
     for cert in session.exec(select(Certificate)).all():
         key = str(cert.id)
@@ -516,7 +555,7 @@ def notifications(session: Session, st: dict, ev: dict, now: datetime | None = N
             continue
         src = session.get(CertificateSource, cert.source_id)
         warn, crit = (src.warn_days, src.critical_days) if src else (14, 5)
-        exp = certmgr.expiry(cur.not_after, warn, crit, now)
+        exp = certmgr.expiry(cur.not_after, warn, crit, now, cur.not_before)
         if rec["generation"] is not None and cur.number > rec["generation"] and ev.get("cert_renewed"):
             out.append(("ok", "cert_renewed", f"Certificate {cert.name} was renewed; it is valid until {_aware(cur.not_after):%Y-%m-%d}."))
         rec["generation"] = cur.number
@@ -540,7 +579,7 @@ def notifications(session: Session, st: dict, ev: dict, now: datetime | None = N
             s = session.get(Server, a.server_id)
             name, was = (s.name if s else str(a.server_id)), rec["hosts"].get(str(a.id), {})
             h = {"failed": a.delivery_state in ("failed", "host_newer"), "foreign": ((a.report or {}).get("mirror") or {}).get("state") == "foreign_writer",
-                 "level": certmgr.expiry(a.held_not_after, warn, crit, now)["state"] if a.held_not_after else "none"}
+                 "level": certmgr.expiry(a.held_not_after, warn, crit, now, held_since(session, a))["state"] if a.held_not_after else "none"}
             if h["failed"] and not was.get("failed") and not mark and ev.get("cert_delivery_failed"):
                 out.append(("bad", "cert_delivery_failed", f"{name} did not accept certificate {cert.name}."))
             if h["foreign"] and not was.get("foreign") and ev.get("cert_foreign_writer"):

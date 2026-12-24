@@ -164,6 +164,14 @@ _ADDED_COLUMNS = {
         "admin_state": "JSON",
     },
     # R6.4.3: the R6.4.2 tables existed only on development databases, but an upgrade is an upgrade
+    "certificatesource": {
+        "importer_state": "TEXT",
+        "importer_ok": "BOOLEAN",
+        "importer_failures": "INTEGER",
+        "importer_interval_s": "INTEGER",
+        "importer_version": "TEXT",
+        "importer_seen_at": "TIMESTAMP",
+    },
     "certificate": {
         "approved_generation_id": "INTEGER",
         "approved_allow_older": "BOOLEAN DEFAULT 0",

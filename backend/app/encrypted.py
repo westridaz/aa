@@ -798,6 +798,15 @@ def director_services(session: Session, zone: Zone) -> list[dict] | None:
     return plain + out
 
 
+def host_keeps(session: Session, server: Server, proto: str) -> bool:
+    """Whether this host itself reports the listener kind ``proto`` needs, a certificate (even one that expired: then a new one has to
+    reach the listener all the more), and the operator's grant."""
+    agent = session.get(Agent, server.agent_id) if server.agent_id else None
+    if agent is None or not (server.agent_state or {}).get("doh_backend" if proto == "doh" else "tls_listeners"):
+        return False
+    return _granted(agent.info, proto) and _cert_days(agent.encrypted_state, "", _now())[0] is not None
+
+
 def backend_roles(session: Session, zone: Zone, server: Server) -> dict[str, dict]:
     """Role specs a backend should hold for this zone's encrypted DNS, in provisioning order.
 
@@ -805,6 +814,11 @@ def backend_roles(session: Session, zone: Zone, server: Server) -> dict[str, dic
     activation grant is present on every host of the zone, and, for the listener roles,
     until the certificate stage is done. Teardown keeps a role in place while any director
     still serves the protocol.
+
+    R6.4.5: the gate of the whole zone decides when a listener is ADDED. A listener this host already has stays in its
+    settings while the operator wants and authorizes it (``host_keeps``): another host that is offline must not take it
+    away here. The agent looks at those settings to know what a new certificate has to reach, so losing them would leave
+    AdGuard Home serving the old certificate after a renewal, without anybody noticing.
     """
     configs = {c.protocol: c for c in session.exec(select(EncryptedZoneConfig).where(EncryptedZoneConfig.zone_id == zone.id)).all()}
     grants = active_grants(session)
@@ -820,10 +834,11 @@ def backend_roles(session: Session, zone: Zone, server: Server) -> dict[str, dic
         covered = grant_refusal(c, grants) is None
         if not (c.enabled and covered) and not keep:
             continue
-        if c.enabled and covered and st["activation"] == "done" or keep:
+        hold = c.enabled and covered and host_keeps(session, server, proto)
+        if c.enabled and covered and st["activation"] == "done" or keep or hold:
             roles["certificates"] = {"enabled": True, "tls_name": c.service_hostname,
                                      "warn_days": c.cert_warn_days, "critical_days": c.cert_critical_days}
-        if (c.enabled and st["certificates"] == "done") or keep:
+        if (c.enabled and st["certificates"] == "done") or keep or hold:
             roles.setdefault("adguard_tls", {})
             if proto in ("dot", "doq"):
                 t = roles["adguard_tls"].setdefault("tls_listeners", {"server_name": c.service_hostname})

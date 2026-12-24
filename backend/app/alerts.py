@@ -60,13 +60,14 @@ EVENTS = {
     "cert_expiring": "A certificate is about to expire or has expired",
     "cert_renewed": "A renewed certificate was imported",
     "cert_delivery_failed": "A host does not accept a certificate",
+    "cert_import_failed": "The certificate importer fails or no longer reports",
     "cert_foreign_writer": "Something else writes the certificate files on a host",
 }
 EVENT_GROUPS = [
     ("Servers", ["backend_down", "backend_recovered"]),
     ("Lists", ["source_failing", "source_recovered", "list_change"]),
     ("Accounts", ["signup"]),
-    ("Certificates", ["cert_expiring", "cert_renewed", "cert_delivery_failed", "cert_foreign_writer"]),
+    ("Certificates", ["cert_expiring", "cert_renewed", "cert_import_failed", "cert_delivery_failed", "cert_foreign_writer"]),
     ("Backups", ["backup_failed", "backup_recovered", "backup_missing", "backup_done", "backup_restored", "disk_low"]),
     ("Security", ["user_changed", "password_set", "two_step_off", "security_changed", "login_locked"]),
 ]

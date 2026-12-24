@@ -225,6 +225,16 @@ async def import_push(source_id: int, request: Request, session: SessionDep):
             "leaf_fingerprint": res.leaf_fp, "chain_fingerprint": res.chain_fp}
 
 
+@router.post("/import/{source_id}/report")
+async def import_report(source_id: int, request: Request, session: SessionDep):
+    """How the importer's last run went (R6.4.5). The same token; it can change nothing but this note."""
+    src = _authenticate_source(request, session, source_id)
+    certmgr.take_report(src, await _json_body(request))
+    session.add(src)
+    session.commit()
+    return {"ok": True}
+
+
 # --------------------------------------------------------------------------- #
 # One certificate
 # --------------------------------------------------------------------------- #

@@ -1,0 +1,334 @@
+Booting from ROM..c[?7l[2J=================== prepare
+PASS  [manager-identity] the manager answers over verified HTTPS (source)
+PASS  [no-doh-doq] nothing is authorised at the start
+      13:32:50 kernel 6.8.0-163-generic, IPv6 yes
+      13:32:50 prepare took 110 s
+=================== hosts
+PASS  [hosts-enrolled] aa-dns1: the manager's own install command ran to its end
+PASS  [hosts-enrolled] aa-dns1: the enrolment token is spent
+PASS  [hosts-enrolled] aa-dns2: the manager's own install command ran to its end
+PASS  [hosts-enrolled] aa-dns2: the enrolment token is spent
+PASS  [hosts-enrolled] aa-dns1: the agent is the shipped build
+PASS  [hosts-enrolled] aa-dns2: the agent is the shipped build
+      13:38:45 hosts took 355 s
+=================== unbound
+PASS  [unbound-installed] aa-dns1: nothing is installed before the approval
+PASS  [unbound-installed] aa-dns2: nothing is installed before the approval
+PASS  [unbound-installed] aa-dns1: installed, and proved by the agent: sockets, trust anchor, resolution, DNSSEC
+PASS  [unbound-installed] aa-dns1: from the signed repository, nothing of it on port 53
+PASS  [unbound-installed] aa-dns2: installed, and proved by the agent: sockets, trust anchor, resolution, DNSSEC
+PASS  [unbound-installed] aa-dns2: from the signed repository, nothing of it on port 53
+      13:40:54 unbound took 129 s
+=================== ungranted
+PASS  [delivery-needs-authorization] the local DoT listener is refused without the DoT grant
+      13:40:55 ungranted took 0 s
+=================== importer
+PASS  [importer-separate] setup starts nothing
+PASS  [importer-separate] settings and token are readable by root only
+PASS  [import-first] `check` sends nothing
+PASS  [import-first] the timer imported generation 1; both sides have the same fingerprint
+PASS  [import-unchanged] the next runs of the timer sent nothing, and say so to the manager
+PASS  [importer-separate] it runs as a throw-away account that can read, and nothing else
+PASS  [importer-separate] the other synchronisation has the same units and keeps running, after the installation of the importer
+PASS  [no-secrets] argument lists of every process, after the import
+      13:47:08 importer took 373 s
+=================== refusals
+PASS  [import-refusals] a key that is not the certificate's never leaves the host, and is reported
+PASS  [import-refusals] an older certificate that was never seen before is refused
+PASS  [import-refusals] a wrong token is refused
+PASS  [import-refusals] a manager that cannot be verified gets nothing
+PASS  [import-refusals] none of it changed the certificate in the manager
+      13:48:47 refusals took 99 s
+=================== distribute
+PASS  [delivery-needs-authorization] no host is authorised, so there is nothing to distribute to
+PASS  [delivery-director-refused] the director is refused, and not offered
+PASS  [delivery-needs-authorization] without the grant the host refuses and holds nothing
+      13:50:27 distribution: {'aa-dns1': 'pending', 'aa-dns2': 'pending'}
+      13:51:10 distribution: {'aa-dns1': 'delivering', 'aa-dns2': 'pending'}
+      13:51:27 distribution: {'aa-dns1': 'stored', 'aa-dns2': 'pending'}
+      13:51:39 distribution: {'aa-dns1': 'stored', 'aa-dns2': 'delivering'}
+      13:51:52 distribution: {'aa-dns1': 'stored', 'aa-dns2': 'stored'}
+PASS  [delivery-canary] the second host was asked only after the first was done
+PASS  [delivery-canary] aa-dns1 holds generation 1
+PASS  [unbound-dot-private] aa-dns1: Unbound's account cannot read the public certificate's key
+PASS  [delivery-canary] aa-dns2 holds generation 1
+PASS  [unbound-dot-private] aa-dns2: Unbound's account cannot read the public certificate's key
+      13:51:55 distribute took 188 s
+=================== local_dot
+PASS  [unbound-dot-private] aa-dns1: AdGuard Home is not switched before it trusts the private CA
+PASS  [unbound-dot-private] aa-dns1: the restart needs its own approval
+PASS  [unbound-dot-private] aa-dns1: AdGuard Home trusts the private DoT CA after one restart
+PASS  [unbound-dot-ipv4] aa-dns1: the only upstream of AdGuard Home is the local DoT listener
+PASS  [unbound-dot-private] aa-dns2: AdGuard Home is not switched before it trusts the private CA
+PASS  [unbound-dot-private] aa-dns2: the restart needs its own approval
+PASS  [unbound-dot-private] aa-dns2: AdGuard Home trusts the private DoT CA after one restart
+PASS  [unbound-dot-ipv4] aa-dns2: the only upstream of AdGuard Home is the local DoT listener
+PASS  [unbound-dot-ipv4] aa-dns1: a strict client on 127.0.0.1 gets a verified answer
+PASS  [unbound-dot-ipv6] aa-dns1: a strict client on ::1 gets a verified answer
+PASS  [unbound-dot-private] aa-dns1: the listener is on loopback only
+PASS  [unbound-dot-private] aa-dns1: port 8535 does not answer on 10.77.0.11
+PASS  [unbound-dot-private] aa-dns1: port 8535 does not answer on fd77:77::11
+PASS  [unbound-dot-ipv4] aa-dns2: a strict client on 127.0.0.1 gets a verified answer
+PASS  [unbound-dot-ipv6] aa-dns2: a strict client on ::1 gets a verified answer
+PASS  [unbound-dot-private] aa-dns2: the listener is on loopback only
+PASS  [unbound-dot-private] aa-dns2: port 8535 does not answer on 10.77.0.12
+PASS  [unbound-dot-private] aa-dns2: port 8535 does not answer on fd77:77::12
+PASS  [plain-dns] aa-dns1 over ipv4, resolving through the local DoT link, the only upstream
+PASS  [plain-dns] aa-dns1 over ipv6, resolving through the local DoT link, the only upstream
+PASS  [plain-dns] aa-dns2 over ipv4, resolving through the local DoT link, the only upstream
+PASS  [plain-dns] aa-dns2 over ipv6, resolving through the local DoT link, the only upstream
+      13:55:26 local_dot took 211 s
+=================== client_dot
+PASS  [client-dot-ipv4] aa-dns1: generation 1, verified by the client
+PASS  [client-dot-ipv6] aa-dns1: generation 1, verified by the client
+PASS  [client-dot-ipv4] aa-dns2: generation 1, verified by the client
+PASS  [client-dot-ipv6] aa-dns2: generation 1, verified by the client
+PASS  [client-dot-negative] aa-dns1 over ipv4: another name is refused by the client
+PASS  [client-dot-negative] aa-dns1 over ipv4: another root is refused by the client
+PASS  [client-dot-negative] aa-dns1 over ipv6: another name is refused by the client
+PASS  [client-dot-negative] aa-dns1 over ipv6: another root is refused by the client
+PASS  [client-dot-negative] aa-dns2 over ipv4: another name is refused by the client
+PASS  [client-dot-negative] aa-dns2 over ipv4: another root is refused by the client
+PASS  [client-dot-negative] aa-dns2 over ipv6: another name is refused by the client
+PASS  [client-dot-negative] aa-dns2 over ipv6: another root is refused by the client
+PASS  [plain-dns] aa-dns1 over ipv4, with DoT on
+PASS  [plain-dns] aa-dns1 over ipv6, with DoT on
+PASS  [plain-dns] aa-dns2 over ipv4, with DoT on
+PASS  [plain-dns] aa-dns2 over ipv6, with DoT on
+PASS  [no-doh-doq] aa-dns1: no listener on 443 or UDP 853, with DoT on
+PASS  [no-doh-doq] aa-dns2: no listener on 443 or UDP 853, with DoT on
+PASS  [no-doh-doq] DoH and DoQ are off in the manager, with DoT on
+      13:57:35 client_dot took 129 s
+=================== renewal
+PASS  [import-renewal] 90 days became 45: the new certificate ends sooner and is still the renewal
+PASS  [import-renewal] a fresh 45-day certificate is not called expiring
+PASS  [import-renewal] an import alone changes nothing on a host
+PASS  [delivery-renewal] both agents proved what AdGuard Home serves
+PASS  [delivery-renewal] the agents checked every address family themselves
+PASS  [client-dot-ipv4] aa-dns1: the renewed certificate
+PASS  [delivery-renewal] aa-dns1 over ipv4: the renewed certificate
+PASS  [client-dot-ipv6] aa-dns1: the renewed certificate
+PASS  [delivery-renewal] aa-dns1 over ipv6: the renewed certificate
+PASS  [client-dot-ipv4] aa-dns2: the renewed certificate
+PASS  [delivery-renewal] aa-dns2 over ipv4: the renewed certificate
+PASS  [client-dot-ipv6] aa-dns2: the renewed certificate
+PASS  [delivery-renewal] aa-dns2 over ipv6: the renewed certificate
+PASS  [plain-dns] aa-dns1 over ipv4, after the renewal
+PASS  [plain-dns] aa-dns1 over ipv6, after the renewal
+PASS  [plain-dns] aa-dns2 over ipv4, after the renewal
+PASS  [plain-dns] aa-dns2 over ipv6, after the renewal
+      13:59:30 renewal took 115 s
+=================== outage
+PASS  [import-outage] the run gave up after 21 s and recorded why
+PASS  [client-dot-ipv4] aa-dns1: while the manager is away
+PASS  [import-outage] aa-dns1 over ipv4: while the manager is away
+PASS  [client-dot-ipv6] aa-dns1: while the manager is away
+PASS  [import-outage] aa-dns1 over ipv6: while the manager is away
+PASS  [client-dot-ipv4] aa-dns2: while the manager is away
+PASS  [import-outage] aa-dns2 over ipv4: while the manager is away
+PASS  [client-dot-ipv6] aa-dns2: while the manager is away
+PASS  [import-outage] aa-dns2 over ipv6: while the manager is away
+PASS  [plain-dns] aa-dns1 over ipv4, while the manager is away
+PASS  [plain-dns] aa-dns1 over ipv6, while the manager is away
+PASS  [plain-dns] aa-dns2 over ipv4, while the manager is away
+PASS  [plain-dns] aa-dns2 over ipv6, while the manager is away
+PASS  [import-outage] the timer imported the renewal when the manager was back
+PASS  [client-dot-ipv4] aa-dns1: the renewal that was made during the outage, distributed by the policy
+PASS  [delivery-renewal] aa-dns1 over ipv4: the renewal that was made during the outage, distributed by the policy
+PASS  [client-dot-ipv6] aa-dns1: the renewal that was made during the outage, distributed by the policy
+PASS  [delivery-renewal] aa-dns1 over ipv6: the renewal that was made during the outage, distributed by the policy
+PASS  [client-dot-ipv4] aa-dns2: the renewal that was made during the outage, distributed by the policy
+PASS  [delivery-renewal] aa-dns2 over ipv4: the renewal that was made during the outage, distributed by the policy
+PASS  [client-dot-ipv6] aa-dns2: the renewal that was made during the outage, distributed by the policy
+PASS  [delivery-renewal] aa-dns2 over ipv6: the renewal that was made during the outage, distributed by the policy
+      14:02:17 outage took 167 s
+=================== offline
+      14:02:20 aa-dns2 lost its power
+PASS  [offline-recovery] the absent host is reported offline and holds nobody up
+PASS  [client-dot-ipv4] aa-dns1: generation 4 while the other host is off
+PASS  [offline-recovery] aa-dns1 over ipv4: generation 4 while the other host is off
+PASS  [client-dot-ipv6] aa-dns1: generation 4 while the other host is off
+PASS  [offline-recovery] aa-dns1 over ipv6: generation 4 while the other host is off
+PASS  [offline-recovery] the host that is there proved the second renewal too: an absent one takes nothing from it
+PASS  [client-dot-ipv4] aa-dns1: generation 5 while the other host is off
+PASS  [offline-recovery] aa-dns1 over ipv4: generation 5 while the other host is off
+PASS  [client-dot-ipv6] aa-dns1: generation 5 while the other host is off
+PASS  [offline-recovery] aa-dns1 over ipv6: generation 5 while the other host is off
+PASS  [client-dot-ipv4] aa-dns2: back without the manager: its last known good certificate
+PASS  [offline-recovery] aa-dns2 over ipv4: back without the manager: its last known good certificate
+PASS  [client-dot-ipv6] aa-dns2: back without the manager: its last known good certificate
+PASS  [offline-recovery] aa-dns2 over ipv6: back without the manager: its last known good certificate
+PASS  [plain-dns] aa-dns2 over ipv4, aa-dns2 is back, the manager is not
+PASS  [plain-dns] aa-dns2 over ipv6, aa-dns2 is back, the manager is not
+PASS  [offline-recovery] it never got the generation it missed
+PASS  [client-dot-ipv4] aa-dns1: generation 5 after its return
+PASS  [offline-recovery] aa-dns1 over ipv4: generation 5 after its return
+PASS  [client-dot-ipv6] aa-dns1: generation 5 after its return
+PASS  [offline-recovery] aa-dns1 over ipv6: generation 5 after its return
+PASS  [client-dot-ipv4] aa-dns2: generation 5 after its return
+PASS  [offline-recovery] aa-dns2 over ipv4: generation 5 after its return
+PASS  [client-dot-ipv6] aa-dns2: generation 5 after its return
+PASS  [offline-recovery] aa-dns2 over ipv6: generation 5 after its return
+      14:10:18 offline took 481 s
+=================== rollback
+PASS  [rollback] a rollback needs the fingerprint of what it goes back to
+PASS  [client-dot-ipv4] aa-dns1: a rollback in the manager alone changes no host
+PASS  [client-dot-ipv6] aa-dns1: a rollback in the manager alone changes no host
+PASS  [client-dot-ipv4] aa-dns2: a rollback in the manager alone changes no host
+PASS  [client-dot-ipv6] aa-dns2: a rollback in the manager alone changes no host
+PASS  [rollback] the hosts went back on an approved order, and proved it
+PASS  [client-dot-ipv4] aa-dns1: after the rollback
+PASS  [rollback] aa-dns1 over ipv4: after the rollback
+PASS  [client-dot-ipv6] aa-dns1: after the rollback
+PASS  [rollback] aa-dns1 over ipv6: after the rollback
+PASS  [client-dot-ipv4] aa-dns2: after the rollback
+PASS  [rollback] aa-dns2 over ipv4: after the rollback
+PASS  [client-dot-ipv6] aa-dns2: after the rollback
+PASS  [rollback] aa-dns2 over ipv6: after the rollback
+PASS  [rollback] the importer still sees the withdrawn certificate and does not bring it back
+PASS  [client-dot-ipv4] aa-dns1: and they stay there
+PASS  [rollback] aa-dns1 over ipv4: and they stay there
+PASS  [client-dot-ipv6] aa-dns1: and they stay there
+PASS  [rollback] aa-dns1 over ipv6: and they stay there
+PASS  [client-dot-ipv4] aa-dns2: and they stay there
+PASS  [rollback] aa-dns2 over ipv4: and they stay there
+PASS  [client-dot-ipv6] aa-dns2: and they stay there
+PASS  [rollback] aa-dns2 over ipv6: and they stay there
+PASS  [plain-dns] aa-dns1 over ipv4, after the rollback
+PASS  [plain-dns] aa-dns1 over ipv6, after the rollback
+PASS  [plain-dns] aa-dns2 over ipv4, after the rollback
+PASS  [plain-dns] aa-dns2 over ipv6, after the rollback
+PASS  [client-dot-ipv4] aa-dns1: the next renewal
+PASS  [roll-forward] aa-dns1 over ipv4: the next renewal
+PASS  [client-dot-ipv6] aa-dns1: the next renewal
+PASS  [roll-forward] aa-dns1 over ipv6: the next renewal
+PASS  [client-dot-ipv4] aa-dns2: the next renewal
+PASS  [roll-forward] aa-dns2 over ipv4: the next renewal
+PASS  [client-dot-ipv6] aa-dns2: the next renewal
+PASS  [roll-forward] aa-dns2 over ipv6: the next renewal
+      14:14:28 rollback took 250 s
+=================== reboot
+PASS  [client-dot-ipv4] aa-dns1: after its restart
+PASS  [reboot] aa-dns1 over ipv4: after its restart
+PASS  [client-dot-ipv6] aa-dns1: after its restart
+PASS  [reboot] aa-dns1 over ipv6: after its restart
+PASS  [plain-dns] aa-dns1 over ipv4, after its restart
+PASS  [plain-dns] aa-dns1 over ipv6, after its restart
+PASS  [unbound-dot-ipv4] aa-dns1: a strict client on 127.0.0.1 gets a verified answer
+PASS  [unbound-dot-ipv6] aa-dns1: a strict client on ::1 gets a verified answer
+PASS  [unbound-dot-private] aa-dns1: the listener is on loopback only
+PASS  [unbound-dot-private] aa-dns1: port 8535 does not answer on 10.77.0.11
+PASS  [unbound-dot-private] aa-dns1: port 8535 does not answer on fd77:77::11
+PASS  [reboot] the local DoT link came back by itself
+PASS  [reboot] AdGuard Home still uses and trusts the local listener
+PASS  [no-doh-doq] aa-dns1: no listener on 443 or UDP 853, at the end
+PASS  [no-doh-doq] aa-dns2: no listener on 443 or UDP 853, at the end
+PASS  [no-doh-doq] DoH and DoQ are off in the manager, at the end
+      14:15:19 reboot took 51 s
+=================== finish
+PASS  [no-secrets] argument lists of every process, at the end
+PASS  [importer-separate] the other synchronisation has the same units and keeps running, at the end
+PASS  [no-secrets] aa-dns1: the settings file holds AdGuard Home's login and nothing else, for root only
+PASS  [no-secrets] aa-dns2: the settings file holds AdGuard Home's login and nothing else, for root only
+PASS  [no-secrets] the manager's log
+PASS  [no-secrets] the manager's answers
+PASS  [no-secrets] the audit log
+PASS  [no-secrets] the manager's data (.snapshot-v69jvk1d.db-shm)
+PASS  [no-secrets] the manager's data (.snapshot-v69jvk1d.db-wal)
+PASS  [no-secrets] the manager's data (adguard-admin-20261224-133330-auto.db.gz)
+PASS  [no-secrets] the manager's data (adguard-admin-20261224-133330-auto.db.gz.sha256)
+PASS  [no-secrets] the manager's data (m.db)
+PASS  [no-secrets] the manager's data (m.db-shm)
+PASS  [no-secrets] the manager's data (m.db-wal)
+PASS  [no-secrets] the manager's data (m.db.sync.lock)
+PASS  [no-secrets] the manager's data (ca.crt)
+PASS  [no-secrets] the manager's data (client.crt)
+PASS  [no-secrets] the manager's data (client.key)
+PASS  [no-secrets] the journal of aa-dns1
+PASS  [no-secrets] the console of aa-dns1
+PASS  [no-secrets] the journal of aa-dns2
+PASS  [no-secrets] the console of aa-dns2
+PASS  [no-secrets] the journal of aa-sync
+PASS  [no-secrets] the console of aa-sync
+PASS  [no-secrets] the importer's state and settings
+PASS  [no-secrets] the agent's records on aa-dns1
+PASS  [no-secrets] the agent's records on aa-dns2
+PASS  [no-secrets] the manager's own client key is readable by the manager only
+PASS  [removed-clean] nothing of the importer is left
+PASS  [removed-clean] the certificate files are as they were
+PASS  [importer-separate] the other synchronisation has the same units and keeps running, after the removal
+PASS  [removed-clean] the other synchronisation still runs
+PASS  [client-dot-ipv4] aa-dns1: the hosts do not need the importer
+PASS  [client-dot-ipv6] aa-dns1: the hosts do not need the importer
+PASS  [client-dot-ipv4] aa-dns2: the hosts do not need the importer
+PASS  [client-dot-ipv6] aa-dns2: the hosts do not need the importer
+      14:16:42 finish took 83 s
+=================== result
+PASS       manager-identity: the manager under test is the one named, and starts (1 checks)
+PASS       hosts-enrolled: two hosts enrolled by the manager's own command; AdGuard Home runs on both (6 checks)
+PASS       unbound-installed: Unbound installed by the agent from a signed repository, DNSSEC valid and broken names judged right (6 checks)
+PASS       importer-separate: the importer has its own service, timer, account and files; the other synchronisation is untouched (6 checks)
+PASS       import-first: the timer imports the first certificate over verified HTTPS (2 checks)
+PASS       import-unchanged: an unchanged pair is read again and not sent again (1 checks)
+PASS       import-refusals: a mixed pair, a stale certificate, a wrong token and an unverified manager are refused and reported (5 checks)
+PASS       import-renewal: a renewal, here with half the lifetime, is imported by the timer alone (3 checks)
+PASS       import-outage: a manager that is away is retried within bounds, reported, and caught up with (6 checks)
+PASS       delivery-needs-authorization: nothing is delivered without the DoT grant and an authorised host (3 checks)
+PASS       delivery-director-refused: an IPVS director cannot be authorised (1 checks)
+PASS       delivery-canary: the first host alone gets the certificate first; the second only after it is proved (3 checks)
+PASS       delivery-renewal: the renewal reaches both hosts and is what they serve (10 checks)
+PASS       client-dot-ipv4: clients verify DoT on both hosts over IPv4 (24 checks)
+PASS       client-dot-ipv6: clients verify DoT on both hosts over IPv6 (24 checks)
+PASS       client-dot-negative: a wrong name and a wrong root are refused by the client's own verification (8 checks)
+PASS       unbound-dot-ipv4: AdGuard Home uses the local Unbound over DoT; the listener is verified on 127.0.0.1 (5 checks)
+PASS       unbound-dot-ipv6: the local Unbound DoT listener is verified on ::1 (3 checks)
+PASS       unbound-dot-private: that listener is on loopback only, has its own certificate, and Unbound cannot read the public key (17 checks)
+PASS       offline-recovery: a host that was off keeps serving, and gets the newest generation only when it is back (13 checks)
+PASS       rollback: an approved rollback reaches both hosts, and the importer does not undo it (11 checks)
+PASS       roll-forward: the next renewal ends the rollback (4 checks)
+PASS       reboot: a restarted host serves the same certificate, DoT and local DoT by itself (4 checks)
+PASS       plain-dns: plain DNS on port 53 answered at every step, over every family the lab has (24 checks)
+PASS       no-doh-doq: DoH and DoQ stay off (7 checks)
+PASS       no-secrets: no key, token or password in any log, state, argument list or answer (28 checks)
+PASS       removed-clean: the importer is removed without a trace; the other synchronisation is as it was (3 checks)
+checks: 228, failed: 0
+RESULT: PASSED
+{
+ "verdict": "PASSED",
+ "mode": "source",
+ "image": null,
+ "ipv6": true,
+ "kernel": "6.8.0-163-generic",
+ "harness": "c64270b1c1afe90872e5ab30db3ed7b0b6ef1728c9387c80663edcda8b4578b4",
+ "requirements": {
+  "manager-identity": "PASS",
+  "hosts-enrolled": "PASS",
+  "unbound-installed": "PASS",
+  "importer-separate": "PASS",
+  "import-first": "PASS",
+  "import-unchanged": "PASS",
+  "import-refusals": "PASS",
+  "import-renewal": "PASS",
+  "import-outage": "PASS",
+  "delivery-needs-authorization": "PASS",
+  "delivery-director-refused": "PASS",
+  "delivery-canary": "PASS",
+  "delivery-renewal": "PASS",
+  "client-dot-ipv4": "PASS",
+  "client-dot-ipv6": "PASS",
+  "client-dot-negative": "PASS",
+  "unbound-dot-ipv4": "PASS",
+  "unbound-dot-ipv6": "PASS",
+  "unbound-dot-private": "PASS",
+  "offline-recovery": "PASS",
+  "rollback": "PASS",
+  "roll-forward": "PASS",
+  "reboot": "PASS",
+  "plain-dns": "PASS",
+  "no-doh-doq": "PASS",
+  "no-secrets": "PASS",
+  "removed-clean": "PASS"
+ }
+}
+REHEARSAL-END
+[ 2861.644480] reboot: Power down

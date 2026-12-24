@@ -73,6 +73,23 @@ RUN set -eux; mkdir -p /out; \
     printf '%s\n' "${AGENT_VERSION}" > /out/VERSION; \
     go run ./cmd/release-manifest -dir /out -version "${AGENT_VERSION}" -commit "${AGENT_COMMIT}" -tree "${AGENT_TREE}"
 
+# ---- Stage 2b: the certificate importer (R6.4.5) ----
+# A separate small program for the host that keeps the renewed certificate. It is carried in the image, with its checksums, so that the version an
+# operator installs is the one built and scanned with this manager; the manager itself neither runs nor serves it (docs/certificate-importer.md).
+FROM golang:1.26-alpine@sha256:d8fb4fff81351d1107e8cf6e1e542e556dcb78bb55e70631c65813e4a4e685dd AS importer
+ARG IMPORTER_VERSION=dev
+ARG IMPORTER_TREE=unknown
+WORKDIR /src
+ENV CGO_ENABLED=0 GOFLAGS=-buildvcs=false
+COPY importer/ ./
+RUN set -eux; mkdir -p /out; \
+    for arch in amd64 arm64 arm; do \
+      GOOS=linux GOARCH=$arch GOARM=7 go build -trimpath -ldflags="-s -w -X main.Version=${IMPORTER_VERSION} -X main.Commit=tree-${IMPORTER_TREE}" \
+        -o /out/adguard-admin-cert-importer-linux-$arch ./cmd/adguard-admin-cert-importer; \
+    done; \
+    printf '%s\n' "${IMPORTER_VERSION}" > /out/VERSION; \
+    cd /out && sha256sum adguard-admin-cert-importer-linux-* > SHA256SUMS
+
 # ---- Stage 3: install the backend's Python dependencies ----
 FROM ${PYTHON_BUILDER_IMAGE} AS python-deps
 ARG PIP_INDEX_URL
@@ -213,6 +230,8 @@ COPY backend/app ./app
 COPY --from=frontend /frontend/dist ./static
 # Agent binaries, served at /api/agents/download/* (AGENT_BIN_DIR).
 COPY --from=agent /out ./agent-bin
+# The certificate importer: carried, not served and not run here.
+COPY --from=importer /out ./importer-bin
 COPY backend/docker-entrypoint.py /usr/local/bin/docker-entrypoint.py
 
 # /data is the only path the app writes (SQLite plus its WAL and shared-memory

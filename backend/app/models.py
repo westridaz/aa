@@ -850,6 +850,13 @@ class CertificateSource(SQLModel, table=True):
     last_used_at: Optional[datetime] = None
     last_result: Optional[str] = None              # reason word of the last import attempt
     last_import_at: Optional[datetime] = None
+    # R6.4.5: the importer's last report about its own run
+    importer_state: Optional[str] = None           # a reason word
+    importer_ok: Optional[bool] = None
+    importer_failures: Optional[int] = None        # in a row
+    importer_interval_s: Optional[int] = None
+    importer_version: Optional[str] = None
+    importer_seen_at: Optional[datetime] = None
 
 
 class Certificate(SQLModel, table=True):

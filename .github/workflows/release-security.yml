@@ -25,6 +25,7 @@ on:
     # pushes (docs/**, *.md) are the only exclusion. Manual dispatch above is unchanged.
     paths:
       - "agent/**"
+      - "importer/**"
       - "backend/**"
       - "frontend/**"
       - "Dockerfile"
@@ -107,6 +108,11 @@ jobs:
       - name: govulncheck (whole module graph)
         working-directory: agent
         run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+      - name: the certificate importer uses the standard library only, and govulncheck
+        working-directory: importer
+        run: |
+          [ "$(go list -m all | wc -l)" = 1 ]
+          go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
   image:
     name: container image
@@ -171,6 +177,15 @@ jobs:
           for mod in m["modules"]: print("MODULE", mod["path"], mod["version"])
           sys.exit(1 if bad else 0)
           PY
+      - name: verify the carried certificate importer against its checksums and its source tree
+        run: |
+          set -euo pipefail
+          c=$(docker create "${{ steps.ref.outputs.image }}")
+          docker cp "$c:/app/importer-bin" /tmp/importer-bin; docker rm "$c" >/dev/null
+          cd /tmp/importer-bin; cat VERSION; sha256sum --strict -c SHA256SUMS; [ "$(wc -l < SHA256SUMS)" = 3 ]
+          ./adguard-admin-cert-importer-linux-amd64 version | tee /tmp/iv
+          grep -qx "adguard-admin-cert-importer $(cat VERSION) commit tree-$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD:importer)" /tmp/iv
+          cat SHA256SUMS
       - name: the shipped agent binary decides the VRRP gate from the persisted authorization, in its own process (R6.2)
         run: |
           set -euo pipefail

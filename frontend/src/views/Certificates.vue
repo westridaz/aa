@@ -9,7 +9,7 @@ import { useAuth } from '../stores/auth'
 import Modal from '../components/Modal.vue'
 import CertDelivery from '../components/CertDelivery.vue'
 import { t } from '../i18n'
-import { expiryBadge, reasonText, errorText, shortFp, namesLabel, splitList, deliveryLabel, canRollback, daysText, genReason, genState, hostState } from '../utils/certificates'
+import { expiryBadge, reasonText, errorText, shortFp, namesLabel, splitList, deliveryLabel, canRollback, daysText, genReason, genState, hostState, importerState, importerReason } from '../utils/certificates'
 
 const auth = useAuth()
 const isAdmin = computed(() => auth.isAdmin)
@@ -150,7 +150,8 @@ onMounted(() => load().catch((e) => fail(e, t('Could not load certificates'))))
             <td class="mono" :title="c.current?.leaf_fingerprint">{{ shortFp(c.current?.leaf_fingerprint) }}</td>
             <td>{{ fmt(c.current?.not_after) }}</td>
             <td>{{ daysText(c.expiry) }}<span v-if="c.expiry.renewal_window" class="muted"> · {{ t('renewal due') }}</span></td>
-            <td><span class="badge" data-testid="cert-status" :class="expiryBadge(c.expiry.state)[0]">{{ t(expiryBadge(c.expiry.state)[1]) }}</span></td>
+            <td><span class="badge" data-testid="cert-status" :class="expiryBadge(c.expiry.state)[0]">{{ t(expiryBadge(c.expiry.state)[1]) }}</span>
+              <div v-if="c.expiry.thresholds_fit === false" class="muted" data-testid="cert-thresholds">{{ t('The warning days of the import source are longer than this certificate lives. Set lower values there.') }}</div></td>
             <td>{{ c.assignments_active }}</td>
             <td class="row-actions"><button class="btn btn-sm" data-testid="cert-open" @click="open(c.id)">{{ t('Details') }}</button></td>
           </tr>
@@ -162,7 +163,7 @@ onMounted(() => load().catch((e) => fail(e, t('Could not load certificates'))))
     <div class="card">
       <div class="card-header"><h2>{{ t('Import sources') }}</h2></div>
       <table v-if="sources.length">
-        <thead><tr><th>{{ t('Name') }}</th><th>{{ t('Allowed networks') }}</th><th>{{ t('Allowed names') }}</th><th>{{ t('Last import') }}</th><th>{{ t('Last result') }}</th><th></th></tr></thead>
+        <thead><tr><th>{{ t('Name') }}</th><th>{{ t('Allowed networks') }}</th><th>{{ t('Allowed names') }}</th><th>{{ t('Last import') }}</th><th>{{ t('Last result') }}</th><th>{{ t('Importer') }}</th><th></th></tr></thead>
         <tbody>
           <tr v-for="s in sources" :key="s.id" data-testid="source-row">
             <td>{{ s.name }}<div v-if="!s.has_token || !s.enabled" class="muted">{{ t('revoked') }}</div></td>
@@ -170,6 +171,9 @@ onMounted(() => load().catch((e) => fail(e, t('Could not load certificates'))))
             <td class="mono">{{ s.name_allow.join(', ') }}</td>
             <td>{{ fmt(s.last_import_at) }}</td>
             <td>{{ s.last_result || '—' }}</td>
+            <td data-testid="source-importer"><span class="badge" :class="importerState(s.importer)[0]">{{ t(importerState(s.importer)[1]) }}</span>
+              <div v-if="importerReason(s.importer)" class="muted">{{ t(importerReason(s.importer)) }}</div>
+              <div v-if="s.importer?.seen_at" class="muted">{{ fmt(s.importer.seen_at) }}</div></td>
             <td class="row-actions" v-if="isAdmin">
               <button class="btn btn-sm" data-testid="source-rotate" @click="rotate(s)">{{ t('New token') }}</button>
               <button class="btn btn-sm btn-danger" @click="revoke(s)">{{ t('Revoke') }}</button>

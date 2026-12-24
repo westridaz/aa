@@ -36,7 +36,7 @@ MAX_CHAIN = 8
 MIN_REMAINING = timedelta(hours=24)
 KEEP_KEYS = 3                         # generations whose key is kept (current included), for an approved rollback
 CONSUMERS = ("adguard_tls", "doh_gateway")
-RENEWAL_WINDOW_DAYS = 30              # Let's Encrypt renews about 30 days before expiry
+ISSUE_MARGIN = timedelta(hours=1)     # R6.4.5: how much later a certificate must have been issued to count as newer although it ends sooner
 
 _PEM_KEY = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(-----END [A-Z ]*PRIVATE KEY-----|$)", re.S)
 
@@ -306,7 +306,7 @@ def import_certificate(session: Session, source: CertificateSource, fullchain_pe
 
     reason = "new"
     if cur is not None:
-        if p.leaf.not_valid_after_utc < _aware(cur.not_after):
+        if p.leaf.not_valid_after_utc < _aware(cur.not_after) and not issued_later(p.leaf.not_valid_before_utc, p.leaf.not_valid_after_utc, cur):
             raise CertError("stale_generation", 409)
         reason = "chain_changed" if cur.leaf_fp == leaf_fp else "renewal"
         if reason == "renewal" and p.leaf.not_valid_after_utc == _aware(cur.not_after):
@@ -332,6 +332,13 @@ def import_certificate(session: Session, source: CertificateSource, fullchain_pe
     session.add(cert)
     _prune_keys(session, cert, now)
     return ImportResult("created" if reason == "new" else reason, cert.id, gen.number, leaf_fp, chain_fp)
+
+
+def issued_later(not_before: datetime, not_after: datetime, cur: CertificateGeneration) -> bool:
+    """R6.4.5: a certificate that ends sooner than the current one is still its renewal when it was issued clearly later AND lives shorter: that
+    is what a CA's change of lifetime (90 to 45 days, say) looks like. An old certificate pushed again was issued earlier, so it stays stale."""
+    return (not_before - _aware(cur.not_before) >= ISSUE_MARGIN
+            and not_after - not_before < _aware(cur.not_after) - _aware(cur.not_before))
 
 
 def _aware(dt: datetime) -> datetime:
@@ -398,10 +405,15 @@ def rollback(session: Session, cert: Certificate, number: int, confirm_fp: str, 
 # --------------------------------------------------------------------------- #
 # Expiry and views (explicit whitelists: nothing here can carry a key)
 # --------------------------------------------------------------------------- #
-def expiry(not_after: datetime, warn: int, critical: int, now: datetime | None = None) -> dict:
+def expiry(not_after: datetime, warn: int, critical: int, now: datetime | None = None, not_before: datetime | None = None) -> dict:
+    """Where a certificate is in its life. The administrator's thresholds count exactly as they are set. R6.4.5: a renewal is due in the last
+    third of the certificate's OWN lifetime (what ACME clients do), or when the warning threshold is reached, whatever comes first; and
+    ``thresholds_fit`` is False when the warning threshold is as long as the whole life, so that the certificate can never be "ok" and the
+    page can say that the source needs lower values."""
     now = now or utcnow()
-    left = _aware(not_after) - now
-    days = left.total_seconds() / 86400
+    days = (_aware(not_after) - now).total_seconds() / 86400
+    life = (_aware(not_after) - _aware(not_before)).total_seconds() / 86400 if not_before is not None else None
+    window = max(float(warn), life / 3) if life is not None else float(warn)
     if days <= 0:
         state = "expired"
     elif days <= critical:
@@ -410,8 +422,8 @@ def expiry(not_after: datetime, warn: int, critical: int, now: datetime | None =
         state = "warning"
     else:
         state = "ok"
-    return {"state": state, "days_left": int(days) if days > 0 else 0,
-            "renewal_window": 0 < days <= RENEWAL_WINDOW_DAYS}
+    return {"state": state, "days_left": int(days) if days > 0 else 0, "renewal_window": 0 < days <= window,
+            "thresholds_fit": life is None or warn < life}
 
 
 def _iso(dt: datetime | None) -> str | None:
@@ -448,7 +460,7 @@ def certificate_view(session: Session, cert: Certificate, detail: bool = False) 
                            .order_by(CertificateAssignment.id)).all()
     out = {"id": cert.id, "name": cert.name, "source_id": cert.source_id, "source": src.name if src else "",
            "current": gen_view(cur, cur.id) if cur else None,
-           "expiry": expiry(cur.not_after, warn, crit) if cur else {"state": "none", "days_left": 0, "renewal_window": False},
+           "expiry": expiry(cur.not_after, warn, crit, not_before=cur.not_before) if cur else {"state": "none", "days_left": 0, "renewal_window": False},
            "generations_total": len(gens),
            "assignments_active": sum(1 for a in assigns if a.revoked_at is None),
            "delivery_enabled": delivery_enabled()}
@@ -464,7 +476,45 @@ def source_view(src: CertificateSource) -> dict:
             "warn_days": src.warn_days, "critical_days": src.critical_days, "created_at": _iso(src.created_at),
             "created_by": src.created_by, "token_rotated_at": _iso(src.token_rotated_at),
             "last_used_at": _iso(src.last_used_at), "last_import_at": _iso(src.last_import_at),
-            "last_result": src.last_result}
+            "last_result": src.last_result, "importer": importer_view(src)}
+
+
+# --------------------------------------------------------------------------- #
+# The importer's own report (R6.4.5): so that a failure on its side, or its silence, is seen here
+# --------------------------------------------------------------------------- #
+IMPORTER_FAILS = 3                    # reported failures in a row before it is called failing
+
+
+def take_report(src: CertificateSource, body: dict, now: datetime | None = None) -> None:
+    """Store a report field by field. Anything that is not a plain word or a sane number is dropped, never echoed."""
+    def number(key: str, low: int, high: int, default: int) -> int:
+        v = body.get(key)
+        return min(max(v, low), high) if isinstance(v, int) and not isinstance(v, bool) else default
+    word, version = body.get("state"), body.get("version")
+    src.importer_state = word if isinstance(word, str) and re.fullmatch(r"[a-z][a-z0-9_]{1,40}", word) else "unknown"
+    src.importer_ok = body.get("ok") is True
+    src.importer_failures = 0 if src.importer_ok else number("failures", 1, 1_000_000, 1)
+    src.importer_interval_s = number("interval_seconds", 60, 86400, 900)
+    src.importer_version = version if isinstance(version, str) and re.fullmatch(r"[A-Za-z0-9.+_-]{1,60}", version) else ""
+    src.importer_seen_at = now or utcnow()
+
+
+def importer_view(src: CertificateSource, now: datetime | None = None) -> dict:
+    """never | ok | trouble (failed, not yet often) | failing | silent | off. Silence is judged by the interval the importer itself reported."""
+    now = now or utcnow()
+    seen = _aware(src.importer_seen_at) if src.importer_seen_at else None
+    if not (src.enabled and src.token_hash):
+        state = "off"
+    elif seen is None:
+        state = "never"
+    elif now - seen > max(timedelta(seconds=4 * (src.importer_interval_s or 900)), timedelta(hours=1)):
+        state = "silent"
+    elif src.importer_ok:
+        state = "ok"
+    else:
+        state = "failing" if (src.importer_failures or 0) >= IMPORTER_FAILS else "trouble"
+    return {"state": state, "reason": src.importer_state, "failures": src.importer_failures or 0, "seen_at": _iso(seen),
+            "interval_seconds": src.importer_interval_s, "version": src.importer_version or ""}
 
 
 def delivery_enabled() -> bool:

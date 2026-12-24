@@ -1,0 +1,68 @@
+# NOT ACTIVE. This file is not under .github/workflows and ends in .txt, so GitHub never runs it. It becomes a workflow only after the operator
+# approves the final acceptance: copy it to .github/workflows/r64-acceptance.yml on testing/r64, run it ONCE, remove it again.
+#
+# One GitHub-hosted virtual machine, thrown away afterwards. The lab on it has no route to anywhere: no NPMplus, no FourNine host, no production
+# agent, no DEV or TEST host. No firewall rule is read or changed. Certificates are made in the run. It writes nothing back to the repository.
+name: R6.4 final acceptance (once)
+on:
+  workflow_dispatch:
+    inputs:
+      image: { description: "the qualified image, by digest (ghcr.io/westridaz/aa@sha256:...)", required: true }
+      commit: { description: "the commit that image was built from (40 characters)", required: true }
+      approval: { description: "the approval sentence of ACCEPTANCE-PLAN.md", required: true }
+permissions:
+  contents: read
+  packages: read
+concurrency: { group: r64-acceptance, cancel-in-progress: false }
+jobs:
+  acceptance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      APPROVAL: "I approve one R6.4 final acceptance run on a disposable machine with synthetic certificates"
+      GIVEN: ${{ inputs.approval }}
+      AA_IMAGE: ${{ inputs.image }}
+      AA_COMMIT: ${{ inputs.commit }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.14" }
+      - name: approval, exact inputs, and the harness's own tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ "$GIVEN" = "$APPROVAL" ] || { echo "::error::the approval sentence is not the one in the plan"; exit 1; }
+          [[ "$AA_IMAGE" =~ ^ghcr\.io/westridaz/aa@sha256:[0-9a-f]{64}$ && "$AA_COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::image and commit must be exact"; exit 1; }
+          [ "$GITHUB_RUN_ATTEMPT" = 1 ] || { echo "::error::a second attempt is a new run and needs a new approval"; exit 1; }
+          python docs/design/live-test/r64-final/test_r64_lib.py -v
+          [ -e /proc/sys/net/ipv6 ] || { echo "::error::this machine has no IPv6"; exit 1; }
+      - name: tools, image, AdGuard Home
+        shell: bash
+        run: |
+          set -euo pipefail
+          pip install --require-hashes --no-deps -r backend/requirements.lock > /dev/null
+          sudo apt-get update -q > /dev/null
+          sudo apt-get install -y -q --no-install-recommends debootstrap systemd-container > /dev/null
+          echo "$GH_TOKEN" | sudo docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin > /dev/null
+          bash .github/scripts/fetch_adguardhome.sh          # pinned by SHA-256
+      - name: the lab (Ubuntu archive only; the last step that needs the internet, with the image pull)
+        shell: bash
+        run: sudo AA_THROWAWAY=yes AA_LAB=/var/lib/aa-lab bash docs/design/live-test/r64-final/lab.sh build
+      - name: the acceptance
+        shell: bash
+        run: |
+          set -o pipefail
+          sudo env AA_THROWAWAY=yes AA_LAB=/var/lib/aa-lab AA_REPO="$PWD" AA_MODE=image AA_IMAGE="$AA_IMAGE" AA_COMMIT="$AA_COMMIT" AA_AGH="$AGH_BIN_CURRENT" PYTHONDONTWRITEBYTECODE=1 \
+            "$(command -v python)" docs/design/live-test/r64-final/r64_run.py 2>&1 | tee acceptance.log
+      - if: always()
+        shell: bash
+        run: sudo cp /var/lib/aa-lab/ledger.json /var/lib/aa-lab/result.json . 2>/dev/null; sudo chown "$USER" ./*.json; true
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: r64-final-acceptance
+          path: |
+            acceptance.log
+            ledger.json
+            result.json

@@ -175,3 +175,22 @@ test('the page works in Dutch', async () => {
     assert.deepEqual(errors, [])
   } finally { await ctx.close() }
 })
+
+test('R6.4.5: the importer column shows what the importer itself reported, and explains a failure', async () => {
+  const report = (b) => fetch(`${BASE}/api/certificates/import/${source.id}/report`, { method: 'POST', headers: { authorization: `Bearer ${source.token}`, 'content-type': 'application/json' }, body: JSON.stringify(b) })
+  const cell = (page) => page.getByTestId('source-row').filter({ hasText: `e2e-${seedData.stamp}` }).getByTestId('source-importer')
+  let { ctx, page, errors } = await open()
+  try { assert.match(await cell(page).innerText(), /Not reported yet/) } finally { await ctx.close() }
+  assert.equal((await report({ state: 'unchanged', ok: true, failures: 0, interval_seconds: 900, version: 'e2e' })).status, 200);
+  ({ ctx, page, errors } = await open())
+  try { assert.match(await cell(page).innerText(), /^Works/) } finally { await ctx.close() }
+  assert.equal((await report({ state: 'pair_mismatch', ok: false, failures: 3, interval_seconds: 900 })).status, 200);
+  ({ ctx, page, errors } = await open())
+  try {
+    assert.match(await cell(page).innerText(), /Keeps failing[\s\S]*does not belong to the certificate/)
+    assert.match(await cell(page).locator('.badge').getAttribute('class'), /error/)
+    assert.deepEqual(errors, [])
+  } finally { await ctx.close() }
+  ({ ctx, page } = await open(token, 'nl'))
+  try { assert.match(await cell(page).innerText(), /Mislukt steeds|privésleutel/) } finally { await ctx.close() }
+})
