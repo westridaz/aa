@@ -50,7 +50,7 @@ func main() {
 		}
 	}
 	_ = filepath.WalkDir("/", func(f string, d fs.DirEntry, err error) error {
-		if f == "/proc" || f == "/sys" || f == "/dev" {
+		if f == "/proc" || f == "/sys" || f == "/dev" || os.Getuid() == 0 { // without limits there is a whole disk to walk, which says nothing
 			return filepath.SkipDir
 		}
 		if err == nil && !d.IsDir() {
