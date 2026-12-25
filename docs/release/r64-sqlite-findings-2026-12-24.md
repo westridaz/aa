@@ -1,6 +1,6 @@
 # 19 new SQLite findings, published 24 December 2026
 
-**Status: open. No waiver, acceptance or exception is granted here.** This is a description for a later decision by the operator. The existing decisions for R6.3 and R6.3.1 name their CVEs one by one and do not cover these.
+**Status: open for production and every other image. No waiver.** One acceptance exists, for the NPMplus TEST only (last section). The existing decisions for R6.3 and R6.3.1 name their CVEs one by one and do not cover these.
 
 * **Package:** `libsqlite3-0` 3.46.1-7+deb13u2 (Debian 13), the only one concerned.
 * **Fix:** SQLite 3.55.0. Debian had no fixed package when this was scanned.
@@ -44,7 +44,7 @@
 
 ## Proposal, for the NPMplus TEST only
 
-**Not granted. It takes effect only when the operator says so.**
+**Approved by the operator on 25 December 2026 for stage 1**, see the [record](../design/live-test/r64-npmplus-test/STAGE1-RECORD.md). It does not cover stage 2, because its conditions exclude a DNS host and delivery. It is no waiver for production or any other image.
 
 > I accept the open findings of image `sha256:d87d2e7bcf2cf6eb22f937eb94a691a1553704955b764262c94d32a336a86a74` (the 53 high entries already on the register, and the 19 SQLite findings of 24 December 2026) for the TEST manager `aa-npmplus-test` on KMS only, from the import until 28 February 2027, to be looked at again on 8 January 2027. No production use. No automatic extension.
 

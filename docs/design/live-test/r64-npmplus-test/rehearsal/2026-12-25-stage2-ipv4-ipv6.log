@@ -1,0 +1,242 @@
+PASS  [no-doh-doq] nothing is authorised at the start
+PASS  clients, before anything: DoT from FourNine's files
+        | ok    AdGuard Home runs
+        | ok    this host has 10.77.0.11
+        | ok    this host has fd77:77::11
+        | ok    agent 0.6.0-rc1-dev.875ffce2077a, belongs to https://old-manager.lab.invalid
+        | note  it listens on 0.0.0.0:8443; the new identity will use the same
+        | ok    web interface on 127.0.0.1:80
+        |       WEB PORT for the manager: 80
+        | ok    plain DNS on 0.0.0.0 port 53
+        |       DoT now: enabled true, name dns.lab.invalid, port 853, files /etc/adguardhome/certs/fullchain.pem
+        | note  settings of the old manager: ipvs_backend. They are set aside, not carried out and not undone
+        | note  virtual addresses on lo: 10.77.0.165/32. They stay; after a REBOOT during the test they are missing until `back`
+        | ok    FourNine's key file is 0o600 uid 0
+        |       FourNine's certificate here: eb2327922766cd607933a3365c7f6d82cb057d62fd0dc12162d96881a3022a20, until Feb 23 11:45:27 2027 GMT
+        | ok    it is the certificate of the TEST manager
+        |       what the receiver does to services (lines of its script; compare with the runbook):
+        |         5: systemctl kill --signal=HUP AdGuardHome
+        | ok    manager.lab.invalid port 8443 answers
+        | READY
+PASS  dnshost.py look
+PASS  `look` changed nothing, and read the port
+        | ok    AdGuard Home runs
+        | ok    this host has 10.77.0.11
+        | ok    this host has fd77:77::11
+        | ok    agent 0.6.0-rc1-dev.875ffce2077a, belongs to https://old-manager.lab.invalid
+        | note  it listens on 0.0.0.0:8443; the new identity will use the same
+        | ok    web interface on 127.0.0.1:80
+        |       WEB PORT for the manager: 80
+        | ok    plain DNS on 0.0.0.0 port 53
+        |       DoT now: enabled true, name dns.lab.invalid, port 853, files /etc/adguardhome/certs/fullchain.pem
+        | note  settings of the old manager: ipvs_backend. They are set aside, not carried out and not undone
+        | note  virtual addresses on lo: 10.77.0.165/32. They stay; after a REBOOT during the test they are missing until `back`
+        | ok    FourNine's key file is 0o600 uid 0
+        |       FourNine's certificate here: eb2327922766cd607933a3365c7f6d82cb057d62fd0dc12162d96881a3022a20, until Feb 23 11:45:27 2027 GMT
+        | STOP  it is NOT the certificate of the TEST manager: one of the two is older. Wait for the next FourNine run and look again
+        |       what the receiver does to services (lines of its script; compare with the runbook):
+        |         5: systemctl kill --signal=HUP AdGuardHome
+        | ok    manager.lab.invalid port 8443 answers
+        | NOT READY: nothing was changed; stop here
+PASS  dnshost.py look refuses
+        | STOP: run `save` first
+PASS  dnshost.py enrol refuses
+        | ok    saved in /root/aa-stage2 (it holds keys and AdGuard Home's login: leave it there, for root only)
+PASS  dnshost.py save
+        | STOP: /root/aa-stage2 exists already; nothing was changed
+PASS  dnshost.py save refuses
+        | (a token)
+PASS  stage2.py token
+        | STOP: enroll failed: enrollment refused (HTTP 404): Unknown token
+PASS  dnshost.py enrol refuses
+        | ok    a second identity is ready; the running agent, AdGuard Home and FourNine were not touched
+PASS  dnshost.py enrol
+PASS  up to here the running agent, AdGuard Home, FourNine and the virtual address are as they were
+        | ok    test-dns: web port 80, web interface on loopback, nothing else managed
+PASS  stage2.py record 80
+        | ok    the agent runs for the TEST manager
+        | ok    AdGuard Home and Unbound were not restarted
+PASS  dnshost.py switch
+PASS  after two routine runs: AdGuard Home not restarted, its file, FourNine and the virtual address as before
+        | ok    the agent runs with its old identity, program and settings
+        | ok    AdGuard Home's encryption settings are as saved
+        | ok    AdGuard Home was not restarted
+        | note  /root/aa-stage2 is kept; delete it when everything is right: rm -r /root/aa-stage2
+        | agent works for:       https://old-manager.lab.invalid
+        | AdGuard Home reads:    /etc/adguardhome/certs/fullchain.pem   (not the agent's store)
+        |   DoT port 853, name dns.lab.invalid
+        | agent's store holds:   nothing
+        |   last delivery:       none  generation -
+        | FourNine's files hold: eb2327922766cd607933a3365c7f6d82cb057d62fd0dc12162d96881a3022a20
+        |   unchanged since `save`: fullchain.pem, privkey.pem, adguard-cert-deploy
+        | AdGuardHome.yaml:      as saved
+        | processes:             {'AdGuardHome': '365', 'unbound': '0'}   at `save`: {'AdGuardHome': '365', 'unbound': '0'}
+        | served on 10.77.0.11: eb2327922766cd607933a3365c7f6d82cb057d62fd0dc12162d96881a3022a20
+        | served on fd77:77::11: eb2327922766cd607933a3365c7f6d82cb057d62fd0dc12162d96881a3022a20
+PASS  dnshost.py back
+PASS  `back` right after `switch`: everything as before, AdGuard Home not even restarted
+        | ok    the TEST manager has no host any more and contacts none
+PASS  stage2.py forget
+        | ok    saved in /root/aa-stage2 (it holds keys and AdGuard Home's login: leave it there, for root only)
+PASS  dnshost.py save
+        | (a token)
+PASS  stage2.py token
+        | ok    a second identity is ready; the running agent, AdGuard Home and FourNine were not touched
+PASS  dnshost.py enrol
+        | ok    test-dns: web port 80, web interface on loopback, nothing else managed
+PASS  stage2.py record 80
+        | ok    the agent runs for the TEST manager
+        | ok    AdGuard Home and Unbound were not restarted
+PASS  dnshost.py switch
+        | encrypted DNS locked: False; delivery on: True
+        | agent test-dns: online, 0.6.0-rc1-dev.875ffce2077a, 10.77.0.11
+        | server test-dns: online, web port 80, managed: nothing; no error
+        |   AdGuard Home role: ready 
+        | certificate generation 1: eb2327922766cd607933a3365c7f6d82cb057d62fd0dc12162d96881a3022a20, until 2027-02-23T11:45:27+00:00
+PASS  stage2.py status
+PASS  clients, after the switch: still FourNine's files
+        | ok    DoT authorised until 2027-01-01T11:53:41.323585
+        |       waiting for the host
+        | ok    the host has the authorisation
+PASS  stage2.py authorise
+PASS  the authorisation changed nothing on the host
+        |       pending ; distribution running
+        |       delivering ; distribution running
+        |       stored ; distribution running
+        | ok    delivered
+        | encrypted DNS locked: False; delivery on: True
+        | agent test-dns: online, 0.6.0-rc1-dev.875ffce2077a, 10.77.0.11
+        | server test-dns: online, web port 80, managed: nothing; no error
+        |   AdGuard Home role: ready 
+        | certificate generation 1: eb2327922766cd607933a3365c7f6d82cb057d62fd0dc12162d96881a3022a20, until 2027-02-23T11:45:27+00:00
+        |   test-dns: stored 
+        |     dns ipv4: answers
+        |     unbound and the key: no_such_user (expected not_readable)
+PASS  stage2.py deliver
+PASS  the delivery changed no service, no setting and no FourNine file
+        | agent works for:       https://manager.lab.invalid:8443
+        | AdGuard Home reads:    /etc/adguardhome/certs/fullchain.pem   (not the agent's store)
+        |   DoT port 853, name dns.lab.invalid
+        | agent's store holds:   eb2327922766cd607933a3365c7f6d82cb057d62fd0dc12162d96881a3022a20
+        |   last delivery:       stored  generation 1
+        | FourNine's files hold: eb2327922766cd607933a3365c7f6d82cb057d62fd0dc12162d96881a3022a20
+        |   unchanged since `save`: fullchain.pem, privkey.pem, adguard-cert-deploy
+        | AdGuardHome.yaml:      as saved
+        | processes:             {'AdGuardHome': '365', 'unbound': '0'}   at `save`: {'AdGuardHome': '365', 'unbound': '0'}
+        | served on 10.77.0.11: eb2327922766cd607933a3365c7f6d82cb057d62fd0dc12162d96881a3022a20
+        | served on fd77:77::11: eb2327922766cd607933a3365c7f6d82cb057d62fd0dc12162d96881a3022a20
+PASS  dnshost.py show
+PASS  `show`: AdGuard Home still reads FourNine's files
+        |       certificate stored, AdGuard Home ready 
+        |       certificate stored, AdGuard Home installing 
+        |       certificate stored, AdGuard Home ready 
+        |       certificate delivering, AdGuard Home ready 
+        | ok    the host proved what AdGuard Home serves
+        | encrypted DNS locked: False; delivery on: True
+        | agent test-dns: online, 0.6.0-rc1-dev.875ffce2077a, 10.77.0.11
+        | server test-dns: online, web port 80, managed: nothing; no error
+        |   AdGuard Home role: ready 
+        |   dot: wanted, 
+        | certificate generation 1: eb2327922766cd607933a3365c7f6d82cb057d62fd0dc12162d96881a3022a20, until 2027-02-23T11:45:27+00:00
+        |   test-dns: verified 
+        |     dot ipv4: served
+        |     dot ipv6: served
+        |     dns ipv4: answers
+        |     unbound and the key: no_such_user (expected not_readable)
+PASS  stage2.py cutover dns.lab.invalid
+        | agent works for:       https://manager.lab.invalid:8443
+        | AdGuard Home reads:    /var/lib/adguard-admin-agent/certs/live/fullchain.pem   (the agent's store: cut over)
+        |   DoT port 853, name dns.lab.invalid
+        | agent's store holds:   eb2327922766cd607933a3365c7f6d82cb057d62fd0dc12162d96881a3022a20
+        |   last delivery:       verified  generation 1
+        | FourNine's files hold: eb2327922766cd607933a3365c7f6d82cb057d62fd0dc12162d96881a3022a20
+        |   unchanged since `save`: fullchain.pem, privkey.pem, adguard-cert-deploy
+        | AdGuardHome.yaml:      changed since `save`
+        | processes:             {'AdGuardHome': '1083', 'unbound': '0'}   at `save`: {'AdGuardHome': '365', 'unbound': '0'}
+        | served on 10.77.0.11: eb2327922766cd607933a3365c7f6d82cb057d62fd0dc12162d96881a3022a20
+        | served on fd77:77::11: eb2327922766cd607933a3365c7f6d82cb057d62fd0dc12162d96881a3022a20
+PASS  dnshost.py show
+PASS  `show`: cut over, FourNine's files unchanged
+PASS  clients, after the cut-over: the agent's store
+PASS  clients, a renewal through FourNine, before the manager has it
+        |       pending ; distribution running
+        |       delivering ; distribution running
+        |       verified ; distribution running
+        | ok    delivered
+        | encrypted DNS locked: False; delivery on: True
+        | agent test-dns: online, 0.6.0-rc1-dev.875ffce2077a, 10.77.0.11
+        | server test-dns: online, web port 80, managed: nothing; no error
+        |   AdGuard Home role: ready 
+        |   dot: wanted, 
+        | certificate generation 2: 6d029b626553a9391065de4f2b0a6e0b45c9a3db4b1884d4292f07260acecca3, until 2027-03-15T12:01:00+00:00
+        |   test-dns: verified 
+        |     dot ipv4: served
+        |     dot ipv6: served
+        |     dns ipv4: answers
+        |     unbound and the key: no_such_user (expected not_readable)
+PASS  stage2.py deliver
+        | encrypted DNS locked: False; delivery on: True
+        | agent test-dns: online, 0.6.0-rc1-dev.875ffce2077a, 10.77.0.11
+        | server test-dns: online, web port 80, managed: nothing; no error
+        |   AdGuard Home role: ready 
+        |   dot: wanted, 
+        | certificate generation 2: 6d029b626553a9391065de4f2b0a6e0b45c9a3db4b1884d4292f07260acecca3, until 2027-03-15T12:01:00+00:00
+        |   test-dns: verified 
+        |     dot ipv4: served
+        |     dot ipv6: served
+        |     dns ipv4: answers
+        |     unbound and the key: no_such_user (expected not_readable)
+PASS  stage2.py status
+PASS  the manager's own delivery of the same renewal is proved
+        |       pending ; distribution running
+        |       delivering ; distribution running
+        |       verified ; distribution running
+        | ok    delivered
+        | encrypted DNS locked: False; delivery on: True
+        | agent test-dns: online, 0.6.0-rc1-dev.875ffce2077a, 10.77.0.11
+        | server test-dns: online, web port 80, managed: nothing; no error
+        |   AdGuard Home role: ready 
+        |   dot: wanted, 
+        | certificate generation 3: 4fe15cd87bf633788a32eb21a79e0cbd6ceeff35b49552b12bd7b2d343553e69, until 2027-03-20T12:02:21+00:00
+        |   test-dns: verified 
+        |     dot ipv4: served
+        |     dot ipv6: served
+        |     dns ipv4: answers
+        |     unbound and the key: no_such_user (expected not_readable)
+PASS  stage2.py deliver
+PASS  clients, a renewal through the manager, FourNine still has the older one
+PASS  clients, and the older files of FourNine do not take it back
+        | ok    DoT, the authorisation and test-dns are taken back in the manager. AdGuard Home still serves the delivered certificate until `dnshost.py back`
+PASS  stage2.py stop
+PASS  clients, after `stop`: clients notice nothing
+        |       - blocked_response_ttl: 10
+        |       + blocked_response_ttl: 33
+        | STOP: AdGuard Home's settings changed outside the encryption part since `save` (above). Going back loses those changes; `back --anyway` accepts that. Nothing was changed
+PASS  dnshost.py back refuses
+PASS  `back` names a setting that was changed during the test, and stops
+        | ok    the agent runs with its old identity, program and settings
+        | ok    AdGuard Home's encryption settings are as saved
+        | ok    AdGuard Home was restarted once
+        | note  /root/aa-stage2 is kept; delete it when everything is right: rm -r /root/aa-stage2
+        | agent works for:       https://old-manager.lab.invalid
+        | AdGuard Home reads:    /etc/adguardhome/certs/fullchain.pem   (not the agent's store)
+        |   DoT port 853, name dns.lab.invalid
+        | agent's store holds:   nothing
+        |   last delivery:       none  generation -
+        | FourNine's files hold: 4fe15cd87bf633788a32eb21a79e0cbd6ceeff35b49552b12bd7b2d343553e69
+        |   unchanged since `save`: adguard-cert-deploy   CHANGED: fullchain.pem, privkey.pem
+        | AdGuardHome.yaml:      as saved
+        | processes:             {'AdGuardHome': '1914', 'unbound': '0'}   at `save`: {'AdGuardHome': '365', 'unbound': '0'}
+        | served on 10.77.0.11: 4fe15cd87bf633788a32eb21a79e0cbd6ceeff35b49552b12bd7b2d343553e69
+        | served on fd77:77::11: 4fe15cd87bf633788a32eb21a79e0cbd6ceeff35b49552b12bd7b2d343553e69
+PASS  dnshost.py back
+PASS  after `back`: agent, identity, AdGuard Home's file, FourNine and the virtual address are byte for byte as before
+PASS  clients, after `back`: FourNine's files again
+PASS  and it stays that way
+PASS  nothing of the test is left but /root/aa-stage2
+        | note  test-dns stays in the list, switched off and without a host; it goes with this TEST manager's database
+        | ok    the TEST manager has no host any more and contacts none
+PASS  stage2.py forget
+PASS  no key, token or password in the host's journal or the manager's log
+checks: 52, failed: 0, IPv6: True
+RESULT: PASSED

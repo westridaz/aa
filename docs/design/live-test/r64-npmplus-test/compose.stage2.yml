@@ -1,0 +1,7 @@
+# R6.4 stage 2, on top of compose.yml: this TEST manager may authorise DoT and deliver its certificate. Same image, database and keys.
+#   docker compose -f compose.yml -f compose.stage2.yml up -d        back to stage 1:  docker compose -f compose.yml up -d
+services:
+  app:
+    environment:
+      ENCRYPTED_DNS_RELEASE_LOCK: "false"
+      CERTIFICATE_DELIVERY_ENABLED: "true"

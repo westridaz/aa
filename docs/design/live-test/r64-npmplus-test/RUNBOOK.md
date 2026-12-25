@@ -1,6 +1,6 @@
 # R6.4.6 stage 1: the real NPMplus certificate into a TEST manager
 
-**Prepared on 25 December 2026 for the operator to run by hand. Nothing in here has been run on a real host.**
+**Done: passed on 25 December 2026, operator-confirmed, see the [record](STAGE1-RECORD.md).** The text below is the runbook as it was prepared.
 
 | | |
 |---|---|
