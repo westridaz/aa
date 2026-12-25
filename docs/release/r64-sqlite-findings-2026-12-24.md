@@ -39,7 +39,25 @@
 ## For the decision
 
 1. Look again on or before 8 January 2027, the review date of the existing decisions.
-2. When Debian publishes a fix, rebuild. That is better than accepting 19 findings.
+2. When Debian publishes a fix, rebuild. That is better than accepting 19 findings. It is not certain to come: Debian 13 still has SQLite findings from before, and rated some as minor issues without an update of their own. If it does not, another base image or an own SQLite 3.55.0 is the way, as a separate piece of work.
 3. If there is no fix by then, decide per CVE and per image, as before. Until then, treat them as open for production.
+
+## Proposal, for the NPMplus TEST only
+
+**Not granted. It takes effect only when the operator says so.**
+
+> I accept the open findings of image `sha256:d87d2e7bcf2cf6eb22f937eb94a691a1553704955b764262c94d32a336a86a74` (the 53 high entries already on the register, and the 19 SQLite findings of 24 December 2026) for the TEST manager `aa-npmplus-test` on KMS only, from the import until 28 February 2027, to be looked at again on 8 January 2027. No production use. No automatic extension.
+
+With these conditions:
+
+| Condition | Held by |
+|---|---|
+| no backup file is ever restored into this manager | the operator; the product also refuses files with virtual tables, views or triggers |
+| not privileged, no capability, uid 10001, `no-new-privileges` | `compose.yml`; shown by step A4 of the runbook |
+| reachable on the local network only, no proxy, no guest or extra accounts | `compose.yml`; the operator |
+| no agent, no DNS host, delivery off, lock on | `compose.yml`; `manager.py status` |
+| ends at once when a finding turns out to be reachable, or is reported as exploited over the network | the operator |
+
+End date: long enough to see one real renewal, which is expected around 8 February 2027. The step `manager.py status` also prints which of the SQLite parts are really in this image, which was not checked so far.
 
 Sources: the scan of run 51766287651 and the 19 CVE records of the CVE Program, read on 25 December 2026.
