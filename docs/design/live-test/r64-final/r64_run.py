@@ -28,7 +28,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from r64_lib import Api, Ledger, REQUIREMENTS, Secrets, dot, fingerprint, pinned, plain  # noqa: E402
+from r64_lib import Api, Ledger, REQUIREMENTS, Refused, Secrets, dot, fingerprint, pinned, plain  # noqa: E402
 
 LAB = Path(os.environ.get("AA_LAB", "/var/lib/aa-lab"))
 REPO = Path(os.environ.get("AA_REPO", HERE.parents[3]))
@@ -93,6 +93,19 @@ def until(what: str, seconds: float, f, every=3.0):
         if time.monotonic() > end:
             raise TimeoutError(f"not within {seconds * SLOW:.0f} s: {what} ({last})")
         time.sleep(every)
+
+
+def soon(f, seconds: float = 60):
+    """Do what the product asks for when a routine configuration run is just going on: it changed nothing and says "try again in a moment"."""
+    end = time.monotonic() + seconds * SLOW
+    while True:
+        try:
+            return f()
+        except Refused as e:
+            if "try again in a moment" not in e.detail or time.monotonic() > end:
+                raise
+            say("the host is busy with a routine run and changed nothing; once more")
+            time.sleep(2)
 
 
 def addr(host: str, fam: str) -> str:
@@ -425,10 +438,10 @@ def local_dot():
         p = api.post(b + "/dot/trust/preview", {"action": "install"})
         L.check("unbound-dot-private", not p["refusals"] and api.refused("POST", b + "/dot/trust/apply", {"action": "install", "hash": p["hash"]}), f"{h}: the restart needs its own approval", str(p["refusals"]))
         p = api.post(b + "/dot/trust/preview", {"action": "install"})
-        t = api.post(b + "/dot/trust/apply", {"action": "install", "hash": p["hash"], "approve_restart": True}, timeout=400)
+        t = soon(lambda b=b, p=p: api.post(b + "/dot/trust/apply", {"action": "install", "hash": p["hash"], "approve_restart": True}, timeout=400))
         L.check("unbound-dot-private", t["outcome"] == "done", f"{h}: AdGuard Home trusts the private DoT CA after one restart", str(t))
         p = until(f"{h}: the upstream can be previewed", 120, lambda b=b: api.post(b + "/upstream/preview", {"action": "replace", "transport": "dot", "confirm_replace": True}))
-        r = api.post(b + "/upstream/apply", {"preview_hash": p.get("hash") or p.get("preview_hash")})
+        r = soon(lambda b=b, p=p: api.post(b + "/upstream/apply", {"preview_hash": p.get("hash") or p.get("preview_hash")}))
         L.check("unbound-dot-ipv4", r["mode"] != "off" and r["after"] == [f"tls://{name}:8535"], f"{h}: the only upstream of AdGuard Home is the local DoT listener", str(r.get("after")))
     st(dotnames=names)
     private()
@@ -507,9 +520,10 @@ systemctl daemon-reload""")
     L.check("import-first", s["generation"] == 1 and c["current"]["leaf_fingerprint"] == fp1 == s["leaf_fingerprint"], "the timer imported generation 1; both sides have the same fingerprint")
     until("an unchanged run", 150, lambda: istatus().get("outcome") == "unchanged")
     L.check("import-unchanged", cert()["generations_total"] == 1 and isource()["state"] == "ok", "the next runs of the timer sent nothing, and say so to the manager")
-    show = hx("aa-sync", f"systemctl show {IMP}.service -p DynamicUser,CapabilityBoundingSet,NoNewPrivileges,ProtectSystem,ExecStart")
-    L.check("importer-separate", all(x in show for x in ("DynamicUser=yes", "CapabilityBoundingSet=cap_dac_read_search", "NoNewPrivileges=yes", "ProtectSystem=strict")),
-            "it runs as a throw-away account that can read, and nothing else", show)
+    show = hx("aa-sync", f"systemctl show {IMP}.service -p User,DynamicUser,CapabilityBoundingSet,AmbientCapabilities,NoNewPrivileges,ProtectSystem,PrivateNetwork,RootDirectory").splitlines()
+    L.check("importer-separate", all(x in show for x in ("User=aa-cert-importer", "DynamicUser=no", "CapabilityBoundingSet=", "AmbientCapabilities=", "NoNewPrivileges=yes", "ProtectSystem=strict", "PrivateNetwork=yes",
+                                                        f"RootDirectory=/usr/local/lib/{IMP}/root")),
+            "it runs as an account of its own without any right, in a root directory of its own, without a network", str(show))
     sep("after the installation of the importer")
     argv_scan("after the import")
 
@@ -733,7 +747,7 @@ def finish():
     for h in (*HOSTS, "aa-sync"):
         places[f"the journal of {h}"] = lab("exec", h, "journalctl", "--no-pager", "-o", "export").stdout
         places[f"the console of {h}"] = (LAB / f"run/{h}.console").read_bytes()
-    places["the importer's state and settings"] = hx("aa-sync", f"cat /var/lib/{IMP}/status.json /etc/{IMP}/config.json /etc/systemd/system/{IMP}.*; systemctl show {IMP}.service")
+    places["the importer's state and settings"] = hx("aa-sync", f"cat /var/lib/{IMP}/status.json /etc/{IMP}/config.json /etc/systemd/system/{IMP}*; systemctl show {IMP}.service")
     for h in HOSTS:
         # the settings AdGuard Home is set up from hold its own login, by design; only root may read them, and no certificate key is ever there
         places[f"the agent's records on {h}"] = hx(h, "find /var/lib/adguard-admin-agent -name '*.json' ! -path '*/desired/adguard.json' -exec cat {} +; cat /opt/AdGuardHome/agh.log 2>/dev/null; true")
@@ -747,7 +761,7 @@ def finish():
     if (W / "data/pki/client.key").exists():
         L.check("no-secrets", oct((W / "data/pki/client.key").stat().st_mode & 0o777) == "0o600", "the manager's own client key is readable by the manager only")
     hx("aa-sync", f"{IMP} remove --purge")
-    left = hx("aa-sync", f"rm -f /usr/local/bin/{IMP}; ls -d /etc/{IMP} /var/lib/{IMP} /var/lib/private/{IMP} /etc/systemd/system/{IMP}.* /etc/systemd/system/*/{IMP}.* 2>/dev/null; systemctl list-units --all --no-legend '{IMP}*'; true")
+    left = hx("aa-sync", f"rm -f /usr/local/bin/{IMP}; ls -d /etc/{IMP} /var/lib/{IMP} /var/lib/private/{IMP} /usr/local/lib/{IMP} /run/{IMP} /etc/systemd/system/{IMP}* /etc/systemd/system/*/{IMP}* 2>/dev/null; getent passwd aa-cert-importer; systemctl list-units --all --no-legend '{IMP}*'; true")
     L.check("removed-clean", left == "", "nothing of the importer is left", left)
     L.check("removed-clean", hx("aa-sync", f"cd {LIVE} && openssl x509 -in fullchain.pem -noout -fingerprint -sha256 | tr -d : | tr A-F a-f").split("=")[-1] == st()["fp6"], "the certificate files are as they were")
     n = len(L.rows)

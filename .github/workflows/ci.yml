@@ -198,8 +198,13 @@ jobs:
   importer:
     # R6.4.5: the standalone certificate importer: its own tests, the real manager over real HTTPS, and installed under the real systemd of this
     # disposable VM next to a stand-in for another synchronisation. Synthetic certificates only; NPMplus is two files.
-    name: certificate importer
-    runs-on: ubuntu-24.04
+    # R6.4.6: also with a hostile program in the importer's place, on the oldest systemd the importer accepts (249, ubuntu-22.04) and on a current one.
+    name: certificate importer (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - id: gov
@@ -227,6 +232,7 @@ jobs:
           go run golang.org/x/vuln/cmd/govulncheck@latest ./...
           go test -race -count=1 -v ./... 2>&1 | tee ../importer-test.log
           for a in amd64 arm64 arm; do CGO_ENABLED=0 GOARCH=$a GOARM=7 go build -trimpath -o "$RUNNER_TEMP/importer-$a" ./cmd/adguard-admin-cert-importer; done
+          CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/probe" ./internal/probe
       - name: the real importer against the real manager
         working-directory: backend
         run: IMPORTER_BIN="$RUNNER_TEMP/importer-amd64" python -m pytest -v -p no:warnings tests/boundary_cert_importer.py
@@ -235,12 +241,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sudo env AA_THROWAWAY=yes PYTHONDONTWRITEBYTECODE=1 IMPORTER_BIN="$RUNNER_TEMP/importer-amd64" "$(command -v python)" -m pytest -v -p no:warnings -p no:cacheprovider tests/systemd_cert_importer.py | tee /tmp/systemd.log
+          systemctl --version | head -1
+          sudo env AA_THROWAWAY=yes PYTHONDONTWRITEBYTECODE=1 IMPORTER_BIN="$RUNNER_TEMP/importer-amd64" PROBE_BIN="$RUNNER_TEMP/probe" "$(command -v python)" -m pytest -v -rP -p no:warnings -p no:cacheprovider tests/systemd_cert_importer.py | tee /tmp/systemd.log
           grep -q '1 passed' /tmp/systemd.log
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: importer-test-log
+          name: importer-test-log-${{ matrix.os }}
           path: importer-test.log
 
   backend:

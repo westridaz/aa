@@ -35,6 +35,7 @@ const (
 	Unauthorized   = "unauthorized"
 	NetRefused     = "network_not_allowed"
 	BadAnswer      = "unexpected_answer"
+	NotConfined    = "not_confined" // the service has more rights than its unit gives it; nothing was read or sent
 )
 
 // Failure is a refusal with a fixed word.

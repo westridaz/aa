@@ -478,7 +478,11 @@ func TestSetupHasItsOwnUnitsAndLeavesEverythingElseAlone(t *testing.T) {
 	root := t.TempDir()
 	var calls []string
 	active := false
-	s := Setup{Root: root, Systemctl: func(a ...string) error {
+	_ = os.MkdirAll(filepath.Join(root, "usr/lib/systemd"), 0o755)
+	_ = os.WriteFile(filepath.Join(root, proxyd), nil, 0o755)
+	_ = os.MkdirAll(filepath.Join(root, "etc"), 0o755)
+	_ = os.WriteFile(filepath.Join(root, "etc/passwd"), []byte("root:x:0:0:root:/root:/bin/sh\n"), 0o644)
+	s := Setup{Root: root, Version: minSystemd, Account: accounts(root, &calls), Systemctl: func(a ...string) error {
 		calls = append(calls, strings.Join(a, " "))
 		if a[0] == "is-active" && !active {
 			return os.ErrNotExist
@@ -500,7 +504,7 @@ func TestSetupHasItsOwnUnitsAndLeavesEverythingElseAlone(t *testing.T) {
 			}
 		}
 	}
-	c := Config{ManagerURL: "https://aa.test", SourceID: 1, Certificate: "/x/fullchain.pem", PrivateKey: "/x/privkey.pem"}
+	c := Config{ManagerURL: "https://aa.test", ManagerAddr: "192.0.2.7", SourceID: 1, Certificate: "/x/fullchain.pem", PrivateKey: "/x/privkey.pem"}
 	if err := s.Apply(c); err != nil {
 		t.Fatal(err)
 	}
@@ -512,7 +516,7 @@ func TestSetupHasItsOwnUnitsAndLeavesEverythingElseAlone(t *testing.T) {
 		t.Fatal(read("etc/systemd/system/" + Name + ".timer"))
 	}
 	svc := read("etc/systemd/system/" + Name + ".service")
-	for _, want := range []string{"DynamicUser=yes", "CapabilityBoundingSet=CAP_DAC_READ_SEARCH\n", "ProtectSystem=strict", "ExecStart=" + BinaryPath + " run\n"} {
+	for _, want := range []string{"User=" + User + "\n", "CapabilityBoundingSet=\n", "ProtectSystem=strict", "ExecStart=" + BinaryPath + " run --service\n"} {
 		if !strings.Contains(svc, want) {
 			t.Fatalf("no %s", want)
 		}

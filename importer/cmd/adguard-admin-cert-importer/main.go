@@ -9,9 +9,13 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -25,13 +29,13 @@ var Version, Commit = "dev", "unknown"
 const usage = `usage: ` + imp.Name + ` <command>
 
   setup --manager-url https://... --source-id N --certificate FILE --private-key FILE
-        [--manager-ca FILE] [--interval MINUTES]
-                 write the configuration and its own service and timer; starts nothing
-                 (run it again with only the settings that change)
+        [--manager-address IP|auto] [--manager-ca FILE] [--interval MINUTES]
+                 make the service's own account, write the configuration, service and timer; starts nothing
+                 (run it again with only the settings that change; "auto" looks the manager's address up again)
   set-token      read the import token from standard input and store it, readable by root only
   check          read and check the files, then ask the manager; sends no certificate and no key
   enable         check, then start the timer
-  run            one import (what the timer does)
+  run            one import now, in the same confined service the timer starts
   status         the result of the last run
   remove [--purge]
                  stop and remove the service and timer; --purge also the settings, token and state
@@ -49,18 +53,38 @@ func main() {
 	}
 }
 
-func systemctl(args ...string) error {
-	out, err := exec.Command("systemctl", args...).CombinedOutput()
+func systemctl(args ...string) error { return tool(append([]string{"systemctl"}, args...)...) }
+
+func tool(args ...string) error {
+	out, err := exec.Command(args[0], args[1:]...).CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("systemctl %s: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+		return fmt.Errorf("%s: %v: %s", strings.Join(args[:min(3, len(args))], " "), err, strings.TrimSpace(string(out)))
 	}
 	return nil
 }
 
+func systemdVersion() int {
+	out, err := exec.Command("systemctl", "--version").Output()
+	if f := strings.Fields(string(out)); err == nil && len(f) > 1 {
+		if d := strings.FieldsFunc(f[1], func(r rune) bool { return r < '0' || r > '9' }); len(d) > 0 { // "255", "249.11", "v257"
+			n, _ := strconv.Atoi(d[0])
+			return n
+		}
+	}
+	return 0
+}
+
+func lookup(host string) ([]netip.Addr, error) {
+	ctx, stop := context.WithTimeout(context.Background(), 10*time.Second)
+	defer stop()
+	return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+}
+
 func command(name string, args []string) error {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
-	configFile := imp.ConfigFile
-	s := imp.Setup{Systemctl: systemctl}
+	configFile := ""
+	service := false
+	s := imp.Setup{Systemctl: systemctl, Account: tool, Version: systemdVersion()}
 	switch name {
 	case "version", "--version":
 		fmt.Println(imp.Name, Version, "commit", Commit)
@@ -72,6 +96,8 @@ func command(name string, args []string) error {
 				return err
 			}
 		}
+		was, address := c.ManagerURL, ""
+		fs.StringVar(&address, "manager-address", "", "the one address the service may reach")
 		fs.StringVar(&c.ManagerURL, "manager-url", c.ManagerURL, "https address of AdGuard Admin")
 		fs.IntVar(&c.SourceID, "source-id", c.SourceID, "number of the import source")
 		fs.StringVar(&c.Certificate, "certificate", c.Certificate, "full chain file")
@@ -81,9 +107,22 @@ func command(name string, args []string) error {
 		if err := parse(fs, args); err != nil {
 			return err
 		}
+		if err := c.Check(); err != nil {
+			return err
+		}
+		switch {
+		case address != "" && address != "auto":
+			c.ManagerAddr = address
+		case address == "auto" || c.ManagerURL != was:
+			c.ManagerAddr = ""
+		}
+		if err := c.FindManager(lookup); err != nil {
+			return err
+		}
 		if err := s.Apply(c); err != nil {
 			return err
 		}
+		fmt.Println("the service can reach", c.ManagerAddr, "and nothing else")
 		fmt.Println("settings, service and timer are in place. Next: set-token, check, enable. Nothing was started.")
 		return nil
 	case "set-token":
@@ -109,7 +148,10 @@ func command(name string, args []string) error {
 		}
 		return s.Remove(*purge)
 	case "status":
-		b, err := imp.ReadStatus(imp.StatePathIn(imp.StateDir))
+		if out, err := exec.Command("systemctl", "show", "--value", "-p", "ExecMainStatus", imp.Name+".service").Output(); err == nil && strings.TrimSpace(string(out)) == "243" {
+			fmt.Fprintln(os.Stderr, "the last run did not start: a file the service is given is missing or cannot be read; below is the run before it") // 243: CREDENTIALS
+		}
+		b, err := imp.ReadResult(imp.StatePathIn(imp.StateDir), &imp.Status{})
 		if err != nil {
 			return errors.New("there is no result yet")
 		}
@@ -117,7 +159,8 @@ func command(name string, args []string) error {
 		return nil
 	case "run", "check", "enable":
 		if name != "enable" {
-			fs.StringVar(&configFile, "config", configFile, "another configuration file")
+			fs.StringVar(&configFile, "config", "", "tests: run here and now with this configuration, not as the service")
+			fs.BoolVar(&service, "service", false, "only for the installed unit")
 		}
 		if err := parse(fs, args); err != nil {
 			return err
@@ -127,15 +170,26 @@ func command(name string, args []string) error {
 		return errors.New("unknown command")
 	}
 
-	c, err := imp.Load(configFile)
-	if err != nil {
-		return err
+	if !service && (name == "enable" || configFile == "") {
+		if os.Getenv("STATE_DIRECTORY") != "" { // started by a unit that does not say --service
+			return errors.New("the service was installed by an older version; run " + imp.Name + " setup once")
+		}
+		return byService(name, s)
 	}
 	dir := os.Getenv("STATE_DIRECTORY") // from systemd
 	if dir == "" {
 		dir = imp.StateDir
 	}
-	r := &imp.Runner{Config: c, StatePath: imp.StatePathIn(dir), Version: Version, Log: log.New(os.Stderr, "", 0), Now: time.Now, Sleep: time.Sleep}
+	r := &imp.Runner{StatePath: imp.StatePathIn(dir), Version: Version, Log: log.New(os.Stderr, "", 0), Now: time.Now, Sleep: time.Sleep}
+	var err error
+	if service {
+		err = imp.ForService(r)
+	} else {
+		r.Config, err = imp.Load(configFile)
+	}
+	if err != nil {
+		return err
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if name == "run" {
@@ -145,11 +199,52 @@ func command(name string, args []string) error {
 		return nil
 	}
 	out, err := r.Check(ctx)
-	if b, e := json.MarshalIndent(out, "", "  "); e == nil {
-		fmt.Println(string(b))
+	if err != nil {
+		out.Problem = err.Error()
 	}
+	b, _ := json.MarshalIndent(out, "", "  ")
+	if service {
+		if e := os.WriteFile(filepath.Join(dir, checkFile), append(b, '\n'), 0o644); e != nil {
+			return e
+		}
+		return err
+	}
+	fmt.Println(string(b))
+	return err
+}
+
+const checkFile = "check.json"
+
+// byService has the installed service do it: what an operator starts by hand has the same account and the same limits as what the timer starts.
+func byService(name string, s imp.Setup) error {
+	c, err := imp.Load(imp.ConfigFile)
 	if err != nil {
 		return err
+	}
+	if _, err := imp.ReadToken(c.TokenFile); err != nil {
+		return err
+	}
+	if name == "run" {
+		err := systemctl("start", imp.Name+".service")
+		if b, e := imp.ReadResult(imp.StatePathIn(imp.StateDir), &imp.Status{}); e == nil {
+			fmt.Print(string(b))
+		}
+		return err
+	}
+	result := filepath.Join(imp.StateDir, checkFile)
+	if err := os.Remove(result); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	started := systemctl("start", imp.Name+"-check.service")
+	var out imp.Checked
+	b, err := imp.ReadResult(result, &out)
+	if err != nil {
+		return errors.Join(errors.New("the service could not start; is every file it is given there? journalctl -u "+imp.Name+"-check"), started)
+	}
+	_ = os.Remove(result)
+	fmt.Print(string(b))
+	if out.Problem != "" || started != nil {
+		return errors.New("the check did not pass: " + out.Problem)
 	}
 	if name == "enable" {
 		if err := s.Enable(); err != nil {

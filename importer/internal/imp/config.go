@@ -1,4 +1,4 @@
-// Package imp is the standalone certificate importer (R6.4.5). It reads one certificate and its private key from files somebody else keeps
+// Package imp is the standalone certificate importer (R6.4.5, confined to an account and a root of its own since R6.4.6). It reads one certificate and its private key from files somebody else keeps
 // (NPMplus, or the copy an existing synchronisation makes), and pushes them to AdGuard Admin when they changed. It reads those files and
 // nothing else, writes only its own state, and never prints a key, a token or a certificate.
 package imp
@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -31,6 +32,7 @@ const maxFile = 64 * 1024
 // Config holds no secret: the token is in a file of its own.
 type Config struct {
 	ManagerURL  string `json:"manager_url"`               // https://host[:port]
+	ManagerAddr string `json:"manager_address,omitempty"` // the one address the installed service can reach; setup looks it up
 	SourceID    int    `json:"source_id"`                 // the import source in AdGuard Admin
 	Certificate string `json:"certificate"`               // full chain, leaf first
 	PrivateKey  string `json:"private_key"`               //
@@ -73,6 +75,11 @@ func (c *Config) Check() error {
 		return errors.New("timeout_seconds must be 2 to 60")
 	}
 	c.ManagerURL = "https://" + u.Host
+	if c.ManagerAddr != "" {
+		if a, err := netip.ParseAddr(c.ManagerAddr); err != nil || a.Zone() != "" || a.IsUnspecified() || a.IsMulticast() || a.Is4In6() {
+			return errors.New("manager_address must be one IP address")
+		}
+	}
 	for what, p := range map[string]string{"certificate": c.Certificate, "private_key": c.PrivateKey, "token_file": c.TokenFile, "manager_ca": c.ManagerCA} {
 		if p == "" && what == "manager_ca" {
 			continue

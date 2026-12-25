@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -71,7 +72,9 @@ type Runner struct {
 	Log       *log.Logger
 	Now       func() time.Time
 	Sleep     func(time.Duration)
-	Dial      func(ctx context.Context, network, addr string) (net.Conn, error) // tests; nil is the normal one
+	Dial      func(ctx context.Context, network, addr string) (net.Conn, error) // nil is the normal one; the service has only its link
+	Confined  func() error                                                      // set in the service: what must hold before anything is read
+	service   bool                                                              // the files are credentials: copies that cannot change during the run
 }
 
 func (r *Runner) load() Status {
@@ -82,8 +85,41 @@ func (r *Runner) load() Status {
 	return s
 }
 
-// ReadStatus reads the state file for display.
-func ReadStatus(path string) ([]byte, error) { return os.ReadFile(path) }
+// ReadResult reads a result for display by root. The directory belongs to the importer's account, so nothing in it is followed or trusted: no link, no
+// special file, and only the fields this program knows come out.
+func ReadResult(path string, into any) ([]byte, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() || fi.Size() > maxFile {
+		return nil, os.ErrInvalid
+	}
+	if err := json.NewDecoder(io.LimitReader(f, maxFile)).Decode(into); err != nil {
+		return nil, err
+	}
+	b, err := json.MarshalIndent(into, "", "  ")
+	return append(b, '\n'), err
+}
+
+func (r *Runner) token() (string, error) {
+	if r.service {
+		b, err := readLimited(r.Config.TokenFile, 4096)
+		if err != nil {
+			return "", errors.New("the token cannot be read: " + plain(err))
+		}
+		return cleanToken(string(b))
+	}
+	return ReadToken(r.Config.TokenFile)
+}
+
+func (r *Runner) tries() int {
+	if r.service {
+		return 1
+	}
+	return 4
+}
 
 func (r *Runner) save(s Status) {
 	b, _ := json.MarshalIndent(s, "", "  ")
@@ -204,15 +240,23 @@ func (r *Runner) Run(ctx context.Context) Status {
 	st := Status{LastRun: now, LastSuccess: prev.LastSuccess, Failures: prev.Failures, Generation: prev.Generation, Held: prev.Held}
 	ctx, cancel := context.WithTimeout(ctx, deadline)
 	defer cancel()
+	if r.Confined != nil {
+		if err := r.Confined(); err != nil {
+			st.Outcome, st.Failures = NotConfined, st.Failures+1
+			r.save(st)
+			r.Log.Printf("FAILED: %s: %s; nothing was read or sent", NotConfined, err)
+			return st
+		}
+	}
 
 	var a *api
 	outcome, f := "", (*Failure)(nil)
-	token, terr := ReadToken(r.Config.TokenFile)
+	token, terr := r.token()
 	client, cf := r.client()
 	if terr == nil && cf == nil {
 		a = &api{r: r, c: client, token: token, end: now.Add(deadline)}
 	}
-	pair, pf := ReadPair(r.Config.Certificate, r.Config.PrivateKey, now, 4, r.Sleep)
+	pair, pf := ReadPair(r.Config.Certificate, r.Config.PrivateKey, now, r.tries(), r.Sleep)
 	if pair != nil {
 		st.Leaf, st.Chain, st.Names, st.NotBefore, st.NotAfter = pair.LeafFP, pair.ChainFP, pair.Names, pair.NotBefore.UTC(), pair.NotAfter.UTC()
 	}
@@ -334,16 +378,22 @@ type Checked struct {
 	Lifetime int       `json:"lifetime_days,omitempty"`
 	Manager  string    `json:"manager"`            // answers | the reason it does not
 	Held     bool      `json:"already_in_manager"` // the manager holds exactly this certificate
+	Problem  string    `json:"problem,omitempty"`
 }
 
 // Check reads the files and asks the manager what it holds.
 func (r *Runner) Check(ctx context.Context) (Checked, error) {
 	out := Checked{Manager: "not asked"}
-	token, err := ReadToken(r.Config.TokenFile)
+	if r.Confined != nil {
+		if err := r.Confined(); err != nil {
+			return out, errors.New(NotConfined + ": " + err.Error())
+		}
+	}
+	token, err := r.token()
 	if err != nil {
 		return out, err
 	}
-	p, f := ReadPair(r.Config.Certificate, r.Config.PrivateKey, r.Now(), 4, r.Sleep)
+	p, f := ReadPair(r.Config.Certificate, r.Config.PrivateKey, r.Now(), r.tries(), r.Sleep)
 	if f != nil {
 		return out, f
 	}
