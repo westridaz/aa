@@ -33,7 +33,7 @@ Import, renewal (90 to 45 days), refusals, a manager outage, authorised distribu
 
 ## For the production review: the importer's privileges
 
-None of this was changed or accepted here. It needs a decision before the importer is installed on the real sync host. **R6.4.6 removes points 1 and 2**; see its [record](encrypted-dns-r64-6-qualification.md) for the status. The text below is what this run accepted.
+None of this was changed or accepted here. It needs a decision before the importer is installed on the real sync host. **R6.4.6 removes points 1 and 2**; qualified on 25 December 2026, see its [record](encrypted-dns-r64-6-qualification.md). Points 3 and 4 remain. The text below is what this run accepted.
 
 1. **It can read every file on that host.** Its service has `CAP_DAC_READ_SEARCH`, because key and token belong to root. The sandbox stops it from writing, gaining other rights or loading modules, but not from reading, so a flaw in the importer would expose the host's other secrets too, including the FourNine credentials.
 2. **It is not limited to the manager's address.** The unit restricts address families, not destinations. Together with point 1 this is the main risk.

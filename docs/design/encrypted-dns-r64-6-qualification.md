@@ -1,6 +1,6 @@
 # R6.4.6 record: the certificate importer, confined
 
-**Status, 25 December 2026: built and tested, NOT YET QUALIFIED.** The one approved CI cycle ended with 10 of 11 jobs green. The importer job on Ubuntu 22.04 failed through a fault of the test, described in section 4. The test is corrected on the branch; the corrected version has not run in CI. A second cycle needs the operator's approval.
+**Status: QUALIFIED AND CLOSED, 25 December 2026**, on synthetic data, at `629f48a93a0c3f1146f00e9a80f0f5b515753560`, by the second CI cycle (section 6), which the operator approved. This is development qualification, not approval to install or deploy. Sections 2 to 4 keep the record of the first cycle, in which one job failed.
 
 **Not done, by instruction:** no production deployment, no firewall change, no change on an existing host, no merge, no real certificate, no repetition of the live acceptance.
 
@@ -26,7 +26,7 @@ A hostile program is put in the importer's place and started by the importer's o
 
 Seven units with one limit taken away each were all noticed by the importer: a capability, a network, a network family, the root directory, another group, root, the system call filter.
 
-This passed on a real virtual machine with systemd 255 (Ubuntu 24.04, in CI). On systemd 249 (Ubuntu 22.04) installation, account, first import, unchanged runs, renewal and the secret scan passed; the hostile program and the seven units have not run there yet.
+This passed on a real virtual machine with systemd 255 (Ubuntu 24.04, in CI). On systemd 249 (Ubuntu 22.04) installation, account, first import, unchanged runs, renewal and the secret scan passed; the hostile program and the seven units did not run there in the first cycle. **They did in the second, and passed.**
 
 ## 3. The 232 acceptance checks
 
@@ -61,9 +61,9 @@ The failure: before the hostile program runs confined, the test runs it without 
 
 By name none is missing and none failed. In steps of their own: the importer's tests (8 new functions), 2 with the real manager, 1 under systemd, 13 harness self-tests. One existing importer test and the systemd test asked for the old account and its capability; they now ask for the new, stricter unit.
 
-Image `ghcr.io/westridaz/aa@sha256:0d1528e60a983e1df77fe84ad6034dc4d74d8650e877ce9054ec13884cb2700f`, importer `1.0.0-rc2-dev.1b24c0c5b61a`. Not accepted for anything; the next cycle makes another one.
+Image `ghcr.io/westridaz/aa@sha256:0d1528e60a983e1df77fe84ad6034dc4d74d8650e877ce9054ec13884cb2700f`, importer `1.0.0-rc2-dev.1b24c0c5b61a`. Not accepted for anything; replaced by the one in section 6.
 
-**New since yesterday, not from this change:** the scan names 19 more CVEs, all in SQLite, unrated, without a fix in the distribution (120 CVEs, 233 findings, 53 high, 0 critical, 0 fixable). Every image with that package has them, and the earlier production decisions do not cover them.
+**New since the day before, not from this change:** 19 more CVEs, all in SQLite (120 CVEs, 233 findings, 53 high, 0 critical, 0 fixable). They are described [separately](../release/r64-sqlite-findings-2026-12-24.md). No waiver was granted.
 
 ## 5. Limits
 
@@ -71,3 +71,20 @@ Image `ghcr.io/westridaz/aa@sha256:0d1528e60a983e1df77fe84ad6034dc4d74d8650e877c
 * A renewal that is half written at the start of a run is left to the next run; R6.4.5 looked again for some seconds.
 * A certificate file that is missing keeps the service from starting. It cannot report that itself: the manager shows *No longer reports* after a while, and `status` on the host says why.
 * A host that cannot offer the confinement, such as some containers, cannot run the importer. Whether the real sync host can is not known; it was not looked at. `check` answers it without sending a certificate.
+
+## 6. Second CI cycle: green
+
+Commit `629f48a93a0c3f1146f00e9a80f0f5b515753560`, started by manual dispatch, all on the first attempt.
+
+| Workflow | Run | Result |
+|---|---|---|
+| CI | 51766281745 | success, 11 of 11 jobs |
+| Build and publish image | 51766284599 | success |
+| Release security assessment | 51766287651 | success; 0 fixable, 0 unreviewed |
+
+* **Ubuntu 22.04** (systemd 249.11) and **24.04** (systemd 255.4): the complete test passed on both, with the hostile program and the seven weakened units.
+* **Product unchanged since the first cycle.** `agent/`, `backend/`, `frontend/`, `importer/cmd`, `importer/internal/imp`, the Dockerfile and the workflows are the same git objects. Built the same way, the importer of both commits is the same file, bit for bit. Only the hostile test program and two documents differ. The version text of the importer in the image does change, because it is made from the whole `importer/` directory.
+* **Regression, by name:** no Go, browser, frontend or self-test of R6.4.5 is missing and none failed; the backend has the same 1,783. The 232 acceptance checks were not run again and their harness did not change since the rehearsal in section 3.
+* **Image:** `ghcr.io/westridaz/aa@sha256:d87d2e7bcf2cf6eb22f937eb94a691a1553704955b764262c94d32a336a86a74`, agent `0.6.0-rc1-dev.875ffce2077a`, importer `1.0.0-rc2-dev.031cfde0e0f8`. For TEST only; no production decision exists for it, and it has not been through the acceptance harness itself.
+
+Next, for the operator to approve and run: [the TEST with the real NPMplus certificate](live-test/r64-npmplus-test/RUNBOOK.md).

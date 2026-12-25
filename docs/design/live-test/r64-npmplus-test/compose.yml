@@ -1,0 +1,33 @@
+# TEST manager for the real NPMplus certificate. A project, database, keys and port of its own; it is not the production manager
+# and none of the stopped DEV managers. It serves HTTPS itself, so the private key never crosses the network in clear text.
+name: aa-npmplus-test
+services:
+  app:
+    image: ghcr.io/westridaz/aa@sha256:d87d2e7bcf2cf6eb22f937eb94a691a1553704955b764262c94d32a336a86a74
+    container_name: aa-npmplus-test
+    restart: unless-stopped
+    user: "10001:10001"
+    env_file: .env
+    environment:
+      DATABASE_URL: sqlite:////data/adguard_admin.db
+      ENCRYPTED_DNS_RELEASE_LOCK: "true"        # stage 1 sends nothing to any DNS host
+      CERTIFICATE_DELIVERY_ENABLED: "false"
+      AGENT_AUTO_UPDATE: "false"
+      AUTO_UPDATE_ENABLED: "false"
+      LISTS_REFRESH_ENABLED: "false"
+    command: ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8443", "--ssl-keyfile", "/tls/tls.key", "--ssl-certfile", "/tls/tls.crt"]
+    ports:
+      - "${TEST_IP:?}:${TEST_PORT:?}:8443"
+    volumes:
+      - data:/data
+      - ./tls:/tls:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import ssl,urllib.request as u; u.urlopen('https://127.0.0.1:8443/api/health', context=ssl.create_default_context(cafile='/tls/ca.pem'), timeout=4)"]
+      interval: 30s
+      timeout: 6s
+      start_period: 20s
+      retries: 3
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+volumes:
+  data:
