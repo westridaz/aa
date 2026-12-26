@@ -24,7 +24,7 @@ The number in the name is the server's number in the manager. `status` shows the
 |---|---|
 | `listen`, `listen-off` | Unbound restarts: names not in AdGuard Home's memory may fail for a few seconds |
 | `trust-apply`, `untrust-apply`, the reboot | AdGuard Home restarts: DNS and client DoT are away for a few seconds, longer for the reboot |
-| `to-dot`, `to-plain` | none expected. In between AdGuard Home asks the list it had **before Unbound**, because the product goes back to that list before it can set another. One second in the rehearsal. `status` shows that list |
+| `to-dot`, `to-plain` | none expected. In between AdGuard Home asks the list it had **before Unbound**, because the product goes back to that list before it can set another. About one second at normal speed in the rehearsal, 14 to 54 seconds on the slow emulated machine. `status` shows that list |
 
 If AA-DNS is the only resolver for anyone, choose a quiet moment.
 
