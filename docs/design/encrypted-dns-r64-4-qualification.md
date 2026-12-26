@@ -1,5 +1,7 @@
 # R6.4.4 record: Unbound's own DoT certificate and a private, limited CA
 
+> **Live, 26 December 2026:** passed on AA-DNS, operator-confirmed ([record](live-test/r64-aa-dns/local-dot/ACCEPTANCE-RECORD.md)). **Permanent use is blocked:** the end of a DoT authorisation cuts DNS on a host that uses the link.
+
 **Status: QUALIFIED on synthetic data, 24 December 2026**, at `9ba1c4f849ed32c01f70d9d1738398b80e0211bd` (branch `testing/r64`), one CI cycle, first attempt. This is development qualification, not approval to activate or deploy.
 
 Commits: axios pin; implementation `86e92bfaad489954f42e40b5c4bf85e260266958`; agent stamp `9ba1c4f`.

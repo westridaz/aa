@@ -1,5 +1,7 @@
 # R6.3 consolidated roadmap (recorded 17 December 2026; checkpoint states refreshed 21 December 2026 after the C8 closure)
 
+> **R6.4, R6.5 and production from 26 December 2026 on:** [consolidated R6.4 roadmap](r64-consolidated-roadmap.md). The text below is kept as it was.
+
 Status of this document: **requirements only for R-UI, R-CERT, R-PROV and R-RET; C0 to C8 are implemented and development-qualified (table below), none production-qualified**. Nothing below C3 is authorized or started. Each item is implemented only within a checkpoint the operator authorizes separately, and none of it changes the ten formal production release blockers (all stay open), the finding register, the 49 TEST-only acceptances or the two 2027-01-15 expiries.
 
 ## 1. Where the checkpoints stand

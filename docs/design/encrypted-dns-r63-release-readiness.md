@@ -1,5 +1,7 @@
 # R6.3 staged delivery roadmap (revised scope, 2026-12-21)
 
+> **R6.4, R6.5 and production from 26 December 2026 on:** [consolidated R6.4 roadmap](r64-consolidated-roadmap.md). The text below is kept as it was.
+
 Status: **scope and decisions D1 to D5 approved by the operator on 2026-12-21 (see section 4, Stage 0); L1 implemented (`encrypted-dns-r63-l1-release-lock.md`); OR-1 and B8 prepared for review only.** This document replaces the earlier broad release checklist (it stays in git history, commit `4c214ce` and before). Nothing here is implemented, tested, deployed, merged or accepted: no merge to `main` (stays at `f73bfe5`), no production deployment or activation, no DEV or existing-host change, no firewall change, no security waiver or production security acceptance, no certificate grant, no protected-branch change. `docs/release/finding-register.json` is not modified. C0 to C8, the **2,933 qualified regression events** and all acceptance evidence (including every failed attempt) are preserved and not reopened.
 
 ## 1. The revised scope

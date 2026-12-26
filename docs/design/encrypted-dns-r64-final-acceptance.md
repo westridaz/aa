@@ -1,5 +1,7 @@
 # R6.4 final acceptance: result
 
+> **Since then:** the real NPMplus files, a public certificate and one real DNS server were used on 25 and 26 December 2026, operator-confirmed. State and open points: [consolidated R6.4 roadmap](r64-consolidated-roadmap.md). The text below is kept as it was.
+
 **PASSED, 25 December 2026 (00:27 to 00:57 CET).** One run on one disposable GitHub-hosted machine, approved by the operator on 24 December 2026. One attempt, no retry. 232 checks, 0 failed, all 27 requirements proved, IPv4 and IPv6. This is not an approval to deploy, activate or merge anything.
 
 | | |

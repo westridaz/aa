@@ -31,4 +31,5 @@ The runbook asked for Ubuntu 24.04, because the live evidence came from there. A
 
 * **The first real renewal**, expected around 8 February 2027: imported by itself, then `authorise` and `deliver` by the operator, before 10 March.
 * The manager on KMS keeps generation 1 and gets no renewals.
-* The local DoT link between AdGuard Home and Unbound: first live run passed except one wrong check; the reboot is open. See the [runbook](local-dot/RUNBOOK.md) and the [finding](local-dot/BYPASS-CHECK.md).
+* The local DoT link between AdGuard Home and Unbound: **test passed and closed** on 26 December 2026, then taken away again; see its [record](local-dot/ACCEPTANCE-RECORD.md). Permanent use is blocked, because the end of an authorisation would cut DNS.
+* The way ahead: [consolidated R6.4 roadmap](../../r64-consolidated-roadmap.md).

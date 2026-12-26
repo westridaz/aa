@@ -1,6 +1,8 @@
 # The 443 connection in the live run, and a check that can tell
 
-**26 December 2026. Finding confirmed in code and lab; the new method is proposed, not yet used on AA-DNS.**
+**26 December 2026. Finding confirmed in code and lab.**
+
+> **Later that day:** the operator used the new method on AA-DNS and it passed, before and after the reboot. See the [acceptance record](ACCEPTANCE-RECORD.md). The text below was written before that.
 
 ## What happened (operator)
 

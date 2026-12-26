@@ -1,5 +1,7 @@
 # Encrypted DNS: release-oriented roadmap (native DoT, DoQ, restricted DoH gateway)
 
+> **R6.4, R6.5 and production from 26 December 2026 on:** [consolidated R6.4 roadmap](r64-consolidated-roadmap.md). The text below is kept as it was.
+
 Scope: only what is essential to ship encrypted DNS load balancing safely. Nothing here is implemented yet; this is a plan for approval.
 Rules that stay in force: no safety gate is removed to go faster; `main` stays at `7f965a56673b7b967e66d7383a2ede9c54f8d722` until a release candidate is approved;
 encrypted services stay **refused by the agent** (`encryptedKindsAvailable = false`) until the activation gates in R1 are implemented and tested; every phase needs automated tests and the six CI jobs plus the image build; each phase stops for approval.

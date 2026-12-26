@@ -1,5 +1,7 @@
 # R6.4.4 on AA-DNS: AdGuard Home asks its own Unbound over DoT
 
+> **Done and closed, 26 December 2026.** All steps passed, operator-confirmed: see the [acceptance record](ACCEPTANCE-RECORD.md). AA-DNS is back on plain. The text below is kept as it was used. Permanent use of the link stays blocked.
+
 **First live run on 26 December 2026, operator-confirmed:** parts A, B, C1 and D passed, except one check that took an ordinary HTTPS connection for DoH ([finding](BYPASS-CHECK.md)). AA-DNS is back on plain. **The reboot is still open; continue with "Continue here".** Only AA-DNS changes (`10.0.1.205`, `2a02:a469:614a:1001::205`). The manager at `10.0.20.100` is used as it is: no new image, no restart, no new setting. No other host or manager is involved.
 
 | | Now | During the test | At the end |
