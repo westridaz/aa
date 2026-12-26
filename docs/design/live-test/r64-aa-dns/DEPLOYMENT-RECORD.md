@@ -18,14 +18,14 @@
 
 The runbook asked for Ubuntu 24.04, because the live evidence came from there. AA-DNS runs 26.04.1, which the product supports and which had passed installation and reboot in virtual machines before. For managed Unbound with AdGuard Home as its client there was no live acceptance on 26.04 until now. This one covers 26.04.1 on amd64 with the versions on this host, nothing wider.
 
-## Not reported, so not recorded as done
+## Reported later, 26 December 2026, 16:58
 
-| Question | Why it matters |
+| Question | Operator's answer |
 |---|---|
-| The security approval for **this** manager (G1, question 1): given, with which end date? | The approval of 25 December excludes DNS hosts and delivery. The proposal was until 28 February 2027, looked at again on 8 January. |
-| When does the DoT authorisation end? | `aa.py status` shows it. 30 days from 26 December would be 25 January. |
-| Is AA-DNS unreachable from the internet over IPv6 (C8)? | It answers whoever reaches it. |
-| Which DoT name was chosen? | The runbook proposed `aa-dns.fournine.cloud`. |
+| Security approval for this manager with AA-DNS | **approved for TEST** until 28 February 2027, looked at again on 8 January 2027 |
+| End of the DoT authorisation | **25 January 2027, 10:15:36 UTC** |
+| AA-DNS out of reach from the internet over IPv6 | the firewall protection is **operator-confirmed. An independent test from outside has not been recorded** |
+| DoT name for clients | still not reported |
 
 ## Still to come
 

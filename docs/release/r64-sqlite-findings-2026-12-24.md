@@ -32,6 +32,13 @@
 
 **D. Outside the affected versions,** by the range in the CVE record. The scanner reports it all the same.
 
+## Added on 26 December 2026
+
+* Fixed in Debian's development versions (3.55.0-1). Debian 13 is reported as vulnerable, without a fixed version or a decision. The next planned update, 13.9, is on 9 January 2027.
+* The worst one is also rated 8.5 by CVSS 4.0.
+* The operator approved the TEST manager at `10.0.20.100` with AA-DNS until 28 February 2027, looked at again on 8 January. That is no waiver for production.
+* For R6.3.1 there is a [review of its own](r631-security-review-2026-12-26.md), not decided.
+
 ## What to expect
 
 **The security check will probably turn red without any change of ours.** It fails on every high finding without a written review. As soon as the scanner takes over the 7.8 rating, CVE-2026-159452 counts as one, for every branch. That is the check doing its job; it should not be silenced.

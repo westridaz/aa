@@ -1,0 +1,309 @@
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index 64f4fc4..cec2a0b 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -352,7 +352,7 @@ jobs:
+           # seeding helper (frontend/e2e/seed.py) needs the same throwaway keys and database
+           export SYNC_INTERVAL_SECONDS=86400
+           # R6.3 L1: the browser tests exercise the deferred encrypted-DNS workflow itself, so this throwaway backend runs with the release lock off
+-          export ENCRYPTED_DNS_RELEASE_LOCK=false
++          export ENCRYPTED_DNS_RELEASE_LOCK=false ENCRYPTED_DNS_PROTOCOLS=dot,doh,doq LOCAL_DOT_ENABLED=true
+           { echo "SECRET_KEY=$SECRET_KEY"; echo "FERNET_KEY=$FERNET_KEY"; echo "DATABASE_URL=$DATABASE_URL"; echo "ENCRYPTED_DNS_RELEASE_LOCK=false"; } >> "$GITHUB_ENV"
+           cd backend && nohup python -m uvicorn app.main:app --port 8000 > /tmp/uvicorn.log 2>&1 &
+           for i in $(seq 1 40); do curl -fsS http://127.0.0.1:8000/api/health >/dev/null 2>&1 && break; sleep 1; done
+diff --git a/backend/app/config.py b/backend/app/config.py
+index 876097d..3213513 100644
+--- a/backend/app/config.py
++++ b/backend/app/config.py
+@@ -51,6 +51,13 @@ class Settings(BaseSettings):
+     # reports a deployment with the lock off as not eligible.
+     encrypted_dns_release_lock: bool = True
+ 
++    # R6.4 release scope: what may be authorized once the lock above is off. R6.4 supports DoT for clients only. Both are deployment
++    # settings, no API changes them, and neither takes anything away that already runs. A TEST deployment may name more.
++    encrypted_dns_protocols: str = "dot"
++    # The local DNS-over-TLS link between AdGuard Home and Unbound: not supported in production, because the end of an authorization
++    # takes the link away while AdGuard Home depends on it. Plain DNS over loopback is what R6.4 supports.
++    local_dot_enabled: bool = False
++
+     # R6.4.3: managed certificate delivery to authorised hosts. Off by default and a deployment setting only. It has an effect
+     # only when the release lock above is off too, so a locked deployment never sends a certificate to a host.
+     certificate_delivery_enabled: bool = False
+diff --git a/backend/app/encrypted.py b/backend/app/encrypted.py
+index 9cd53f7..1b20e81 100644
+--- a/backend/app/encrypted.py
++++ b/backend/app/encrypted.py
+@@ -145,6 +145,8 @@ def authorize(session: Session, protocol: str, *, scope: str, days: int, by: str
+         raise encrypted_lock.Locked(encrypted_lock.LOCKED_MESSAGE)
+     if protocol not in PROTOCOLS:
+         raise ValueError(f"unknown protocol {protocol!r}")
++    if protocol not in encrypted_lock.supported_protocols():     # R6.4: turning the lock off for DoT does not open DoH and DoQ
++        raise encrypted_lock.Locked(f"{protocol} is not part of this release and is locked. No authorization was issued.")
+     if scope not in SCOPES:
+         raise ValueError("the scope must be test or release")
+     if not isinstance(days, int) or isinstance(days, bool) or not 1 <= days <= MAX_DAYS[scope]:
+diff --git a/backend/app/encrypted_lock.py b/backend/app/encrypted_lock.py
+index 104e915..756f0b4 100644
+--- a/backend/app/encrypted_lock.py
++++ b/backend/app/encrypted_lock.py
+@@ -39,6 +39,20 @@ LOCKED_MESSAGE = ("Encrypted DNS is locked in this release (R6.3). DoT, DoH and
+                   "no authorization can be issued.")
+ 
+ 
++def supported_protocols() -> frozenset[str]:
++    """What this deployment may authorize when the lock is off (``ENCRYPTED_DNS_PROTOCOLS``). A word nobody knows counts for nothing."""
++    return frozenset(p.strip().lower() for p in (get_settings().encrypted_dns_protocols or "").split(",")) & frozenset(encrypted.PROTOCOLS)
++
++
++def local_dot_enabled() -> bool:
++    """Whether the local AdGuard Home to Unbound DoT link may be set up here (``LOCAL_DOT_ENABLED=true``, TEST only)."""
++    return bool(get_settings().local_dot_enabled)
++
++
++LOCAL_DOT_MESSAGE = ("The encrypted link between AdGuard Home and Unbound is not part of this release: when an authorization ends, the link goes away "
++                     "and AdGuard Home could no longer resolve names. Use plain DNS over loopback. Nothing was changed.")
++
++
+ class Locked(ValueError):
+     """Raised by ``encrypted.authorize`` while the lock is on."""
+ 
+diff --git a/backend/app/routers/encrypted_dns.py b/backend/app/routers/encrypted_dns.py
+index b15813f..126d691 100644
+--- a/backend/app/routers/encrypted_dns.py
++++ b/backend/app/routers/encrypted_dns.py
+@@ -239,7 +239,7 @@ def authorize(protocol: str, payload: AuthorizeIn, request: Request, admin: Requ
+     try:
+         row = encrypted.authorize(session, protocol, scope=payload.scope, days=payload.days, by=admin.username)
+     except encrypted_lock.Locked as exc:
+-        audit.record(admin.username, "encrypted.authorize_refused", protocol, "locked (R6.3)", request)
++        audit.record(admin.username, "encrypted.authorize_refused", protocol, "locked", request)
+         raise HTTPException(403, str(exc)) from None
+     except ValueError as exc:
+         raise HTTPException(422, str(exc)) from None
+diff --git a/backend/app/unbound_dot.py b/backend/app/unbound_dot.py
+index f7aeb4b..de1b1e8 100644
+--- a/backend/app/unbound_dot.py
++++ b/backend/app/unbound_dot.py
+@@ -31,7 +31,7 @@ from typing import Any
+ from sqlalchemy.orm.attributes import flag_modified
+ from sqlmodel import Session, select
+ 
+-from . import audit, encrypted, mgmt_pki, unbound
++from . import audit, encrypted, encrypted_lock, mgmt_pki, unbound
+ from .agent_client import AgentClient, AgentError
+ from .capabilities import agent_capabilities
+ from .models import Agent, InstallMethod, Server, UnboundConfig, utcnow
+@@ -148,6 +148,8 @@ def set_desired(session: Session, server: Server, *, enabled: bool, tls_name: st
+         doc.update(enabled=False, updated_at=utcnow().isoformat(), updated_by=actor)
+         _save(session, cfg, doc)
+         return {"changed": cur["enabled"]}
++    if not encrypted_lock.local_dot_enabled():       # only what is new is refused; what a host already runs is left alone, taking it off included
++        raise Invalid(encrypted_lock.LOCAL_DOT_MESSAGE)
+     why = refusal(session, server, cfg)
+     if why:
+         raise Invalid(why)
+@@ -340,6 +342,8 @@ async def trust_preview(session: Session, server: Server, action: str) -> dict:
+     """Exactly what the host would change, and what forbids it. Changes nothing."""
+     if action not in ("install", "remove"):
+         raise Invalid("The action is install or remove.")
++    if action == "install" and not encrypted_lock.local_dot_enabled():
++        raise Invalid(encrypted_lock.LOCAL_DOT_MESSAGE)
+     url = _trust_agent(session, server)
+     blocked = trust_blocker(session, server)
+     if action == "remove" and upstream_uses_dot(unbound.get_config(session, server.id)):
+@@ -543,6 +547,8 @@ async def view(session: Session, server: Server, *, live: bool = False) -> dict:
+         "min_remaining_floor_hours": MIN_REMAINING_H, "namespace": mgmt_pki.DOT_NAMESPACE, "suggested_name": suggested_name(server),
+         "trust_op": doc.get("trust_op"), "trust_blocker": trust_blocker(session, server),
+     }
++    if why is None and not d["enabled"] and not encrypted_lock.local_dot_enabled():     # a link that exists stays visible, so that it can be taken off
++        out["available"], out["refusal"] = False, encrypted_lock.LOCAL_DOT_MESSAGE
+     if live and why is None:
+         try:
+             out["live"] = await fetch_check(session, server)
+diff --git a/backend/app/unbound_upstream.py b/backend/app/unbound_upstream.py
+index b8e8989..2862328 100644
+--- a/backend/app/unbound_upstream.py
++++ b/backend/app/unbound_upstream.py
+@@ -38,7 +38,7 @@ from urllib.parse import urlparse
+ from sqlalchemy import update
+ from sqlmodel import Session, select
+ 
+-from . import unbound, unbound_dot, unbound_install
++from . import encrypted_lock, unbound, unbound_dot, unbound_install
+ from .adguard_client import AdGuardClient, AdGuardError
+ from .agent_client import AgentClient, AgentError
+ from .capabilities import agent_capabilities
+@@ -661,6 +661,8 @@ def validate_request(action: str, port: int | None, ipv6: bool, confirm_replace:
+     if action == "restore":
+         return {"action": action, "port": None, "ipv6": False, "confirm_replace": False}
+     if transport == "dot":
++        if not encrypted_lock.local_dot_enabled():
++            raise Invalid(encrypted_lock.LOCAL_DOT_MESSAGE)
+         # DoT has one fixed loopback port and one name; neither is chosen per request.
+         return {"action": action, "port": unbound_dot.DOT_PORT, "ipv6": False, "confirm_replace": bool(confirm_replace) and action == "replace", "transport": "dot"}
+     if port is None or not 1024 <= int(port) <= 65535:
+@@ -842,6 +844,8 @@ async def apply(session: Session, server: Server, preview_hash: str, actor: str)
+             await read_client.aclose()
+         own_addrs, own_port = _own_addresses(status, server)
+         if body.get("transport") == "dot":
++            if not encrypted_lock.local_dot_enabled():       # a preview from before the setting changed
++                raise Invalid(encrypted_lock.LOCAL_DOT_MESSAGE)
+             bclient = _client(server)
+             try:
+                 try:
+diff --git a/backend/tests/conftest.py b/backend/tests/conftest.py
+index fe6b7ce..000431c 100644
+--- a/backend/tests/conftest.py
++++ b/backend/tests/conftest.py
+@@ -60,6 +60,9 @@ def _release_lock(request, monkeypatch):
+     from app.config import get_settings
+     unlocked = request.module.__name__.rsplit(".", 1)[-1] in ENCRYPTED_FEATURE_MODULES
+     monkeypatch.setattr(get_settings(), "encrypted_dns_release_lock", not unlocked)
++    # R6.4 release scope: the product default is DoT for clients only; these modules test what is outside it as well
++    monkeypatch.setattr(get_settings(), "encrypted_dns_protocols", "dot,doh,doq" if unlocked else "dot")
++    monkeypatch.setattr(get_settings(), "local_dot_enabled", unlocked)
+ 
+ 
+ @pytest.fixture
+diff --git a/backend/tests/test_l1_release_lock.py b/backend/tests/test_l1_release_lock.py
+index d888b9b..62f1d02 100644
+--- a/backend/tests/test_l1_release_lock.py
++++ b/backend/tests/test_l1_release_lock.py
+@@ -27,6 +27,8 @@ def codes(report):
+ def unlocked(monkeypatch):
+     """Lets a test create state the way an older or TEST deployment would have, then lock again."""
+     monkeypatch.setattr(get_settings(), "encrypted_dns_release_lock", False)
++    monkeypatch.setattr(get_settings(), "encrypted_dns_protocols", "dot,doh,doq")
++    monkeypatch.setattr(get_settings(), "local_dot_enabled", True)
+ 
+     def lock():
+         monkeypatch.setattr(get_settings(), "encrypted_dns_release_lock", True)
+diff --git a/backend/tests/test_r64_scope_lock.py b/backend/tests/test_r64_scope_lock.py
+new file mode 100644
+index 0000000..61f875a
+--- /dev/null
++++ b/backend/tests/test_r64_scope_lock.py
+@@ -0,0 +1,93 @@
++"""R6.4 release scope: DoT for clients can be opened alone; DoH, DoQ and the local DoT link stay shut unless a deployment names them, and
++nothing that already runs is taken away by the setting."""
++from __future__ import annotations
++
++import pytest
++from sqlmodel import select
++
++from app import encrypted, encrypted_lock, unbound_dot, unbound_upstream
++from app.config import Settings, get_settings
++from app.models import EncryptedActivation, Server, UnboundConfig
++
++
++@pytest.fixture
++def r64(monkeypatch):
++    """A production R6.4 deployment: the lock off, everything else at its default."""
++    monkeypatch.setattr(get_settings(), "encrypted_dns_release_lock", False)
++
++
++def host(session, **dot):
++    s = Server(name="dns1", url="http://10.0.0.1:3000", username="a", password_enc="x")
++    session.add(s)
++    session.commit()
++    session.refresh(s)
++    cfg = UnboundConfig(server_id=s.id, managed=True, state="managed", dot=dot or None)
++    session.add(cfg)
++    session.commit()
++    return s, cfg
++
++
++def test_the_defaults_are_the_release_scope():
++    assert Settings.model_fields["encrypted_dns_release_lock"].default is True
++    assert Settings.model_fields["encrypted_dns_protocols"].default == "dot"
++    assert Settings.model_fields["local_dot_enabled"].default is False
++
++
++def test_only_dot_can_be_authorized(client, admin_headers, session, r64):
++    assert client.post("/api/encrypted-dns/authorization/dot", json={"scope": "release", "days": 30}, headers=admin_headers).status_code == 200
++    for p in ("doh", "doq"):
++        for scope in ("test", "release"):
++            r = client.post(f"/api/encrypted-dns/authorization/{p}", json={"scope": scope, "days": 7}, headers=admin_headers)
++            assert r.status_code == 403 and "not part of this release" in r.json()["detail"]
++    assert [x.protocol for x in session.exec(select(EncryptedActivation)).all()] == ["dot"]
++
++
++def test_the_general_lock_still_comes_first(session):
++    with pytest.raises(encrypted_lock.Locked, match="locked in this release"):
++        encrypted.authorize(session, "dot", scope="test", days=1, by="op")
++
++
++@pytest.mark.parametrize("value,want", [("", set()), ("dot", {"dot"}), (" DoT , doh", {"dot", "doh"}), ("all", set()), ("*", set()), ("dot,telnet", {"dot"})])
++def test_a_wrong_word_opens_nothing(monkeypatch, value, want):
++    monkeypatch.setattr(get_settings(), "encrypted_dns_protocols", value)
++    assert encrypted_lock.supported_protocols() == want
++
++
++def test_an_existing_grant_is_not_taken_away(session, monkeypatch, r64):
++    monkeypatch.setattr(get_settings(), "encrypted_dns_protocols", "dot,doh")
++    encrypted.authorize(session, "doh", scope="test", days=1, by="op")
++    monkeypatch.setattr(get_settings(), "encrypted_dns_protocols", "dot")
++    assert "doh" in encrypted.active_grants(session)          # reported and revocable, never dropped silently
++
++
++def test_the_local_link_cannot_be_started(client, admin_headers, session, r64):
++    encrypted.authorize(session, "dot", scope="release", days=30, by="op")
++    s, cfg = host(session)
++    r = client.put(f"/api/servers/{s.id}/unbound/dot", json={"enabled": True}, headers=admin_headers)
++    assert r.status_code == 409 and "not part of this release" in r.json()["detail"]
++    r = client.post(f"/api/servers/{s.id}/unbound/dot/trust/preview", json={"action": "install"}, headers=admin_headers)
++    assert r.status_code == 409 and "not part of this release" in r.json()["detail"]
++    r = client.post(f"/api/servers/{s.id}/unbound/dot/trust/apply", json={"action": "install", "hash": "x", "approve_restart": True}, headers=admin_headers)
++    assert r.status_code == 409 and "not part of this release" in r.json()["detail"]
++    r = client.post(f"/api/servers/{s.id}/unbound/upstream/preview", json={"action": "replace", "confirm_replace": True, "transport": "dot"}, headers=admin_headers)
++    assert r.status_code in (400, 409, 422) and "not part of this release" in str(r.json()["detail"])
++    session.expire_all()
++    assert not session.get(UnboundConfig, cfg.id).dot
++
++
++def test_the_plain_upstream_is_not_concerned(r64):
++    req = unbound_upstream.validate_request("replace", 5335, False, True, "plain")
++    assert req["port"] == 5335 and "transport" not in req
++    assert unbound_upstream.validate_request("restore", None, False, False)["action"] == "restore"
++
++
++@pytest.mark.anyio
++async def test_a_link_that_exists_stays_and_can_be_taken_off(session, r64):
++    encrypted.authorize(session, "dot", scope="release", days=30, by="op")
++    s, cfg = host(session, enabled=True, tls_name="dns1-1.unbound.fournine.ltd")
++    assert unbound_dot.agent_spec(session, cfg)["enabled"] is True        # withdrawing it here would cut DNS on that host
++    assert encrypted_lock.LOCAL_DOT_MESSAGE != (await unbound_dot.view(session, s))["refusal"]
++    with pytest.raises(unbound_dot.Invalid) as e:                         # taking the trust back is not refused for the release scope
++        await unbound_dot.trust_preview(session, s, "remove")
++    assert "not part of this release" not in str(e.value)
++    assert unbound_dot.set_desired(session, s, enabled=False, tls_name=None, min_remaining_hours=None, actor="op") == {"changed": True}
+diff --git a/docker-compose.yml b/docker-compose.yml
+index 48e6f19..15a7842 100644
+--- a/docker-compose.yml
++++ b/docker-compose.yml
+@@ -35,6 +35,12 @@ services:
+       ADGUARD_DEFAULT_HTTP_PORT: ${ADGUARD_DEFAULT_HTTP_PORT:-3000}
+       ADGUARD_DEFAULT_HTTPS_PORT: ${ADGUARD_DEFAULT_HTTPS_PORT:-443}
+       ADGUARD_DNS_PORT: ${ADGUARD_DNS_PORT:-53}
++      # --- Encrypted DNS (locked unless you turn it on) ------------------
++      # R6.4 supports DoT for clients. DoH, DoQ and the local link to Unbound are not part of the release.
++      ENCRYPTED_DNS_RELEASE_LOCK: ${ENCRYPTED_DNS_RELEASE_LOCK:-true}
++      ENCRYPTED_DNS_PROTOCOLS: ${ENCRYPTED_DNS_PROTOCOLS:-dot}
++      LOCAL_DOT_ENABLED: ${LOCAL_DOT_ENABLED:-false}
++      CERTIFICATE_DELIVERY_ENABLED: ${CERTIFICATE_DELIVERY_ENABLED:-false}
+       # --- Syncing ------------------------------------------------------
+       ADGUARD_TIMEOUT_SECONDS: ${ADGUARD_TIMEOUT_SECONDS:-10}
+       # On: also remove rewrites, lists and services added by hand on a server.
+diff --git a/docs/design/live-test/r64-final/r64_run.py b/docs/design/live-test/r64-final/r64_run.py
+index dfba70c..37b0071 100644
+--- a/docs/design/live-test/r64-final/r64_run.py
++++ b/docs/design/live-test/r64-final/r64_run.py
+@@ -159,7 +159,7 @@ def mgr_env() -> dict:
+     return {**json.loads(k.read_text()), "ADMIN_USERNAME": "admin", "DATABASE_URL": f"sqlite:///{data}/m.db", "PUBLIC_BASE_URL": f"https://{MGR_NAME}:{PORT}",
+             "SYNC_INTERVAL_SECONDS": "15", "AGENT_AUTO_UPDATE": "false", "AUTO_UPDATE_ENABLED": "false", "LISTS_REFRESH_ENABLED": "false",
+             # the two switches the operator decides on; they are on in this throw-away manager only
+-            "ENCRYPTED_DNS_RELEASE_LOCK": "false", "CERTIFICATE_DELIVERY_ENABLED": "true"}
++            "ENCRYPTED_DNS_RELEASE_LOCK": "false", "CERTIFICATE_DELIVERY_ENABLED": "true", "LOCAL_DOT_ENABLED": "true"}
+ 
+ 
+ UVICORN = ["python3", "-m", "uvicorn", "app.main:app", "--host", f"{V4}.1", "--port", str(PORT)]
