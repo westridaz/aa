@@ -1,0 +1,7 @@
+# On top of compose.yml, from gate G4 on: this manager may authorise DoT and deliver its certificate. Same image, database and keys.
+#   docker compose -f compose.yml -f compose.dot.yml up -d        back:  docker compose -f compose.yml up -d
+services:
+  app:
+    environment:
+      ENCRYPTED_DNS_RELEASE_LOCK: "false"
+      CERTIFICATE_DELIVERY_ENABLED: "true"

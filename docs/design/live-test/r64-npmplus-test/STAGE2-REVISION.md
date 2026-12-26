@@ -1,5 +1,7 @@
 # R6.4 stage 2, revised: TEST-DNS already runs on the agent's certificate store
 
+> **Superseded on 26 December 2026.** The operator chose a fresh deployment: a new manager and a new VM, see [r64-aa-dns](../r64-aa-dns/RUNBOOK.md). TEST-DNS stays as it is. The two observations about TEST-DNS itself in sections 3 and 4 still stand.
+
 **Plan for approval, 25 December 2026. Nothing is implemented, rehearsed or run.** It replaces the order of steps in [STAGE2-RUNBOOK.md](STAGE2-RUNBOOK.md), which must not be used on TEST-DNS as it is. What follows was read in the code at `8fccaeed`; where something was only read and not tried, it says so.
 
 ## 1. What `look` found (operator, 25 December 2026)

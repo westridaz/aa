@@ -1,5 +1,7 @@
 # R6.4 stage 2: the certificate to one DNS host, TEST-DNS
 
+> **Superseded on 26 December 2026** by [r64-aa-dns](../r64-aa-dns/RUNBOOK.md).
+
 > **Do not use this on TEST-DNS.** `look` answered `NOT READY` on 25 December 2026: the host already runs on the agent's store, with DoT and DoQ. The new plan is [STAGE2-REVISION.md](STAGE2-REVISION.md) and waits for approval. This runbook still fits a host like the one in section 11.
 
 **Prepared on 25 December 2026 for the operator to run by hand. Nothing in here has been run on a real host.** Host: TEST-DNS, `10.0.1.175` and `2a02:a469:614a:1001::175`, as in the earlier documents.

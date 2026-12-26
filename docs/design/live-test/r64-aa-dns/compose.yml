@@ -1,0 +1,57 @@
+# R6.4: the dedicated manager for AA-DNS, on 10.0.20.100:8084. A project, database, keys and CA of its own.
+# The same settings as the successful stage 1 manager on KMS; only the names and the address differ.
+#
+# Serves HTTPS itself: no proxy in front, so the private key is readable nowhere on the way.
+# The keys that open the database are only in memory (/run), never in this file, in "docker inspect" or on the disk.
+name: aa-r64
+services:
+  app:
+    image: ghcr.io/westridaz/aa@sha256:d87d2e7bcf2cf6eb22f937eb94a691a1553704955b764262c94d32a336a86a74
+    container_name: aa-r64
+    restart: "no"                               # after a reboot the keys are gone until you put them back; see the runbook
+    user: "10001:10001"
+    environment:
+      DATABASE_URL: sqlite:////data/adguard_admin.db
+      PUBLIC_BASE_URL: https://10.0.20.100:8084
+      FRONTEND_URL: https://10.0.20.100:8084
+      CORS_ORIGINS: https://10.0.20.100:8084
+      ADMIN_USERNAME: admin
+      TRUSTED_PROXIES: ""
+      ENCRYPTED_DNS_RELEASE_LOCK: "true"        # encrypted DNS cannot be activated
+      CERTIFICATE_DELIVERY_ENABLED: "false"     # nothing is sent to a DNS host
+      AGENT_AUTO_UPDATE: "false"
+      AUTO_UPDATE_ENABLED: "false"
+      LISTS_REFRESH_ENABLED: "false"
+      BACKUP_DIR: /backups                      # the product's own daily backup: in memory, gone when the container stops
+    command: ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8443", "--ssl-keyfile", "/tls/tls.key", "--ssl-certfile", "/tls/tls.crt"]
+    ports:
+      - "10.0.20.100:8084:8443"
+    volumes:
+      - data:/data
+      - type: bind
+        source: /run/aa-r64/secrets.env
+        target: /app/.env
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./tls
+        target: /tls
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind                              # the operator's steps; it holds no secret
+        source: ./aa.py
+        target: /aa.py
+        read_only: true
+        bind: {create_host_path: false}
+    tmpfs:
+      - /backups:uid=10001,gid=10001,mode=0700,size=256m
+    healthcheck:
+      test: ["CMD", "python", "-c", "import ssl,urllib.request as u; u.urlopen('https://127.0.0.1:8443/api/health', context=ssl.create_default_context(cafile='/tls/ca.pem'), timeout=4)"]
+      interval: 30s
+      timeout: 6s
+      start_period: 20s
+      retries: 3
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+volumes:
+  data:

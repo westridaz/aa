@@ -1,0 +1,476 @@
+cPASS  [manager-identity] the manager answers over verified HTTPS (source)
+PASS  [no-doh-doq] nothing is authorised at the start
+      01:09:58 kernel 6.8.0-163-generic, IPv6 yes
+PASS  [importer-separate] setup starts nothing
+PASS  [importer-separate] settings and token are readable by root only
+PASS  [import-first] `check` sends nothing
+PASS  [import-first] the timer imported generation 1; both sides have the same fingerprint
+PASS  [import-unchanged] the next runs of the timer sent nothing, and say so to the manager
+PASS  [importer-separate] it runs as an account of its own without any right, in a root directory of its own, without a network
+PASS  [importer-separate] the other synchronisation has the same units and keeps running, after the installation of the importer
+PASS  [no-secrets] argument lists of every process, after the import
+        | encrypted DNS locked: True; certificate delivery on: False
+        | certificates stored: 0
+        | agents: 0, DNS servers: 0
+PASS  aa.py status
+PASS  the new manager starts locked, without delivery, empty
+        | STOP: run save first
+PASS  importer.sh point refuses
+        | adguard-admin-cert-importer dev commit unknown
+        |   manager_url       https://manager.lab.invalid:8443
+        |   manager_address   10.77.0.1
+        |   source_id         1
+        |   certificate       /var/lib/synthetic-npmplus/live/npm-1/fullchain.pem
+        |   private_key       /var/lib/synthetic-npmplus/live/npm-1/privkey.pem
+        |   manager_ca        
+        |   interval_minutes  1
+        |   timer             enabled active
+        |   "outcome": "unchanged",
+        |   "ok": true,
+        |   "last_run": "2026-12-26T01:14:22.52375697Z",
+        |   "leaf_fingerprint": "08867943c1ebc04ac01f091644cc76d2a496adfa3e12419142574251a241690c",
+        |   "not_after": "2027-02-24T01:11:14Z",
+        |   "generation": 1
+        | STOP: the new manager manager.lab.invalid:8444 does not answer, or not with a certificate of this CA; nothing was changed
+PASS  importer.sh look refuses
+        | adguard-admin-cert-importer dev commit unknown
+        |   manager_url       https://manager.lab.invalid:8443
+        |   manager_address   10.77.0.1
+        |   source_id         1
+        |   certificate       /var/lib/synthetic-npmplus/live/npm-1/fullchain.pem
+        |   private_key       /var/lib/synthetic-npmplus/live/npm-1/privkey.pem
+        |   manager_ca        
+        |   interval_minutes  1
+        |   timer             enabled active
+        |   "outcome": "unchanged",
+        |   "ok": true,
+        |   "last_run": "2026-12-26T01:14:22.52375697Z",
+        |   "leaf_fingerprint": "08867943c1ebc04ac01f091644cc76d2a496adfa3e12419142574251a241690c",
+        |   "not_after": "2027-02-24T01:11:14Z",
+        |   "generation": 1
+        | ok: the new manager manager.lab.invalid:8444 answers with a certificate of this CA
+        | READY
+PASS  importer.sh look
+PASS  `look` finds the new manager
+PASS  up to here the importer is as it was and runs
+        | (a token)
+PASS  aa.py source
+        | STOP: there is an import source already; nothing was changed
+PASS  aa.py source refuses
+        | ok: saved in /root/aa-importer-before (it holds a token: leave it there)
+PASS  importer.sh save
+        | STOP: /root/aa-importer-before exists already; nothing was changed
+PASS  importer.sh save refuses
+        | paste the new token, Enter, Ctrl-D
+        | the token is stored in /etc/adguard-admin-cert-importer/token
+        | the service can reach 10.77.0.1 and nothing else
+        | settings, service and timer are in place. Next: set-token, check, enable. Nothing was started.
+        | {
+        |   "names": [
+        |     "*.lab.invalid",
+        |     "lab.invalid"
+        |   ],
+        |   "leaf_fingerprint": "08867943c1ebc04ac01f091644cc76d2a496adfa3e12419142574251a241690c",
+        |   "not_after": "2027-02-24T01:11:14Z",
+        |   "lifetime_days": 90,
+        |   "manager": "answers",
+        |   "already_in_manager": false
+        | }
+        | timer: disabled inactive. Nothing was imported.
+        | Removed "/etc/systemd/system/timers.target.wants/adguard-admin-cert-importer.timer".
+PASS  importer.sh point
+PASS  the importer reaches the new manager; its timer is off
+        | encrypted DNS locked: True; certificate delivery on: False
+        | import source 1 npmplus: from 10.77.0.20/32, names *.lab.invalid, lab.invalid; importer never  
+        | certificates stored: 0
+        | agents: 0, DNS servers: 0
+PASS  aa.py status
+PASS  a minute later nothing was imported
+        | the token is stored in /etc/adguard-admin-cert-importer/token
+        | the service can reach 10.77.0.1 and nothing else
+        | settings, service and timer are in place. Next: set-token, check, enable. Nothing was started.
+        | ok: settings and token are as saved
+        | {
+        |   "names": [
+        |     "*.lab.invalid",
+        |     "lab.invalid"
+        |   ],
+        |   "leaf_fingerprint": "08867943c1ebc04ac01f091644cc76d2a496adfa3e12419142574251a241690c",
+        |   "not_after": "2027-02-24T01:11:14Z",
+        |   "lifetime_days": 90,
+        |   "manager": "answers",
+        |   "already_in_manager": true
+        | }
+        | the timer runs every 1 minutes
+        | timer: enabled active
+PASS  importer.sh back
+PASS  `back`: settings, token and timer exactly as before
+PASS  the old manager has its one generation, nothing new
+        | paste the new token, Enter, Ctrl-D
+        | the token is stored in /etc/adguard-admin-cert-importer/token
+        | the service can reach 10.77.0.1 and nothing else
+        | settings, service and timer are in place. Next: set-token, check, enable. Nothing was started.
+        | {
+        |   "names": [
+        |     "*.lab.invalid",
+        |     "lab.invalid"
+        |   ],
+        |   "leaf_fingerprint": "08867943c1ebc04ac01f091644cc76d2a496adfa3e12419142574251a241690c",
+        |   "not_after": "2027-02-24T01:11:14Z",
+        |   "lifetime_days": 90,
+        |   "manager": "answers",
+        |   "already_in_manager": false
+        | }
+        | timer: disabled inactive. Nothing was imported.
+        | Removed "/etc/systemd/system/timers.target.wants/adguard-admin-cert-importer.timer".
+PASS  importer.sh point
+        | {
+        |   "outcome": "imported",
+        |   "ok": true,
+        |   "last_run": "2026-12-26T01:16:53.1577665Z",
+        |   "last_success": "2026-12-26T01:16:53.1577665Z",
+        |   "consecutive_failures": 0,
+        |   "attempts": 1,
+        |   "leaf_fingerprint": "08867943c1ebc04ac01f091644cc76d2a496adfa3e12419142574251a241690c",
+        |   "chain_fingerprint": "9cc16cde5e10ff36c880c4711aaef1582e0a045250ea161467e82bad67f27c85",
+        |   "names": [
+        |     "*.lab.invalid",
+        |     "lab.invalid"
+        |   ],
+        |   "not_before": "2026-11-26T01:11:14Z",
+        |   "not_after": "2027-02-24T01:11:14Z",
+        |   "generation": 1
+        | }
+PASS  importer run (after the approval)
+        | encrypted DNS locked: True; certificate delivery on: False
+        | import source 1 npmplus: from 10.77.0.20/32, names *.lab.invalid, lab.invalid; importer ok imported 2026-12-26T01:16:53.864048+00:00
+        | certificates stored: 1
+        |   generation 1: 08867943c1ebc04ac01f091644cc76d2a496adfa3e12419142574251a241690c, until 2027-02-24T01:11:14+00:00
+        | agents: 0, DNS servers: 0
+PASS  aa.py status
+PASS  generation 1 in the new manager, the same fingerprint
+        | {
+        |   "names": [
+        |     "*.lab.invalid",
+        |     "lab.invalid"
+        |   ],
+        |   "leaf_fingerprint": "08867943c1ebc04ac01f091644cc76d2a496adfa3e12419142574251a241690c",
+        |   "not_after": "2027-02-24T01:11:14Z",
+        |   "lifetime_days": 90,
+        |   "manager": "answers",
+        |   "already_in_manager": true
+        | }
+        | the timer runs every 1 minutes
+PASS  importer enable
+PASS  certificate files, links and permissions as before
+        | ok    Ubuntu 24.04 LTS, the qualified one
+        | ok    x86_64
+        | ok    3391 MiB memory
+        | ok    9373 MiB free on /
+        | STOP  this is a container, not a VM
+        | ok    10.77.0.11, static
+        | ok    fd77:77::11, static
+        | ok    nothing of AdGuard is here
+        | STOP  in use: tcp 127.0.0.53:53 udp 127.0.0.53:53
+        | note  that is Ubuntu's own resolver; step C2 of the runbook takes it off port 53
+        | ok    this host can look up names
+        | STOP  the clock is not synchronised
+        | ok    curl
+        | ok    the manager manager.lab.invalid:8444 answers, certificate verified
+        | NOT READY: nothing was changed; stop here
+PASS  preflight with Ubuntu's resolver on port 53 refuses
+PASS  it names the step that is missing
+        | ok    Ubuntu 24.04 LTS, the qualified one
+        | ok    x86_64
+        | ok    3391 MiB memory
+        | ok    9373 MiB free on /
+        | STOP  this is a container, not a VM
+        | ok    10.77.0.11, static
+        | ok    fd77:77::11, static
+        | ok    nothing of AdGuard is here
+        | ok    ports 53, 853, 3000, 5335 and 8443 are free
+        | ok    this host can look up names
+        | STOP  the clock is not synchronised
+        | ok    curl
+        | ok    the manager manager.lab.invalid:8444 answers, certificate verified
+        | NOT READY: nothing was changed; stop here
+PASS  preflight in a container without a clock service refuses
+PASS  it stops for exactly the two things that are so in this lab
+        | /root/bad.tar.gz: FAILED
+        | sha256sum: WARNING: 1 computed checksum did NOT match
+        | STOP: this is not the qualified archive; nothing was changed
+PASS  aghome.sh with another archive refuses
+        | ok: AdGuard Home, version v1.0.2, installed and stopped
+PASS  aghome.sh install
+        | (a token)
+PASS  aa.py token
+        | curl: (60) SSL certificate problem: unable to get local issuer certificate
+        | More details here: https://curl.se/docs/sslcerts.html
+        | 
+        | curl failed to verify the legitimacy of the server and therefore could not
+        | establish a secure connection to it. To learn more about this situation and
+        | how to fix it, please visit the web page mentioned above.
+PASS  without the CA file the manager is not trusted: curl refuses
+        | [adguard-admin] Downloading the agent for linux/amd64 ...
+        | [adguard-admin] Installed 0.6.0-rc1-dev.875ffce2077a
+        | [adguard-admin] Enrolling with the control plane ...
+        | enrolled as "aa-dns" (agent id 1); certificate valid until 2027-12-26T01:20:08Z
+        | [adguard-admin] Installing the systemd service ...
+        | [adguard-admin] Agent is running on 0.0.0.0:8443.
+        | [adguard-admin] Done. The control plane will now install and configure this host's roles; watch the Hosts page.
+        | Created symlink /etc/systemd/system/multi-user.target.wants/adguard-admin-agent.service → /etc/systemd/system/adguard-admin-agent.service.
+PASS  the manager's own install script, with its CA for this one run
+PASS  the agent is enrolled and runs
+        |       provisioning; AdGuard Home installing ; AdGuard role: installing
+        |       provisioning; AdGuard Home ready ; AdGuard role: installing
+        | ok    AdGuard Home on AA-DNS is ready
+        | encrypted DNS locked: True; certificate delivery on: False
+        | import source 1 npmplus: from 10.77.0.20/32, names *.lab.invalid, lab.invalid; importer ok unchanged 2026-12-26T01:20:01.650662+00:00
+        | certificates stored: 1
+        |   generation 1: 08867943c1ebc04ac01f091644cc76d2a496adfa3e12419142574251a241690c, until 2027-02-24T01:11:14+00:00
+        | agents: 1, DNS servers: 1
+        | agent aa-dns: online, 0.6.0-rc1-dev.875ffce2077a, 10.77.0.11
+        | server aa-dns: online; AdGuard Home ready ; no error
+        |   Unbound: off; managed False; proved ready False
+PASS  aa.py ready
+        | STOP: a host is registered already
+PASS  aa.py token refuses
+PASS  the host's trust store is unchanged
+        | ok: AdGuard Home runs, its own HTTPS port is off
+PASS  aghome.sh no-https
+        | ok: it is off already
+PASS  aghome.sh no-https again
+PASS  a second time it does nothing
+        | ok    AdGuard Home on AA-DNS is ready
+        | encrypted DNS locked: True; certificate delivery on: False
+        | import source 1 npmplus: from 10.77.0.20/32, names *.lab.invalid, lab.invalid; importer ok unchanged 2026-12-26T01:20:01.650662+00:00
+        | certificates stored: 1
+        |   generation 1: 08867943c1ebc04ac01f091644cc76d2a496adfa3e12419142574251a241690c, until 2027-02-24T01:11:14+00:00
+        | agents: 1, DNS servers: 1
+        | agent aa-dns: online, 0.6.0-rc1-dev.875ffce2077a, 10.77.0.11
+        | server aa-dns: online; AdGuard Home ready ; no error
+        |   Unbound: off; managed False; proved ready False
+PASS  aa.py ready
+        | ok    there is a plan for this host
+        | platform: Ubuntu 24.04 LTS amd64, supported: True
+        | host: {'mem_mib': 3391, 'cpus': 2}
+        | settings: {'threads': 2, 'port': 5335, 'ipv6': 'auto', 'msg_cache_mib': 64, 'rrset_cache_mib': 128}
+        | packages: unbound, unbound-anchor, dns-root-data
+        | plan hash:
+        | f9d560d3b5a8fb9a6b0a90a95a308cbdb81314b26b2301939e0b255f2230a78b
+PASS  aa.py unbound-plan
+PASS  nothing is installed before the approval
+        | STOP: 409 {"detail":"The plan changed since it was shown. Review the current plan and approve again."}
+PASS  aa.py unbound-install refuses
+        |       Unbound: installing
+        | ok    Unbound is installed and proved: loopback only, trust anchor, resolution, DNSSEC
+PASS  aa.py unbound-install
+PASS  Unbound listens on loopback only
+        | AdGuard Home asks now:    198.41.0.4
+        | it would ask afterwards:  127.0.0.1:5335
+        | note  1 current upstream entries (including any per-domain rules) will be removed; they are kept for restore.
+        | plan hash (30 minutes):
+        | ff6db67065c4d3ba4ac98795f0d8efc71784cc826e27246f8a2e6b4622607bf6
+PASS  aa.py upstream-plan
+        | ok    AdGuard Home asks: 127.0.0.1:5335
+PASS  aa.py upstream-apply
+PASS  AdGuard Home asks the local Unbound only
+PASS  plain DNS on 10.77.0.11, through Unbound
+PASS  plain DNS on fd77:77::11, through Unbound
+        | AdGuard Home asks now:    127.0.0.1:5335
+        | it would ask afterwards:  198.41.0.4
+        | plan hash (30 minutes):
+        | 941396d163c6721aa10034db453c2f3d604d49d6f6b356d1445c597414b6a124
+        | ok    AdGuard Home asks: 198.41.0.4
+PASS  aa.py upstream-restore
+        | AdGuard Home asks now:    198.41.0.4
+        | it would ask afterwards:  127.0.0.1:5335
+        | note  1 current upstream entries (including any per-domain rules) will be removed; they are kept for restore.
+        | plan hash (30 minutes):
+        | ff6db67065c4d3ba4ac98795f0d8efc71784cc826e27246f8a2e6b4622607bf6
+PASS  aa.py upstream-plan
+        | ok    AdGuard Home asks: 127.0.0.1:5335
+PASS  aa.py upstream-apply
+        | STOP: 403 {"detail":"Encrypted DNS is locked in this release (R6.3). DoT, DoH and DoQ are deferred to a later release; no authorization can be issued."}
+PASS  aa.py authorise refuses
+        | encrypted DNS locked: False; certificate delivery on: True
+        | import source 1 npmplus: from 10.77.0.20/32, names *.lab.invalid, lab.invalid; importer ok unchanged 2026-12-26T01:24:05.850906+00:00
+        | certificates stored: 1
+        |   generation 1: 08867943c1ebc04ac01f091644cc76d2a496adfa3e12419142574251a241690c, until 2027-02-24T01:11:14+00:00
+        | agents: 1, DNS servers: 1
+        | agent aa-dns: online, 0.6.0-rc1-dev.875ffce2077a, 10.77.0.11
+        | server aa-dns: online; AdGuard Home ready ; no error
+        |   Unbound: ready; managed True; proved ready True
+PASS  aa.py status
+PASS  the same manager with compose.dot.yml's two switches
+        | ok    DoT authorised until 2027-01-02T01:24:23.121711
+        |       waiting for the host
+        | ok    AA-DNS has the authorisation
+PASS  aa.py authorise
+        |       pending ; distribution running
+        |       delivering ; distribution running
+        |       stored ; distribution running
+        | ok    delivered
+        | encrypted DNS locked: False; certificate delivery on: True
+        | import source 1 npmplus: from 10.77.0.20/32, names *.lab.invalid, lab.invalid; importer ok unchanged 2026-12-26T01:25:29.024846+00:00
+        | certificates stored: 1
+        |   generation 1: 08867943c1ebc04ac01f091644cc76d2a496adfa3e12419142574251a241690c, until 2027-02-24T01:11:14+00:00
+        | authorised: dot, scope test, until 2027-01-02T01:24:23.121711
+        | agents: 1, DNS servers: 1
+        | agent aa-dns: online, 0.6.0-rc1-dev.875ffce2077a, 10.77.0.11
+        | server aa-dns: online; AdGuard Home ready ; no error
+        |   Unbound: ready; managed True; proved ready True
+        |   certificate on aa-dns: generation 1, stored 
+        |     dns ipv4: answers
+        |     unbound and the key: not_readable (expected not_readable)
+PASS  aa.py deliver
+PASS  delivered, and port 853 is still closed
+        |       certificate stored, AdGuard Home ready ; dns ipv4 answers
+        |       certificate stored, AdGuard Home installing ; dns ipv4 answers
+        |       certificate stored, AdGuard Home ready ; dns ipv4 answers
+        |       certificate delivering, AdGuard Home ready ; dns ipv4 answers
+        | ok    AA-DNS proved what AdGuard Home serves (this takes about six minutes)
+        | encrypted DNS locked: False; certificate delivery on: True
+        | import source 1 npmplus: from 10.77.0.20/32, names *.lab.invalid, lab.invalid; importer ok unchanged 2026-12-26T01:30:34.511387+00:00
+        | certificates stored: 1
+        |   generation 1: 08867943c1ebc04ac01f091644cc76d2a496adfa3e12419142574251a241690c, until 2027-02-24T01:11:14+00:00
+        | authorised: dot, scope test, until 2027-01-02T01:24:23.121711
+        | agents: 1, DNS servers: 1
+        | agent aa-dns: online, 0.6.0-rc1-dev.875ffce2077a, 10.77.0.11
+        | server aa-dns: online; AdGuard Home ready ; no error
+        |   Unbound: ready; managed True; proved ready True
+        |   certificate on aa-dns: generation 1, verified 
+        |     dot ipv4: served
+        |     dot ipv6: served
+        |     dns ipv4: answers
+        |     unbound and the key: not_readable (expected not_readable)
+PASS  aa.py dot
+        | PASS  IPv4 DoT: chain and name verified, TLSv1.3, until Feb 24 01:11:14 2027 GMT
+        | PASS  IPv4 DoT: it is the expected certificate
+        | PASS  IPv4 DoT: signed.lab answered (rcode 0, 1 records)
+        | PASS  IPv4 DoT: a wrong name is refused
+        | PASS  IPv4 plain DNS: signed.lab answered
+        | PASS  IPv6 DoT: chain and name verified, TLSv1.3, until Feb 24 01:11:14 2027 GMT
+        | PASS  IPv6 DoT: it is the expected certificate
+        | PASS  IPv6 DoT: signed.lab answered (rcode 0, 1 records)
+        | PASS  IPv6 DoT: a wrong name is refused
+        | PASS  IPv6 plain DNS: signed.lab answered
+        | ALL PASS
+PASS  clients, DoT with the imported certificate, asked from another machine
+PASS  no HTTPS, no DoQ; AdGuard Home's page is on loopback only
+        | encrypted DNS locked: False; certificate delivery on: True
+        | import source 1 npmplus: from 10.77.0.20/32, names *.lab.invalid, lab.invalid; importer ok imported 2026-12-26T01:32:04.441519+00:00
+        | certificates stored: 1
+        |   generation 2: b1755992104886f27a44b588e5f4b068e8f6740f81a8d81f659109f204bafa62, until 2027-03-26T01:31:50+00:00
+        | authorised: dot, scope test, until 2027-01-02T01:24:23.121711
+        | agents: 1, DNS servers: 1
+        | agent aa-dns: online, 0.6.0-rc1-dev.875ffce2077a, 10.77.0.11
+        | server aa-dns: online; AdGuard Home ready ; no error
+        |   Unbound: ready; managed True; proved ready True
+        |   certificate on aa-dns: generation 1, verified    <- not the newest: `deliver`
+        |     dot ipv4: served
+        |     dot ipv6: served
+        |     dns ipv4: answers
+        |     unbound and the key: not_readable (expected not_readable)
+PASS  aa.py status
+PASS  `status` says that AA-DNS has the older one
+        | PASS  IPv4 DoT: chain and name verified, TLSv1.3, until Feb 24 01:11:14 2027 GMT
+        | PASS  IPv4 DoT: it is the expected certificate
+        | PASS  IPv4 DoT: signed.lab answered (rcode 0, 1 records)
+        | PASS  IPv4 DoT: a wrong name is refused
+        | PASS  IPv4 plain DNS: signed.lab answered
+        | PASS  IPv6 DoT: chain and name verified, TLSv1.3, until Feb 24 01:11:14 2027 GMT
+        | PASS  IPv6 DoT: it is the expected certificate
+        | PASS  IPv6 DoT: signed.lab answered (rcode 0, 1 records)
+        | PASS  IPv6 DoT: a wrong name is refused
+        | PASS  IPv6 plain DNS: signed.lab answered
+        | ALL PASS
+PASS  clients, a renewal is imported, not yet delivered: still the first one
+        |       pending ; distribution running
+        |       delivering ; distribution running
+        |       verified ; distribution running
+        | ok    delivered
+        | encrypted DNS locked: False; certificate delivery on: True
+        | import source 1 npmplus: from 10.77.0.20/32, names *.lab.invalid, lab.invalid; importer ok imported 2026-12-26T01:32:04.441519+00:00
+        | certificates stored: 1
+        |   generation 2: b1755992104886f27a44b588e5f4b068e8f6740f81a8d81f659109f204bafa62, until 2027-03-26T01:31:50+00:00
+        | authorised: dot, scope test, until 2027-01-02T01:24:23.121711
+        | agents: 1, DNS servers: 1
+        | agent aa-dns: online, 0.6.0-rc1-dev.875ffce2077a, 10.77.0.11
+        | server aa-dns: online; AdGuard Home ready ; no error
+        |   Unbound: ready; managed True; proved ready True
+        |   certificate on aa-dns: generation 2, verified 
+        |     dot ipv4: served
+        |     dot ipv6: served
+        |     dns ipv4: answers
+        |     unbound and the key: not_readable (expected not_readable)
+PASS  aa.py deliver
+        | PASS  IPv4 DoT: chain and name verified, TLSv1.3, until Mar 26 01:31:50 2027 GMT
+        | PASS  IPv4 DoT: it is the expected certificate
+        | PASS  IPv4 DoT: signed.lab answered (rcode 0, 1 records)
+        | PASS  IPv4 DoT: a wrong name is refused
+        | PASS  IPv4 plain DNS: signed.lab answered
+        | PASS  IPv6 DoT: chain and name verified, TLSv1.3, until Mar 26 01:31:50 2027 GMT
+        | PASS  IPv6 DoT: it is the expected certificate
+        | PASS  IPv6 DoT: signed.lab answered (rcode 0, 1 records)
+        | PASS  IPv6 DoT: a wrong name is refused
+        | PASS  IPv6 plain DNS: signed.lab answered
+        | ALL PASS
+PASS  clients, after `deliver`: the renewed one
+        | PASS  IPv4 DoT: chain and name verified, TLSv1.3, until Mar 26 01:31:50 2027 GMT
+        | PASS  IPv4 DoT: it is the expected certificate
+        | PASS  IPv4 DoT: signed.lab answered (rcode 0, 1 records)
+        | PASS  IPv4 DoT: a wrong name is refused
+        | PASS  IPv4 plain DNS: signed.lab answered
+        | PASS  IPv6 DoT: chain and name verified, TLSv1.3, until Mar 26 01:31:50 2027 GMT
+        | PASS  IPv6 DoT: it is the expected certificate
+        | PASS  IPv6 DoT: signed.lab answered (rcode 0, 1 records)
+        | PASS  IPv6 DoT: a wrong name is refused
+        | PASS  IPv6 plain DNS: signed.lab answered
+        | ALL PASS
+PASS  clients, after a restart of AA-DNS
+        | PASS  IPv4 DoT: chain and name verified, TLSv1.3, until Mar 26 01:31:50 2027 GMT
+        | PASS  IPv4 DoT: it is the expected certificate
+        | PASS  IPv4 DoT: signed.lab answered (rcode 0, 1 records)
+        | PASS  IPv4 DoT: a wrong name is refused
+        | PASS  IPv4 plain DNS: signed.lab answered
+        | PASS  IPv6 DoT: chain and name verified, TLSv1.3, until Mar 26 01:31:50 2027 GMT
+        | PASS  IPv6 DoT: it is the expected certificate
+        | PASS  IPv6 DoT: signed.lab answered (rcode 0, 1 records)
+        | PASS  IPv6 DoT: a wrong name is refused
+        | PASS  IPv6 plain DNS: signed.lab answered
+        | ALL PASS
+PASS  clients, with the manager stopped
+        | PASS  IPv4 DoT: chain and name verified, TLSv1.3, until Mar 26 01:31:50 2027 GMT
+        | PASS  IPv4 DoT: it is the expected certificate
+        | PASS  IPv4 DoT: signed.lab answered (rcode 0, 1 records)
+        | PASS  IPv4 DoT: a wrong name is refused
+        | PASS  IPv4 plain DNS: signed.lab answered
+        | PASS  IPv6 DoT: chain and name verified, TLSv1.3, until Mar 26 01:31:50 2027 GMT
+        | PASS  IPv6 DoT: it is the expected certificate
+        | PASS  IPv6 DoT: signed.lab answered (rcode 0, 1 records)
+        | PASS  IPv6 DoT: a wrong name is refused
+        | PASS  IPv6 plain DNS: signed.lab answered
+        | ALL PASS
+PASS  clients, with the manager back and locked again
+        | encrypted DNS locked: True; certificate delivery on: False
+        | import source 1 npmplus: from 10.77.0.20/32, names *.lab.invalid, lab.invalid; importer ok unchanged 2026-12-26T01:34:41.438260+00:00
+        | certificates stored: 1
+        |   generation 2: b1755992104886f27a44b588e5f4b068e8f6740f81a8d81f659109f204bafa62, until 2027-03-26T01:31:50+00:00
+        | authorised: dot, scope test, until 2027-01-02T01:24:23.121711
+        | agents: 1, DNS servers: 1
+        | agent aa-dns: online, 0.6.0-rc1-dev.875ffce2077a, 10.77.0.11
+        | server aa-dns: online; AdGuard Home ready ; no error
+        |   Unbound: ready; managed True; proved ready True
+        |   certificate on aa-dns: generation 2, verified 
+        |     dot ipv4: served
+        |     dot ipv6: served
+        |     dns ipv4: answers
+        |     unbound and the key: not_readable (expected not_readable)
+PASS  aa.py status
+        | ok    taken back in the manager. AdGuard Home keeps serving the certificate it has; only a rebuilt AA-DNS is free of it
+PASS  aa.py dot-off
+PASS  the old manager: still its one generation, no host, untouched
+PASS  both ran side by side
+
+75 passed, 0 FAILED; IPv6 yes
