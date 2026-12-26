@@ -1,6 +1,6 @@
 # R6.4: a dedicated manager and a clean DNS server, AA-DNS
 
-**Prepared on 26 December 2026 for the operator to run by hand. Nothing in here has been run on a real host.** It replaces both stage 2 plans for TEST-DNS.
+**Used by the operator on 26 December 2026; accepted, see the [record](DEPLOYMENT-RECORD.md).** It replaces both stage 2 plans for TEST-DNS. AA-DNS became Ubuntu 26.04.1, not 24.04 as step C1 asked.
 
 | | |
 |---|---|
@@ -293,6 +293,8 @@ Every step stops by itself and changes nothing more. `aa.py status` shows where 
 | `untrusted_chain` | the image does not know the CA of the certificate: stop |
 | `STOP: not within ... s` | not finished in time; look at `status` before you repeat anything |
 | `The plan changed since it was shown` | show the plan again, and approve that one |
+
+**`dot-off` and an ended authorisation also end the [local DoT link](local-dot/RUNBOOK.md).** While AdGuard Home uses that link, go back to plain first.
 
 Known fault: a DNS server that ever had a certificate cannot be deleted in the manager (error 500). That is why taking it away means removing the whole manager.
 
