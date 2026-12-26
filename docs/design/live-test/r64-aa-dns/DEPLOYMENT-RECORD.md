@@ -31,4 +31,4 @@ The runbook asked for Ubuntu 24.04, because the live evidence came from there. A
 
 * **The first real renewal**, expected around 8 February 2027: imported by itself, then `authorise` and `deliver` by the operator, before 10 March.
 * The manager on KMS keeps generation 1 and gets no renewals.
-* The local DoT link between AdGuard Home and Unbound: [prepared](local-dot/RUNBOOK.md), not run.
+* The local DoT link between AdGuard Home and Unbound: first live run passed except one wrong check; the reboot is open. See the [runbook](local-dot/RUNBOOK.md) and the [finding](local-dot/BYPASS-CHECK.md).

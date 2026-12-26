@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
-"""R6.4.4, on AA-DNS itself, with sudo. Reads only; no key is shown, only compared.
+"""R6.4.4, on AA-DNS itself, with sudo. No key is shown, only compared.
 
     sudo python3 localcheck.py plain          AdGuard Home asks Unbound over plain loopback DNS (before, and after the way back)
     sudo python3 localcheck.py dot NAME       it asks NAME over DoT: listener, CA limits, trust, keys, the connection itself
     sudo python3 localcheck.py off NAME       like plain, and nothing of the DoT link is left
+    sudo python3 localcheck.py bypass NAME    NOT reading only: stops Unbound for some seconds. If anything else could resolve for AdGuard Home, it would now
 
-Every form also checks client DoT on 853, DNSSEC and that AdGuard Home has no second way to resolve.
+The first three only read. Every one of them also checks client DoT on 853, DNSSEC and that AdGuard Home has no second way to resolve.
 """
 import glob
 import hashlib
+import ipaddress
 import os
 import re
 import secrets
@@ -17,9 +19,10 @@ import ssl
 import struct
 import subprocess
 import sys
+import threading
 import time
 
-if len(sys.argv) < 2 or sys.argv[1] not in ("plain", "dot", "off") or (sys.argv[1] != "plain" and len(sys.argv) != 3):
+if len(sys.argv) < 2 or sys.argv[1] not in ("plain", "dot", "off", "bypass") or (sys.argv[1] != "plain" and len(sys.argv) != 3):
     sys.exit(__doc__)
 if os.geteuid():
     sys.exit("run it with sudo")
@@ -112,6 +115,205 @@ def ylist(key):
     return None if m is None else [x.strip()[2:].strip("'\"") for x in m.group(1).splitlines()]
 
 
+YAML = "/opt/AdGuardHome/AdGuardHome.yaml"
+DNSPORTS = {53, 853, 5335, 784, 8853}          # DNS, DoT, Unbound's plain port, DoQ
+
+
+def settings(link):
+    """Every place in AdGuard Home's settings (v1.0.2) that can name a resolver or a DNS service, not only the upstream list."""
+    t = open(YAML).read()
+    row(ylist("upstream_dns") == [link], f"AdGuard Home's only upstream is {link}", ylist("upstream_dns"))
+    row(ylist("fallback_dns") == [], "it has no fallback that could hide a broken link", ylist("fallback_dns"))
+    row(re.search(r'^  upstream_dns_file: ""$', t, re.M), "no upstream file takes the place of that list")
+    c = t[t.index("\nclients:"):]
+    own = re.findall(r"^ +upstreams:(?! \[\]$).*(?:\n +- .*)*", c, re.M)
+    row(not own, "no client has upstreams of its own", " ".join(own))
+    on = re.findall(r"^ *((?:safebrowsing|parental)_enabled): true$", t, re.M)
+    row(not on, "Browsing Security and Parental Control are off (they ask AdGuard's servers over DoH)", on)
+    row(re.search(r'^http_proxy: ""$', t, re.M), "no proxy is set")
+    if re.search(r"^  use_private_ptr_resolvers: true$", t, re.M):
+        print(f"note  names of PRIVATE addresses (reverse lookups) go to {', '.join(ylist('local_ptr_upstreams') or []) or 'the resolvers of this machine, ' + ', '.join(nameservers())}, not to Unbound. That is AdGuard Home's own default")
+
+
+def nameservers():
+    return re.findall(r"^nameserver\s+(\S+)", open("/etc/resolv.conf").read(), re.M)
+
+
+def split(x):
+    h, _, p = x.rpartition(":")
+    return h.strip("[]").split("%")[0].removeprefix("::ffff:"), int(p) if p.isdigit() else 0
+
+
+def sockets(pid):
+    """What AdGuard Home itself opened: {(protocol, local port, peer, port): bytes sent so far}. What clients opened to it is left out."""
+    out = {}
+    for proto, opt in (("tcp", "-Htinp"), ("udp", "-Hunp")):
+        rows = sh("ss", opt + "O")[1].splitlines()
+        for x in rows:
+            f = x.split()
+            if f"pid={pid}," not in x or len(f) < 5 or (proto == "tcp" and f[0] == "LISTEN"):
+                continue
+            local, peer = split(f[3]), split(f[4])
+            if not peer[1] or local[1] in (53, 853, 3000, 80):
+                continue
+            m = re.search(r"\bbytes_sent:(\d+)", x)
+            out[proto, local[1], peer[0], peer[1]] = int(m[1]) if m else 0
+    return out
+
+
+def loop(a):
+    return a == "::1" or a.startswith("127.")
+
+
+class Wire(threading.Thread):
+    """Listens to what this machine sends (no filter, no change): plain DNS questions, with the port they came from."""
+
+    def __init__(self):
+        super().__init__(daemon=True)
+        self.s = socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, socket.htons(3))
+        self.s.settimeout(0.2)
+        self.asked, self.raw, self.on = [], [], True
+        self.start()
+
+    def run(self):
+        while self.on:
+            try:
+                b, a = self.s.recvfrom(65535)
+            except TimeoutError:
+                continue
+            if a[2] == 4 and a[0] != "lo":                 # outgoing, and really leaving
+                self.packet(b, a[1])
+
+    def packet(self, b, kind):
+        if kind == 0x800 and len(b) > 20:
+            proto, dst, b = b[9], socket.inet_ntop(socket.AF_INET, b[16:20]), b[(b[0] & 15) * 4:]
+        elif kind == 0x86dd and len(b) > 40:
+            proto, dst, b = b[6], socket.inet_ntop(socket.AF_INET6, b[24:40]), b[40:]
+        else:
+            return
+        if proto not in (6, 17) or len(b) < 8:
+            return
+        sport, dport = struct.unpack(">HH", b[:4])
+        data = b[8:] if proto == 17 else b[(b[12] >> 4) * 4:] if len(b) >= 20 else b""
+        if data:
+            self.raw.append((dst, dport, data))
+        if dport == 53 and proto == 17 or dport == 53 and len(data) > 14:
+            d, labels = data if proto == 17 else data[2:], []
+            i = 12
+            while i < len(d) and 0 < d[i] < 64:
+                labels.append(d[i + 1:i + 1 + d[i]].decode("latin1").lower())
+                i += 1 + d[i]
+            if len(d) >= i + 3 and not d[2] & 0x80:
+                self.asked.append((sport, dst, ".".join(labels), struct.unpack(">H", d[i + 1:i + 3])[0]))
+
+    def stop(self):
+        self.on = False
+        self.join()
+        self.s.close()
+
+
+def private_ptr(name, qtype):
+    """A reverse lookup of an address that exists only inside: the one thing AdGuard Home may ask the machine's own resolver."""
+    try:
+        if qtype != 12:
+            return False
+        if name.endswith(".in-addr.arpa"):
+            return ipaddress.ip_address(".".join(reversed(name[:-13].split(".")))).is_private
+        if name.endswith(".ip6.arpa"):
+            h = "".join(reversed(name[:-9].split(".")))
+            return ipaddress.ip_address(":".join(h[i:i + 4] for i in range(0, 32, 4))).is_private
+    except ValueError:
+        pass
+    return False
+
+
+def used(pid):
+    """Asks new names and looks at what each connection of AdGuard Home SENT for them. An HTTPS connection for something else sends nothing in that time."""
+    n, last = 20, ""
+    for attempt in range(1, 7):
+        w = Wire()
+        names = [f"x{secrets.token_hex(8)}.{FRESH}" for _ in range(n)]
+        first = sockets(pid)
+        now, seen = dict(first), {}
+        up = 0
+        for x in names:
+            try:
+                up += udp("127.0.0.1", 53, query(x), 12)[3] & 15 in (0, 3)
+            except OSError:
+                pass
+            now = sockets(pid)
+            for k, v in now.items():
+                seen[k] = max(v, seen.get(k, 0))
+        time.sleep(0.3)
+        w.stop()
+        grew = {k: v - first.get(k, 0) for k, v in seen.items()}
+        link = sum(v for k, v in grew.items() if loop(k[2]) and k[3] == 8535)
+        dns = [k for k in seen if k[3] in DNSPORTS or k[0] == "udp"]
+        bad = []
+        for k in dns:                                      # a DNS port is a failure, whatever was sent; only a proved private reverse lookup is not
+            q = [a for a in w.asked if a[0] == k[1] and a[1] == k[2]]
+            if not (k[3] == 53 and q and all(private_ptr(a[2], a[3]) for a in q)):
+                bad.append(f"{k[0]} {k[2]}:{k[3]} {[a[2] for a in q]}")
+        web = {k: v for k, v in grew.items() if not (loop(k[2]) and k[3] == 8535) and k not in dns}
+        busy = {f"{k[2]}:{k[3]}": v for k, v in web.items() if v}
+        quiet = [f"{k[2]}:{k[3]}" for k, v in web.items() if not v]
+        if bad or up != n or not busy:
+            break
+        last = f"{busy}"
+        print(f"      attempt {attempt}: AdGuard Home sent bytes over another connection at the same time: {last}. Not proved; again in 20 s", flush=True)
+        time.sleep(20)
+    row(up == n and link >= n * 40, f"{n} new names: all answered, and AdGuard Home sent {link} bytes to port 8535 on loopback for them", f"answered {up}, bytes {link}")
+    row(not bad, "it used no DNS, DoT or DoQ port anywhere else, and not Unbound's plain port", bad)
+    row(not busy, "it sent nothing over any other connection in that time", busy)
+    if quiet:
+        print(f"note  open, and nothing was sent over it for the {n} names: {', '.join(sorted(set(quiet)))}. That nothing stands by for a failure is what `bypass` proves")
+
+
+def bypass():
+    """Takes Unbound away. AdGuard Home must then be unable to resolve anything new. Unbound is started again whatever happens."""
+    pid, n = adguard_pid(), 12
+    try:
+        ok = udp("127.0.0.1", 53, query(f"x{secrets.token_hex(8)}.{FRESH}"), 12)[3] & 15 in (0, 3)
+    except OSError:
+        ok = False
+    if not ok or pid <= 0 or fails:
+        row(False, "before the test everything must work; nothing was stopped")
+        return
+    names, got = [f"x{secrets.token_hex(8)}.{FRESH}" for _ in range(n)], []
+    began = time.monotonic()
+    try:
+        if sh("systemctl", "stop", "unbound")[0] or listeners(8535) or listeners(5335):
+            row(False, "Unbound did not stop")
+            return
+        print("      Unbound is stopped", flush=True)
+        w = Wire()
+        for i, x in enumerate(names):
+            try:
+                got.append(udp("127.0.0.1", 53, query(x, dnssec=bool(i % 2)), 12)[3] & 15)
+            except OSError:
+                got.append("no answer")
+        still = not listeners(8535) and not listeners(5335)
+        w.stop()
+    finally:
+        sh("systemctl", "start", "unbound")
+        print(f"      Unbound is started again; it was away for {time.monotonic() - began:.0f} s", flush=True)
+    row(still, "Unbound stayed away during the whole test (nobody started it in between)")
+    row(all(x in (2, "no answer") for x in got), f"without Unbound none of {n} new names was answered, so nothing else resolves for AdGuard Home", got)
+    marks = [x.split(".")[0] for x in names]
+    row(not [a for a in w.asked if a[2].split(".")[0] in marks] and not [1 for _, _, d in w.raw if any(m.encode() in d for m in marks)], "none of these names left this machine readable, on any port")
+    row(adguard_pid() == pid, "AdGuard Home was not restarted")
+    for _ in range(30):
+        try:
+            if udp("127.0.0.1", 53, query(f"x{secrets.token_hex(8)}.{FRESH}"), 12)[3] & 15 in (0, 3):
+                row(True, "with Unbound back, new names are answered again")
+                break
+        except OSError:
+            pass
+        time.sleep(1)
+    else:
+        row(False, "with Unbound back, new names are answered again")
+
+
 def dnssec(where, ask):
     try:
         r = ask(query(OK, True))
@@ -125,9 +327,12 @@ def dnssec(where, ask):
 
 
 # ---- what AdGuard Home asks
-want = [f"tls://{NAME}:8535"] if MODE == "dot" else ["127.0.0.1:5335"]
-row(ylist("upstream_dns") == want, f"AdGuard Home's only upstream is {want[0]}", ylist("upstream_dns"))
-row(ylist("fallback_dns") == [], "it has no fallback that could hide a broken link", ylist("fallback_dns"))
+settings(f"tls://{NAME}:8535" if MODE in ("dot", "bypass") else "127.0.0.1:5335")
+if MODE == "bypass":
+    used(adguard_pid())
+    bypass()
+    print("ALL PASS" if not fails else f"{fails} FAILED")
+    sys.exit(bool(fails))
 row({x.rsplit(":", 1)[0] for x in listeners(5335)} <= {"127.0.0.1", "[::1]"} and listeners(5335), "Unbound's port 5335 is on loopback only", listeners(5335))
 row("active" == sh("systemctl", "is-active", "unbound")[1] == sh("systemctl", "is-active", "AdGuardHome")[1], "Unbound and AdGuard Home run")
 dnssec("AdGuard Home, port 53", lambda q: udp("127.0.0.1", 53, q))
@@ -196,23 +401,8 @@ if MODE == "dot":
     m = os.stat(keys[0]) if keys else None
     row(m and m.st_uid == 0 and m.st_mode & 0o777 == 0o640, "Unbound's key: owner root, mode 0640", m and oct(m.st_mode))
     row(sh("runuser", "-u", "nobody", "--", "ls", STATE)[0] != 0 and sh("runuser", "-u", "nobody", "--", "test", "-r", keys[0] if keys else "/")[0] != 0, "an ordinary account reads neither")
-    # ---- the connection itself, for a name nobody asked before
-    seen, other = False, set()
-    for _ in range(6):
-        try:
-            udp("127.0.0.1", 53, query(f"x{secrets.token_hex(6)}.{FRESH}"))
-        except OSError:
-            pass
-        for x in sh("ss", "-H", "-tunp")[1].splitlines():
-            if f"pid={pid}," in x:
-                peer = x.split()[5]
-                if peer.endswith(":8535"):
-                    seen = seen or peer.rsplit(":", 1)[0] in ("127.0.0.1", "[::1]")
-                elif re.search(r":(5335|853|443|53)$", peer) and not re.search(r":(53|853|3000)$", x.split()[4]):
-                    other.add(peer)
-        time.sleep(0.3)
-    row(seen, "AdGuard Home has a connection to port 8535 on loopback for new names")
-    row(not other, "and none to 5335 or to a DNS server elsewhere", other)
+    # ---- the link is really used, and nothing else
+    used(pid)
 else:
     seen = [x for x in sh("ss", "-H", "-tnp", "state", "established")[1].splitlines() if f"pid={adguard_pid()}," in x and ":8535" in x]
     row(True, "AdGuard Home has " + ("an old idle connection to 8535 left" if seen else "no connection to 8535"))

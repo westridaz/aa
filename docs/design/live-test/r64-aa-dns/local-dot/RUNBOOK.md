@@ -1,6 +1,6 @@
 # R6.4.4 on AA-DNS: AdGuard Home asks its own Unbound over DoT
 
-**Prepared on 26 December 2026 for the operator to run by hand. Not run on AA-DNS.** Only AA-DNS changes (`10.0.1.205`, `2a02:a469:614a:1001::205`). The manager at `10.0.20.100` is used as it is: no new image, no restart, no new setting. No other host or manager is involved.
+**First live run on 26 December 2026, operator-confirmed:** parts A, B, C1 and D passed, except one check that took an ordinary HTTPS connection for DoH ([finding](BYPASS-CHECK.md)). AA-DNS is back on plain. **The reboot is still open; continue with "Continue here".** Only AA-DNS changes (`10.0.1.205`, `2a02:a469:614a:1001::205`). The manager at `10.0.20.100` is used as it is: no new image, no restart, no new setting. No other host or manager is involved.
 
 | | Now | During the test | At the end |
 |---|---|---|---|
@@ -27,6 +27,37 @@ The number in the name is the server's number in the manager. `status` shows the
 | `to-dot`, `to-plain` | none expected. In between AdGuard Home asks the list it had **before Unbound**, because the product goes back to that list before it can set another. About one second at normal speed in the rehearsal, 14 to 54 seconds on the slow emulated machine. `status` shows that list |
 
 If AA-DNS is the only resolver for anyone, choose a quiet moment.
+
+# Continue here, after the first run
+
+**R1. The new check.** Copy the new `localcheck.py` to AA-DNS and compare it with `SHA256SUMS`. Then, reading only:
+
+```bash
+sudo python3 localcheck.py plain                          # on AA-DNS: ALL PASS
+aa status; ld status                                      # on 10.0.20.100, with the two functions from A3
+```
+
+`ld status` must still show the listener `verified True`, the trust `active True`, and AdGuard Home asking `127.0.0.1:5335`. The new check reads more settings than before. If one of them fails, stop: it is a real setting on your host, not a repeat of the last mistake.
+
+## STOP. L2b: approval to continue
+
+You approve: the switch to DoT again, **two short stops of Unbound** (`bypass`), and one reboot.
+
+**R2. To DoT, and the three proofs:**
+
+```bash
+ld to-dot                                                 # on 10.0.20.100
+NAME=aa-dns-1.unbound.fournine.ltd                        # on AA-DNS; the name from `ld status`
+sudo python3 localcheck.py dot "$NAME"                    # ALL PASS
+sudo python3 localcheck.py bypass "$NAME"                 # ALL PASS; Unbound is away for a moment
+systemctl is-active unbound                               # active
+```
+
+Then the client check from A5. If `bypass` is ever cut off half-way: `sudo systemctl start unbound`.
+
+**R3. Reboot AA-DNS**, wait two minutes, set `NAME` again, and repeat both checks and A5. Right after the reboot the update check to port 443 will probably be there again. That is fine now: the check shows whether anything was sent over it for the test names.
+
+**R4. The way back:** part D, then L3.
 
 # Part A. Look
 
@@ -114,7 +145,7 @@ sudo python3 localcheck.py dot "$NAME"                    # last line: ALL PASS
 
 | Question | What it shows |
 |---|---|
-| Is the link really used? | the only upstream is the DoT name, no fallback, a live connection to 8535 on loopback, none to 5335 or to an outside DNS server |
+| Is the link really used? | the only upstream is the DoT name, no fallback, bytes to 8535 on loopback rise with every new name, nothing is sent anywhere else; `bypass` proves that nothing stands by |
 | Certificate and trust | verified with the private CA on `127.0.0.1` and `::1`; another name and the bare address are refused; the machine's own CAs do not vouch for it |
 | Limits of the CA | critical limit to `unbound.fournine.ltd`, no IP address, no CA below it; not in the machine's trust store; only the AdGuard Home process has it |
 | Keys apart | Unbound's key is not the wildcard's; no copy of the wildcard under `/etc/unbound`; the `unbound` account reads its own key and not the other |
@@ -178,7 +209,9 @@ Tell me if you used it: the manager's record then no longer matches, and that ne
 
 # What was tried beforehand, and what was not
 
-In the closed lab, with these two files as they are, AdGuard Home v1.0.2 and real Unbound ([`rehearsal_local.py`](rehearsal_local.py)): **[57 checks passed, 0 failed](logs/rehearsal-ipv4-ipv6.log)**, IPv4 and IPv6. AA-DNS was first brought to where it is today. Then: every step of this runbook, the refusals, a missing line in `/etc/hosts` (it went back to plain by itself), a reboot, the manager stopped, an ended authorisation and the way out of it, the commands for by hand, the clean-up.
+The later change to `localcheck.py` was tried separately, see the [finding](BYPASS-CHECK.md).
+
+In the closed lab, before the first live run, AdGuard Home v1.0.2 and real Unbound ([`rehearsal_local.py`](rehearsal_local.py)): **[57 checks passed, 0 failed](logs/rehearsal-ipv4-ipv6.log)**, IPv4 and IPv6. AA-DNS was first brought to where it is today. Then: every step of this runbook, the refusals, a missing line in `/etc/hosts` (it went back to plain by itself), a reboot, the manager stopped, an ended authorisation and the way out of it, the commands for by hand, the clean-up.
 
 Three earlier runs stopped on mistakes in the two scripts or the rehearsal itself; those are corrected. The product was not changed, and no CI was run.
 

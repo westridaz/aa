@@ -1,0 +1,494 @@
+======== the test itself
+PASS  questions are read from IPv4 and IPv6 packets, UDP and TCP
+PASS  only reverse lookups of private addresses are the exception
+PASS  addresses of both families are read
+        | PASS  AdGuard Home's only upstream is tls://aa-dns-1.unbound.fournine.ltd:8535
+        | PASS  it has no fallback that could hide a broken link
+        | PASS  no upstream file takes the place of that list
+        | PASS  no client has upstreams of its own
+        | PASS  Browsing Security and Parental Control are off (they ask AdGuard's servers over DoH)
+        | PASS  no proxy is set
+        | note  names of PRIVATE addresses (reverse lookups) go to the resolvers of this machine, 10.77.0.53, not to Unbound. That is AdGuard Home's own default
+        | PASS  Unbound's port 5335 is on loopback only
+        | PASS  Unbound and AdGuard Home run
+        | PASS  DNSSEC through AdGuard Home, port 53: signed.lab is answered and marked as validated
+        | PASS  DNSSEC through AdGuard Home, port 53: dnssec-failed.org, with a broken signature, is refused (SERVFAIL)
+        | PASS  DNSSEC through AdGuard Home, port 53: the same name without the check does exist, so the signature was the reason
+        | PASS  client DoT on 853 serves the wildcard from the store as dns.lab.invalid; sha256 51613ec10352615d3da1cfdd14096e874139e354af58284e31fad4613c7553cf
+        | PASS  Unbound's DoT port 8535 is on loopback only
+        | PASS  aa-dns-1.unbound.fournine.ltd leads to this machine only
+        | PASS  127.0.0.1: verified with the private CA, only for aa-dns-1.unbound.fournine.ltd, and answers; until Mar 26 10:45:41 2027 GMT
+        | PASS  127.0.0.1: this machine's own CAs do not vouch for it (self-signed certificate in certificate chain)
+        | PASS  127.0.0.1: another name in the namespace is refused (Hostname mismatch, certificate is not valid for 'other.unbound.fournine.ltd'.)
+        | PASS  127.0.0.1: the address instead of the name is refused (IP address mismatch, certificate is not valid for '127.0.0.1'.)
+        | PASS  DNSSEC through the DoT link itself: signed.lab is answered and marked as validated
+        | PASS  DNSSEC through the DoT link itself: dnssec-failed.org, with a broken signature, is refused (SERVFAIL)
+        | PASS  DNSSEC through the DoT link itself: the same name without the check does exist, so the signature was the reason
+        | PASS  the CA may vouch for unbound.fournine.ltd only, marked critical
+        | PASS  the CA may not vouch for any IP address
+        | PASS  the CA may not make other CAs
+        | PASS  the private CA is not in this machine's trust store
+        | PASS  only the AdGuard Home process has the setting for it
+        | PASS  the public CAs are still first in that setting
+        | PASS  Unbound is told of one key, its own
+        | PASS  that key belongs to the certificate on 8535
+        | PASS  it is another key than the wildcard's
+        | PASS  neither the wildcard's key nor its certificate is anywhere under /etc/unbound
+        | PASS  the unbound account reads its own key and not the wildcard's
+        | PASS  Unbound's key: owner root, mode 0640
+        | PASS  an ordinary account reads neither
+        | PASS  20 new names: all answered, and AdGuard Home sent 1620 bytes to port 8535 on loopback for them
+        | PASS  it used no DNS, DoT or DoQ port anywhere else, and not Unbound's plain port
+        | PASS  it sent nothing over any other connection in that time
+        | ALL PASS
+PASS  localcheck.py dot: nothing special
+PASS  no other connection was there
+        | PASS  AdGuard Home's only upstream is tls://aa-dns-1.unbound.fournine.ltd:8535
+        | PASS  it has no fallback that could hide a broken link
+        | PASS  no upstream file takes the place of that list
+        | PASS  no client has upstreams of its own
+        | PASS  Browsing Security and Parental Control are off (they ask AdGuard's servers over DoH)
+        | PASS  no proxy is set
+        | note  names of PRIVATE addresses (reverse lookups) go to the resolvers of this machine, 10.77.0.53, not to Unbound. That is AdGuard Home's own default
+        | PASS  20 new names: all answered, and AdGuard Home sent 1620 bytes to port 8535 on loopback for them
+        | PASS  it used no DNS, DoT or DoQ port anywhere else, and not Unbound's plain port
+        | PASS  it sent nothing over any other connection in that time
+        |       Unbound is stopped
+        |       Unbound is started again; it was away for 0 s
+        | PASS  Unbound stayed away during the whole test (nobody started it in between)
+        | PASS  without Unbound none of 12 new names was answered, so nothing else resolves for AdGuard Home
+        | PASS  none of these names left this machine readable, on any port
+        | PASS  AdGuard Home was not restarted
+        | PASS  with Unbound back, new names are answered again
+        | ALL PASS
+PASS  localcheck.py bypass: nothing special
+PASS  AdGuard Home holds an ordinary connection to port 443; the old rule failed on exactly this
+        | PASS  AdGuard Home's only upstream is tls://aa-dns-1.unbound.fournine.ltd:8535
+        | PASS  it has no fallback that could hide a broken link
+        | PASS  no upstream file takes the place of that list
+        | PASS  no client has upstreams of its own
+        | PASS  Browsing Security and Parental Control are off (they ask AdGuard's servers over DoH)
+        | PASS  no proxy is set
+        | note  names of PRIVATE addresses (reverse lookups) go to the resolvers of this machine, 10.77.0.53, not to Unbound. That is AdGuard Home's own default
+        | PASS  Unbound's port 5335 is on loopback only
+        | PASS  Unbound and AdGuard Home run
+        | PASS  DNSSEC through AdGuard Home, port 53: signed.lab is answered and marked as validated
+        | PASS  DNSSEC through AdGuard Home, port 53: dnssec-failed.org, with a broken signature, is refused (SERVFAIL)
+        | PASS  DNSSEC through AdGuard Home, port 53: the same name without the check does exist, so the signature was the reason
+        | PASS  client DoT on 853 serves the wildcard from the store as dns.lab.invalid; sha256 51613ec10352615d3da1cfdd14096e874139e354af58284e31fad4613c7553cf
+        | PASS  Unbound's DoT port 8535 is on loopback only
+        | PASS  aa-dns-1.unbound.fournine.ltd leads to this machine only
+        | PASS  127.0.0.1: verified with the private CA, only for aa-dns-1.unbound.fournine.ltd, and answers; until Mar 26 10:45:41 2027 GMT
+        | PASS  127.0.0.1: this machine's own CAs do not vouch for it (self-signed certificate in certificate chain)
+        | PASS  127.0.0.1: another name in the namespace is refused (Hostname mismatch, certificate is not valid for 'other.unbound.fournine.ltd'.)
+        | PASS  127.0.0.1: the address instead of the name is refused (IP address mismatch, certificate is not valid for '127.0.0.1'.)
+        | PASS  DNSSEC through the DoT link itself: signed.lab is answered and marked as validated
+        | PASS  DNSSEC through the DoT link itself: dnssec-failed.org, with a broken signature, is refused (SERVFAIL)
+        | PASS  DNSSEC through the DoT link itself: the same name without the check does exist, so the signature was the reason
+        | PASS  the CA may vouch for unbound.fournine.ltd only, marked critical
+        | PASS  the CA may not vouch for any IP address
+        | PASS  the CA may not make other CAs
+        | PASS  the private CA is not in this machine's trust store
+        | PASS  only the AdGuard Home process has the setting for it
+        | PASS  the public CAs are still first in that setting
+        | PASS  Unbound is told of one key, its own
+        | PASS  that key belongs to the certificate on 8535
+        | PASS  it is another key than the wildcard's
+        | PASS  neither the wildcard's key nor its certificate is anywhere under /etc/unbound
+        | PASS  the unbound account reads its own key and not the wildcard's
+        | PASS  Unbound's key: owner root, mode 0640
+        | PASS  an ordinary account reads neither
+        | PASS  20 new names: all answered, and AdGuard Home sent 1620 bytes to port 8535 on loopback for them
+        | PASS  it used no DNS, DoT or DoQ port anywhere else, and not Unbound's plain port
+        | PASS  it sent nothing over any other connection in that time
+        | note  open, and nothing was sent over it for the 20 names: 10.77.0.1:443. That nothing stands by for a failure is what `bypass` proves
+        | ALL PASS
+PASS  localcheck.py dot: an ordinary HTTPS connection is open
+PASS  it is named, and shown not to carry the questions
+        | PASS  AdGuard Home's only upstream is tls://aa-dns-1.unbound.fournine.ltd:8535
+        | PASS  it has no fallback that could hide a broken link
+        | PASS  no upstream file takes the place of that list
+        | PASS  no client has upstreams of its own
+        | PASS  Browsing Security and Parental Control are off (they ask AdGuard's servers over DoH)
+        | PASS  no proxy is set
+        | note  names of PRIVATE addresses (reverse lookups) go to the resolvers of this machine, 10.77.0.53, not to Unbound. That is AdGuard Home's own default
+        | PASS  20 new names: all answered, and AdGuard Home sent 1620 bytes to port 8535 on loopback for them
+        | PASS  it used no DNS, DoT or DoQ port anywhere else, and not Unbound's plain port
+        | PASS  it sent nothing over any other connection in that time
+        | note  open, and nothing was sent over it for the 20 names: 10.77.0.1:443. That nothing stands by for a failure is what `bypass` proves
+        |       Unbound is stopped
+        |       Unbound is started again; it was away for 0 s
+        | PASS  Unbound stayed away during the whole test (nobody started it in between)
+        | PASS  without Unbound none of 12 new names was answered, so nothing else resolves for AdGuard Home
+        | PASS  none of these names left this machine readable, on any port
+        | PASS  AdGuard Home was not restarted
+        | PASS  with Unbound back, new names are answered again
+        | ALL PASS
+PASS  localcheck.py bypass: an ordinary HTTPS connection is open
+PASS  the server got no DNS question
+        | FAIL  AdGuard Home's only upstream is tls://aa-dns-1.unbound.fournine.ltd:8535  -- ['tls://aa-dns-1.unbound.fournine.ltd:8535', 'https://10.77.0.1/dns-query']
+        | PASS  it has no fallback that could hide a broken link
+        | PASS  no upstream file takes the place of that list
+        | PASS  no client has upstreams of its own
+        | PASS  Browsing Security and Parental Control are off (they ask AdGuard's servers over DoH)
+        | PASS  no proxy is set
+        | note  names of PRIVATE addresses (reverse lookups) go to the resolvers of this machine, 10.77.0.53, not to Unbound. That is AdGuard Home's own default
+        | PASS  Unbound's port 5335 is on loopback only
+        | PASS  Unbound and AdGuard Home run
+        | PASS  DNSSEC through AdGuard Home, port 53: signed.lab is answered and marked as validated
+        | FAIL  DNSSEC through AdGuard Home, port 53: dnssec-failed.org, with a broken signature, is refused (SERVFAIL)  -- rcode 3
+        | PASS  DNSSEC through AdGuard Home, port 53: the same name without the check does exist, so the signature was the reason
+        | PASS  client DoT on 853 serves the wildcard from the store as dns.lab.invalid; sha256 51613ec10352615d3da1cfdd14096e874139e354af58284e31fad4613c7553cf
+        | PASS  Unbound's DoT port 8535 is on loopback only
+        | PASS  aa-dns-1.unbound.fournine.ltd leads to this machine only
+        | PASS  127.0.0.1: verified with the private CA, only for aa-dns-1.unbound.fournine.ltd, and answers; until Mar 26 10:45:41 2027 GMT
+        | PASS  127.0.0.1: this machine's own CAs do not vouch for it (self-signed certificate in certificate chain)
+        | PASS  127.0.0.1: another name in the namespace is refused (Hostname mismatch, certificate is not valid for 'other.unbound.fournine.ltd'.)
+        | PASS  127.0.0.1: the address instead of the name is refused (IP address mismatch, certificate is not valid for '127.0.0.1'.)
+        | PASS  DNSSEC through the DoT link itself: signed.lab is answered and marked as validated
+        | PASS  DNSSEC through the DoT link itself: dnssec-failed.org, with a broken signature, is refused (SERVFAIL)
+        | PASS  DNSSEC through the DoT link itself: the same name without the check does exist, so the signature was the reason
+        | PASS  the CA may vouch for unbound.fournine.ltd only, marked critical
+        | PASS  the CA may not vouch for any IP address
+        | PASS  the CA may not make other CAs
+        | PASS  the private CA is not in this machine's trust store
+        | PASS  only the AdGuard Home process has the setting for it
+        | PASS  the public CAs are still first in that setting
+        | PASS  Unbound is told of one key, its own
+        | PASS  that key belongs to the certificate on 8535
+        | PASS  it is another key than the wildcard's
+        | PASS  neither the wildcard's key nor its certificate is anywhere under /etc/unbound
+        | PASS  the unbound account reads its own key and not the wildcard's
+        | PASS  Unbound's key: owner root, mode 0640
+        | PASS  an ordinary account reads neither
+        |       attempt 1: AdGuard Home sent bytes over another connection at the same time: {'10.77.0.1:443': 2521}. Not proved; again in 20 s
+        |       attempt 2: AdGuard Home sent bytes over another connection at the same time: {'10.77.0.1:443': 920}. Not proved; again in 20 s
+        |       attempt 3: AdGuard Home sent bytes over another connection at the same time: {'10.77.0.1:443': 2024}. Not proved; again in 20 s
+        |       attempt 4: AdGuard Home sent bytes over another connection at the same time: {'10.77.0.1:443': 736}. Not proved; again in 20 s
+        |       attempt 5: AdGuard Home sent bytes over another connection at the same time: {'10.77.0.1:443': 736}. Not proved; again in 20 s
+        |       attempt 6: AdGuard Home sent bytes over another connection at the same time: {'10.77.0.1:443': 736}. Not proved; again in 20 s
+        | PASS  20 new names: all answered, and AdGuard Home sent 1620 bytes to port 8535 on loopback for them
+        | PASS  it used no DNS, DoT or DoQ port anywhere else, and not Unbound's plain port
+        | FAIL  it sent nothing over any other connection in that time  -- {'10.77.0.1:443': 736}
+        | 3 FAILED
+PASS  localcheck.py dot: DoH beside Unbound, both asked -> caught
+PASS  DoH beside Unbound, both asked: the settings show it
+PASS  DoH beside Unbound, both asked: and so do the connections, without looking at the settings
+PASS  it was a real one: the server got the questions
+        |       Unbound is stopped
+        |       Unbound is started again; it was away for 1 s
+        | PASS  Unbound stayed away during the whole test (nobody started it in between)
+        | FAIL  without Unbound none of 12 new names was answered, so nothing else resolves for AdGuard Home  -- [3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+        | PASS  none of these names left this machine readable, on any port
+        | PASS  AdGuard Home was not restarted
+        | PASS  with Unbound back, new names are answered again
+        | 1 FAILED
+PASS  DoH beside Unbound, both asked: without Unbound names are still answered, so the outage alone finds it
+PASS  Unbound is back
+        | FAIL  AdGuard Home's only upstream is tls://aa-dns-1.unbound.fournine.ltd:8535  -- ['tls://aa-dns-1.unbound.fournine.ltd:8535', 'https://10.77.0.1/dns-query']
+        | PASS  it has no fallback that could hide a broken link
+        | PASS  no upstream file takes the place of that list
+        | PASS  no client has upstreams of its own
+        | PASS  Browsing Security and Parental Control are off (they ask AdGuard's servers over DoH)
+        | PASS  no proxy is set
+        | note  names of PRIVATE addresses (reverse lookups) go to the resolvers of this machine, 10.77.0.53, not to Unbound. That is AdGuard Home's own default
+        |       attempt 1: AdGuard Home sent bytes over another connection at the same time: {'10.77.0.1:443': 1104}. Not proved; again in 20 s
+        |       attempt 2: AdGuard Home sent bytes over another connection at the same time: {'10.77.0.1:443': 736}. Not proved; again in 20 s
+        |       attempt 3: AdGuard Home sent bytes over another connection at the same time: {'10.77.0.1:443': 736}. Not proved; again in 20 s
+        |       attempt 4: AdGuard Home sent bytes over another connection at the same time: {'10.77.0.1:443': 736}. Not proved; again in 20 s
+        |       attempt 5: AdGuard Home sent bytes over another connection at the same time: {'10.77.0.1:443': 736}. Not proved; again in 20 s
+        |       attempt 6: AdGuard Home sent bytes over another connection at the same time: {'10.77.0.1:443': 736}. Not proved; again in 20 s
+        | PASS  20 new names: all answered, and AdGuard Home sent 1620 bytes to port 8535 on loopback for them
+        | PASS  it used no DNS, DoT or DoQ port anywhere else, and not Unbound's plain port
+        | FAIL  it sent nothing over any other connection in that time  -- {'10.77.0.1:443': 736}
+        | FAIL  before the test everything must work; nothing was stopped
+        | 3 FAILED
+PASS  localcheck.py bypass: DoH beside Unbound, both asked -> caught
+PASS  with a wrong setting `bypass` does not even begin
+        | PASS  AdGuard Home's only upstream is tls://aa-dns-1.unbound.fournine.ltd:8535
+        | FAIL  it has no fallback that could hide a broken link  -- ['https://10.77.0.1/dns-query']
+        | PASS  no upstream file takes the place of that list
+        | PASS  no client has upstreams of its own
+        | PASS  Browsing Security and Parental Control are off (they ask AdGuard's servers over DoH)
+        | PASS  no proxy is set
+        | note  names of PRIVATE addresses (reverse lookups) go to the resolvers of this machine, 10.77.0.53, not to Unbound. That is AdGuard Home's own default
+        | PASS  Unbound's port 5335 is on loopback only
+        | PASS  Unbound and AdGuard Home run
+        | PASS  DNSSEC through AdGuard Home, port 53: signed.lab is answered and marked as validated
+        | PASS  DNSSEC through AdGuard Home, port 53: dnssec-failed.org, with a broken signature, is refused (SERVFAIL)
+        | PASS  DNSSEC through AdGuard Home, port 53: the same name without the check does exist, so the signature was the reason
+        | PASS  client DoT on 853 serves the wildcard from the store as dns.lab.invalid; sha256 51613ec10352615d3da1cfdd14096e874139e354af58284e31fad4613c7553cf
+        | PASS  Unbound's DoT port 8535 is on loopback only
+        | PASS  aa-dns-1.unbound.fournine.ltd leads to this machine only
+        | PASS  127.0.0.1: verified with the private CA, only for aa-dns-1.unbound.fournine.ltd, and answers; until Mar 26 10:45:41 2027 GMT
+        | PASS  127.0.0.1: this machine's own CAs do not vouch for it (self-signed certificate in certificate chain)
+        | PASS  127.0.0.1: another name in the namespace is refused (Hostname mismatch, certificate is not valid for 'other.unbound.fournine.ltd'.)
+        | PASS  127.0.0.1: the address instead of the name is refused (IP address mismatch, certificate is not valid for '127.0.0.1'.)
+        | PASS  DNSSEC through the DoT link itself: signed.lab is answered and marked as validated
+        | PASS  DNSSEC through the DoT link itself: dnssec-failed.org, with a broken signature, is refused (SERVFAIL)
+        | PASS  DNSSEC through the DoT link itself: the same name without the check does exist, so the signature was the reason
+        | PASS  the CA may vouch for unbound.fournine.ltd only, marked critical
+        | PASS  the CA may not vouch for any IP address
+        | PASS  the CA may not make other CAs
+        | PASS  the private CA is not in this machine's trust store
+        | PASS  only the AdGuard Home process has the setting for it
+        | PASS  the public CAs are still first in that setting
+        | PASS  Unbound is told of one key, its own
+        | PASS  that key belongs to the certificate on 8535
+        | PASS  it is another key than the wildcard's
+        | PASS  neither the wildcard's key nor its certificate is anywhere under /etc/unbound
+        | PASS  the unbound account reads its own key and not the wildcard's
+        | PASS  Unbound's key: owner root, mode 0640
+        | PASS  an ordinary account reads neither
+        | PASS  20 new names: all answered, and AdGuard Home sent 3707 bytes to port 8535 on loopback for them
+        | PASS  it used no DNS, DoT or DoQ port anywhere else, and not Unbound's plain port
+        | PASS  it sent nothing over any other connection in that time
+        | 1 FAILED
+PASS  localcheck.py dot: DoH as fallback -> caught
+PASS  DoH as fallback: the settings show it
+        |       Unbound is stopped
+        |       Unbound is started again; it was away for 1 s
+        | PASS  Unbound stayed away during the whole test (nobody started it in between)
+        | FAIL  without Unbound none of 12 new names was answered, so nothing else resolves for AdGuard Home  -- [3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+        | PASS  none of these names left this machine readable, on any port
+        | PASS  AdGuard Home was not restarted
+        | PASS  with Unbound back, new names are answered again
+        | 1 FAILED
+PASS  DoH as fallback: without Unbound names are still answered, so the outage alone finds it
+PASS  Unbound is back
+        | PASS  AdGuard Home's only upstream is tls://aa-dns-1.unbound.fournine.ltd:8535
+        | FAIL  it has no fallback that could hide a broken link  -- ['https://10.77.0.1/dns-query']
+        | PASS  no upstream file takes the place of that list
+        | PASS  no client has upstreams of its own
+        | PASS  Browsing Security and Parental Control are off (they ask AdGuard's servers over DoH)
+        | PASS  no proxy is set
+        | note  names of PRIVATE addresses (reverse lookups) go to the resolvers of this machine, 10.77.0.53, not to Unbound. That is AdGuard Home's own default
+        | PASS  20 new names: all answered, and AdGuard Home sent 1620 bytes to port 8535 on loopback for them
+        | PASS  it used no DNS, DoT or DoQ port anywhere else, and not Unbound's plain port
+        | PASS  it sent nothing over any other connection in that time
+        | note  open, and nothing was sent over it for the 20 names: 10.77.0.1:443. That nothing stands by for a failure is what `bypass` proves
+        | FAIL  before the test everything must work; nothing was stopped
+        | 2 FAILED
+PASS  localcheck.py bypass: DoH as fallback -> caught
+PASS  with a wrong setting `bypass` does not even begin
+        | PASS  AdGuard Home's only upstream is tls://aa-dns-1.unbound.fournine.ltd:8535
+        | FAIL  it has no fallback that could hide a broken link  -- ['198.41.0.4']
+        | PASS  no upstream file takes the place of that list
+        | PASS  no client has upstreams of its own
+        | PASS  Browsing Security and Parental Control are off (they ask AdGuard's servers over DoH)
+        | PASS  no proxy is set
+        | note  names of PRIVATE addresses (reverse lookups) go to the resolvers of this machine, 10.77.0.53, not to Unbound. That is AdGuard Home's own default
+        | PASS  Unbound's port 5335 is on loopback only
+        | PASS  Unbound and AdGuard Home run
+        | PASS  DNSSEC through AdGuard Home, port 53: signed.lab is answered and marked as validated
+        | PASS  DNSSEC through AdGuard Home, port 53: dnssec-failed.org, with a broken signature, is refused (SERVFAIL)
+        | PASS  DNSSEC through AdGuard Home, port 53: the same name without the check does exist, so the signature was the reason
+        | PASS  client DoT on 853 serves the wildcard from the store as dns.lab.invalid; sha256 51613ec10352615d3da1cfdd14096e874139e354af58284e31fad4613c7553cf
+        | PASS  Unbound's DoT port 8535 is on loopback only
+        | PASS  aa-dns-1.unbound.fournine.ltd leads to this machine only
+        | PASS  127.0.0.1: verified with the private CA, only for aa-dns-1.unbound.fournine.ltd, and answers; until Mar 26 10:45:41 2027 GMT
+        | PASS  127.0.0.1: this machine's own CAs do not vouch for it (self-signed certificate in certificate chain)
+        | PASS  127.0.0.1: another name in the namespace is refused (Hostname mismatch, certificate is not valid for 'other.unbound.fournine.ltd'.)
+        | PASS  127.0.0.1: the address instead of the name is refused (IP address mismatch, certificate is not valid for '127.0.0.1'.)
+        | PASS  DNSSEC through the DoT link itself: signed.lab is answered and marked as validated
+        | PASS  DNSSEC through the DoT link itself: dnssec-failed.org, with a broken signature, is refused (SERVFAIL)
+        | PASS  DNSSEC through the DoT link itself: the same name without the check does exist, so the signature was the reason
+        | PASS  the CA may vouch for unbound.fournine.ltd only, marked critical
+        | PASS  the CA may not vouch for any IP address
+        | PASS  the CA may not make other CAs
+        | PASS  the private CA is not in this machine's trust store
+        | PASS  only the AdGuard Home process has the setting for it
+        | PASS  the public CAs are still first in that setting
+        | PASS  Unbound is told of one key, its own
+        | PASS  that key belongs to the certificate on 8535
+        | PASS  it is another key than the wildcard's
+        | PASS  neither the wildcard's key nor its certificate is anywhere under /etc/unbound
+        | PASS  the unbound account reads its own key and not the wildcard's
+        | PASS  Unbound's key: owner root, mode 0640
+        | PASS  an ordinary account reads neither
+        | PASS  20 new names: all answered, and AdGuard Home sent 1620 bytes to port 8535 on loopback for them
+        | PASS  it used no DNS, DoT or DoQ port anywhere else, and not Unbound's plain port
+        | PASS  it sent nothing over any other connection in that time
+        | 1 FAILED
+PASS  localcheck.py dot: plain DNS as fallback -> caught
+PASS  plain DNS as fallback: the settings show it
+        |       Unbound is stopped
+        |       Unbound is started again; it was away for 0 s
+        | PASS  Unbound stayed away during the whole test (nobody started it in between)
+        | FAIL  without Unbound none of 12 new names was answered, so nothing else resolves for AdGuard Home  -- [3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+        | FAIL  none of these names left this machine readable, on any port
+        | PASS  AdGuard Home was not restarted
+        | PASS  with Unbound back, new names are answered again
+        | 2 FAILED
+PASS  plain DNS as fallback: without Unbound names are still answered, so the outage alone finds it
+PASS  Unbound is back
+        | PASS  AdGuard Home's only upstream is tls://aa-dns-1.unbound.fournine.ltd:8535
+        | FAIL  it has no fallback that could hide a broken link  -- ['198.41.0.4']
+        | PASS  no upstream file takes the place of that list
+        | PASS  no client has upstreams of its own
+        | PASS  Browsing Security and Parental Control are off (they ask AdGuard's servers over DoH)
+        | PASS  no proxy is set
+        | note  names of PRIVATE addresses (reverse lookups) go to the resolvers of this machine, 10.77.0.53, not to Unbound. That is AdGuard Home's own default
+        | PASS  20 new names: all answered, and AdGuard Home sent 1620 bytes to port 8535 on loopback for them
+        | PASS  it used no DNS, DoT or DoQ port anywhere else, and not Unbound's plain port
+        | PASS  it sent nothing over any other connection in that time
+        | FAIL  before the test everything must work; nothing was stopped
+        | 2 FAILED
+PASS  localcheck.py bypass: plain DNS as fallback -> caught
+PASS  with a wrong setting `bypass` does not even begin
+        | PASS  AdGuard Home's only upstream is tls://aa-dns-1.unbound.fournine.ltd:8535
+        | PASS  it has no fallback that could hide a broken link
+        | PASS  no upstream file takes the place of that list
+        | FAIL  no client has upstreams of its own  --       upstreams:
+        |         - https://10.77.0.1/dns-query
+        | PASS  Browsing Security and Parental Control are off (they ask AdGuard's servers over DoH)
+        | PASS  no proxy is set
+        | note  names of PRIVATE addresses (reverse lookups) go to the resolvers of this machine, 10.77.0.53, not to Unbound. That is AdGuard Home's own default
+        | PASS  Unbound's port 5335 is on loopback only
+        | PASS  Unbound and AdGuard Home run
+        | FAIL  DNSSEC through AdGuard Home, port 53: signed.lab is answered and marked as validated  -- 000781830001000000000001
+        | FAIL  DNSSEC through AdGuard Home, port 53: dnssec-failed.org, with a broken signature, is refused (SERVFAIL)  -- rcode 3
+        | FAIL  DNSSEC through AdGuard Home, port 53: the same name without the check does exist, so the signature was the reason  -- rcode 3
+        | FAIL  client DoT on 853 serves the wildcard from the store as dns.lab.invalid; sha256 51613ec10352615d3da1cfdd14096e874139e354af58284e31fad4613c7553cf
+        | PASS  Unbound's DoT port 8535 is on loopback only
+        | PASS  aa-dns-1.unbound.fournine.ltd leads to this machine only
+        | PASS  127.0.0.1: verified with the private CA, only for aa-dns-1.unbound.fournine.ltd, and answers; until Mar 26 10:45:41 2027 GMT
+        | PASS  127.0.0.1: this machine's own CAs do not vouch for it (self-signed certificate in certificate chain)
+        | PASS  127.0.0.1: another name in the namespace is refused (Hostname mismatch, certificate is not valid for 'other.unbound.fournine.ltd'.)
+        | PASS  127.0.0.1: the address instead of the name is refused (IP address mismatch, certificate is not valid for '127.0.0.1'.)
+        | PASS  DNSSEC through the DoT link itself: signed.lab is answered and marked as validated
+        | PASS  DNSSEC through the DoT link itself: dnssec-failed.org, with a broken signature, is refused (SERVFAIL)
+        | PASS  DNSSEC through the DoT link itself: the same name without the check does exist, so the signature was the reason
+        | PASS  the CA may vouch for unbound.fournine.ltd only, marked critical
+        | PASS  the CA may not vouch for any IP address
+        | PASS  the CA may not make other CAs
+        | PASS  the private CA is not in this machine's trust store
+        | PASS  only the AdGuard Home process has the setting for it
+        | PASS  the public CAs are still first in that setting
+        | PASS  Unbound is told of one key, its own
+        | PASS  that key belongs to the certificate on 8535
+        | PASS  it is another key than the wildcard's
+        | PASS  neither the wildcard's key nor its certificate is anywhere under /etc/unbound
+        | PASS  the unbound account reads its own key and not the wildcard's
+        | PASS  Unbound's key: owner root, mode 0640
+        | PASS  an ordinary account reads neither
+        |       attempt 1: AdGuard Home sent bytes over another connection at the same time: {'10.77.0.1:443': 3400}. Not proved; again in 20 s
+        |       attempt 2: AdGuard Home sent bytes over another connection at the same time: {'10.77.0.1:443': 3400}. Not proved; again in 20 s
+        |       attempt 3: AdGuard Home sent bytes over another connection at the same time: {'10.77.0.1:443': 3400}. Not proved; again in 20 s
+        |       attempt 4: AdGuard Home sent bytes over another connection at the same time: {'10.77.0.1:443': 3400}. Not proved; again in 20 s
+        |       attempt 5: AdGuard Home sent bytes over another connection at the same time: {'10.77.0.1:443': 3400}. Not proved; again in 20 s
+        |       attempt 6: AdGuard Home sent bytes over another connection at the same time: {'10.77.0.1:443': 3400}. Not proved; again in 20 s
+        | FAIL  20 new names: all answered, and AdGuard Home sent 0 bytes to port 8535 on loopback for them  -- answered 20, bytes 0
+        | PASS  it used no DNS, DoT or DoQ port anywhere else, and not Unbound's plain port
+        | FAIL  it sent nothing over any other connection in that time  -- {'10.77.0.1:443': 3400}
+        | 7 FAILED
+PASS  localcheck.py dot: DoH for one client only -> caught
+PASS  DoH for one client only: the settings show it
+PASS  DoH for one client only: and so do the connections, without looking at the settings
+PASS  it was a real one: the server got the questions
+        |       Unbound is stopped
+        |       Unbound is started again; it was away for 1 s
+        | PASS  Unbound stayed away during the whole test (nobody started it in between)
+        | FAIL  without Unbound none of 12 new names was answered, so nothing else resolves for AdGuard Home  -- [3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+        | PASS  none of these names left this machine readable, on any port
+        | PASS  AdGuard Home was not restarted
+        | PASS  with Unbound back, new names are answered again
+        | 1 FAILED
+PASS  DoH for one client only: without Unbound names are still answered, so the outage alone finds it
+PASS  Unbound is back
+        | PASS  AdGuard Home's only upstream is tls://aa-dns-1.unbound.fournine.ltd:8535
+        | PASS  it has no fallback that could hide a broken link
+        | PASS  no upstream file takes the place of that list
+        | FAIL  no client has upstreams of its own  --       upstreams:
+        |         - https://10.77.0.1/dns-query
+        | PASS  Browsing Security and Parental Control are off (they ask AdGuard's servers over DoH)
+        | PASS  no proxy is set
+        | note  names of PRIVATE addresses (reverse lookups) go to the resolvers of this machine, 10.77.0.53, not to Unbound. That is AdGuard Home's own default
+        |       attempt 1: AdGuard Home sent bytes over another connection at the same time: {'10.77.0.1:443': 3400}. Not proved; again in 20 s
+        |       attempt 2: AdGuard Home sent bytes over another connection at the same time: {'10.77.0.1:443': 3400}. Not proved; again in 20 s
+        |       attempt 3: AdGuard Home sent bytes over another connection at the same time: {'10.77.0.1:443': 3400}. Not proved; again in 20 s
+        |       attempt 4: AdGuard Home sent bytes over another connection at the same time: {'10.77.0.1:443': 3400}. Not proved; again in 20 s
+        |       attempt 5: AdGuard Home sent bytes over another connection at the same time: {'10.77.0.1:443': 2194}. Not proved; again in 20 s
+        |       attempt 6: AdGuard Home sent bytes over another connection at the same time: {'10.77.0.1:443': 3400}. Not proved; again in 20 s
+        | FAIL  20 new names: all answered, and AdGuard Home sent 0 bytes to port 8535 on loopback for them  -- answered 20, bytes 0
+        | PASS  it used no DNS, DoT or DoQ port anywhere else, and not Unbound's plain port
+        | FAIL  it sent nothing over any other connection in that time  -- {'10.77.0.1:443': 3400}
+        | note  open, and nothing was sent over it for the 20 names: 10.77.0.1:443. That nothing stands by for a failure is what `bypass` proves
+        | FAIL  before the test everything must work; nothing was stopped
+        | 4 FAILED
+PASS  localcheck.py bypass: DoH for one client only -> caught
+PASS  with a wrong setting `bypass` does not even begin
+        | PASS  AdGuard Home's only upstream is tls://aa-dns-1.unbound.fournine.ltd:8535
+        | PASS  it has no fallback that could hide a broken link
+        | PASS  no upstream file takes the place of that list
+        | PASS  no client has upstreams of its own
+        | PASS  Browsing Security and Parental Control are off (they ask AdGuard's servers over DoH)
+        | PASS  no proxy is set
+        | note  names of PRIVATE addresses (reverse lookups) go to the resolvers of this machine, 10.77.0.53, not to Unbound. That is AdGuard Home's own default
+        | PASS  Unbound's port 5335 is on loopback only
+        | PASS  Unbound and AdGuard Home run
+        | PASS  DNSSEC through AdGuard Home, port 53: signed.lab is answered and marked as validated
+        | PASS  DNSSEC through AdGuard Home, port 53: dnssec-failed.org, with a broken signature, is refused (SERVFAIL)
+        | PASS  DNSSEC through AdGuard Home, port 53: the same name without the check does exist, so the signature was the reason
+        | PASS  client DoT on 853 serves the wildcard from the store as dns.lab.invalid; sha256 51613ec10352615d3da1cfdd14096e874139e354af58284e31fad4613c7553cf
+        | PASS  Unbound's DoT port 8535 is on loopback only
+        | PASS  aa-dns-1.unbound.fournine.ltd leads to this machine only
+        | PASS  127.0.0.1: verified with the private CA, only for aa-dns-1.unbound.fournine.ltd, and answers; until Mar 26 10:45:41 2027 GMT
+        | PASS  127.0.0.1: this machine's own CAs do not vouch for it (self-signed certificate in certificate chain)
+        | PASS  127.0.0.1: another name in the namespace is refused (Hostname mismatch, certificate is not valid for 'other.unbound.fournine.ltd'.)
+        | PASS  127.0.0.1: the address instead of the name is refused (IP address mismatch, certificate is not valid for '127.0.0.1'.)
+        | PASS  DNSSEC through the DoT link itself: signed.lab is answered and marked as validated
+        | PASS  DNSSEC through the DoT link itself: dnssec-failed.org, with a broken signature, is refused (SERVFAIL)
+        | PASS  DNSSEC through the DoT link itself: the same name without the check does exist, so the signature was the reason
+        | PASS  the CA may vouch for unbound.fournine.ltd only, marked critical
+        | PASS  the CA may not vouch for any IP address
+        | PASS  the CA may not make other CAs
+        | PASS  the private CA is not in this machine's trust store
+        | PASS  only the AdGuard Home process has the setting for it
+        | PASS  the public CAs are still first in that setting
+        | PASS  Unbound is told of one key, its own
+        | PASS  that key belongs to the certificate on 8535
+        | PASS  it is another key than the wildcard's
+        | PASS  neither the wildcard's key nor its certificate is anywhere under /etc/unbound
+        | PASS  the unbound account reads its own key and not the wildcard's
+        | PASS  Unbound's key: owner root, mode 0640
+        | PASS  an ordinary account reads neither
+        | PASS  20 new names: all answered, and AdGuard Home sent 3707 bytes to port 8535 on loopback for them
+        | PASS  it used no DNS, DoT or DoQ port anywhere else, and not Unbound's plain port
+        | PASS  it sent nothing over any other connection in that time
+        | ALL PASS
+PASS  localcheck.py dot: everything as it was
+        | PASS  AdGuard Home's only upstream is tls://aa-dns-1.unbound.fournine.ltd:8535
+        | PASS  it has no fallback that could hide a broken link
+        | PASS  no upstream file takes the place of that list
+        | PASS  no client has upstreams of its own
+        | PASS  Browsing Security and Parental Control are off (they ask AdGuard's servers over DoH)
+        | PASS  no proxy is set
+        | note  names of PRIVATE addresses (reverse lookups) go to the resolvers of this machine, 10.77.0.53, not to Unbound. That is AdGuard Home's own default
+        | PASS  20 new names: all answered, and AdGuard Home sent 1620 bytes to port 8535 on loopback for them
+        | PASS  it used no DNS, DoT or DoQ port anywhere else, and not Unbound's plain port
+        | PASS  it sent nothing over any other connection in that time
+        |       Unbound is stopped
+        |       Unbound is started again; it was away for 0 s
+        | PASS  Unbound stayed away during the whole test (nobody started it in between)
+        | PASS  without Unbound none of 12 new names was answered, so nothing else resolves for AdGuard Home
+        | PASS  none of these names left this machine readable, on any port
+        | PASS  AdGuard Home was not restarted
+        | PASS  with Unbound back, new names are answered again
+        | ALL PASS
+PASS  localcheck.py bypass: everything as it was
+        | authorisation: until 2027-01-02T13:23:15.705071Z
+        | listener: wanted True, name aa-dns-1.unbound.fournine.ltd; state ready, verified True, closed False; plain DNS True 
+        | own certificate: valid, aa-dns-1.unbound.fournine.ltd, sha256 926075e0526df96481efa9f36ae5d56f48b2cd94f1e1197ca9a35cf2a674a063, until 2027-03-26T10:45:41Z
+        |   its CA: 9b41fa4e7fe0f4791658df493ea2e274b4fcb3e79d5f267f94a29f5c6729f402
+        | AdGuard Home trusts the CA: installed True, active True, CA 9b41fa4e7fe0f4791658df493ea2e274b4fcb3e79d5f267f94a29f5c6729f402; last change install done 
+        | AdGuard Home asks: tls://aa-dns-1.unbound.fournine.ltd:8535  (kept from before Unbound: 198.41.0.4)
+        | note  Unbound is not verified ready right now. AdGuard Home's upstreams were NOT changed; AdGuard Admin never switches them by itself. You can withdraw the integration at any time.
+PASS  localdot.py status
+        |       in between AdGuard Home asks: 198.41.0.4
+        |       AdGuard Home asks: 198.41.0.4
+        |       AdGuard Home asks: 127.0.0.1:5335
+        | ok    AdGuard Home asks 127.0.0.1:5335 only; 1 s in between
+PASS  localdot.py to-plain
+
+43 passed, 0 FAILED; the machines had IPv4 only
